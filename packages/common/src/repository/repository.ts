@@ -2,11 +2,19 @@ import { getTableColumns, type SQL, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 
 import { ERROR_CODES, type ErrorCode } from "../errors.ts";
+import {
+  fillIntentDigest,
+  parseFillReceipt,
+  parsePreparedFill,
+  type SignedFillReceipt,
+  type SignedPreparedFill,
+} from "../fill.ts";
 import { createAuditEventRef, isCanonicalUuid, isValidPrefixedId } from "../ids.ts";
 import { normalizeHttpsOrigin } from "../origin.ts";
 import {
   audit,
   connections,
+  fillOperations,
   grants,
   keyMaterial,
   notifications,
@@ -333,6 +341,7 @@ export class CredentialRepository {
     const results = await this.batch([
       sql`UPDATE ${connections} SET state = 'connected', state_version = state_version+1, write_token = ${token}, peer_fingerprint = ${session.peerFingerprint}, updated_at = ${session.now} WHERE ${connectionScope(userId, connectionId)} AND state_version = ${expectedVersion} AND state IN ('pairing','awaiting_verification','connected','degraded') AND ${unrevoked()} AND NOT EXISTS (SELECT connection_id FROM ${receiverSessions} WHERE connection_id = ${connectionId} AND (authority_id <> ${session.authorityId} OR authority_generation > ${session.authorityGeneration} OR checkpoint_seq > ${session.checkpointSeq} OR (checkpoint_seq = ${session.checkpointSeq} AND checkpoint_digest <> ${session.checkpointDigest}) OR (authority_generation = ${session.authorityGeneration} AND (receiver_epoch <> ${session.receiverEpoch} OR enrollment_ref <> ${session.enrollmentRef} OR receiver_fingerprint <> ${session.receiverFingerprint} OR relay_session <> ${session.relaySession} OR artifact_sha256 <> ${session.artifactSha256})) OR (authority_generation < ${session.authorityGeneration} AND (receiver_epoch = ${session.receiverEpoch} OR relay_session = ${session.relaySession})))) RETURNING connection_id`,
       sql`UPDATE ${grants} SET state = CASE WHEN submission_intent_at IS NOT NULL AND (submission_outcome IS NULL OR submission_outcome = 'pending') THEN 'consumed' WHEN state IN ('pending','pending_creation') THEN 'error' ELSE 'revoked' END, error_code = CASE WHEN submission_intent_at IS NOT NULL AND (submission_outcome IS NULL OR submission_outcome = 'pending') THEN 'SUBMISSION_UNKNOWN' ELSE 'GRANT_GONE' END, revision = revision+1, write_token = ${token} WHERE connection_id = ${connectionId} AND user_id = ${userId} AND state IN ('pending','pending_creation','granted') AND ${changed} AND EXISTS (SELECT connection_id FROM ${receiverSessions} WHERE connection_id = ${connectionId} AND receiver_epoch <> ${session.receiverEpoch})`,
+      sql`UPDATE ${fillOperations} SET state='uncertain',finished_at=${session.now} WHERE state='intent' AND user_id=${userId} AND receiver_epoch<>${session.receiverEpoch} AND entry_id IN (SELECT entry_id FROM ${grants} WHERE connection_id=${connectionId} AND user_id=${userId}) AND ${changed}`,
       sql`INSERT INTO ${notifications} (event_id,entry_id,revision) SELECT ${token} || ':' || entry_id,entry_id,revision FROM ${grants} WHERE connection_id = ${connectionId} AND user_id = ${userId} AND write_token = ${token}`,
       sql`INSERT INTO ${receiverSessions} (connection_id,receiver_epoch,enrollment_ref,authority_id,authority_generation,artifact_sha256,receiver_fingerprint,peer_fingerprint,relay_session,checkpoint_seq,checkpoint_digest,updated_at) SELECT connection_id,${session.receiverEpoch},${session.enrollmentRef},${session.authorityId},${session.authorityGeneration},${session.artifactSha256},${session.receiverFingerprint},${session.peerFingerprint},${session.relaySession},${session.checkpointSeq},${session.checkpointDigest},${session.now} FROM ${connections} WHERE ${connectionScope(userId, connectionId)} AND write_token = ${token} ON CONFLICT(connection_id) DO UPDATE SET receiver_epoch = excluded.receiver_epoch,enrollment_ref = excluded.enrollment_ref,authority_id = excluded.authority_id,authority_generation = excluded.authority_generation,artifact_sha256 = excluded.artifact_sha256,receiver_fingerprint = excluded.receiver_fingerprint,peer_fingerprint = excluded.peer_fingerprint,relay_session = excluded.relay_session,checkpoint_seq = excluded.checkpoint_seq,checkpoint_digest = excluded.checkpoint_digest,updated_at = excluded.updated_at`,
     ]);
@@ -635,6 +644,115 @@ export class CredentialRepository {
     return batch[0]!.length === 1;
   }
   /** Outbox metadata only; dispatch must revalidate approval policy, recovery authority and absolute expiry. */
+  async reserveFillOperation(
+    owner: OwnerContext,
+    expectedRevision: number,
+    raw: SignedPreparedFill,
+    now: string,
+  ): Promise<boolean> {
+    context(owner);
+    positive(expectedRevision);
+    timestamp(now);
+    const prepared = parsePreparedFill(raw),
+      body = prepared.body;
+    if (
+      body.context.user_id !== owner.userId ||
+      body.context.conversation_id !== owner.conversationId ||
+      body.context.agent_id !== owner.agentId ||
+      body.context.browser_id !== owner.browserId ||
+      body.expires_at_ms <= Date.parse(now) ||
+      !(await this.usable(owner.userId, body.context.connection_id))
+    )
+      return false;
+    const token = crypto.randomUUID();
+    const results = await this.batch([
+      sql`UPDATE ${grants} SET revision=revision+1,write_token=${token},submission_intent_at=CASE WHEN ${body.submit} THEN coalesce(submission_intent_at,${now}) ELSE submission_intent_at END,submission_outcome=CASE WHEN ${body.submit} THEN 'pending' ELSE submission_outcome END WHERE ${grantScope(owner)} AND entry_id=${body.entry_id} AND revision=${expectedRevision} AND state='granted' AND error_code IS NULL AND expires_at=${new Date(body.expires_at_ms).toISOString()} AND expires_at>${now} AND proto_request_id=${body.protocol_request_id} AND website_origin=${body.target.origin} AND connection_id=${body.context.connection_id} AND EXISTS(SELECT connection_id FROM ${receiverSessions} WHERE connection_id=${body.context.connection_id} AND receiver_epoch=${body.context.receiver_epoch}) AND EXISTS(SELECT connection_id FROM ${connections} WHERE ${connectionScope(owner.userId, body.context.connection_id)} AND ${unrevoked()}) AND NOT EXISTS(SELECT operation_id FROM ${fillOperations} WHERE state='intent' AND (entry_id=${body.entry_id} OR (user_id=${owner.userId} AND browser_id=${owner.browserId}))) RETURNING entry_id`,
+      sql`INSERT INTO ${fillOperations}(operation_id,entry_id,user_id,conversation_id,agent_id,browser_id,receiver_epoch,grant_revision,intent_digest,prepared,state,created_at) SELECT ${body.operation_id},entry_id,user_id,conversation_id,agent_id,browser_id,${body.context.receiver_epoch},revision,${fillIntentDigest(body)},${JSON.stringify(prepared)},'intent',${now} FROM ${grants} WHERE entry_id=${body.entry_id} AND ${grantScope(owner)} AND write_token=${token}`,
+    ]);
+    return results[0]!.length === 1;
+  }
+  async getFillOperation(
+    owner: OwnerContext,
+    operationId: string,
+  ): Promise<typeof fillOperations.$inferSelect | null> {
+    context(owner);
+    if (!isCanonicalUuid(operationId)) throw new RepositoryError("INVALID_INPUT");
+    return (
+      (
+        await this.all<typeof fillOperations.$inferSelect>(
+          sql`SELECT ${projection(fillOperations)} FROM ${fillOperations} WHERE operation_id=${operationId} AND user_id=${owner.userId} AND conversation_id=${owner.conversationId} AND agent_id=${owner.agentId} AND browser_id=${owner.browserId}`,
+        )
+      )[0] ?? null
+    );
+  }
+  async abandonFillOperation(owner: OwnerContext, operationId: string, now: string): Promise<void> {
+    context(owner);
+    timestamp(now);
+    if (!isCanonicalUuid(operationId)) throw new RepositoryError("INVALID_INPUT");
+    await this.batch([
+      sql`UPDATE ${fillOperations} SET state='uncertain',finished_at=${now} WHERE operation_id=${operationId} AND user_id=${owner.userId} AND conversation_id=${owner.conversationId} AND agent_id=${owner.agentId} AND browser_id=${owner.browserId} AND state='intent'`,
+    ]);
+  }
+  /** Trusted coordinator-only terminal fence; independent witness evidence survives restoration of this metadata. */
+  async fenceFillGrant(
+    owner: OwnerContext,
+    entryId: string,
+    code: "SUBMISSION_UNKNOWN" | "FILL_FAILED",
+    now: string,
+  ): Promise<void> {
+    context(owner);
+    timestamp(now);
+    if (
+      !isValidPrefixedId("grant", entryId) ||
+      !["SUBMISSION_UNKNOWN", "FILL_FAILED"].includes(code)
+    )
+      throw new RepositoryError("INVALID_INPUT");
+    const token = crypto.randomUUID();
+    await this.batch([
+      sql`UPDATE ${grants} SET state='consumed',error_code=${code},revision=revision+1,write_token=${token},consumed_at=coalesce(consumed_at,${now}),submission_intent_at=CASE WHEN ${code}='SUBMISSION_UNKNOWN' THEN coalesce(submission_intent_at,${now}) ELSE submission_intent_at END,submission_outcome=CASE WHEN ${code}='SUBMISSION_UNKNOWN' THEN 'pending' ELSE submission_outcome END WHERE ${grantScope(owner)} AND entry_id=${entryId} AND coalesce(error_code,'')<>'SUBMISSION_UNKNOWN' RETURNING entry_id`,
+      sql`UPDATE ${fillOperations} SET state='uncertain',finished_at=${now} WHERE entry_id=${entryId} AND state='intent' AND user_id=${owner.userId} AND conversation_id=${owner.conversationId} AND agent_id=${owner.agentId} AND browser_id=${owner.browserId}`,
+      sql`INSERT INTO ${notifications}(event_id,entry_id,revision) SELECT ${token},entry_id,revision FROM ${grants} WHERE entry_id=${entryId} AND ${grantScope(owner)} AND write_token=${token}`,
+    ]);
+  }
+  /** Caller verifies the receiver/authority evidence first; this transaction persists metadata, never approval authority. */
+  async finishFillOperation(
+    owner: OwnerContext,
+    raw: SignedFillReceipt,
+    now: string,
+  ): Promise<boolean> {
+    context(owner);
+    timestamp(now);
+    const receipt = parseFillReceipt(raw),
+      body = receipt.body;
+    const operation = await this.getFillOperation(owner, body.operation_id);
+    if (!operation || operation.state !== "intent" || operation.intentDigest !== body.intent_sha256)
+      return false;
+    const prepared = parsePreparedFill(JSON.parse(operation.prepared)).body;
+    if (
+      (body.fields & prepared.fields) !== body.fields ||
+      (!prepared.submit && body.submission !== "not_attempted")
+    )
+      return false;
+    const retained = body.effect === "none" || body.continuation === "password";
+    const expired = retained && prepared.expires_at_ms <= Date.parse(now);
+    const state = expired ? "expired" : retained ? "granted" : "consumed";
+    const error = expired ? "GRANT_EXPIRED" : retained ? null : body.error_code;
+    const outcome =
+      body.submission === "unknown"
+        ? "pending"
+        : body.submission === "acknowledged"
+          ? "acknowledged"
+          : "not_submitted";
+    const token = crypto.randomUUID();
+    const results = await this.batch([
+      sql`UPDATE ${fillOperations} SET state='finished',receipt=${JSON.stringify(receipt)},finished_at=${now} WHERE operation_id=${body.operation_id} AND user_id=${owner.userId} AND conversation_id=${owner.conversationId} AND agent_id=${owner.agentId} AND browser_id=${owner.browserId} AND state='intent' AND EXISTS(SELECT entry_id FROM ${grants} WHERE entry_id=${operation.entryId} AND ${grantScope(owner)} AND state='granted' AND revision=${operation.grantRevision}) RETURNING operation_id`,
+      sql`UPDATE ${grants} SET state=${state},error_code=${error},revision=revision+1,write_token=${token},submission_outcome=${outcome},consumed_at=CASE WHEN ${state}='consumed' THEN ${now} ELSE consumed_at END WHERE entry_id=${operation.entryId} AND ${grantScope(owner)} AND state='granted' AND revision=${operation.grantRevision} AND EXISTS(SELECT operation_id FROM ${fillOperations} WHERE operation_id=${body.operation_id} AND receipt=${JSON.stringify(receipt)} AND finished_at=${now}) RETURNING entry_id`,
+      sql`INSERT INTO ${notifications}(event_id,entry_id,revision) SELECT ${token},entry_id,revision FROM ${grants} WHERE entry_id=${operation.entryId} AND ${grantScope(owner)} AND write_token=${token}`,
+    ]);
+    return results[0]!.length === 1 && results[1]!.length === 1;
+  }
+
+  /** Outbox metadata only; dispatch must revalidate approval policy, recovery authority and absolute expiry. */
   async pendingNotifications(
     owner: OwnerContext,
     limit = 50,
@@ -687,6 +805,7 @@ export class CredentialRepository {
       sql`DELETE FROM ${keyMaterial} WHERE connection_id = ${connectionId} AND ${changed}`,
       sql`DELETE FROM ${receiverSessions} WHERE connection_id = ${connectionId} AND ${changed}`,
       sql`UPDATE ${grants} SET state = CASE WHEN submission_intent_at IS NOT NULL AND (submission_outcome IS NULL OR submission_outcome = 'pending') THEN 'consumed' WHEN state IN ('pending', 'pending_creation') THEN 'cancelled' ELSE 'revoked' END, error_code = CASE WHEN submission_intent_at IS NOT NULL AND (submission_outcome IS NULL OR submission_outcome = 'pending') THEN 'SUBMISSION_UNKNOWN' ELSE 'GRANT_GONE' END, revision = revision + 1, write_token = ${token} WHERE connection_id = ${connectionId} AND user_id = ${userId} AND state IN ('pending', 'pending_creation', 'granted') AND ${changed}`,
+      sql`UPDATE ${fillOperations} SET state='uncertain',finished_at=${now} WHERE state='intent' AND user_id=${userId} AND entry_id IN (SELECT entry_id FROM ${grants} WHERE connection_id=${connectionId} AND user_id=${userId}) AND ${changed}`,
       sql`INSERT INTO ${notifications} (event_id, entry_id, revision) SELECT ${token} || ':' || entry_id, entry_id, revision FROM ${grants} WHERE connection_id = ${connectionId} AND user_id = ${userId} AND write_token = ${token}`,
       sql`INSERT INTO ${audit} (event_ref, at, user_id, connection_id, type, outcome) SELECT ${createAuditEventRef()}, ${now}, ${userId}, ${connectionId}, 'revoked', 'ok' WHERE ${changed}`,
     ]);

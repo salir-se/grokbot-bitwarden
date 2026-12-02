@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import type { AuthorityPublicConfiguration } from "@salir/gbb-common";
+import type { AuthorityPublicConfiguration, FillContext } from "@salir/gbb-common";
 import { openSqliteRepository } from "@salir/gbb-common/repository/sqlite";
 
 import { type BrowserHostOptions, startBrowserHost } from "./browser-host.ts";
@@ -204,6 +204,19 @@ export async function runControllerCli(args: string[]) {
       if (role === "browser-host" && frame.operation === "prepareEnrollment") {
         exact(frame, ["id", "operation"]);
         return { reply: { id, ok: true, offer: await host!.management.prepareEnrollment() } };
+      }
+      if (role === "browser-host" && frame.operation === "createFillTarget") {
+        exact(frame, ["id", "operation", "context", "url"]);
+        return {
+          reply: {
+            id,
+            ok: true,
+            target: await host!.management.createFillTarget({
+              context: frame.context as FillContext,
+              url: string(frame.url),
+            }),
+          },
+        };
       }
       if (role === "start" && frame.operation === "openContext") {
         exact(frame, ["id", "operation", "context"]);

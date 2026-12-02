@@ -1,17 +1,29 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { createConnectionId, createRequestId } from "@salir/gbb-common";
+import {
+  createConnectionId,
+  createRequestId,
+  type FillBinding,
+  fillIntentDigest,
+  type FillReceiptBody,
+  parsePreparedFill,
+  type PreparedFillBody,
+} from "@salir/gbb-common";
 import { openSqliteRepository } from "@salir/gbb-common/repository/sqlite";
 
+import type { ReceiverDomPort } from "../../browser-receiver/src/dom-contract.ts";
 import { receiverFixture } from "../../browser-receiver/test/fixture.ts";
 import { LocalKeyAuthority } from "../../key-authority/src/authority.ts";
 import { type ControllerOptions, OpaqueController } from "../src/controller.ts";
 
-async function controllerFixture(mode: "approve" | "deny" | "delay" = "approve") {
+async function controllerFixture(
+  mode: "approve" | "deny" | "delay" = "approve",
+  dom?: ReceiverDomPort,
+) {
   const scratch = await mkdtemp(join(tmpdir(), "gbb-controller-contract-"));
   const peer = receiverFixture();
   const connection_id = createConnectionId();
@@ -34,6 +46,7 @@ async function controllerFixture(mode: "approve" | "deny" | "delay" = "approve")
       authority: authority.configuration,
       buildId: "receiver-local-1",
       monotonic: () => 0,
+      ...(dom ? { dom } : {}),
     },
   });
   psk.fill(0);
@@ -63,6 +76,19 @@ async function controllerFixture(mode: "approve" | "deny" | "delay" = "approve")
     bridge: {
       async command(command: unknown) {
         calls.push(String((command as { operation: unknown }).operation));
+        const request = command as Record<string, unknown>;
+        if (dom && request.operation === "acquireFill")
+          return {
+            ok: true,
+            target: {
+              tab_id: 1,
+              frame_id: 0,
+              document_id: crypto.randomUUID(),
+              origin: request.site,
+            },
+          };
+        if (dom && request.operation === "releaseFill")
+          return { ok: true, control_safe: true, quarantined: false };
         const result = await receiver.receiver.dispatch(command);
         return (command as { operation: string }).operation === "getCapabilities"
           ? { ...result, artifact_sha256 }
@@ -109,6 +135,575 @@ async function controllerFixture(mode: "approve" | "deny" | "delay" = "approve")
   };
 }
 
+test("executes one receiver-only operation with an independent permit and deduplicates its receipt", async () => {
+  // Given: a live approved receiver has a pinned DOM adapter that exposes no credential values to the host.
+  let executions = 0;
+  let credentialPresent = false;
+  const dom: ReceiverDomPort = {
+    async fence() {},
+    async selectTarget() {
+      throw new Error("FEATURE_UNAVAILABLE");
+    },
+    async prepare() {
+      return { stage: "login", fields: 3 };
+    },
+    async execute(prepared, credential, authorize) {
+      if (!authorize()) throw new Error("GRANT_GONE");
+      executions++;
+      credentialPresent = credential.expose((bytes) => bytes.length > 0);
+      return {
+        version: 1,
+        purpose: "fill_receipt",
+        operation_id: prepared.operation_id,
+        intent_sha256: fillIntentDigest(prepared),
+        effect: "input",
+        fields: 3,
+        submission: "acknowledged",
+        cleanup: "cleared",
+        continuation: "none",
+        error_code: null,
+      };
+    },
+    async cleanup() {
+      return "cleared";
+    },
+  };
+  const fixture = await controllerFixture("approve", dom);
+  try {
+    await fixture.controller.connect();
+    const context_ref = fixture.controller.management.openContext({
+      conversation_id: "conversation-a",
+      agent_id: "agent-a",
+      browser_id: "browser-a",
+    });
+    const request = await fixture.controller.dispatch({
+      operation: "request",
+      context_ref,
+      input: {
+        goal: "Sign in",
+        logins: [{ website: "https://example.test", reason: "Continue task" }],
+      },
+    });
+    const entry_id = (request.grants as Array<{ entry_id: string }>)[0]!.entry_id;
+    await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    const owner = {
+      userId: fixture.user_id,
+      conversationId: "conversation-a",
+      agentId: "agent-a",
+      browserId: "browser-a",
+    };
+    const row = (await fixture.repository.getGrant(owner, entry_id))!;
+    const capabilities = await fixture.receiver.receiver.dispatch({ operation: "getCapabilities" });
+    const binding: FillBinding = {
+      version: 1,
+      purpose: "fill_intent",
+      operation_id: crypto.randomUUID(),
+      previous_operation_id: null,
+      context: {
+        user_id: fixture.user_id,
+        connection_id: fixture.connection_id,
+        conversation_id: owner.conversationId,
+        agent_id: owner.agentId,
+        browser_id: owner.browserId,
+        receiver_epoch: capabilities.receiver_epoch as string,
+      },
+      entry_id,
+      protocol_request_id: row.protoRequestId,
+      expires_at_ms: Date.parse(row.expiresAt!),
+      target: {
+        tab_id: 1,
+        frame_id: 0,
+        document_id: crypto.randomUUID(),
+        origin: "https://example.test",
+      },
+      submit: true,
+    };
+
+    // When: preparation is independently witnessed before the receiver dispatches any input.
+    const response = await fixture.receiver.receiver.dispatch({
+      operation: "prepareFill",
+      binding,
+    });
+    const prepared = parsePreparedFill(response.prepared);
+    const session = (await fixture.repository.getReceiverSession(
+      fixture.user_id,
+      fixture.connection_id,
+    ))!;
+    const permit = await fixture.authority.reserveFill(session.enrollmentRef, prepared);
+    const command = { operation: "fillGrantedLogin", prepared, permit };
+    const result = await fixture.receiver.receiver.dispatch(command);
+    const repeated = await fixture.receiver.receiver.dispatch(command);
+
+    // Then: the duplicated operation returns its original metadata receipt without another effect.
+    expect(result).toMatchObject({
+      ok: true,
+      receipt: { body: { submission: "acknowledged", cleanup: "cleared" } },
+    });
+    expect(repeated).toEqual(result);
+    expect(executions).toBe(1);
+    expect(credentialPresent).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("LOCAL_CANARY_UNIT_ONLY");
+    expect(
+      await fixture.receiver.receiver.dispatch({
+        operation: "getRequestStatus",
+        context: binding.context,
+        entry_id,
+      }),
+    ).toMatchObject({ state: "consumed" });
+  } finally {
+    await fixture.stop();
+  }
+});
+
+function completedReceipt(
+  prepared: PreparedFillBody,
+  patch: Partial<FillReceiptBody> = {},
+): FillReceiptBody {
+  return {
+    version: 1,
+    purpose: "fill_receipt",
+    operation_id: prepared.operation_id,
+    intent_sha256: fillIntentDigest(prepared),
+    effect: "input",
+    fields: prepared.fields,
+    submission: prepared.submit ? "acknowledged" : "not_attempted",
+    cleanup: "cleared",
+    continuation: "none",
+    error_code: null,
+    ...patch,
+  };
+}
+async function approvedFillFixture(dom: ReceiverDomPort) {
+  const fixture = await controllerFixture("approve", dom);
+  await fixture.controller.connect();
+  const context_ref = fixture.controller.management.openContext({
+    conversation_id: "conversation-a",
+    agent_id: "agent-a",
+    browser_id: "browser-a",
+  });
+  const request = await fixture.controller.dispatch({
+    operation: "request",
+    context_ref,
+    input: {
+      goal: "Sign in",
+      logins: [{ website: "https://example.test", reason: "Continue task" }],
+    },
+  });
+  const entry_id = (request.grants as Array<{ entry_id: string }>)[0]!.entry_id;
+  await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+  return {
+    ...fixture,
+    context_ref,
+    entry_id,
+    owner: {
+      userId: fixture.user_id,
+      conversationId: "conversation-a",
+      agentId: "agent-a",
+      browserId: "browser-a",
+    },
+  };
+}
+
+test("fills the canonical default login and returns only the existing public success fields", async () => {
+  // Given: an approved local grant and a bound unit-contract broker/receiver DOM port.
+  let submit: boolean | undefined;
+  const fixture = await approvedFillFixture({
+    async fence() {},
+    async selectTarget() {
+      throw new Error("FEATURE_UNAVAILABLE");
+    },
+    async prepare() {
+      return { stage: "login", fields: 3 };
+    },
+    async execute(prepared, _credential, authorize) {
+      expect(authorize()).toBe(true);
+      submit = prepared.submit;
+      return completedReceipt(prepared);
+    },
+    async cleanup() {
+      return "cleared";
+    },
+  });
+  try {
+    // When: the caller supplies the canonical required fields and relies on mode/submit defaults.
+    const result = await fixture.controller.dispatch({
+      operation: "fill",
+      context_ref: fixture.context_ref,
+      input: { entry_id: fixture.entry_id, site: "https://example.test/login" },
+    });
+
+    // Then: the receiver submits once, the grant is consumed and only the canonical output is exposed.
+    expect(result).toEqual({ ok: true, submitted: true, fields_filled: ["username", "password"] });
+    expect(submit).toBe(true);
+    expect((await fixture.repository.getGrant(fixture.owner, fixture.entry_id))?.state).toBe(
+      "consumed",
+    );
+    expect(fixture.calls.filter((operation) => operation === "fillGrantedLogin")).toHaveLength(1);
+  } finally {
+    await fixture.stop();
+  }
+});
+
+test("a failed terminal grant CAS cannot turn a completed operation into a reusable granted projection", async () => {
+  // Given: actual storage changes the approval revision after dispatch but before terminal receipt persistence.
+  const fixture = await approvedFillFixture({
+    async fence() {},
+    async selectTarget() {
+      throw new Error("FEATURE_UNAVAILABLE");
+    },
+    async prepare() {
+      return { stage: "login", fields: 3 };
+    },
+    async execute(prepared, _credential, authorize) {
+      expect(authorize()).toBe(true);
+      return completedReceipt(prepared);
+    },
+    async cleanup() {
+      return "cleared";
+    },
+  });
+  const original = fixture.repository.finishFillOperation.bind(fixture.repository);
+  const changed = spyOn(fixture.repository, "finishFillOperation").mockImplementation(
+    async (owner, receipt, now) => {
+      const database = new Database(join(fixture.scratch, "metadata.sqlite"));
+      try {
+        database
+          .query("UPDATE credential_grant SET revision=revision+1 WHERE entry_id=?")
+          .run(fixture.entry_id);
+      } finally {
+        database.close();
+      }
+      return original(owner, receipt, now);
+    },
+  );
+  try {
+    // When: the real receipt is acknowledged but its expected grant revision cannot commit.
+    const result = await fixture.controller.dispatch({
+      operation: "fill",
+      context_ref: fixture.context_ref,
+      input: { entry_id: fixture.entry_id, site: "https://example.test/login" },
+    });
+
+    // Then: the coordinator fences possible submission instead of reporting success over a still-granted row.
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
+    });
+    expect((await fixture.repository.getGrant(fixture.owner, fixture.entry_id))?.state).toBe(
+      "consumed",
+    );
+    const witness = await fixture.authority.fillWitness(
+      fixture.user_id,
+      fixture.connection_id,
+      fixture.entry_id,
+    );
+    expect(witness.state).toBe("finished");
+    if (witness.state !== "none")
+      expect(
+        (
+          await fixture.repository.getFillOperation(
+            fixture.owner,
+            witness.prepared.body.operation_id,
+          )
+        )?.state,
+      ).toBe("uncertain");
+    expect(
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref: fixture.context_ref,
+        entry_id: fixture.entry_id,
+      }),
+    ).toMatchObject({ state: "consumed", error: { code: "SUBMISSION_UNKNOWN" } });
+  } finally {
+    changed.mockRestore();
+    await fixture.stop();
+  }
+});
+
+test("continues a clean username step with the same item and original deadline before password completion", async () => {
+  // Given: one approved item is used by a two-stage same-origin login workflow.
+  let stage = 0;
+  const fixture = await approvedFillFixture({
+    async fence() {},
+    async selectTarget() {
+      throw new Error("FEATURE_UNAVAILABLE");
+    },
+    async prepare() {
+      return stage === 0 ? { stage: "username", fields: 1 } : { stage: "password", fields: 2 };
+    },
+    async execute(prepared, _credential, authorize) {
+      expect(authorize()).toBe(true);
+      stage++;
+      return completedReceipt(prepared, { continuation: stage === 1 ? "password" : "none" });
+    },
+    async cleanup() {
+      return "cleared";
+    },
+  });
+  try {
+    const original = (await fixture.repository.getGrant(fixture.owner, fixture.entry_id))!;
+    const fill = () =>
+      fixture.controller.dispatch({
+        operation: "fill",
+        context_ref: fixture.context_ref,
+        input: { entry_id: fixture.entry_id, site: "https://example.test/login" },
+      });
+
+    // When: the username phase acknowledges submission and confirmed cleanup before the password phase.
+    expect(await fill()).toEqual({ ok: true, submitted: true, fields_filled: ["username"] });
+    expect((await fixture.repository.getGrant(fixture.owner, fixture.entry_id))?.state).toBe(
+      "granted",
+    );
+    expect(await fill()).toEqual({ ok: true, submitted: true, fields_filled: ["password"] });
+
+    // Then: completion consumes the same grant without another credential release or deadline extension.
+    expect((await fixture.repository.getGrant(fixture.owner, fixture.entry_id))?.expiresAt).toBe(
+      original.expiresAt,
+    );
+    expect((await fixture.repository.getGrant(fixture.owner, fixture.entry_id))?.state).toBe(
+      "consumed",
+    );
+    expect(fixture.calls.filter((operation) => operation === "beginRequest")).toHaveLength(1);
+  } finally {
+    await fixture.stop();
+  }
+});
+
+test("cancels a long fill without waiting behind its execution and preserves submission uncertainty", async () => {
+  // Given: receiver input is waiting while the owner can still cancel the context independently.
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let finish!: () => void;
+  const fixture = await approvedFillFixture({
+    async fence() {},
+    async selectTarget() {
+      throw new Error("FEATURE_UNAVAILABLE");
+    },
+    async prepare() {
+      return { stage: "login", fields: 3 };
+    },
+    async execute(prepared, _credential, _authorize, signal) {
+      entered();
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return completedReceipt(prepared, {
+        effect: "none",
+        fields: 0,
+        submission: "not_attempted",
+        cleanup: "not_required",
+        error_code: "GRANT_GONE",
+      });
+    },
+    async cleanup() {
+      return "not_required";
+    },
+  });
+  try {
+    const pending = fixture.controller.dispatch({
+      operation: "fill",
+      context_ref: fixture.context_ref,
+      input: { entry_id: fixture.entry_id, site: "https://example.test/login" },
+    });
+    await started;
+
+    // When: cancellation is dispatched before the long fill has a receipt.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancelled = await Promise.race([
+      fixture.controller.dispatch({ operation: "cancel", context_ref: fixture.context_ref }),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ blocked: true }), 250);
+      }),
+    ]);
+    clearTimeout(timer);
+
+    // Then: cancellation completes promptly and the possible submit remains an irreversible terminal outcome.
+    expect(cancelled).toMatchObject({ ok: true, cancelled: true });
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
+    });
+    expect((await fixture.repository.getGrant(fixture.owner, fixture.entry_id))?.errorCode).toBe(
+      "SUBMISSION_UNKNOWN",
+    );
+  } finally {
+    finish?.();
+    await fixture.stop();
+  }
+});
+
+test("an application snapshot from before fill cannot erase the independent possible-submission witness", async () => {
+  // Given: an actual approved application database is snapshotted before any fill intent exists.
+  let executions = 0;
+  const fixture = await approvedFillFixture({
+    async fence() {},
+    async selectTarget() {
+      throw new Error("FEATURE_UNAVAILABLE");
+    },
+    async prepare() {
+      return { stage: "login", fields: 3 };
+    },
+    async execute(prepared, _credential, authorize) {
+      expect(authorize()).toBe(true);
+      executions++;
+      return completedReceipt(prepared);
+    },
+    async cleanup() {
+      return "cleared";
+    },
+  });
+  let restored: OpaqueController | undefined;
+  try {
+    const databasePath = join(fixture.scratch, "metadata.sqlite");
+    const reader = new Database(databasePath, { readonly: true });
+    const snapshot = reader.serialize();
+    reader.close();
+    const original = fixture.bridge.command;
+    fixture.bridge.command = async (command) => {
+      const result = await original(command);
+      if (
+        ["fillGrantedLogin", "cleanupFill"].includes(
+          String((command as Record<string, unknown>).operation),
+        )
+      )
+        throw new Error("LOCAL_RECEIPT_LOST");
+      return result;
+    };
+
+    // When: input/submission occurs but receipts are lost, then only the application snapshot is restored.
+    expect(
+      await fixture.controller.dispatch({
+        operation: "fill",
+        context_ref: fixture.context_ref,
+        input: { entry_id: fixture.entry_id, site: "https://example.test/login" },
+      }),
+    ).toMatchObject({ ok: false, error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" } });
+    await fixture.controller.close();
+    await rm(databasePath + "-wal", { force: true });
+    await rm(databasePath + "-shm", { force: true });
+    await writeFile(databasePath, snapshot);
+    restored = fixture.restartController();
+    const context_ref = restored.management.openContext({
+      conversation_id: "conversation-a",
+      agent_id: "agent-a",
+      browser_id: "browser-a",
+    });
+    const before = fixture.calls.length;
+    expect(
+      await restored.dispatch({ operation: "status", context_ref, entry_id: fixture.entry_id }),
+    ).toMatchObject({
+      state: "consumed",
+      error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
+    });
+    const replay = await restored.dispatch({
+      operation: "fill",
+      context_ref,
+      input: { entry_id: fixture.entry_id, site: "https://example.test/login" },
+    });
+
+    // Then: independent retained evidence returns uncertainty before readiness and never replays input.
+    expect(replay).toMatchObject({
+      ok: false,
+      error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
+    });
+    expect(executions).toBe(1);
+    expect(fixture.calls).toHaveLength(before);
+    const metadata = new Database(databasePath, { readonly: true });
+    try {
+      expect(
+        metadata
+          .query("SELECT state,error_code FROM credential_grant WHERE entry_id=?")
+          .get(fixture.entry_id),
+      ).toEqual({ state: "consumed", error_code: "SUBMISSION_UNKNOWN" });
+    } finally {
+      metadata.close();
+    }
+  } finally {
+    await restored?.close();
+    await fixture.stop();
+  }
+});
+
+test("accepts canonical login fill arguments before checking managed fill availability", async () => {
+  // Given: an approved owner-bound grant exists but this receiver fixture has no DOM fill adapter.
+  const fixture = await controllerFixture();
+  try {
+    await fixture.controller.connect();
+    const context_ref = fixture.controller.management.openContext({
+      conversation_id: "conversation-a",
+      agent_id: "agent-a",
+      browser_id: "browser-a",
+    });
+    const requested = await fixture.controller.dispatch({
+      operation: "request",
+      context_ref,
+      input: {
+        goal: "Sign in",
+        logins: [{ website: "https://example.test/login", reason: "Continue task" }],
+      },
+    });
+    const entry_id = (requested.grants as Array<{ entry_id: string }>)[0]!.entry_id;
+    await fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
+
+    // When: canonical required site and optional/default login and submit arguments are supplied.
+    for (const input of [
+      { entry_id, site: "https://example.test/login" },
+      {
+        entry_id,
+        site: "https://example.test/login",
+        mode: "login",
+        submit: true,
+      },
+      {
+        entry_id,
+        site: "https://example.test/login",
+        mode: "login",
+        submit: false,
+      },
+      { entry_id, site: "https://example.test/login", mode: "totp_only" },
+      {
+        entry_id,
+        site: "https://example.test/login",
+        mode: "fill_new_password",
+      },
+    ]) {
+      // Then: syntactically valid public inputs reach the unavailable-capability gate, not a drifted schema.
+      expect(
+        await fixture.controller.dispatch({
+          operation: "fill",
+          context_ref,
+          input,
+        }),
+      ).toMatchObject({ ok: false, error: { code: "FEATURE_UNAVAILABLE" } });
+    }
+
+    // And: required site, unknown public modes and draft-only complete remain strictly rejected.
+    for (const input of [
+      { entry_id },
+      { entry_id, site: "https://example.test/login", mode: "auto" },
+      { entry_id, site: "https://example.test/login", mode: "username_only" },
+      { entry_id, site: "https://example.test/login", complete: false },
+    ]) {
+      expect(
+        await fixture.controller.dispatch({
+          operation: "fill",
+          context_ref,
+          input,
+        }),
+      ).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENT" } });
+    }
+  } finally {
+    await fixture.stop();
+  }
+});
+
 test("orchestrates randomized authority bootstrap and independent opaque grants with a real metadata journal", async () => {
   // Given: a separately held random authority, actual receiver protocol and durable metadata journal.
   const fixture = await controllerFixture();
@@ -149,10 +744,17 @@ test("orchestrates randomized authority bootstrap and independent opaque grants 
       browser_id: "browser-a",
     });
     expect(
-      await fixture.controller.dispatch({ operation: "status", context_ref: foreign, entry_id }),
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref: foreign,
+        entry_id,
+      }),
     ).toMatchObject({ ok: false, error: { code: "GRANT_GONE" } });
     expect(JSON.stringify({ pending, status })).not.toContain(fixture.receiver.credential.password);
-    const events = await fixture.controller.dispatch({ operation: "events", context_ref });
+    const events = await fixture.controller.dispatch({
+      operation: "events",
+      context_ref,
+    });
     expect(events).toMatchObject({ ok: true });
     expect((events.events as unknown[]).length).toBeGreaterThan(0);
   } finally {
@@ -207,7 +809,11 @@ test("rejects an encrypted old approval after restoring the same Noise keys into
   provision.psk.zeroize();
   const fixture = receiverFixture("delay", {
     psk,
-    receiver: { authority: authority.configuration, buildId: "recovery-proof", monotonic: () => 0 },
+    receiver: {
+      authority: authority.configuration,
+      buildId: "recovery-proof",
+      monotonic: () => 0,
+    },
   });
   psk.fill(0);
   const enroll = async () => {
@@ -241,7 +847,9 @@ test("rejects an encrypted old approval after restoring the same Noise keys into
     return { offer, enrollment };
   };
   const checkpoint = async () => {
-    const result = await fixture.receiver.dispatch({ operation: "exportCheckpoint" });
+    const result = await fixture.receiver.dispatch({
+      operation: "exportCheckpoint",
+    });
     const ack = await authority.checkpoint(
       result.checkpoint as import("@salir/gbb-common").CheckpointSubmission,
     );
@@ -249,7 +857,11 @@ test("rejects an encrypted old approval after restoring the same Noise keys into
   };
   try {
     const first = await enroll();
-    const context = { ...fixture.context(first.offer.receiver_epoch), user_id, connection_id };
+    const context = {
+      ...fixture.context(first.offer.receiver_epoch),
+      user_id,
+      connection_id,
+    };
     const host_intent_id = crypto.randomUUID();
     const old = await fixture.receiver.dispatch({
       operation: "beginRequest",
@@ -286,17 +898,25 @@ test("rejects an encrypted old approval after restoring the same Noise keys into
     });
     fixture.socket.application(late);
     await checkpoint();
-    const status = { operation: "getRequestStatus", context: nextContext, entry_id: next.entry_id };
+    const status = {
+      operation: "getRequestStatus",
+      context: nextContext,
+      entry_id: next.entry_id,
+    };
 
     // Then: the old authenticated ciphertext advances Noise safely but cannot grant the new context.
     expect(next).toMatchObject({ ok: true, state: "pending" });
     expect(next.protocol_request_id).not.toBe(old.protocol_request_id);
-    expect(await fixture.receiver.dispatch(status)).toMatchObject({ state: "pending" });
+    expect(await fixture.receiver.dispatch(status)).toMatchObject({
+      state: "pending",
+    });
     fixture.socket.answer(next.protocol_request_id as string);
     // And: only a response to the new epoch-bound wire ID can become a checkpointed grant.
     await fixture.receiver.dispatch(status);
     await checkpoint();
-    expect(await fixture.receiver.dispatch(status)).toMatchObject({ state: "granted" });
+    expect(await fixture.receiver.dispatch(status)).toMatchObject({
+      state: "granted",
+    });
   } finally {
     fixture.stop();
     clock.stop();
@@ -315,7 +935,9 @@ test("durably disconnects even when independent remote cleanup is unavailable", 
     };
 
     // When: the owner disconnects through the bounded opaque controller.
-    const result = await fixture.controller.dispatch({ operation: "disconnect" });
+    const result = await fixture.controller.dispatch({
+      operation: "disconnect",
+    });
     const journal = openSqliteRepository(
       join(fixture.scratch, "metadata.sqlite"),
       resolve(import.meta.dir, "../../../migrations"),
@@ -323,7 +945,11 @@ test("durably disconnects even when independent remote cleanup is unavailable", 
     );
     try {
       // Then: durable local authorization is fenced before remote cleanup and unresolved cleanup is explicit.
-      expect(result).toMatchObject({ ok: true, revoked: true, cleanup_pending: true });
+      expect(result).toMatchObject({
+        ok: true,
+        revoked: true,
+        cleanup_pending: true,
+      });
       expect(
         await journal.repository.getConnection(fixture.user_id, fixture.connection_id),
       ).toMatchObject({ state: "revoked" });
@@ -360,12 +986,19 @@ test("deduplicates pending retries and requires separate owner management author
     const first = await fixture.controller.dispatch(request);
     const entry_id = (first.grants as Array<{ entry_id: string }>)[0]!.entry_id;
     expect(
-      await fixture.controller.dispatch({ operation: "status", context_ref, entry_id }),
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref,
+        entry_id,
+      }),
     ).toMatchObject({ state: "denied", error: { code: "APPROVAL_DENIED" } });
 
     // When: the same agent retries or attempts to manufacture an owner authorization through ordinary IPC.
     const refused = await fixture.controller.dispatch(request);
-    expect(refused).toMatchObject({ ok: false, error: { code: "APPROVAL_DENIED" } });
+    expect(refused).toMatchObject({
+      ok: false,
+      error: { code: "APPROVAL_DENIED" },
+    });
     expect(
       await fixture.controller.dispatch({
         operation: "authorizeRetry",
@@ -373,14 +1006,21 @@ test("deduplicates pending retries and requires separate owner management author
         website: "https://example.test",
       }),
     ).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENT" } });
-    fixture.controller.management.authorizeRetry({ context_ref, website: "https://example.test" });
+    fixture.controller.management.authorizeRetry({
+      context_ref,
+      website: "https://example.test",
+    });
     const authorized = await fixture.controller.dispatch(request);
     const retry_id = (authorized.grants as Array<{ entry_id: string }>)[0]!.entry_id;
 
     // Then: one direct management authorization permits one fresh approval request, never a cached credential release.
     expect(authorized.grants).toMatchObject([{ state: "pending" }]);
     expect(
-      await fixture.controller.dispatch({ operation: "status", context_ref, entry_id: retry_id }),
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref,
+        entry_id: retry_id,
+      }),
     ).toMatchObject({ state: "denied" });
     expect(await fixture.controller.dispatch(request)).toMatchObject({
       ok: false,
@@ -423,7 +1063,10 @@ test("reuses an existing pending handle when an opaque request acknowledgment is
       agent_id: "agent-b",
       browser_id: "browser-b",
     });
-    const independent = await fixture.controller.dispatch({ ...request, context_ref: other });
+    const independent = await fixture.controller.dispatch({
+      ...request,
+      context_ref: other,
+    });
     const independentId = (independent.grants as Array<{ entry_id: string }>)[0]!.entry_id;
     expect(await fixture.controller.dispatch({ operation: "cancel", context_ref })).toMatchObject({
       ok: true,
@@ -469,20 +1112,39 @@ test("expires grants at their original deadline and acknowledges owner-bound out
     });
     const entry_id = (response.grants as Array<{ entry_id: string }>)[0]!.entry_id;
     expect(
-      await fixture.controller.dispatch({ operation: "status", context_ref, entry_id }),
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref,
+        entry_id,
+      }),
     ).toMatchObject({ state: "granted" });
-    const events = await fixture.controller.dispatch({ operation: "events", context_ref });
+    const events = await fixture.controller.dispatch({
+      operation: "events",
+      context_ref,
+    });
     const event_id = (events.events as Array<{ event_id: string }>)[0]!.event_id;
 
     // When: the owner acknowledges the receipt and later queries after the original grant deadline.
     expect(
-      await fixture.controller.dispatch({ operation: "ackEvent", context_ref, event_id }),
+      await fixture.controller.dispatch({
+        operation: "ackEvent",
+        context_ref,
+        event_id,
+      }),
     ).toMatchObject({ acknowledged: true });
     expect(
-      await fixture.controller.dispatch({ operation: "ackEvent", context_ref, event_id }),
+      await fixture.controller.dispatch({
+        operation: "ackEvent",
+        context_ref,
+        event_id,
+      }),
     ).toMatchObject({ acknowledged: false });
     expect(
-      await fixture.controller.dispatch({ operation: "fill", context_ref, entry_id }),
+      await fixture.controller.dispatch({
+        operation: "fill",
+        context_ref,
+        input: { entry_id, site: "https://example.test/login" },
+      }),
     ).toMatchObject({ ok: false, error: { code: "FEATURE_UNAVAILABLE" } });
     fixture.receiver.advance(300001);
     const expired = await fixture.controller.dispatch({
@@ -492,7 +1154,10 @@ test("expires grants at their original deadline and acknowledges owner-bound out
     });
 
     // Then: status cannot extend the release lifetime or reinterpret a fill stub as form input.
-    expect(expired).toMatchObject({ state: "expired", error: { code: "GRANT_EXPIRED" } });
+    expect(expired).toMatchObject({
+      state: "expired",
+      error: { code: "GRANT_EXPIRED" },
+    });
   } finally {
     await fixture.stop();
   }
@@ -517,11 +1182,19 @@ test("stops polling terminal decisions and cancels only the managed subcontext",
       },
     });
     const entry_id = (request.grants as Array<{ entry_id: string }>)[0]!.entry_id;
-    await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    await fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
     const before = fixture.calls.filter((operation) => operation === "getRequestStatus").length;
 
     // When: final status/events are read again and the owner cancels that context.
-    await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    await fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
     await fixture.controller.dispatch({ operation: "events", context_ref });
     expect(fixture.calls.filter((operation) => operation === "getRequestStatus").length).toBe(
       before,
@@ -533,7 +1206,11 @@ test("stops polling terminal decisions and cancels only the managed subcontext",
 
     // Then: old references are unavailable while the connection itself remains ready.
     expect(
-      await fixture.controller.dispatch({ operation: "status", context_ref, entry_id }),
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref,
+        entry_id,
+      }),
     ).toMatchObject({ ok: false, error: { code: "GRANT_GONE" } });
     expect(await fixture.controller.dispatch({ operation: "health" })).toMatchObject({
       ready: true,
@@ -584,13 +1261,20 @@ test("refuses malformed and unsupported request features before any peer approva
         input: {
           ...base.input,
           logins: [
-            { website: "https://example.test", reason: "Continue task", keywords: ["admin"] },
+            {
+              website: "https://example.test",
+              reason: "Continue task",
+              keywords: ["admin"],
+            },
           ],
         },
       }),
     ).toMatchObject({ ok: false, error: { code: "FEATURE_UNAVAILABLE" } });
     expect(
-      await fixture.controller.dispatch({ ...base, input: { ...base.input, unexpected: true } }),
+      await fixture.controller.dispatch({
+        ...base,
+        input: { ...base.input, unexpected: true },
+      }),
     ).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENT" } });
     expect(
       await fixture.controller.dispatch({
@@ -635,12 +1319,19 @@ test("recovers owner-bound terminal notifications from the durable outbox after 
       },
     });
     const entry_id = (requested.grants as Array<{ entry_id: string }>)[0]!.entry_id;
-    await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    await fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
     replacement = fixture.restartController();
     const resumed = replacement.management.openContext(context);
 
     // When: a fresh authenticated context resumes notifications with no in-memory tracked requests.
-    const events = await replacement.dispatch({ operation: "events", context_ref: resumed });
+    const events = await replacement.dispatch({
+      operation: "events",
+      context_ref: resumed,
+    });
 
     // Then: the owner receives durable terminal metadata without reconstructing a live grant or credential.
     expect(events).toMatchObject({
@@ -648,7 +1339,11 @@ test("recovers owner-bound terminal notifications from the durable outbox after 
       events: [{ entry_id, state: "denied", error: { code: "APPROVAL_DENIED" } }],
     });
     expect(
-      await replacement.dispatch({ operation: "status", context_ref: resumed, entry_id }),
+      await replacement.dispatch({
+        operation: "status",
+        context_ref: resumed,
+        entry_id,
+      }),
     ).toMatchObject({ ok: false, error: { code: "GRANT_GONE" } });
   } finally {
     await replacement?.close();
@@ -681,7 +1376,11 @@ test("fences orphaned approved outbox items and preserves uncertain submit inten
       const pending = await fixture.controller.dispatch(request);
       const entry_id = (pending.grants as Array<{ entry_id: string }>)[0]!.entry_id;
       ids.push(entry_id);
-      await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref,
+        entry_id,
+      });
     }
     const journal = fixture.openJournal();
     const owner = {
@@ -706,7 +1405,10 @@ test("fences orphaned approved outbox items and preserves uncertain submit inten
     // When: a replacement controller reads durable notifications without any restored grant memory.
     replacement = fixture.restartController();
     const resumed = replacement.management.openContext(context);
-    const events = await replacement.dispatch({ operation: "events", context_ref: resumed });
+    const events = await replacement.dispatch({
+      operation: "events",
+      context_ref: resumed,
+    });
     const results = events.events as Array<{
       entry_id: string;
       state: string;
@@ -723,7 +1425,11 @@ test("fences orphaned approved outbox items and preserves uncertain submit inten
       error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
     });
     expect(
-      await replacement.dispatch({ operation: "status", context_ref: resumed, entry_id: ids[1] }),
+      await replacement.dispatch({
+        operation: "status",
+        context_ref: resumed,
+        entry_id: ids[1],
+      }),
     ).toMatchObject({
       state: "consumed",
       error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
@@ -754,8 +1460,15 @@ test("delivers terminal owner notifications while another pending context loses 
     };
     const first = await fixture.controller.dispatch(request);
     const entry_id = (first.grants as Array<{ entry_id: string }>)[0]!.entry_id;
-    fixture.receiver.socket.answer(undefined, { credential: null, error: "Request denied" });
-    await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    fixture.receiver.socket.answer(undefined, {
+      credential: null,
+      error: "Request denied",
+    });
+    await fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
     const other = fixture.controller.management.openContext({
       conversation_id: "conversation-b",
       agent_id: "agent-b",
@@ -765,7 +1478,10 @@ test("delivers terminal owner notifications while another pending context loses 
 
     // When: independent authority becomes unknown before the owner reads the already committed denial.
     fixture.authority.status = async () => "unknown";
-    const events = await fixture.controller.dispatch({ operation: "events", context_ref });
+    const events = await fixture.controller.dispatch({
+      operation: "events",
+      context_ref,
+    });
 
     // Then: live polling failure cannot strand safe durable terminal metadata or disclose the other context.
     expect(events).toMatchObject({
@@ -792,29 +1508,52 @@ test("does not strand terminal denial behind another granted notification whose 
       fixture.controller.dispatch({
         operation: "request",
         context_ref,
-        input: { goal: "Sign in", logins: [{ website, reason: "Continue task" }] },
+        input: {
+          goal: "Sign in",
+          logins: [{ website, reason: "Continue task" }],
+        },
       });
     const approved = await request("https://example.test");
     const approvedId = (approved.grants as Array<{ entry_id: string }>)[0]!.entry_id;
     fixture.receiver.socket.answer();
     expect(
-      await fixture.controller.dispatch({ operation: "status", context_ref, entry_id: approvedId }),
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref,
+        entry_id: approvedId,
+      }),
     ).toMatchObject({ state: "granted" });
     const denied = await request("https://other.test");
     const deniedId = (denied.grants as Array<{ entry_id: string }>)[0]!.entry_id;
-    fixture.receiver.socket.answer(undefined, { credential: null, error: "Request denied" });
+    fixture.receiver.socket.answer(undefined, {
+      credential: null,
+      error: "Request denied",
+    });
     expect(
-      await fixture.controller.dispatch({ operation: "status", context_ref, entry_id: deniedId }),
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref,
+        entry_id: deniedId,
+      }),
     ).toMatchObject({ state: "denied" });
 
     // When: independent authority becomes unknown before the shared context reads its outbox.
     fixture.authority.status = async () => "unknown";
-    const events = await fixture.controller.dispatch({ operation: "events", context_ref });
+    const events = await fixture.controller.dispatch({
+      operation: "events",
+      context_ref,
+    });
 
     // Then: unsafe live projection is withheld while safe terminal denial remains deliverable.
     expect(events).toMatchObject({
       ok: true,
-      events: [{ entry_id: deniedId, state: "denied", error: { code: "APPROVAL_DENIED" } }],
+      events: [
+        {
+          entry_id: deniedId,
+          state: "denied",
+          error: { code: "APPROVAL_DENIED" },
+        },
+      ],
     });
     expect(
       (events.events as Array<{ state: string }>).some((item) => item.state === "granted"),
@@ -851,13 +1590,24 @@ test("durably cancels a context before an uncertain remote cancel and refuses it
     };
 
     // When: cancellation is requested and the authenticated peer subsequently approves the old request.
-    const cancelled = await fixture.controller.dispatch({ operation: "cancel", context_ref });
+    const cancelled = await fixture.controller.dispatch({
+      operation: "cancel",
+      context_ref,
+    });
     fixture.receiver.socket.answer();
-    const late = await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    const late = await fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
 
     // Then: local authorization is already fenced, cleanup uncertainty is explicit and lease renewal cannot preserve it.
     expect(late).toMatchObject({ ok: false, error: { code: "GRANT_GONE" } });
-    expect(cancelled).toMatchObject({ ok: true, cancelled: true, cleanup_pending: true });
+    expect(cancelled).toMatchObject({
+      ok: true,
+      cancelled: true,
+      cleanup_pending: true,
+    });
     expect(await fixture.controller.dispatch({ operation: "health" })).toMatchObject({
       ready: false,
     });
@@ -910,7 +1660,11 @@ test("cancellation preserves possible submission while discarding other approved
       });
       const entry_id = (request.grants as Array<{ entry_id: string }>)[0]!.entry_id;
       ids.push(entry_id);
-      await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref,
+        entry_id,
+      });
     }
     const journal = fixture.openJournal();
     try {
@@ -1037,7 +1791,10 @@ test("refuses an initial bootstrap whose lease reply arrives after shutdown fenc
 
     // Then: no receiver bootstrap or fresh work starts during teardown.
     expect(fixture.calls).not.toContain("beginBootstrap");
-    expect(connected).toMatchObject({ ok: false, error: { code: "NOT_CONNECTED" } });
+    expect(connected).toMatchObject({
+      ok: false,
+      error: { code: "NOT_CONNECTED" },
+    });
   } finally {
     release?.();
     await fixture.stop();
@@ -1075,7 +1832,10 @@ test("cannot install a renewal interval when a committed activation reply arrive
 
     // Then: connection completion cannot create a new recurring renewal after teardown began.
     expect(timers).not.toHaveBeenCalled();
-    expect(connected).toMatchObject({ ok: false, error: { code: "NOT_CONNECTED" } });
+    expect(connected).toMatchObject({
+      ok: false,
+      error: { code: "NOT_CONNECTED" },
+    });
   } finally {
     release?.();
     for (const result of timers.mock.results)
@@ -1105,7 +1865,11 @@ test("rechecks the connection fence after an awaited authority result before pro
       },
     });
     const entry_id = (requested.grants as Array<{ entry_id: string }>)[0]!.entry_id;
-    await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    await fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
@@ -1118,7 +1882,11 @@ test("rechecks the connection fence after an awaited authority result before pro
       await held;
       return "active";
     };
-    const status = fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    const status = fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
     await started;
 
     // When: shutdown fences the connection before the successful authority response resumes that call.
@@ -1126,7 +1894,10 @@ test("rechecks the connection fence after an awaited authority result before pro
     release();
 
     // Then: the earlier authorization result cannot project a live grant after the local fence.
-    expect(await status).toMatchObject({ ok: false, error: { code: "NOT_CONNECTED" } });
+    expect(await status).toMatchObject({
+      ok: false,
+      error: { code: "NOT_CONNECTED" },
+    });
     await closing;
   } finally {
     release?.();
@@ -1154,7 +1925,11 @@ test("withholds a granted projection when its receiver receipt returns after shu
       },
     });
     const entry_id = (requested.grants as Array<{ entry_id: string }>)[0]!.entry_id;
-    await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    await fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
@@ -1171,7 +1946,11 @@ test("withholds a granted projection when its receiver receipt returns after shu
       }
       return reply;
     };
-    const status = fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    const status = fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
     await started;
 
     // When: shutdown fences the connection while the previously ready receiver receipt is in flight.
@@ -1179,7 +1958,10 @@ test("withholds a granted projection when its receiver receipt returns after shu
     release();
 
     // Then: a stale positive receipt cannot expose live-grant state after the local fence.
-    expect(await status).toMatchObject({ ok: false, error: { code: "NOT_CONNECTED" } });
+    expect(await status).toMatchObject({
+      ok: false,
+      error: { code: "NOT_CONNECTED" },
+    });
     await closing;
   } finally {
     release?.();
@@ -1240,26 +2022,41 @@ test("does not promote mutable database approval or expiry beyond the receiver-o
       });
 
       // Then: status cannot claim approval from the database, and the corrupt live row is fenced.
-      expect(forged).toMatchObject({ state: "revoked", error: { code: "GRANT_GONE" } });
+      expect(forged).toMatchObject({
+        state: "revoked",
+        error: { code: "GRANT_GONE" },
+      });
       const secondReply = await fixture.controller.dispatch(request);
       const second = (secondReply.grants as Array<{ entry_id: string }>)[0]!.entry_id;
       fixture.receiver.socket.answer();
       expect(
-        await fixture.controller.dispatch({ operation: "status", context_ref, entry_id: second }),
+        await fixture.controller.dispatch({
+          operation: "status",
+          context_ref,
+          entry_id: second,
+        }),
       ).toMatchObject({ state: "granted" });
       attacker
         .query("UPDATE credential_grant SET expires_at=? WHERE entry_id=?")
         .run(new Date(fixture.receiver.now() + 900000).toISOString(), second);
       // And: a genuine prior approval cannot have its original absolute expiry extended through metadata writes.
       expect(
-        await fixture.controller.dispatch({ operation: "status", context_ref, entry_id: second }),
+        await fixture.controller.dispatch({
+          operation: "status",
+          context_ref,
+          entry_id: second,
+        }),
       ).toMatchObject({ state: "revoked", error: { code: "GRANT_GONE" } });
       for (const field of ["request_id", "proto_request_id", "website_origin"]) {
         const next = await fixture.controller.dispatch(request);
         const entry_id = (next.grants as Array<{ entry_id: string }>)[0]!.entry_id;
         fixture.receiver.socket.answer();
         expect(
-          await fixture.controller.dispatch({ operation: "status", context_ref, entry_id }),
+          await fixture.controller.dispatch({
+            operation: "status",
+            context_ref,
+            entry_id,
+          }),
         ).toMatchObject({ state: "granted" });
         const replacement =
           field === "request_id"
@@ -1271,14 +2068,22 @@ test("does not promote mutable database approval or expiry beyond the receiver-o
           .query(`UPDATE credential_grant SET ${field}=? WHERE entry_id=?`)
           .run(replacement, entry_id);
         expect(
-          await fixture.controller.dispatch({ operation: "status", context_ref, entry_id }),
+          await fixture.controller.dispatch({
+            operation: "status",
+            context_ref,
+            entry_id,
+          }),
         ).toMatchObject({ state: "revoked", error: { code: "GRANT_GONE" } });
       }
       const lateReply = await fixture.controller.dispatch(request);
       const lateId = (lateReply.grants as Array<{ entry_id: string }>)[0]!.entry_id;
       fixture.receiver.socket.answer();
       expect(
-        await fixture.controller.dispatch({ operation: "status", context_ref, entry_id: lateId }),
+        await fixture.controller.dispatch({
+          operation: "status",
+          context_ref,
+          entry_id: lateId,
+        }),
       ).toMatchObject({ state: "granted" });
       const original = fixture.bridge.command.bind(fixture.bridge);
       let tampered = false;
@@ -1298,7 +2103,11 @@ test("does not promote mutable database approval or expiry beyond the receiver-o
       };
       // And: the witness is checked after the final awaited receipt/database read, not only before it.
       expect(
-        await fixture.controller.dispatch({ operation: "status", context_ref, entry_id: lateId }),
+        await fixture.controller.dispatch({
+          operation: "status",
+          context_ref,
+          entry_id: lateId,
+        }),
       ).toMatchObject({ state: "revoked", error: { code: "GRANT_GONE" } });
     } finally {
       attacker.close();
@@ -1328,7 +2137,11 @@ test("rechecks the original grant expiry after a delayed ready receiver receipt"
     });
     const entry_id = (requested.grants as Array<{ entry_id: string }>)[0]!.entry_id;
     expect(
-      await fixture.controller.dispatch({ operation: "status", context_ref, entry_id }),
+      await fixture.controller.dispatch({
+        operation: "status",
+        context_ref,
+        entry_id,
+      }),
     ).toMatchObject({ state: "granted" });
     const original = fixture.bridge.command.bind(fixture.bridge);
     let delayed = false;
@@ -1349,7 +2162,10 @@ test("rechecks the original grant expiry after a delayed ready receiver receipt"
     });
 
     // Then: status expires the durable grant rather than projecting the stale positive response.
-    expect(expired).toMatchObject({ state: "expired", error: { code: "GRANT_EXPIRED" } });
+    expect(expired).toMatchObject({
+      state: "expired",
+      error: { code: "GRANT_EXPIRED" },
+    });
   } finally {
     await fixture.stop();
   }
@@ -1374,7 +2190,11 @@ test("expiry cannot erase a durable possible-submission outcome", async () => {
       },
     });
     const entry_id = (requested.grants as Array<{ entry_id: string }>)[0]!.entry_id;
-    await fixture.controller.dispatch({ operation: "status", context_ref, entry_id });
+    await fixture.controller.dispatch({
+      operation: "status",
+      context_ref,
+      entry_id,
+    });
     const journal = fixture.openJournal();
     try {
       const owner = {

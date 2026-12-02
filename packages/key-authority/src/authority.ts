@@ -7,23 +7,32 @@ import { join, resolve } from "node:path";
 import {
   type AuthorityPublicConfiguration,
   type CheckpointSubmission,
+  fillIntentDigest,
+  type FillWitnessStatus,
   isCanonicalUuid as uuid,
   isValidPrefixedId,
   metadataBytes,
   NoiseTransport,
   openRecipient,
+  parseFillPermit,
+  parseFillReceipt,
+  parsePreparedFill,
   publicSigningKey,
   type ReceiverEnrollmentOffer,
   sealRecipient,
   SecretBytes,
   type SignedBootstrapCapsule,
   type SignedCheckpointAck,
+  type SignedFillPermit,
+  type SignedFillReceipt,
   type SignedLiveLease,
+  type SignedPreparedFill,
   signMetadata,
   verifyMetadata,
 } from "@salir/gbb-common/browser";
 
 import requireMigration from "../migrations/0001-independent-ledger.sql" with { type: "text" };
+import fillWitnessMigration from "../migrations/0002-fill-witness.sql" with { type: "text" };
 
 function fail(): never {
   throw new Error("AUTHORITY_DENIED");
@@ -90,6 +99,17 @@ type Enrollment = {
   terminal: number;
   revoked_generation: number | null;
   cleanup_cipher: Uint8Array | null;
+};
+type FillWitnessRow = {
+  operation_id: string;
+  enrollment_ref: string;
+  connection_id: string;
+  entry_id: string;
+  intent_sha256: string;
+  prepared: string;
+  receiver_signing_key: string;
+  permit: string;
+  receipt: string | null;
 };
 interface Options {
   directory: string;
@@ -189,7 +209,9 @@ export class LocalKeyAuthority {
       );
       const fresh = !ledgerStat;
       if (fresh) db.transaction(() => db!.exec(requireMigration))();
-      if ((db.query("PRAGMA user_version").get() as { user_version: number }).user_version !== 1)
+      if ((db.query("PRAGMA user_version").get() as { user_version: number }).user_version === 1)
+        db.transaction(() => db!.exec(fillWitnessMigration))();
+      if ((db.query("PRAGMA user_version").get() as { user_version: number }).user_version !== 2)
         fail();
       const get = (name: string) =>
         (
@@ -408,7 +430,7 @@ export class LocalKeyAuthority {
   #capacity() {
     const row = this.#db
       .query(
-        "SELECT (SELECT count(*) FROM connections)+(SELECT count(*) FROM enrollments) AS count",
+        "SELECT (SELECT count(*) FROM connections)+(SELECT count(*) FROM enrollments)+(SELECT count(*) FROM fill_witness) AS count",
       )
       .get() as { count: number };
     if (row.count >= 10000) fail(); // Provisional local cap: retain tombstones and refuse new work.
@@ -601,6 +623,187 @@ export class LocalKeyAuthority {
         return { body, signature: signMetadata(this.#signer, body) };
       })(),
     );
+  }
+  /** Commits independent possible-effect evidence before issuing an executable receiver permit. */
+  reserveFill(ref: string, raw: SignedPreparedFill): Promise<SignedFillPermit> {
+    return this.#run(async () => {
+      const prepared = parsePreparedFill(raw),
+        body = prepared.body;
+      const { c, offer } = this.#active(ref);
+      const now = this.#clock();
+      if (
+        body.context.user_id !== c.user_id ||
+        body.context.connection_id !== c.connection_id ||
+        body.context.receiver_epoch !== offer.receiver_epoch ||
+        body.expires_at_ms <= now ||
+        c.lease_until <= now
+      )
+        fail();
+      const identity = await decrypt(
+        this.#root,
+        c.identity ?? fail(),
+        c.connection_id + ":identity",
+      );
+      let signingKey: string;
+      try {
+        signingKey = publicSigningKey(identity);
+        if (!verifyMetadata(signingKey, body, prepared.signature)) fail();
+      } finally {
+        identity.zeroize();
+      }
+      return this.#db.transaction(() => {
+        const current = this.#active(ref).c,
+          time = this.#clock();
+        if (
+          current.generation !== c.generation ||
+          current.lease_until <= time ||
+          body.expires_at_ms <= time
+        )
+          fail();
+        const digest = fillIntentDigest(body);
+        const same = this.#db
+          .query("SELECT * FROM fill_witness WHERE operation_id=?")
+          .get(body.operation_id) as FillWitnessRow | null;
+        if (same) {
+          if (
+            same.enrollment_ref !== ref ||
+            same.intent_sha256 !== digest ||
+            same.receiver_signing_key !== signingKey
+          )
+            fail();
+          const permit = parseFillPermit(JSON.parse(same.permit));
+          if (permit.body.expires_at_ms <= time) fail();
+          return permit;
+        }
+        const previous = this.#lastFill(c.connection_id, body.entry_id);
+        if (!previous) {
+          if (body.previous_operation_id !== null) fail();
+        } else {
+          if (
+            !previous.receipt ||
+            previous.operation_id !== body.previous_operation_id ||
+            previous.enrollment_ref !== ref
+          )
+            fail();
+          const prior = parsePreparedFill(JSON.parse(previous.prepared)).body;
+          const result = parseFillReceipt(JSON.parse(previous.receipt)).body;
+          if (
+            hash(metadataBytes(prior.context)) !== hash(metadataBytes(body.context)) ||
+            prior.protocol_request_id !== body.protocol_request_id ||
+            prior.expires_at_ms !== body.expires_at_ms ||
+            prior.target.origin !== body.target.origin ||
+            prior.target.tab_id !== body.target.tab_id ||
+            prior.target.frame_id !== body.target.frame_id
+          )
+            fail();
+          const noEffect =
+            result.effect === "none" &&
+            result.submission === "not_attempted" &&
+            result.cleanup === "not_required";
+          const nextPassword =
+            result.continuation === "password" &&
+            result.error_code === null &&
+            result.submission === "acknowledged" &&
+            ["cleared", "document_destroyed"].includes(result.cleanup) &&
+            prior.stage === "username" &&
+            body.stage === "password" &&
+            body.fields === 2;
+          if (!(
+            nextPassword ||
+            (noEffect && prior.stage === body.stage && prior.fields === body.fields)
+          ))
+            fail();
+        }
+        this.#capacity();
+        const permit: SignedFillPermit = {
+          body: {
+            version: 1,
+            purpose: "fill_permit",
+            authority_id: this.configuration.authority_id,
+            enrollment_ref: ref,
+            generation: c.generation,
+            operation_id: body.operation_id,
+            intent_sha256: digest,
+            issued_at_ms: time,
+            expires_at_ms: Math.min(time + 5000, current.lease_until, body.expires_at_ms),
+          },
+          signature: "",
+        };
+        permit.signature = signMetadata(this.#signer, permit.body);
+        this.#db
+          .query(
+            "INSERT INTO fill_witness(operation_id,enrollment_ref,connection_id,entry_id,intent_sha256,prepared,receiver_signing_key,permit) VALUES(?,?,?,?,?,?,?,?)",
+          )
+          .run(
+            body.operation_id,
+            ref,
+            c.connection_id,
+            body.entry_id,
+            digest,
+            JSON.stringify(prepared),
+            signingKey!,
+            JSON.stringify(permit),
+          );
+        return permit;
+      })();
+    });
+  }
+  #lastFill(connection: string, entry: string): FillWitnessRow | null {
+    return this.#db
+      .query(
+        "SELECT * FROM fill_witness WHERE connection_id=? AND entry_id=? ORDER BY sequence DESC LIMIT 1",
+      )
+      .get(connection, entry) as FillWitnessRow | null;
+  }
+  /** A verified receiver outcome resolves uncertainty; ordinary caller assertions never do. */
+  finishFill(ref: string, raw: SignedFillReceipt): Promise<{ recorded: true }> {
+    return this.#run(() =>
+      this.#db.transaction(() => {
+        if (!uuid(ref)) fail();
+        const receipt = parseFillReceipt(raw),
+          body = receipt.body;
+        const row = this.#db
+          .query("SELECT * FROM fill_witness WHERE operation_id=?")
+          .get(body.operation_id) as FillWitnessRow | null;
+        if (
+          !row ||
+          row.enrollment_ref !== ref ||
+          row.intent_sha256 !== body.intent_sha256 ||
+          !verifyMetadata(row.receiver_signing_key, body, receipt.signature)
+        )
+          fail();
+        const prepared = parsePreparedFill(JSON.parse(row.prepared)).body;
+        if (
+          (body.fields & prepared.fields) !== body.fields ||
+          (body.submission !== "not_attempted" && !prepared.submit) ||
+          (body.continuation === "password" && prepared.stage !== "username")
+        )
+          fail();
+        if (row.receipt) {
+          if (hash(metadataBytes(JSON.parse(row.receipt))) !== hash(metadataBytes(receipt))) fail();
+        } else
+          this.#db
+            .query("UPDATE fill_witness SET receipt=? WHERE operation_id=? AND receipt IS NULL")
+            .run(JSON.stringify(receipt), body.operation_id);
+        return { recorded: true as const };
+      })(),
+    );
+  }
+  /** Metadata is available even after revoke/clock failure; a missing app row cannot erase this evidence. */
+  fillWitness(user: string, connection: string, entry: string): Promise<FillWitnessStatus> {
+    return this.#run(() => {
+      owner(user, connection);
+      if (!isValidPrefixedId("grant", entry) || this.#connection(connection).user_id !== user)
+        fail();
+      const row = this.#lastFill(connection, entry);
+      return row
+        ? {
+            state: row.receipt ? "finished" : "pending",
+            prepared: parsePreparedFill(JSON.parse(row.prepared)),
+            receipt: row.receipt ? parseFillReceipt(JSON.parse(row.receipt)) : null,
+          }
+        : { state: "none" };
+    });
   }
   checkpoint(value: CheckpointSubmission): Promise<SignedCheckpointAck> {
     return this.#run(async () => {

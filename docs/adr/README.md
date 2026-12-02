@@ -30,6 +30,7 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | [ADR-020](0020-independent-receiver-enrollment-and-live-leases.md) | Independent receiver enrollment, sealed bootstrap and short live-use leases | Proposed, local implementation authorized | 2026-12-02 | Independent authority, receiver key custody and opaque controller lifecycle |
 | [ADR-021](0021-proposal-only-release-candidate-policy.md) | Proposal-only release candidate policy | Proposed | 2026-12-02 | Qualified draft RC proposals without publication or permission changes |
 | [ADR-022](0022-standalone-runtime-distribution-policy.md) | Standalone runtime distribution policy | Proposed, owner selected narrow qualification | 2026-12-02 | Complete binary inventory and unfinished bundled-runtime qualification |
+| [ADR-023](0023-local-receiver-fill-and-independent-effect-witness.md) | Local receiver fill, fenced targets and independent effect witnesses | Proposed, local implementation authorized | 2026-12-02 | Native/AJAX input, restore-safe witnesses and post-input observation withholding |
 
 ## 2. Technology Radar Summary
 
@@ -57,6 +58,7 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | 020 | Independent enrollment and live leases / TRIAL | Functional local process/restore proof; production identity, real approval and input/observation remain gated. |
 | 021 | Proposal-only release candidates / TRIAL | Pinned qualified CLI and frozen RC counter; no tag, release asset or automatic permission change. |
 | 022 | Standalone runtime redistribution / ASSESS | Owner selected a narrow pinned Bun-runtime exception; complete inventory/source/notice qualification is required before publication. |
+| 023 | Fenced local receiver fill / TRIAL | Independent effect witnesses and receiver-only native/AJAX input; retain observation exclusion and discard final targets. |
 
 ## 3. Y-Statement Summaries
 
@@ -87,6 +89,7 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 - **ADR-020:** To keep mutable metadata and the ordinary controller from authorizing key use, independently enroll the receiver and require committed checkpoints and short live leases, accepting separate authority supervision and unqualified production identity.
 - **ADR-021:** To review the first RC before publication, qualify a pinned proposal-only CLI with a frozen candidate and separate write job, accepting explicit repository permission and artifact-release gates.
 - **ADR-022:** To preserve standalone Bun executables, qualify the owner-selected narrow runtime exception separately from npm dependencies and keep binary publication pending, accepting artifact-specific inventory/source/notice work.
+- **ADR-023:** To implement restore-safe local fill without host credentials or leaked page copies, use independently witnessed receiver operations and pre-navigation fenced targets, accepting strict site compatibility and final target discard instead of ordinary Grok Bot browsing continuity.
 
 ## 4. ADR Dependency Graph
 
@@ -106,12 +109,13 @@ ADR-012 CI/hooks -> ADR-019 offline development scans
 ADR-003 bootstrap + ADR-016 receiver boundary -> ADR-020 independent enrollment and live leases
 ADR-012 release evidence -> ADR-021 draft-only candidate proposals
 ADR-010 license constraint + ADR-012 release evidence -> ADR-022 runtime distribution proposal
+ADR-008 isolation + ADR-016 receiver + ADR-020 independent authority -> ADR-023 fenced local fill
 ```
 
 [ADR-017](0017-local-mv3-receiver-capability-proof.md) records the local synthetic receiver capability proof, with production bootstrap/fill still gated. [ADR-018](0018-verified-worker-artifact-promotion.md) proposes verified Worker artifact promotion and a fresh credentialed runner; no production deployment is authorized by its status.
 
 The user-requested offline development safeguard is documented in [ADR-019: Gitleaks and TruffleHog in Git hooks](./0019-offline-secret-scanners-in-git-hooks.md) (**Proposed**). It adds local staged/outgoing-history scanning and a narrow external-development-tool license exception without changing production gates.
 
-The [independent enrollment and live-lease decision](0020-independent-receiver-enrollment-and-live-leases.md) records the functional local receiver/controller profile. The [standalone distribution proposal](0022-standalone-runtime-distribution-policy.md) records the owner-selected narrow runtime qualification and its unfinished publication conditions. Next available ADR number: **ADR-023**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
+The [independent enrollment and live-lease decision](0020-independent-receiver-enrollment-and-live-leases.md) records the functional local receiver/controller profile. The [standalone distribution proposal](0022-standalone-runtime-distribution-policy.md) records the owner-selected narrow runtime qualification and its unfinished publication conditions. The [local receiver fill decision](0023-local-receiver-fill-and-independent-effect-witness.md) records independent pre-effect witnesses, fenced targets and conservative post-input observation withholding; it does not qualify hosted post-login browsing. ADR-024 is reserved for the operational boundary workstream; next unreserved ADR number: **ADR-025**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
 
 The first-candidate automation refinement is recorded in [ADR-021: proposal-only candidate policy](./0021-proposal-only-release-candidate-policy.md) (**Proposed**). It prepares draft RC proposals without approving publication or changing GitHub permissions.

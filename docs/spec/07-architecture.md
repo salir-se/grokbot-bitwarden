@@ -267,7 +267,7 @@ sequenceDiagram
   E->>E: Revalidate epoch TTL document origin fields and destination
   E->>BR: Receiver-internal input and requested single submit
   E->>BR: Clear inserted values and verify cleanup
-  E->>E: Consume item or retain same-workflow complete:false item
+  E->>E: Consume item or retain clean username-stage item
   E-->>C: Bounded outcome and cleanup receipt
   C->>C: Validate receipt then resume observations or quarantine
   C-->>BP: submitted and allow-listed outcome fields
@@ -275,7 +275,7 @@ sequenceDiagram
   A->>C: Separate site-specific signed-in verification
 ```
 
-The controller commits potential-submission intent before dispatching a submitting operation. Receiver duplicates return a recorded bounded receipt or an unavailable result, never repeat input or submission. Lost acknowledgment after possible submit consumes the grant with `SUBMISSION_UNKNOWN`; unknown cleanup withholds inspection and receiver teardown requires browser quarantine/discard. `complete:false` retains only this released item for stages of the same origin-bound workflow under its unchanged expiry; every later release needs a fresh approval.
+The controller commits potential-submission intent before dispatching a submitting operation. Receiver duplicates return a recorded bounded receipt or an unavailable result, never repeat input or submission. Lost acknowledgment after possible submit consumes the grant with `SUBMISSION_UNKNOWN`; unknown cleanup withholds inspection and receiver teardown requires browser quarantine/discard. A clean acknowledged username stage may privately retain only this released item for the next password stage of the same origin-bound workflow under its unchanged expiry; every later release needs a fresh approval. The canonical public tool has no stage or completion flag.
 
 ### 7.3.3 Denied / timeout / offline
 
@@ -412,7 +412,7 @@ stateDiagram-v2
   pending --> ambiguous: multiple matches
   pending --> error: protocol/origin/other/controller or receiver loss
   pending --> cancelled: user cancels / conversation ends / disconnect
-  granted --> consumed: complete=true, submission uncertain, or unsafe partial fill
+  granted --> consumed: workflow complete, submission uncertain, or unsafe partial fill
   granted --> expired: TTL
   granted --> revoked: disconnect / revoke / conversation end / controller or receiver loss
   denied --> [*]
@@ -425,7 +425,7 @@ stateDiagram-v2
   expired --> [*]
   revoked --> [*]
 ```
-Terminal states are immutable. **First-terminal-response-wins (G-05):** because the relay fans out `Send` to all connected devices sharing a UserClient fingerprint (`protocol-v0.md` §3.3), once a grant leaves `pending`, the receiver removes `proto_request_id` from its active map and silently discards any subsequent `credential-response` for that `proto_request_id`. `granted --> granted` is allowed after a successfully completed `complete:false` step within the same origin-bound login workflow; it retains the already released item under the original absolute TTL, not standing permission to fetch it again. Each stage has a distinct single-dispatch operation ID. Receiver/controller restart invalidates the old epoch and its pending protocol IDs before recovery. No credential payload or raw item mapping is restored from storage. Explicit `complete:true` consumes username-only too; omitted `complete` defaults false only for username-only. `FILL_IN_PROGRESS` is transient exclusive ownership, not a grant state. A submission with uncertain acknowledgement consumes the grant and returns `SUBMISSION_UNKNOWN`; never replay automatically. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
+Terminal states are immutable. **First-terminal-response-wins (G-05):** because the relay fans out `Send` to all connected devices sharing a UserClient fingerprint (`protocol-v0.md` §3.3), once a grant leaves `pending`, the receiver removes `proto_request_id` from its active map and silently discards any subsequent `credential-response` for that `proto_request_id`. `granted --> granted` is allowed after a clean acknowledged username stage within the same origin-bound login workflow; it retains the already released item under the original absolute TTL, not standing permission to fetch it again. Each stage has a distinct single-dispatch operation ID and an exact recorded predecessor. Receiver/controller restart invalidates the old epoch and its pending protocol IDs before recovery. No credential payload or raw item mapping is restored from storage. Password/login completion and `submit:false` consume the item; there are no public `complete`, `username_only` or `password_only` parameters. `FILL_IN_PROGRESS` is transient exclusive ownership, not a grant state. A submission with uncertain acknowledgement consumes the grant and returns `SUBMISSION_UNKNOWN`; never replay automatically. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
 
 ## 7.5 Security invariants (testable)
 
@@ -435,7 +435,7 @@ Terminal states are immutable. **First-terminal-response-wins (G-05):** because 
 | INV-2 | The host controller/Broker, receiver memory/profile and browser CDP/extension control plane are inaccessible to agent tools. A private worker-control channel is not a generic CDP proxy; no credential values enter its commands or receipts (SEC-3, SEC-9). |
 | INV-3 | Receiver credential buffers expire at their original TTL (<=900 s); conversation-end fences use immediately and clears buffers within AC-6.3. Complete/terminal states discard receiver buffers; browser residue must be cleared or observation remains blocked/quarantined under 6.5. |
 | INV-4 | Each input and submit is bound to the current receiver session/epoch, real Chrome tab, document generation, frame and exact HTTPS grant origin; replacement targets never inherit authorization. |
-| INV-5 | One fresh approval releases one item for one request/login workflow. A same-workflow complete:false stage retains that item under its original TTL; every new release requires a new protocol request ID and fresh approval. |
+| INV-5 | One fresh approval releases one item for one request/login workflow. A privately chained clean acknowledged username stage retains that item under its original TTL; every new release requires a new protocol request ID and fresh approval. |
 | INV-6 | The pairing token/PSK/identity seed are write-only in every API and UI, encrypted at rest, deleted on disconnect. |
 | INV-7 | Receiver outputs to controller/backend use only the allow-listed metadata schema (state, opaque references, expiry, submission/cleanup outcome, field names and error codes). Values and value-comparison dictionaries remain receiver-internal. |
 | INV-8 | Prompt/page content cannot change `website`, `entry_id`, or the target of a fill: the tool service binds them from validated parameters and browser state only. |
@@ -452,7 +452,7 @@ Terminal states are immutable. **First-terminal-response-wins (G-05):** because 
 | # | Case | Required behaviour |
 |---|------|--------------------|
 | E-1 | Login page on `accounts.example.com`, item saved under `example.com` | Query `domain` = `accounts.example.com`; UserClient responder normalizes (eTLD+1) per vendor policy [V]; receiver check SEC-7 uses registrable domain (note G-02: `aac` v0.11.0 `bitwarden.rs` returns only `uris[0]`, so multi-URI items across different registrable domains fail SEC-7 until upstream returns the matched URI) |
-| E-2 | Two-step (identifier-first) login | Use `mode:"username_only"` with `complete:false`, then `password_only`; intermediate stages retain only the same item/original expiry, final complete:true consumes it, and each operation is single-dispatch |
+| E-2 | Two-step (identifier-first) login | Use canonical `mode:"login"` for each step; private stage selection chains a clean acknowledged username phase to the next password phase, retaining only the same item/original expiry. Password completion consumes it and every operation is single-dispatch. |
 | E-3 | Page loads form late/SPAs | Wait up to 5 s for form via MutationObserver; else `NO_LOGIN_FORM` |
 | E-4 | Page redirects to another origin between grant and fill | `HOST_MISMATCH`, grant stays until TTL |
 | E-5 | Login inside same-origin iframe | Allowed; cross-origin iframe -> `UNSUPPORTED_PAGE` |

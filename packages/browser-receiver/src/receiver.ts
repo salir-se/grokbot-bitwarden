@@ -9,6 +9,8 @@ import {
   decodeProtocolMessage,
   deriveReceiverRequestId,
   encodeProtocolMessage,
+  type FillBinding,
+  fillIntentDigest,
   hashBytes,
   isCanonicalUuid,
   isSameRegistrableDomain,
@@ -19,14 +21,23 @@ import {
   NoiseTransport,
   normalizeHttpsOrigin,
   openRecipient,
+  parseFillBinding,
+  parseFillPermit,
+  parseFillReceipt,
+  parseFillTarget,
+  parsePreparedFill,
   type ReceiverEnrollmentOffer,
   sealRecipient,
   SecretBytes,
+  type SignedFillReceipt,
+  type SignedPreparedFill,
   signMetadata,
   V0_CIPHERSUITE,
   verifyMetadata,
   verifyRelayAuthResponse,
 } from "@salir/gbb-common/browser";
+
+import type { ReceiverDomPort } from "./dom-contract.ts";
 
 type Reply = { ok: boolean; [key: string]: unknown };
 type Context = Record<
@@ -46,7 +57,8 @@ type Grant = {
     | "cancelled"
     | "error"
     | "not_found"
-    | "ambiguous";
+    | "ambiguous"
+    | "consumed";
   errorCode?: string;
   expiresAt?: number;
   credential?: SecretBytes | undefined;
@@ -77,7 +89,7 @@ function shape(value: unknown, fields: string[]): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 const identifier = (value: unknown) => {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(value)) reject();
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) reject();
   return value;
 };
 
@@ -85,9 +97,21 @@ export interface ReceiverOptions {
   authority?: AuthorityPublicConfiguration;
   buildId?: string;
   monotonic?: () => number;
+  dom?: ReceiverDomPort;
+  fillOrigins?: readonly string[];
 }
 
-/** Local synthetic capability proof. Production bootstrap and every form-input operation fail closed. */
+type FillRun = {
+  binding: FillBinding;
+  abort: AbortController;
+  prepared?: SignedPreparedFill;
+  receipt?: SignedFillReceipt;
+  promise?: Promise<SignedFillReceipt>;
+  wall: number;
+  monotonic: number;
+};
+
+/** Local receiver. Production bootstrap fails closed; only independently permitted, managed local fills can input. */
 export class Receiver {
   #epoch = crypto.randomUUID();
   #recipient: Awaited<ReturnType<typeof createRecipientKey>> | undefined;
@@ -112,6 +136,9 @@ export class Receiver {
   #active = new Map<string, string>();
   #seenIntents = new Set<string>();
   #seenEntries = new Set<string>();
+  #fills = new Map<string, FillRun>();
+  #lastFill = new Map<string, string>();
+  #preparingFill = new Set<string>();
   #pskId = "";
   #peer = "";
   #self = "";
@@ -147,12 +174,16 @@ export class Receiver {
       production: false,
       key_bootstrap: this.options.authority ? "local-sealed" : "synthetic-only",
       fresh_approval_verified: false,
-      fill: false,
+      fill: !!this.options.authority && !!this.options.dom,
       discovery: false,
       protocol: "agent-access-v0.11.0-classical",
     };
   }
   #clear() {
+    for (const run of this.#fills.values()) run.abort.abort();
+    this.#fills.clear();
+    this.#lastFill.clear();
+    this.#preparingFill.clear();
     this.#identity?.zeroize();
     this.#identity = undefined;
     this.#capsule = undefined;
@@ -218,7 +249,7 @@ export class Receiver {
       this.#close();
       return;
     }
-    for (const grant of this.#grants.values())
+    for (const [entryId, grant] of this.#grants)
       if (
         (grant.state === "granted" || grant.state === "pending") &&
         this.now() >= grant.deadline
@@ -226,6 +257,8 @@ export class Receiver {
         grant.credential?.zeroize();
         grant.credential = undefined;
         grant.state = grant.state === "pending" ? "timed_out" : "expired";
+        for (const run of this.#fills.values())
+          if (run.binding.entry_id === entryId) run.abort.abort();
         this.#active.delete(grant.requestId);
         clearTimeout(grant.timer);
       }
@@ -238,6 +271,30 @@ export class Receiver {
       if (operation === "getCapabilities") {
         shape(raw, ["operation"]);
         return this.#capabilities();
+      }
+      if (operation === "prepareBrowserFence" || operation === "selectFillTarget") {
+        const value = shape(raw, ["operation", "tab_id", "origin"]);
+        if (
+          !this.options.dom ||
+          !this.options.authority ||
+          !Number.isSafeInteger(value.tab_id) ||
+          Number(value.tab_id) < 1 ||
+          typeof value.origin !== "string" ||
+          !this.options.fillOrigins?.includes(value.origin)
+        )
+          reject("FEATURE_UNAVAILABLE");
+        const origin = normalizeHttpsOrigin(value.origin);
+        if (!origin.ok || origin.origin !== value.origin) reject();
+        if (operation === "selectFillTarget") {
+          const target = parseFillTarget(
+            await this.options.dom.selectTarget(Number(value.tab_id), origin.origin),
+          );
+          if (target.tab_id !== value.tab_id || target.origin !== origin.origin)
+            reject("HOST_MISMATCH");
+          return { ok: true, target };
+        }
+        await this.options.dom.fence(Number(value.tab_id), origin.origin);
+        return { ok: true, fenced: true };
       }
       if (operation === "beginBootstrap") return await this.#beginSealedBootstrap(raw);
       if (operation === "renewLease") {
@@ -270,6 +327,13 @@ export class Receiver {
       if (operation === "cancelSubcontext") {
         const value = shape(raw, ["operation", "context"]);
         const context = this.#context(value.context);
+        for (const run of this.#fills.values())
+          if (
+            Object.keys(context).every(
+              (key) => context[key as keyof Context] === run.binding.context[key as keyof Context],
+            )
+          )
+            run.abort.abort();
         let cancelled = 0;
         for (const grant of this.#grants.values()) {
           if (
@@ -288,7 +352,10 @@ export class Receiver {
         }
         return { ok: true, cancelled };
       }
+      if (operation === "prepareFill") return await this.#prepareFill(raw);
+      if (operation === "cleanupFill") return await this.#cleanupFill(raw);
       if (operation === "fillGrantedLogin") {
+        if (this.options.dom) return await this.#executeFill(raw);
         shape(raw, ["operation", "context", "entry_id"]);
         this.#context((raw as Record<string, unknown>).context);
         reject("FEATURE_UNAVAILABLE");
@@ -407,6 +474,214 @@ export class Receiver {
     } catch (error) {
       return { ok: false, error: { code: error instanceof Rejected ? error.code : "INTERNAL" } };
     }
+  }
+  #fillGrant(binding: FillBinding): Grant {
+    this.#expire();
+    const context = this.#context(binding.context);
+    const grant = this.#grants.get(binding.entry_id);
+    if (
+      !grant ||
+      grant.state !== "granted" ||
+      !grant.credential ||
+      Object.keys(context).some(
+        (key) => context[key as keyof Context] !== grant.context[key as keyof Context],
+      ) ||
+      grant.requestId !== binding.protocol_request_id ||
+      grant.origin !== binding.target.origin ||
+      grant.expiresAt !== binding.expires_at_ms ||
+      (grant.checkpointSeq ?? 0) > this.#ackSeq
+    )
+      reject("GRANT_GONE");
+    if (!this.options.authority || !this.#identity || !this.#capsule || !this.#lease?.active())
+      reject("FEATURE_UNAVAILABLE");
+    return grant;
+  }
+  async #prepareFill(raw: unknown): Promise<Reply> {
+    if (!this.options.dom || !this.options.authority) reject("FEATURE_UNAVAILABLE");
+    const value = shape(raw, ["operation", "binding"]);
+    let binding: FillBinding;
+    try {
+      binding = parseFillBinding(value.binding);
+    } catch {
+      reject();
+    }
+    this.#fillGrant(binding);
+    if (this.#fills.has(binding.operation_id) || this.#preparingFill.has(binding.entry_id))
+      reject("FILL_IN_PROGRESS");
+    if (this.#fills.size >= 4096) reject("RATE_LIMITED"); // Provisional epoch tombstone cap, never silently evicted.
+    const priorId = this.#lastFill.get(binding.entry_id);
+    const prior = priorId ? this.#fills.get(priorId) : undefined;
+    if (prior) {
+      const noEffect = prior.receipt?.body.effect === "none";
+      if (
+        !prior.receipt ||
+        (!noEffect && prior.receipt.body.continuation !== "password") ||
+        (binding.previous_operation_id !== priorId &&
+          !(noEffect && binding.previous_operation_id === null))
+      )
+        reject("GRANT_GONE");
+    } else if (binding.previous_operation_id !== null) reject("GRANT_GONE");
+    const run: FillRun = {
+      binding,
+      abort: new AbortController(),
+      wall: this.now(),
+      monotonic: (this.options.monotonic ?? performance.now.bind(performance))(),
+    };
+    this.#fills.set(binding.operation_id, run);
+    this.#preparingFill.add(binding.entry_id);
+    try {
+      const selected = await this.options.dom.prepare(binding, run.abort.signal);
+      this.#fillGrant(binding);
+      if (run.abort.signal.aborted) reject("GRANT_GONE");
+      if (prior?.receipt?.body.continuation === "password" && selected.stage !== "password")
+        reject("UNSUPPORTED_PAGE");
+      const body = { ...binding, ...selected };
+      const prepared = parsePreparedFill({ body, signature: signMetadata(this.#identity!, body) });
+      run.prepared = prepared;
+      this.#lastFill.set(binding.entry_id, binding.operation_id);
+      return { ok: true, prepared };
+    } catch (error) {
+      run.abort.abort();
+      if (error instanceof Rejected) throw error;
+      reject(
+        error instanceof Error &&
+          [
+            "PAGE_NOT_ACTIVE",
+            "NO_LOGIN_FORM",
+            "UNSUPPORTED_PAGE",
+            "HOST_MISMATCH",
+            "INSECURE_ORIGIN",
+          ].includes(error.message)
+          ? error.message
+          : "FILL_FAILED",
+      );
+    } finally {
+      this.#preparingFill.delete(binding.entry_id);
+    }
+  }
+  async #executeFill(raw: unknown): Promise<Reply> {
+    const value = shape(raw, ["operation", "prepared", "permit"]);
+    let prepared: SignedPreparedFill, permit: ReturnType<typeof parseFillPermit>;
+    try {
+      prepared = parsePreparedFill(value.prepared);
+      permit = parseFillPermit(value.permit);
+    } catch {
+      reject();
+    }
+    this.#context(prepared.body.context);
+    const run = this.#fills.get(prepared.body.operation_id);
+    if (
+      !run?.prepared ||
+      run.prepared.signature !== prepared.signature ||
+      fillIntentDigest(run.prepared.body) !== fillIntentDigest(prepared.body)
+    )
+      reject("GRANT_GONE");
+    if (run.receipt) return { ok: true, receipt: run.receipt };
+    if (run.promise) return { ok: true, receipt: await run.promise };
+    const grant = this.#fillGrant(prepared.body);
+    if (
+      !this.options.authority ||
+      !this.#capsule ||
+      !this.options.dom ||
+      !verifyMetadata(this.options.authority.signing_public_key, permit.body, permit.signature) ||
+      permit.body.authority_id !== this.options.authority.authority_id ||
+      permit.body.enrollment_ref !== this.#capsule.enrollment_ref ||
+      permit.body.generation !== this.#capsule.generation ||
+      permit.body.operation_id !== prepared.body.operation_id ||
+      permit.body.intent_sha256 !== fillIntentDigest(prepared.body) ||
+      permit.body.expires_at_ms > prepared.body.expires_at_ms ||
+      permit.body.issued_at_ms > this.now()
+    )
+      reject();
+    const monotonic = this.options.monotonic ?? performance.now.bind(performance);
+    const effectiveNow = () => Math.max(this.now(), run.wall + monotonic() - run.monotonic);
+    const authorize = () => {
+      this.#expire();
+      return (
+        !run.abort.signal.aborted &&
+        this.#epoch === prepared.body.context.receiver_epoch &&
+        grant.state === "granted" &&
+        !!grant.credential &&
+        !!this.#lease?.active() &&
+        effectiveNow() < Math.min(prepared.body.expires_at_ms, permit.body.expires_at_ms)
+      );
+    };
+    if (!authorize()) reject("GRANT_GONE");
+    const credential = grant.credential!;
+    const timer = setTimeout(
+      () => run.abort.abort(),
+      Math.max(0, permit.body.expires_at_ms - effectiveNow()),
+    );
+    run.promise = (async () => {
+      try {
+        const result = await this.options.dom!.execute(
+          prepared.body,
+          credential,
+          authorize,
+          run.abort.signal,
+        );
+        const parsed = parseFillReceipt({ body: result, signature: prepared.signature }).body;
+        if (
+          parsed.operation_id !== prepared.body.operation_id ||
+          parsed.intent_sha256 !== permit.body.intent_sha256 ||
+          (parsed.fields & prepared.body.fields) !== parsed.fields ||
+          (!prepared.body.submit && parsed.submission !== "not_attempted") ||
+          (parsed.continuation === "password" && prepared.body.stage !== "username")
+        )
+          reject("FILL_FAILED");
+        if (!this.#identity || this.#epoch !== prepared.body.context.receiver_epoch)
+          reject("GRANT_GONE");
+        const receipt = { body: parsed, signature: signMetadata(this.#identity, parsed) };
+        run.receipt = receipt;
+        if (parsed.effect !== "none" && parsed.continuation !== "password") {
+          grant.credential?.zeroize();
+          grant.credential = undefined;
+          if (grant.state === "granted") grant.state = "consumed";
+        }
+        return receipt;
+      } catch {
+        grant.credential?.zeroize();
+        grant.credential = undefined;
+        if (grant.state === "granted") grant.state = "consumed";
+        reject("FILL_FAILED");
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+    return { ok: true, receipt: await run.promise };
+  }
+  async #cleanupFill(raw: unknown): Promise<Reply> {
+    const value = shape(raw, ["operation", "context", "operation_id"]);
+    const context = this.#context(value.context);
+    if (!isCanonicalUuid(value.operation_id)) reject();
+    const run = this.#fills.get(value.operation_id);
+    if (
+      !run ||
+      Object.keys(context).some(
+        (key) => context[key as keyof Context] !== run.binding.context[key as keyof Context],
+      )
+    )
+      reject("GRANT_GONE");
+    run.abort.abort();
+    const cleanup = await this.options.dom?.cleanup(value.operation_id);
+    if (!["not_required", "cleared", "document_destroyed", "unconfirmed"].includes(String(cleanup)))
+      reject("FILL_FAILED");
+    if (run.prepared && !run.promise && !run.receipt && this.#identity) {
+      const body = {
+        version: 1 as const,
+        purpose: "fill_receipt" as const,
+        operation_id: run.prepared.body.operation_id,
+        intent_sha256: fillIntentDigest(run.prepared.body),
+        effect: "none" as const,
+        fields: 0 as const,
+        submission: "not_attempted" as const,
+        cleanup: "not_required" as const,
+        continuation: "none" as const,
+        error_code: "GRANT_GONE" as const,
+      };
+      run.receipt = { body, signature: signMetadata(this.#identity, body) };
+    }
+    return { ok: true, cleanup, ...(run.receipt ? { receipt: run.receipt } : {}) };
   }
   #installLease(raw: unknown) {
     if (!this.#lease || !this.#lease.accept(raw)) reject("INVALID_ARGUMENT");

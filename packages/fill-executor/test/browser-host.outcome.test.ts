@@ -13,7 +13,9 @@ import { launchChromium } from "../src/chromium-pipe.ts";
 test("actual private Chromium host separates enrollment management from its authenticated command socket", async () => {
   // Given: an independently approved receiver artifact with pinned local authority roots
   const root = await mkdtemp(join(tmpdir(), "gbb-browser-host-"));
-  const authority = await LocalKeyAuthority.open({ directory: join(root, "authority") });
+  const authority = await LocalKeyAuthority.open({
+    directory: join(root, "authority"),
+  });
   let host: Awaited<ReturnType<typeof startBrowserHost>> | undefined;
   let supervisor: Awaited<ReturnType<typeof launchChromium>> | undefined;
   try {
@@ -29,7 +31,7 @@ test("actual private Chromium host separates enrollment management from its auth
     host = await startBrowserHost({
       extension,
       profileDirectory,
-      expectedArtifactSha256: receipt.worker_sha256,
+      expectedArtifactSha256: receipt.artifact_sha256,
       authorityId: authority.configuration.authority_id,
       user_id,
       connection_id,
@@ -79,7 +81,7 @@ test("actual private Chromium host separates enrollment management from its auth
     // Then: only management obtains the real receiver offer and ordinary receipts identify verified code, not attested production
     expect(offer.user_id).toBe(user_id);
     expect(offer.connection_id).toBe(connection_id);
-    expect(capabilities.artifact_sha256).toBe(receipt.worker_sha256);
+    expect(capabilities.artifact_sha256).toBe(receipt.artifact_sha256);
     expect(capabilities.host_instance_id).toBe(connection.host_instance_id);
     expect(capabilities.production).toBe(false);
     expect(capabilities.ready).toBe(false);
@@ -138,13 +140,17 @@ test("actual private Chromium host separates enrollment management from its auth
       { expression: "self.registration.scope", returnByValue: true },
       worker.sessionId,
     );
-    const page = await supervisor!.call("Target.createTarget", { url: "about:blank" });
+    const page = await supervisor!.call("Target.createTarget", {
+      url: "about:blank",
+    });
     const attached = await supervisor!.call("Target.attachToTarget", {
       targetId: page.targetId,
       flatten: true,
     });
     await supervisor!.call("ServiceWorker.enable", {}, attached.sessionId);
-    await supervisor!.call("Target.detachFromTarget", { sessionId: worker.sessionId });
+    await supervisor!.call("Target.detachFromTarget", {
+      sessionId: worker.sessionId,
+    });
     await supervisor!.call("ServiceWorker.stopAllWorkers", {}, attached.sessionId);
     await supervisor!.call(
       "ServiceWorker.startWorker",
@@ -169,7 +175,11 @@ test("actual private Chromium host separates enrollment management from its auth
     const outstanding = supervisor!
       .call(
         "Runtime.evaluate",
-        { expression: "new Promise(() => {})", awaitPromise: true, returnByValue: true },
+        {
+          expression: "new Promise(() => {})",
+          awaitPromise: true,
+          returnByValue: true,
+        },
         stoppedWorker.sessionId,
       )
       .then(
@@ -191,7 +201,9 @@ test("actual private Chromium host separates enrollment management from its auth
 test("artifact and manifest substitution fails before any browser process is launched", async () => {
   // Given: an approved hash cannot authorize a different worker or broader extension permissions
   const root = await mkdtemp(join(tmpdir(), "gbb-browser-host-artifact-"));
-  const authority = await LocalKeyAuthority.open({ directory: join(root, "authority") });
+  const authority = await LocalKeyAuthority.open({
+    directory: join(root, "authority"),
+  });
   let launches = 0;
   try {
     const extension = await buildReceiver(join(root, "extension"), {
@@ -203,7 +215,7 @@ test("artifact and manifest substitution fails before any browser process is lau
     const options = {
       extension,
       profileDirectory,
-      expectedArtifactSha256: receipt.worker_sha256,
+      expectedArtifactSha256: receipt.artifact_sha256,
       authorityId: authority.configuration.authority_id,
       user_id: "owner-a",
       connection_id: createConnectionId(Date.now()),
@@ -289,7 +301,7 @@ test("the sealed browser host returns the receiver's bounded bootstrap failure b
       profileDirectory,
       user_id,
       connection_id,
-      expectedArtifactSha256: receipt.worker_sha256,
+      expectedArtifactSha256: receipt.artifact_sha256,
       authorityId: authority.configuration.authority_id,
       socket: join(root, "host.sock"),
     });
@@ -304,7 +316,7 @@ test("the sealed browser host returns the receiver's bounded bootstrap failure b
     const enrolled = await authority.enroll({
       pairing_ref: provision.pairing_ref,
       offer,
-      artifact_sha256: receipt.worker_sha256,
+      artifact_sha256: receipt.artifact_sha256,
       controller_id: "controller-a",
     });
     const capsule = await authority.issueCapsule(enrolled.enrollment_ref),
@@ -323,7 +335,10 @@ test("the sealed browser host returns the receiver's bounded bootstrap failure b
 
     // Then: the controller receives the application failure rather than a racing private-CDP error
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: false, error: { code: "RELAY_UNAVAILABLE" } });
+    expect(await response.json()).toEqual({
+      ok: false,
+      error: { code: "RELAY_UNAVAILABLE" },
+    });
   } finally {
     // And: every owned process, socket and disposable profile is removed
     await host?.management.stop();

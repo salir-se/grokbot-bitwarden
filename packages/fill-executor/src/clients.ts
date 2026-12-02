@@ -1,9 +1,13 @@
 import type {
   AuthorityPublicConfiguration,
   CheckpointSubmission,
+  FillWitnessStatus,
   SignedBootstrapCapsule,
   SignedCheckpointAck,
+  SignedFillPermit,
+  SignedFillReceipt,
   SignedLiveLease,
+  SignedPreparedFill,
 } from "@salir/gbb-common";
 
 import type { KeyAuthorityPort, ReceiverBridgePort } from "./controller.ts";
@@ -74,6 +78,21 @@ export function authorityClient(
       (await post(socket, "/lease", { enrollment_ref })) as unknown as SignedLiveLease,
     checkpoint: async (submission: CheckpointSubmission) =>
       (await post(socket, "/checkpoint", submission)) as unknown as SignedCheckpointAck,
+    reserveFill: async (enrollment_ref: string, prepared: SignedPreparedFill) =>
+      (await post(socket, "/fill/reserve", {
+        enrollment_ref,
+        prepared,
+      })) as unknown as SignedFillPermit,
+    finishFill: async (enrollment_ref: string, receipt: SignedFillReceipt) =>
+      (await post(socket, "/fill/finish", { enrollment_ref, receipt })) as unknown as {
+        recorded: true;
+      },
+    fillWitness: async (user_id: string, connection_id: string, entry_id: string) =>
+      (await post(socket, "/fill/status", {
+        user_id,
+        connection_id,
+        entry_id,
+      })) as unknown as FillWitnessStatus,
     status: async (user_id: string, connection_id: string) => {
       const value = await post(socket, "/status", { user_id, connection_id });
       if (!["active", "revoked", "unknown"].includes(String(value.status)))

@@ -365,18 +365,17 @@ Behavioural rules: duplicate websites in one call -> `INVALID_ARGUMENT`. `repick
 
 Description addendum: *entry_id values starting `bwg_` are Bitwarden grants: Grok Bot's secure fill component, not you, types the login into the active tab and submits. You never receive a username, password, or code, and learn only whether the fill was submitted. Submitted is not signed in, so check the page afterwards.*
 
-Input (new fields optional; defaults reproduce current behaviour):
+Canonical public input (the checked-in [schema](../../schemas/fill-credential.schema.json) and validator own this wire shape):
 ```json
 {
   "type": "object",
-  "required": ["entry_id"],
+  "required": ["entry_id", "site"],
   "additionalProperties": false,
   "properties": {
-    "entry_id": { "type": "string", "minLength": 1 },
-    "site": { "type": "string", "description": "Exact URL computerUse reports for the open sign-in page." },
-    "mode": { "enum": ["auto", "username_only", "password_only", "totp_only", "fill_new_password"], "default": "auto" },
-    "submit": { "type": "boolean", "default": true },
-    "complete": { "type": "boolean", "description": "Effective default: false for username_only, true otherwise. Explicit true consumes even username_only; false retains until TTL. Set false on intermediate password steps before a later TOTP step." }
+    "entry_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "site": { "type": "string", "format": "uri", "pattern": "^https://" },
+    "mode": { "enum": ["login", "totp_only", "fill_new_password"], "default": "login" },
+    "submit": { "type": "boolean", "default": true }
   }
 }
 ```
@@ -384,26 +383,24 @@ Output:
 ```json
 {
   "type": "object",
-  "required": ["ok", "submitted"],
+  "required": ["ok", "submitted", "fields_filled"],
   "additionalProperties": false,
   "properties": {
     "ok": { "const": true },
     "submitted": { "type": "boolean" },
-    "fields_filled": { "type": "array", "items": { "enum": ["username", "password", "totp", "confirm_password"] } },
-    "page_origin": { "type": "string", "description": "origin only, no path/query" },
-    "grant_state": { "enum": ["granted", "consumed"] },
-    "note": { "type": "string", "maxLength": 200, "description": "e.g. 'Submitted is not signed in; check the page.'" }
+    "fields_filled": { "type": "array", "items": { "enum": ["username", "password", "totp"] } }
   }
 }
 ```
+The earlier `auto`/`username_only`/`password_only`, public `complete`, and extra output fields were a draft extension proposal conflicting with the canonical schema; they are not public parameters or implemented compatibility aliases. Login stage selection and same-item continuation belong to the private receiver workflow. `totp_only` and `fill_new_password` remain P2 schema values and are unavailable in the local PR-09 login slice; no phase capability is promoted by this clarification.
 Execution contract (proposed normative order; Bitwarden path only):
 1. Authenticate and authorize the context in 6.0.1, then resolve owner-scoped durable grant metadata without contacting the receiver or releasing credentials. An owner-authorized `SUBMISSION_UNKNOWN` returns that same non-retryable error with `ask_user` before capability, epoch, expiry or generic consumed checks, including when the receiver is missing, incompatible or restarted. Otherwise return `GRANT_GONE` if missing/consumed/revoked or from an old receiver epoch, `GRANT_EXPIRED` if expired, and `GRANT_PENDING` if pending/pending_creation. Before permitting new/live native work, validate the managed receiver's initialized/restricted capability profile: missing/incompatible capability returns `FEATURE_UNAVAILABLE` with `use_secure_form`; unverified fresh approval returns `APPROVAL_POLICY_UNVERIFIED`. Validate mode/kind without requesting plaintext.
 2. Atomically claim the grant operation and exclusive authenticated browser control; contention returns `FILL_IN_PROGRESS` without input or queuing. Bind a unique operation to receiver session/epoch, real Chrome tab ID, document generation, frame and exact HTTPS grant origin. `site` is a hint, never authority. Commit durable operation intent before dispatch. Agent input/navigation waits or fails while the fill owns control; reconnect cannot silently substitute a receiver or target.
 3. Establish screenshot, DOM, accessibility-tree, event and value-attribute observation exclusion **before** locating/focusing fields or permitting receiver input. Password inputs remain masked outside fill windows. Keep every filled field sensitive until confirmed cleared or its document is destroyed; withhold observations if masking cannot be guaranteed. A private CDP channel may reach the extension worker and trusted tab metadata, but never carries credential values or raw host typing commands.
 4. The receiver independently checks grant/owner/epoch/absolute expiry and target document before each input and submit. Method picker/SSO-only pages return `UNSUPPORTED_PAGE`. Receiver-internal field selection uses autocomplete, types, labels and open Shadow DOM (G-12); password/confirmation input requires visible enabled `type="password"` targets. Reject ambiguous, hidden, readonly or non-password targets; refuse cross-origin/non-HTTPS form actions (`HOST_MISMATCH`/`INSECURE_ORIGIN`) and GET credential submission (`UNSUPPORTED_PAGE`) before insertion. Revalidate focus and document identity instead of following a changed active target.
 5. The receiver fills internally from its already approved transient item; the controller dispatches only an opaque `fillGrantedLogin` operation. The controller records durable potential-submission intent before dispatching a submitting operation, and the receiver records its operation's input/submit progress before those effects. Persist/return bounded acknowledgment metadata only. Replayed operation IDs return a recorded outcome or an unavailable result without another input/submit. If submission may have occurred but acknowledgment is lost, consume/discard the grant and return `SUBMISSION_UNKNOWN`/`ask_user` without automatic retry. `submitted:true` means an acknowledged submission action, never successful website authentication. Internal operation/receipt field schemas require their implementation contract; they add no model-facing parameters here.
-6. The receiver clears inserted credential values before returning browser control after success, `submit:false`, known submission failure or timeout. `submitted:false` is a known no-submit outcome. If cleanup is unconfirmed, withhold inspection and return `FILL_FAILED` unless submission uncertainty requires `SUBMISSION_UNKNOWN`; receiver loss requires quarantine/discard of that browser context. Effective `complete` remains false for `username_only`, true otherwise when omitted; explicit `complete:true` consumes any mode. False retains only the same released item for stages of this one origin-bound login workflow under its original absolute TTL, never browser residue, a renewed deadline or another credential release.
-7. Filter receipt metadata in the receiver before discarding values; controller/backend independently validate allowed fields. Apply expiry/disconnect/conversation-end cancellation before further input. Consume/discard if complete, uncertain or unsafe after input; a valid pre-input rejection preserves the grant. Release ownership only after verified cleanup or quarantine/discard makes agent control safe. Return field names and allowed outcomes only; perform any site-specific signed-in verification afterward as a separate task.
+6. The receiver clears inserted credential values before returning browser control after success, `submit:false`, known submission failure or timeout. `submitted:false` is a known no-submit outcome. If cleanup is unconfirmed, withhold inspection and return `FILL_FAILED` unless submission uncertainty requires `SUBMISSION_UNKNOWN`; receiver loss requires quarantine/discard of that browser context. A clean, acknowledged username-only stage may privately retain the same released item for the next password stage of this one origin-bound workflow under its original absolute TTL. Password/login completion, `submit:false`, uncertainty or unsafe input consumes/discards the item. There is no public completion flag, renewed deadline or another credential release.
+7. Filter receipt metadata in the receiver before discarding values; controller/backend independently validate allowed fields. Apply expiry/disconnect/conversation-end cancellation before further input. A valid pre-input rejection preserves the grant. Release ownership only after verified cleanup or quarantine/discard makes agent control safe; clearing owned input fields alone is not a claim that arbitrary page copies or process memory were erased. Return field names and allowed outcomes only; perform any site-specific signed-in verification afterward through a qualified redacted observation path as a separate task.
 
 Status: **PROVISIONAL** (technical design; no runtime validation claimed).
 - **CT-FILL-1:** While a fill operation owns a browser, the browser broker shall reject competing credential fills with `FILL_IN_PROGRESS` before they emit input.

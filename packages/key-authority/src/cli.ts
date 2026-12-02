@@ -78,13 +78,47 @@ export async function serveAuthority(authority: LocalKeyAuthority, socket: strin
       const route = new URL(request.url).pathname;
       if (
         request.method !== "POST" ||
-        !["/capsule", "/lease", "/checkpoint", "/status", "/revoke"].includes(route)
+        ![
+          "/capsule",
+          "/lease",
+          "/checkpoint",
+          "/status",
+          "/revoke",
+          "/fill/reserve",
+          "/fill/finish",
+          "/fill/status",
+        ].includes(route)
       )
         return error(404);
       if (pending >= 16) return error(429);
       pending++;
       try {
         const value = await body(request);
+        if (route === "/fill/reserve" || route === "/fill/finish") {
+          exact(value, ["enrollment_ref", route === "/fill/reserve" ? "prepared" : "receipt"]);
+          if (typeof value.enrollment_ref !== "string") return error(400);
+          return Response.json(
+            route === "/fill/reserve"
+              ? await authority.reserveFill(value.enrollment_ref, value.prepared as never)
+              : await authority.finishFill(value.enrollment_ref, value.receipt as never),
+          );
+        }
+        if (route === "/fill/status") {
+          exact(value, ["user_id", "connection_id", "entry_id"]);
+          if (
+            ![value.user_id, value.connection_id, value.entry_id].every(
+              (v) => typeof v === "string",
+            )
+          )
+            return error(400);
+          return Response.json(
+            await authority.fillWitness(
+              value.user_id as string,
+              value.connection_id as string,
+              value.entry_id as string,
+            ),
+          );
+        }
         if (route === "/checkpoint") return Response.json(await authority.checkpoint(value));
         if (route === "/status") {
           exact(value, ["user_id", "connection_id"]);

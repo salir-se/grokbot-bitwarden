@@ -102,6 +102,37 @@ export const grants = sqliteTable(
   ],
 );
 
+/** Durable opaque intent/receipt metadata; independent authority witnesses protect snapshot rollback. */
+export const fillOperations = sqliteTable(
+  "credential_fill_operation",
+  {
+    operationId: text("operation_id").primaryKey(),
+    entryId: text("entry_id")
+      .notNull()
+      .references(() => grants.entryId, { onDelete: "cascade" }),
+    userId: text("user_id").notNull(),
+    conversationId: text("conversation_id").notNull(),
+    agentId: text("agent_id").notNull(),
+    browserId: text("browser_id").notNull(),
+    receiverEpoch: text("receiver_epoch").notNull(),
+    grantRevision: integer("grant_revision").notNull(),
+    intentDigest: text("intent_digest").notNull(),
+    prepared: text("prepared").notNull(),
+    state: text("state").notNull(),
+    receipt: text("receipt"),
+    createdAt: text("created_at").notNull(),
+    finishedAt: text("finished_at"),
+  },
+  (table) => [
+    uniqueIndex("credential_fill_active_browser")
+      .on(table.userId, table.browserId)
+      .where(sql`${table.state} = 'intent'`),
+    uniqueIndex("credential_fill_active_entry")
+      .on(table.entryId)
+      .where(sql`${table.state} = 'intent'`),
+  ],
+);
+
 export const notifications = sqliteTable(
   "credential_notification",
   {
