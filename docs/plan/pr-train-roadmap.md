@@ -103,8 +103,8 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 #### `PR-05` — `feat/pr-05-ap-relay-presence-and-cron`
 - **Packages:** `packages/ap-relay`
 - **Deliverables:**
-  - Managed `PeerStatus` presence endpoint authenticated via Cloudflare Access mTLS + per-executor Ed25519 request signing scoped strictly to paired `(executor, user_client)` tuples.
-  - Daily Cloudflare Cron Trigger executing batched D1 retention purges and KV cached status updates.
+  - Private controller HTTP registration/revocation authenticated by Cloudflare runtime mTLS metadata plus per-controller Ed25519 signatures and configured owner scope. The unchanged §7.8 `PeerStatus` query/response remains on the authenticated receiver WebSocket, scoped to that receiver's paired UserClient/connection/epoch/session; no public HTTP fingerprint lookup is introduced.
+  - Daily Cloudflare Cron Trigger executing one bounded native D1 repository retention batch and updating KV retention-job timestamp/counts; daily KV health is not the 45-second receiver presence cache or authorization.
 - **Tests:** Dummy-tenant negative auth tests (Executor A cannot query UserClient B's presence) and Cron purge integration tests.
 
 #### `PR-06` — `feat/pr-06-mcp-plugin-streamable-http`

@@ -1,6 +1,6 @@
 # `@salir/gbb-ap-relay`
 
-Cloudflare Worker relay for the **Track 1 native provider**. PR-04 implements signed upstream-v0 authentication and blind opaque-payload forwarding. Real-vault production activation remains disabled; authenticated private presence and retention Cron belong to PR-05.
+Cloudflare Worker relay for the **Track 1 native provider**. Signed upstream-v0 authentication and blind forwarding are joined by PR-05 managed presence and bounded retention Cron. Real-vault production activation remains disabled.
 
 ## Responsibilities and protocol boundary
 
@@ -19,8 +19,14 @@ flowchart LR
   G --> IP["IP admission DO\nShared caps + counters"]
   G --> S["Sender fingerprint DO\nVerified membership + rate"]
   S --> D["Destination fingerprint DO\nAt most five registrations"]
+  T["Trusted controller\nmTLS + Ed25519"] --> W
+  W --> B["Connection binding DO\nDurable lease + revocation generation"]
+  S --> B
+  B --> D
   D --> R["Recipient gateway DO"]
   R --> P["Recipient peer"]
+  Q["Daily scheduled handler"] --> DB["D1 retention batch"]
+  Q --> KV["KV job health only"]
 ```
 
 The extra gateway preserves the released shared URL because identity is unknown at upgrade time; the socket cannot migrate to its fingerprint coordinator afterward. Fingerprint coordinators retain the accepted `idFromName(fingerprint)` topology. See [the gateway design and trade-offs](../../docs/adr/0015-authenticated-relay-connection-gateways.md). Binding-only routes cannot be reached through the public Worker. This internal boundary trusts deployed Cloudflare code and does not survive account-admin code replacement by itself.
@@ -35,7 +41,7 @@ The extra gateway preserves the released shared URL because identity is unknown 
 - Authentication is complete only after fingerprint registration finishes within the original five-second deadline. Async verification/admission/registration recheck current socket state; late registrations are released, closed attachments stay terminal, and admission failures close accepted sockets with a fixed failure response.
 - Attachments preserve verified identity/deadline/authentication completion; coordinator storage preserves membership and budgets. Clock-controlled tests reconstruct both classes with that state. Temporary binding failures retain uncertain slots; confirmed closed sockets are removed, and healthy fan-out continues after one recipient fails.
 
-No timers prevent hibernation after authentication. Native WebSocket ping/pong is handled by Cloudflare. Actual host idle eviction/resumption and production capacity/latency remain unverified. Gateway allocation precedes IP admission; production WAF and billing controls remain an activation prerequisite. Earlier topology cost estimates are not validated here.
+Only bounded in-flight presence queries use timers after authentication; there is no keepalive timer. Native WebSocket ping/pong is handled by Cloudflare. Actual host idle eviction/resumption and production capacity/latency remain unverified. Gateway allocation precedes IP admission; production WAF and billing controls remain an activation prerequisite. Earlier topology cost estimates are not validated here.
 
 ## How it is tested
 
@@ -52,6 +58,26 @@ wrangler deploy --dry-run --config packages/ap-relay/wrangler.toml
 
 Wrangler/workerd exercises the actual Worker and DO handlers for standard-URL signed authentication, cross-fingerprint delivery/source-spoof rejection, a maximum-size payload, and five-socket fan-out/reconnect. Unit tests cover malformed/late auth, replay, IP/fingerprint budget persistence, reconstructed attachments, abnormal close and dead-recipient cleanup. They use synthetic keys/payloads only.
 
-The Workers compatibility date is `2025-07-01`, supported by the local workerd runtime. Wrangler is the existing mise-managed CLI tool, not a bundled runtime dependency; the test harness starts a real local Worker and removes its temporary state afterward. Wrangler defaults `APP_ENV` to `production`, whose upgrade route returns 503; only an explicit local override enables sample relay execution. D1/KV placeholder bindings are unused by this slice. No remote deployment, real `aac` session, or live-vault test is claimed.
+The Workers compatibility date is `2025-07-01`, supported by the local workerd runtime. Wrangler is the existing mise-managed CLI tool, not a bundled runtime dependency; the test harness starts a real local Worker and removes its temporary state afterward. Wrangler defaults `APP_ENV` to `production`, whose upgrade route returns 503; only an explicit local override enables sample relay execution. Cron requires provisioned D1/KV bindings; repository placeholders are for local execution. No remote deployment, real `aac` session, or live-vault test is claimed by this package's synthetic outcomes.
 
 The repository intentionally does not depend on Miniflare: current versions pull non-permitted native/image or renderer dependencies. The existing Wrangler operator-tool boundary provides real workerd integration without weakening repository dependency-license enforcement.
+
+## Managed presence: private registration, canonical WebSocket queries
+
+The roadmap's authenticated HTTP endpoint is `POST /control/presence` for trusted-controller registration/revocation; **presence queries remain the unchanged §7.8 WebSocket frames**. No public HTTP fingerprint lookup or new upstream UserClient API exists. Controller authentication requires [Cloudflare runtime mTLS metadata](https://developers.cloudflare.com/ssl/client-certificates/troubleshooting/) (`request.cf.tlsClientAuth`, presented, `SUCCESS`, not revoked) plus an Ed25519 signature. Client certificate headers are ignored.
+
+Deployment-only `PRESENCE_CONTROLLERS` maps each controller ID to `{public_key: <base64 Ed25519 public key>, cert_sha256: <exact 64-lowercase-hex runtime certificate fingerprint>, users: [<exact allowed authenticated user IDs>]}`. `PRESENCE_AUDIENCE` is this deployment's exact HTTPS origin. Empty defaults deny all control. Private controller keys/certificates stay in the operator's approved secret store, never in this public root configuration or client/model arguments. Configuration is not an external root against a full Cloudflare administrator; no account policies were deployed here. Owner-list size, provisioning and regional 10k capacity remain unvalidated; do not remove owner scoping to fit configuration limits.
+
+Sign the UTF-8 bytes `POST\n/control/presence\n<AUDIENCE>\n<lowercase SHA256(exact raw JSON body)>`, placing the 64-byte signature in standard base64 `X-Relay-Signature`. The strict version-1 JSON body contains `version`, `action` (`register|revoke`), `controller_id`, `user_id`, `connection_id` (`bwc_`), `receiver` and `peer` fingerprints, `epoch`, `relay_session`, positive `generation`, millisecond `issued_at`/`expires_at`, unique `nonce` and `audience`. Strings/integers are type-checked without coercion. Epoch/nonce use 16–128 ASCII letters/digits/underscore/hyphen; controller IDs use 1–64; user IDs use at most 256 characters. Body ceiling is 8,192 actual streamed bytes. Commands must be issued within ±30 seconds; leases expire within 90 seconds of server time. Accepted commands return empty 204; invalid/replayed/unauthorized commands empty 403, oversized bodies 413, conflicting receiver ownership 409, unknown session-proof reachability 503. Rejected control data is never reflected.
+
+`relay_session = lowercase SHA256(the 32-byte AuthChallenge)` binds controller approval to one actual receiver socket whose authentication and registration completed. The receiver derives it from the ordinary challenge and supplies it to its authenticated controller. No extra upstream authentication frame is added. Connection authority lives in `PresenceBindingDurableObject`; the receiver fingerprint coordinator keeps an index only. It cannot grant access without current connection authority. Renewal uses the same generation/epoch/session and a fresh nonce, normally every 45 seconds. Explicit whole-connection rotation requires a higher generation, new epoch and fresh authenticated relay session. Revocation fences immediately in the authority; durable generation/revocation evidence is never pruned with the lease. A stale command cannot revive it. Revocation does not claim cryptographic deletion of backups. Controller key/certificate retirement requires explicit connection revocation or waiting out existing leases before removing the old root; coordinated rotation/deployed identity policy remains an operational gate.
+
+Control delivery can be uncertain: authority may commit before its receiver index or HTTP acknowledgment completes. A missing acknowledgment or 409 is not proof of rollback. Recovery may retry the same authorized registration tuple/generation with a fresh nonce and current timestamps; it must not rotate the epoch or repeat a credential release blindly. A terminal revocation keeps its fence even if its reply is lost. An index conflict remains denied until ownership/provisioning is corrected; it never falls back to a public lookup.
+
+The authenticated receiver queries only its bound peer. Existing 600/IP/minute and 120/fingerprint/minute budgets include presence; registration/renewal allows at most 60/connection/60 seconds. Matching monotonic revocation remains available at admission exhaustion, with ownership/generation/replay checks and bounded nonce storage intact. Query IDs are 1–96 ASCII letters/digits/underscore/hyphen, deduplicated for 90 seconds in bounded gateway storage (256 entries). Unauthorized queries close with fixed 1008 and no peer lookup. Peer liveness comes from its globally addressed fingerprint coordinator, not a local isolate map. At most five gateway probes run in parallel with a two-second overall deadline; any verified live socket proves online, all confirmed closed/absent proves offline, and uncertainty yields no response. The whole query chain has a four-second server deadline, including authority RPCs; late success/denial cannot emit a response or close the socket. Receiver query deadline/cache expiry remains 5/90 seconds; presence is never proof of vault unlock, fresh approval, or key authority.
+
+## Retention Cron and evidence limits
+
+The daily `0 4 * * *` handler calls the shared real D1 repository once with batch size 50: audit older than 90 days, terminal grants older than 30 days (notification rows cascade), and retired key-free connection metadata older than 24 hours. Active grants and append-only revocation evidence survive. Further daily ticks continue remaining rows; this bounded primitive does not guarantee backlog clearance or a production retention SLA without measured scheduling/capacity. `STATUS_KV` stores only `retention:last-run` with timestamp/counts and a two-day TTL; it is job health, not the 45-second presence cache or an authorization source. Failures invalidate stale job health where possible, log fixed event metadata, and fail the scheduled event. No raw SQL/binding exception reaches logs.
+
+Actual local Wrangler/workerd tests exercise canonical presence and tenant isolation with synthetic identities, native D1 purge and KV metadata. The local-only test entry injects synthetic trusted CF metadata; the deployed Worker has no such bypass. These tests do not establish real edge certificate issuance/revocation, deployed Access policy, browser receiver support, host eviction, native approval or production capacity. Promotion must retain all three DO exports/bindings and migrations (`v1`, `v2-connection-gateway`, `v3-presence-binding`), Cron, D1/KV and default-deny trust variables; native `APP_ENV=production` remains closed until separate gates are satisfied.

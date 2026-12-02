@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@salir/gbb-common": "workspace:*",
-    "cborg": "^7.0.0"
+    "cborg": "^7.0.0",
+    "drizzle-orm": "^0.45.4"
   }
 }

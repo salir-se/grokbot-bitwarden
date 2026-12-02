@@ -1,12 +1,19 @@
 import { buildHealthResponse } from "./core/health.ts";
+import { controlPresence } from "./core/presence-control.ts";
+import { runRetention } from "./core/retention.ts";
 import type { RelayEnv } from "./durable-objects.ts";
 export { ConnectionGatewayDurableObject, PeerRelayDurableObject } from "./durable-objects.ts";
+export { PresenceBindingDurableObject } from "./presence-binding.ts";
 
 export default {
+  async scheduled(event: { scheduledTime: number }, env: RelayEnv): Promise<void> {
+    await runRetention(env, event.scheduledTime);
+  },
   async fetch(request: Request, env?: RelayEnv): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET")
       return Response.json(buildHealthResponse());
+    if (url.pathname === "/control/presence") return controlPresence(request, env);
     if (url.pathname !== "/ws" && url.pathname !== "/") return new Response(null, { status: 404 });
     if (request.method !== "GET") return new Response(null, { status: 405 });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
