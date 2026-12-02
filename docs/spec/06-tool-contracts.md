@@ -274,6 +274,7 @@ Approval note (mandatory per-grant state-change notification; never wait for the
       "items": {
         "type": "object",
         "required": ["entry_id", "website", "state", "revision"],
+        "allOf": [{ "if": { "properties": { "state": { "const": "granted" } }, "required": ["state"] }, "then": { "required": ["expires_at"] } }],
         "additionalProperties": false,
         "properties": {
           "entry_id": { "type": "string" },
@@ -281,7 +282,7 @@ Approval note (mandatory per-grant state-change notification; never wait for the
           "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "cancelled", "error", "expired", "revoked", "consumed"] },
           "revision": { "type": "integer", "minimum": 1 },
           "expires_at": { "type": "string", "format": "date-time", "description": "Absolute server deadline; required by the behavioral contract when state is granted." },
-          "expires_in_s": { "type": "integer", "description": "present when granted" },
+          "expires_in_s": { "type": "integer", "minimum": 0, "description": "Advisory remaining time at dispatch; never authorization to fill." },
           "error_code": { "$ref": "grokbot:keychain/error-code" }
         }
       }

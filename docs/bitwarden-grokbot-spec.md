@@ -1,6 +1,6 @@
 # Bitwarden native credential-provider integration for Grok Bot: full spec (single file)
 
-_Concatenation of the files in docs/spec/. Generated 2026-12-02 (DRAFT v3)._
+_Generated from docs/spec/ on 2026-12-02 (DRAFT v3). Relative file links are rebased for this location; split files are the editable sources._
 
 
 <!-- ===== docs/spec/README.md ===== -->
@@ -20,7 +20,7 @@ For implementing and reviewing this draft, `04` defines requirements, `06` defin
 
 The draft baseline retains TOTP and account creation in P2, Secrets Manager in P3, and the existing 10k-connections-per-region capacity target. The technical-CLI onboarding limitation is explicit. Brainstorming proposals to change those phase/capacity decisions remain pending, rather than silently becoming requirements.
 
-**Production activation is blocked** until the three decision bundles in [12 — Requirements resolution](12-requirements-resolution.md) are closed with evidence. In particular, stock Agent Access v0 cannot prove a response followed a fresh human decision instead of the client's approval cache. Documentation, mocks, schema checks, and sample-data isolation experiments can proceed without weakening SEC-2.
+**Production activation is blocked** until the three decision bundles in [12 — Requirements resolution](spec/12-requirements-resolution.md) are closed with evidence. In particular, stock Agent Access v0 cannot prove a response followed a fresh human decision instead of the client's approval cache. Documentation, mocks, schema checks, and sample-data isolation experiments can proceed without weakening SEC-2.
 
 ## Files (read in this order)
 
@@ -40,7 +40,7 @@ The draft baseline retains TOTP and account creation in P2, Secrets Manager in P
 | 11 | 11-gap-analysis-and-research.md | Historical v1/v2 gap analysis (G-01..G-21) and source research |
 | 12 | 12-requirements-resolution.md | v3 resolution ledger, evidence, verification, execution order, and activation gates |
 
-The single-file concatenation of all of these is [bitwarden-grokbot-spec.md](../bitwarden-grokbot-spec.md).
+The single-file concatenation of all of these is [bitwarden-grokbot-spec.md](bitwarden-grokbot-spec.md).
 
 ---
 
@@ -423,7 +423,7 @@ Verification: given an unvalidated client or missing platform/data-policy gate, 
 
 Phase column: M = MVP, P2, P3. Priority: all MUST unless noted.
 
-Decision status: **DRAFT v3 — proposed requirements, not stakeholder approval or evidence of implementation.** New EARS statements use SHALL; existing MUST statements have the same normative intent within this draft. Evidence: protocol/client behavior is tier B ([G-02/G-04](11-gap-analysis-and-research.md)); new control mechanisms and operational defaults are tier C proposals. Production activation remains gated by [the resolution record](12-requirements-resolution.md).
+Decision status: **DRAFT v3 — proposed requirements, not stakeholder approval or evidence of implementation.** New EARS statements use SHALL; existing MUST statements have the same normative intent within this draft. Evidence: protocol/client behavior is tier B ([G-02/G-04](spec/11-gap-analysis-and-research.md)); new control mechanisms and operational defaults are tier C proposals. Production activation remains gated by [the resolution record](spec/12-requirements-resolution.md).
 
 ## 4.1 Functional requirements (FR)
 
@@ -904,6 +904,7 @@ Approval note (mandatory per-grant state-change notification; never wait for the
       "items": {
         "type": "object",
         "required": ["entry_id", "website", "state", "revision"],
+        "allOf": [{ "if": { "properties": { "state": { "const": "granted" } }, "required": ["state"] }, "then": { "required": ["expires_at"] } }],
         "additionalProperties": false,
         "properties": {
           "entry_id": { "type": "string" },
@@ -911,7 +912,7 @@ Approval note (mandatory per-grant state-change notification; never wait for the
           "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "cancelled", "error", "expired", "revoked", "consumed"] },
           "revision": { "type": "integer", "minimum": 1 },
           "expires_at": { "type": "string", "format": "date-time", "description": "Absolute server deadline; required by the behavioral contract when state is granted." },
-          "expires_in_s": { "type": "integer", "description": "present when granted" },
+          "expires_in_s": { "type": "integer", "minimum": 0, "description": "Advisory remaining time at dispatch; never authorization to fill." },
           "error_code": { "$ref": "grokbot:keychain/error-code" }
         }
       }
@@ -1647,13 +1648,13 @@ Status of all ADRs: **Proposed — DRAFT v3 alignment** (for SpaceXAI/implemente
 
 ## ADR-7..ADR-9 and v3 precedence
 
-These summaries do not supersede the full proposed ADRs or the canonical contracts in [06](06-tool-contracts.md) and [07](07-architecture.md).
+These summaries do not supersede the full proposed ADRs or the canonical contracts in [06](spec/06-tool-contracts.md) and [07](spec/07-architecture.md).
 
 | ADR | Proposed decision | Unclosed validation gate |
 |-----|-------------------|--------------------------|
-| [ADR-007](../adr/0007-self-hosted-hardened-ap-relay-with-presence.md) | Harden self-hosted relay; use only the managed presence profile v1 in §7.8. | Exact profile/ACL/correlation/freshness and pinned-stock-client compatibility proof. No guessed upstream capability. |
-| [ADR-008](../adr/0008-browser-cdp-control-plane-isolation.md) | Host-isolated browser/CDP; authenticated filtered broker; masking active before input and retained for residual values. | Real-topology isolation and post-failure DOM/accessibility/screenshot tests. |
-| [ADR-009](../adr/0009-credential-provider-abstraction-and-dispatch.md) | Shared provider dispatch with authenticated grant ownership, per-grant/per-browser exclusion, and observable async lifecycle. | Cross-user/conversation rejection, concurrent fill, uncertain submission, and existing-provider regression tests. |
+| [ADR-007](adr/0007-self-hosted-hardened-ap-relay-with-presence.md) | Harden self-hosted relay; use only the managed presence profile v1 in §7.8. | Exact profile/ACL/correlation/freshness and pinned-stock-client compatibility proof. No guessed upstream capability. |
+| [ADR-008](adr/0008-browser-cdp-control-plane-isolation.md) | Host-isolated browser/CDP; authenticated filtered broker; masking active before input and retained for residual values. | Real-topology isolation and post-failure DOM/accessibility/screenshot tests. |
+| [ADR-009](adr/0009-credential-provider-abstraction-and-dispatch.md) | Shared provider dispatch with authenticated grant ownership, per-grant/per-browser exclusion, and observable async lifecycle. | Cross-user/conversation rejection, concurrent fill, uncertain submission, and existing-provider regression tests. |
 
 The full ADRs remain Proposed. Brainstorming scope changes are alternatives until accepted explicitly; they do not promote TOTP to MVP or reduce NFR-7's 10k target by themselves.
 
@@ -1823,7 +1824,7 @@ Stage 0 internal (owner's account only, sample vault). Stage 1 opt-in beta for u
 # 11. Gap Analysis, Research Findings, and Spec Remediation
 
 Date: 2026-12-02.
-Historical scope: this chapter records the v1/v2 audit and recommendations. Its quoted defects and proposed fixes are not a current completion report. The v3 [resolution ledger](12-requirements-resolution.md) records remaining contradictions, adopted draft contracts, and production gates; in particular, fresh per-item human approval is not guaranteed by stock Agent Access v0.
+Historical scope: this chapter records the v1/v2 audit and recommendations. Its quoted defects and proposed fixes are not a current completion report. The v3 [resolution ledger](spec/12-requirements-resolution.md) records remaining contradictions, adopted draft contracts, and production gates; in particular, fresh per-item human approval is not guaranteed by stock Agent Access v0.
 Scope: Complete audit of the Bitwarden native credential-provider specification pack (`README.md`, `01-references.md` through `10-interim-and-feature-request.md`), identification of technical, security, protocol, and contract gaps, and primary-source research covering each gap.
 
 Evidence tags follow `README.md`:
@@ -2238,7 +2239,7 @@ Evidence checked during this pass:
 - [Agent Access protocol v0 at commit `512756278c41d19314b462ca978c40d29c51bd36`](https://github.com/bitwarden/agent-access/blob/512756278c41d19314b462ca978c40d29c51bd36/protocol-v0.md): request decisions may come from a policy engine; no advertised proof of a fresh human action. Tier B.
 - [`aac listen` at the same commit](https://github.com/bitwarden/agent-access/blob/512756278c41d19314b462ca978c40d29c51bd36/crates/ap-cli/src/command/listen.rs): timed approval cache permits repeated credential release without a new prompt. Tier B. This is the protocol/client evidence baseline, not a claim that the commit is the latest release.
 - [EARS author guidance](https://alistairmavin.com/ears/): event, state, unwanted-behavior and ubiquitous requirement patterns. Tier B.
-- Local [requirements](04-requirements.md), [contracts](06-tool-contracts.md), [architecture](07-architecture.md), nine Proposed ADRs, and [platform analysis](../analysis/grokbot-platform-integration-analysis.md), including its locally supplied PDF. These establish the draft's promises and constraints, not proof of actual Grok Bot runtime capabilities. Tier C; deployment capabilities remain tier D until validated.
+- Local [requirements](spec/04-requirements.md), [contracts](spec/06-tool-contracts.md), [architecture](spec/07-architecture.md), nine Proposed ADRs, and [platform analysis](analysis/grokbot-platform-integration-analysis.md), including its locally supplied PDF. These establish the draft's promises and constraints, not proof of actual Grok Bot runtime capabilities. Tier C; deployment capabilities remain tier D until validated.
 
 ## Resolution ledger
 
