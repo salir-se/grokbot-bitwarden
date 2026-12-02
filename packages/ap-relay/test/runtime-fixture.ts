@@ -1,0 +1,154 @@
+import type {
+  DurableObjectId,
+  DurableObjectState,
+  WebSocket as RelaySocket,
+} from "@cloudflare/workers-types";
+
+import {
+  ConnectionGatewayDurableObject,
+  PeerRelayDurableObject,
+  type RelayEnv,
+} from "../src/durable-objects.ts";
+
+export class Socket {
+  readyState = 1;
+  sent: string[] = [];
+  closed: Array<number | undefined> = [];
+  failSend = false;
+  attachment: unknown;
+  send(value: string) {
+    if (this.failSend) throw new Error("Synthetic socket failure");
+    this.sent.push(value);
+  }
+  close(code?: number) {
+    this.closed.push(code);
+    this.readyState = 3;
+  }
+  serializeAttachment(value: unknown) {
+    this.attachment = structuredClone(value);
+  }
+  deserializeAttachment(): unknown {
+    return structuredClone(this.attachment);
+  }
+}
+
+export function relayFixture() {
+  let time = 10_000;
+  let sequence = 0;
+  const peers = new Map<
+    string,
+    { instance: PeerRelayDurableObject; context: ReturnType<typeof context> }
+  >();
+  const gateways = new Map<
+    string,
+    { instance: ConnectionGatewayDurableObject; context: ReturnType<typeof context> }
+  >();
+  const id = (value: string) => ({ toString: () => value }) as DurableObjectId;
+
+  function context(name: string) {
+    const values = new Map<string, unknown>();
+    const sockets: Socket[] = [];
+    let alarm: number | null = null;
+    const state = {
+      id: id(name),
+      getWebSockets: () => sockets,
+      acceptWebSocket: (socket: Socket) => sockets.push(socket),
+      blockConcurrencyWhile: async <T>(callback: () => Promise<T>) => await callback(),
+      storage: {
+        get: async <T>(key: string) => structuredClone(values.get(key)) as T | undefined,
+        put: async (key: string, value: unknown) => {
+          values.set(key, structuredClone(value));
+        },
+        setAlarm: async (value: number) => {
+          alarm = value;
+        },
+        deleteAlarm: async () => {
+          alarm = null;
+        },
+      },
+    };
+    return { state: state as unknown as DurableObjectState, sockets, values, alarm: () => alarm };
+  }
+
+  const env: RelayEnv = {
+    APP_ENV: "local",
+    PEER_RELAY_DO: {
+      idFromName: id,
+      idFromString: id,
+      newUniqueId: () => id("not-used"),
+      get: (identifier) => ({
+        fetch: async (incoming) => {
+          const name = identifier.toString();
+          if (!peers.has(name)) {
+            const ctx = context(name);
+            peers.set(name, {
+              instance: new PeerRelayDurableObject(ctx.state, env, () => time),
+              context: ctx,
+            });
+          }
+          return await peers
+            .get(name)!
+            .instance.fetch(typeof incoming === "string" ? new Request(incoming) : incoming);
+        },
+      }),
+    },
+    CONNECTION_GATEWAY_DO: {
+      idFromName: id,
+      idFromString: id,
+      newUniqueId: () => {
+        const name = (++sequence).toString(16).padStart(64, "0");
+        const ctx = context(name);
+        gateways.set(name, {
+          instance: new ConnectionGatewayDurableObject(ctx.state, env, () => time),
+          context: ctx,
+        });
+        return id(name);
+      },
+      get: (identifier) => ({
+        fetch: async (incoming) => {
+          const item = gateways.get(identifier.toString());
+          if (!item) return new Response(null, { status: 410 });
+          return await item.instance.fetch(
+            typeof incoming === "string" ? new Request(incoming) : incoming,
+          );
+        },
+      }),
+    },
+  };
+  return {
+    env,
+    peers,
+    gateways,
+    now: () => time,
+    advance: (amount: number) => {
+      time += amount;
+    },
+    async connect(ip = "a".repeat(64)) {
+      const identity = env.CONNECTION_GATEWAY_DO.newUniqueId();
+      const item = gateways.get(identity.toString())!;
+      const response = await item.instance.fetch(
+        new Request("https://internal/connect", {
+          headers: { Upgrade: "websocket", "x-relay-ip-key": ip },
+        }),
+      );
+      return { ...item, response, identity: identity.toString(), socket: item.context.sockets[0]! };
+    },
+    async peerRequest(fingerprint: string, path: string, value: unknown) {
+      return await env.PEER_RELAY_DO.get(id(fingerprint)).fetch(
+        new Request(`https://internal${path}`, { method: "POST", body: JSON.stringify(value) }),
+      );
+    },
+    restoreGateway(name: string) {
+      const item = gateways.get(name)!;
+      item.instance = new ConnectionGatewayDurableObject(item.context.state, env, () => time);
+      return item.instance;
+    },
+    restorePeer(name: string) {
+      const item = peers.get(name)!;
+      item.instance = new PeerRelayDurableObject(item.context.state, env, () => time);
+      return item.instance;
+    },
+  };
+}
+
+export const asSocket = (socket: Socket) => socket as unknown as RelaySocket;

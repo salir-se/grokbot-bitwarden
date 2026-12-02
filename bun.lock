@@ -5,6 +5,7 @@
     "": {
       "name": "grokbot-bitwarden",
       "devDependencies": {
+        "@cloudflare/workers-types": "^5.20261201.1",
         "@types/bun": "latest",
         "pele": "^1.13.0",
       },
@@ -14,6 +15,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@salir/gbb-common": "workspace:*",
+        "cborg": "^7.0.0",
       },
     },
     "packages/common": {
@@ -54,6 +56,8 @@
     },
   },
   "packages": {
+    "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261201.1", "", {}, "sha512-L34Vr3QDacBmZY9nVxyqU/dj6XNgl/c+MduZDcxlwE9f4qH7uifcyIfDHmdekn6XFL0VMzpj6Z7QVnuFZ30pug=="],
+
     "@salir/gbb-ap-relay": ["@salir/gbb-ap-relay@workspace:packages/ap-relay"],
 
     "@salir/gbb-common": ["@salir/gbb-common@workspace:packages/common"],
@@ -73,6 +77,8 @@
     "@types/node": ["@types/node@26.6.11", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ=="],
 
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
+
+    "cborg": ["cborg@7.0.0", "", { "bin": { "cborg": "lib/bin.js" } }, "sha512-YYXJ+ozY26INm46oz2P+iOww/LhrfgPz2CuHaskDcitt0rKyh6LlWhNCfMlxxcdD+k7m0TspkRvcPPXAGYzZ8w=="],
 
     "pele": ["pele@1.13.0", "", {}, "sha512-Ie8UKY9x00MsuR3jO6AzUwzK2Z6MIV3Tf4EDdITiuk8Uaz8K7g0R082WqsqNaSU8DdgkrRvZThzhit83mi/uiw=="],
 

@@ -1,0 +1,14 @@
+{
+  "provenance": {
+    "upstream": "https://github.com/bitwarden/agent-access/tree/v0.11.0",
+    "commit": "3b000d15af71be5ddcf8893b099f3a66d386be9d",
+    "method": "Independently derived from pinned ap-noise and ap-proxy-protocol source; node:crypto/OpenSSL X25519, ChaChaPoly, SHA256, HMAC and Ed25519; standalone HChaCha and CBOR oracle; NOT exported by aac or captured from a live peer."
+  },
+  "auth": {
+    "challenge": "2222222222222222222222222222222222222222222222222222222222222222",
+    "publicKey": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "fingerprint": "10ba682c8ad13513971e8b56881aab8bd702bb807796eca81932c735a94d6e6d",
+    "coseKey": "a4010103272027215820d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "coseSignature": "8443a10127a0582022222222222222222222222222222222222222222222222222222222222222225840c4b371034c0d5a237e488cc2ee251c25921803e405ffb3693bc9db400bc8b6751db32b0a7f9099c2063b5d3bea18b1b730dfb097e9b227cd8e71d97e70dbee03"
+  }
+}

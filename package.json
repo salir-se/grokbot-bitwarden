@@ -21,6 +21,7 @@
     "verify": "bun run format:check && bun run typecheck && bun run test && bun run check:docs && bun run check:licenses && bun run check:secrets"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
     "@types/bun": "latest",
     "pele": "^1.13.0"
   }
