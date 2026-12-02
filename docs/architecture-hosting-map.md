@@ -168,19 +168,17 @@ flowchart TB
   classDef db fill:#2B6CB0,stroke:#1A4971,color:#FFFFFF
 
   subgraph LAPTOP["Deployment Node: Developer Laptop (macOS / Linux, mise + Bun 1.4.5)"]
-    subgraph TIER0["Tier 0: Native Zero-Docker Process Group (mise run test / dev)"]
+    subgraph TIER0["Zero-Docker Local Runtime (wrangler dev + bun)"]
       FUC["packages/fake-user-client\nScriptable Protocol v0 FUC"]:::our_container
-      RELAY_L["packages/ap-relay\nBun.serve or wrangler dev"]:::our_container
+      RELAY_L["packages/ap-relay\nwrangler dev (Local Durable Objects + D1 + KV)"]:::our_container
       FE_L["packages/fill-executor\nLocalDevKms + bun:sqlite"]:::our_container
       LAB["packages/login-lab\nLocal HTTPS Test Site"]:::our_container
-      MCP_L["packages/mcp-plugin\nLocal Streamable HTTP MCP"]:::our_container
+      MCP_L["packages/mcp-plugin\nwrangler dev (Local Streamable HTTP MCP)"]:::our_container
       E2E["packages/e2e-tests\nFlashwright + T-SEC-01 Canary"]:::our_container
     end
 
-    subgraph TIER1["Tier 1 (Optional): infra/compose.local.yaml (127.0.0.1 only)"]
-      PG[("PostgreSQL 16 Alpine\n127.0.0.1:5432")]:::db
-      VK[("Valkey 8 Alpine\n127.0.0.1:6379")]:::db
-      VW[("Vaultwarden Alpine (profile: e2e)\nSelf-Hosted Test Vault 127.0.0.1:8088")]:::db
+    subgraph TIER1["Optional E2E Vault: infra/compose.local.yaml (127.0.0.1 only)"]
+      VW[("Vaultwarden Alpine (~20 MB RAM)\nSelf-Hosted Test Vault 127.0.0.1:8088")]:::db
     end
 
     FUC <-->|"Noise_NNpsk2 WS"| RELAY_L
@@ -188,9 +186,7 @@ flowchart TB
     FE_L -->|"Unix Socket CDP"| LAB
     E2E --> LAB
     E2E --> FE_L
-    FE_L -.-> PG
-    RELAY_L -.-> VK
-    FUC -.->|"Real bw CLI E2E (dev:e2e)"| VW
+    FUC -.->|"Real bw CLI E2E (mise run dev:e2e)"| VW
   end
 ```
 

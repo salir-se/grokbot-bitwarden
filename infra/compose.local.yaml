@@ -1,41 +1,13 @@
-# Tier 1 local-first infrastructure stack (ADR-011)
-# Start: mise run dev:infra | Stop: mise run dev:down
-# All ports are bound strictly to 127.0.0.1 for single-laptop isolation.
+# Optional local self-hosted Bitwarden-compatible server (Vaultwarden) for real-vault E2E testing.
+# Core app services (Workers, Durable Objects, D1, KV) run 100% natively via `wrangler dev` + `bun`
+# with ZERO Postgres, ZERO Valkey, and ZERO Docker required (ADR-011, ADR-013).
+#
+# Start: mise run dev:e2e | Stop: mise run dev:down
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: grokbot-bitwarden-postgres
-    environment:
-      POSTGRES_USER: grokbot
-      POSTGRES_PASSWORD: grokbot_dev_only_password
-      POSTGRES_DB: grokbot_bitwarden
-    ports:
-      - "127.0.0.1:5432:5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U grokbot -d grokbot_bitwarden"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    volumes:
-      - pg_data:/var/lib/postgresql/data
-
-  valkey:
-    image: valkey/valkey:8-alpine
-    container_name: grokbot-bitwarden-valkey
-    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb"]
-    ports:
-      - "127.0.0.1:6379:6379"
-    healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
   vaultwarden:
     image: vaultwarden/server:alpine
     container_name: grokbot-bitwarden-e2e-vault
-    profiles: ["e2e"]
     environment:
       DOMAIN: "http://127.0.0.1:8088"
       SIGNUPS_ALLOWED: "true"
@@ -53,5 +25,4 @@ services:
       - vw_data:/data
 
 volumes:
-  pg_data:
   vw_data:

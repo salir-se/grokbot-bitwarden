@@ -1,10 +1,11 @@
 # Temporary folder for sharing files with the AI assistant
 .inbox/
 
-# Bun / Node / TypeScript
+# Bun / Node / TypeScript / Cloudflare Wrangler
 node_modules/
 dist/
 coverage/
+.wrangler/
 *.tsbuildinfo
 
 # Local dev secrets & ephemeral state

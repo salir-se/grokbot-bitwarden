@@ -34,14 +34,14 @@ At the same time, local-dev conveniences (such as a software KMS mock or in-memo
 We adopt a **"Local-First" execution principle**: every component in the Bun monorepo (`ADR-010`) MUST be runnable and testable on a single developer laptop without cloud accounts or external network dependencies.
 
 1. **Pluggable TypeScript Adapter Interfaces:**
-   - `KmsProvider`: `LocalDevKms` (ephemeral random 32-byte `Uint8Array` key in RAM; **hard-rejected if `GROKBOT_ENV=production`**) vs. `CloudKmsProvider` (AWS/GCP/Azure KMS in prod).
-   - `RelayBackplane`: `InMemoryBackplane` (zero-dependency laptop default) vs. `ValkeyBackplane` (multi-AZ production HA, `WA-REL-02`).
-   - `MetadataStore`: `SqliteStore` (`bun:sqlite` for zero-Docker laptop tests) vs. `PostgresStore` (PostgreSQL 16 + `pg_partman` in Tier 1 local & prod).
+   - `KmsProvider`: `LocalDevKms` (ephemeral random 32-byte `Uint8Array` key in RAM; **hard-rejected if `GROKBOT_ENV=production`**) vs. `CloudKmsProvider` (AWS/GCP KMS in prod).
+   - `RelayTransport`: `Cloudflare Durable Objects` (`wrangler dev` locally and Cloudflare Edge in prod — zero Valkey/Redis needed, `ADR-013`) + `Bun.serve` fallback for unit tests.
+   - `MetadataStore`: **SQLite everywhere** — `bun:sqlite` / `wrangler d1 --local` on the laptop, **Cloudflare D1** in production (1:1 SQL dialect parity, zero PostgreSQL needed).
    - `BrowserTransport`: local Chromium CDP over Unix domain socket (`/tmp/grokbot-dev-cdp.sock`) matching the host-only Unix socket contract of `ADR-008`.
-2. **Two Local Execution Tiers (via `mise.toml` tasks):**
-   - **Tier 0 — Zero-Docker (`mise run test` / `mise run dev`):** Runs `ap-relay` (in-memory) + `fill-executor` (`LocalDevKms`, `bun:sqlite`) + `fake-user-client` + `login-lab` directly with `bun` in `< 2 s`.
-   - **Tier 1 — Full Production-Like Local Stack (`mise run dev:infra`):** `docker compose -f infra/compose.local.yaml up` boots PostgreSQL 16, Valkey 8, and optional local OpenTelemetry (`< 1.5 GB` total RAM).
-3. **Sample-Data-Only Real-Vault Lab:** Developers testing with real `aac listen` locally MUST use a throwaway sample vault or `aac listen --provider example` (`ADR-006`).
+2. **Zero-Docker Default + Optional E2E Vault (via `mise.toml` tasks):**
+   - **Default — Zero-Docker (`mise run test` / `wrangler dev`):** Runs `ap-relay` (local Durable Objects + D1 + KV via `wrangler dev`), `mcp-plugin`, `fill-executor` (`LocalDevKms` + `bun:sqlite`), `fake-user-client`, and `login-lab` natively on the laptop in `< 2 s` with **no Postgres, no Valkey, and no Docker**.
+   - **Optional Real-Vault E2E (`mise run dev:e2e`):** `docker compose -f infra/compose.local.yaml up -d` starts a single ~20 MB `Vaultwarden` container (`127.0.0.1:8088`) for real `bw` CLI + `aac listen` E2E tests against a throwaway vault.
+3. **Sample-Data-Only Real-Vault Lab:** Developers testing with real `aac listen` locally MUST use the local `Vaultwarden` container or `aac listen --provider example` (`ADR-006`).
 
 ## Consequences
 
