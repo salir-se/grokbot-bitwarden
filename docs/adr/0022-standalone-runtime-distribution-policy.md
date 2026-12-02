@@ -72,6 +72,8 @@ The exception does not extend to application/npm dependencies, browser receiver 
 - [ ] Qualify applicable third-party texts/notices and corresponding source/material availability.
 - [ ] Demonstrate the required replacement-runtime/rebuild procedure; do not treat an upstream summary as proof of this project's complete package.
 
+The [local x64 source/replacement proof](../analysis/bun-1.4.5-runtime-relink-evidence.md) now demonstrates a real native-library modification, runtime relink and standalone application repack. It uses a different system-library profile from the official runtime; correspondence and material delivery for the actual shipping package remain unfinished.
+
 ### Future Considerations
 
 - [ ] Bind the complete inventory, notice/source materials and test evidence to artifact checksums/provenance.
