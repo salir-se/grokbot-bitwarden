@@ -67,7 +67,7 @@ jobs that explicitly target them. CI also carries variables that exist **nowhere
 credentials — which live in GitHub Environment Secrets, never in a Worker runtime or client UI
 bundle.
 
-> **Current-state alignment.** Today [`mise.toml`](../../mise.toml) sets `GROKBOT_ENV = "development"`
+> **Current-state alignment.** Today [`mise.toml`](../../.mise.toml) sets `GROKBOT_ENV = "development"`
 > and auto-loads `secrets/dev.enc.json` as the local-first baseline (`ADR-011`). As `packages/ap-relay`,
 > `packages/mcp-plugin`, and `packages/fill-executor` are scaffolded, all config loaders must adopt
 > the explicit `APP_ENV` / `CONFIG_PROFILE` split and keep `GROKBOT_ENV` mapped solely at the config
@@ -79,7 +79,7 @@ Prefer standard project tooling over ad-hoc machine setup. These tools *deliver 
 configuration; they do not replace the configuration contract. `.env.example.d/*.env` remains the
 registry, and TypeScript + `arktype` validation remain the runtime safety gate.
 
-- **`mise`** ([`mise.toml`](../../mise.toml), `ADR-010`/`ADR-011`) for pinned tool/runtime versions
+- **`mise`** ([`mise.toml`](../../.mise.toml), `ADR-010`/`ADR-011`) for pinned tool/runtime versions
   (`bun`, `lefthook`, `sops`, `age`, `wrangler`) and env bootstrap, so developers and GitHub Actions
   (`jdx/mise-action`, `ADR-012`) use identical versions and env-loading shapes.
 - **sops + age** ([`.sops.yaml`](../../.sops.yaml), [`secrets/README.md`](../../secrets/README.md))

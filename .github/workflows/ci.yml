@@ -37,9 +37,9 @@ jobs:
               - "secrets/**"
               - "package.json"
               - "bun.lock"
-              - "bunfig.toml"
+              - ".bunfig.toml"
               - "tsconfig*.json"
-              - "mise.toml"
+              - ".mise.toml"
 
   docs-check:
     name: Docs link & package README integrity

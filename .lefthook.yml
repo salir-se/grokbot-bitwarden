@@ -6,11 +6,11 @@ pre-commit:
   commands:
     bun-fmt:
       glob: "*.{ts,tsx,js,jsx,json,jsonc}"
-      run: bun fmt --no-script --no-error-on-unmatched-pattern {staged_files}
+      run: bun --config=.bunfig.toml fmt --no-script --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
     typecheck:
       glob: "*.{ts,tsx}"
-      run: bun check --no-script
+      run: bun --config=.bunfig.toml check --no-script
     test-affected:
       glob: "*.{ts,tsx}"
       run: bun test
@@ -25,9 +25,9 @@ pre-push:
   parallel: true
   commands:
     fmt-check:
-      run: bun fmt --no-script --check
+      run: bun --config=.bunfig.toml fmt --no-script --check
     typecheck:
-      run: bun check --no-script
+      run: bun --config=.bunfig.toml check --no-script
     test:
       run: bun test
     docs-links:

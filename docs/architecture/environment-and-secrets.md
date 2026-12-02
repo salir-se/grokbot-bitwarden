@@ -11,7 +11,7 @@
 > ingest tokens, Cloud KMS configuration, deploy tokens). End-user Bitwarden vault credentials,
 > master passwords, TOTP secrets, and pairing session keys are **never** stored here.
 
-**`mise`** ([`mise.toml`](../../mise.toml), `ADR-010`, `ADR-011`) manages pinned tool versions
+**`mise`** ([`mise.toml`](../../.mise.toml), `ADR-010`, `ADR-011`) manages pinned tool versions
 (`bun`, `lefthook`, `sops`, `age`, and `wrangler` for Cloudflare deploys) and loads SOPS-encrypted
 JSON secrets automatically using a project-unique `age` keypair.
 
@@ -44,7 +44,7 @@ Each repository checkout uses a **project-unique** `age` identity stored strictl
 git-ignored `.secrets/` directory — never in `~/.config/sops/age/keys.txt` or shared across other
 repositories:
 
-- [`mise.toml`](../../mise.toml) exports:
+- [`mise.toml`](../../.mise.toml) exports:
   - `SOPS_AGE_KEY_FILE = "{{config_root}}/.secrets/age.key"`
   - `MISE_SOPS_AGE_KEY_FILE = "{{config_root}}/.secrets/age.key"`
 - Bootstrap a new keypair with:
