@@ -2,6 +2,7 @@
 
 All project documentation lives under `docs/`:
 
+- **[Project Vocabulary Index](vocabulary.md)** — Canonical domain names, naming rules, topic shards (`docs/vocabulary/`), and collision map (adapted from `salir-se/salir`).
 - **[Architecture & Hosting Ownership Map](architecture-hosting-map.md)** — C4 Model Mermaid diagrams & ownership matrix showing where our code runs, who hosts each component (Cloudflare vs. SpaceXSI vs. User Device vs. Laptop), and secret boundaries.
 
 ## 0. Engineering & Security Standards (`docs/architecture/`)
