@@ -13,25 +13,25 @@ afterEach(async () => {
 
 describe("login-lab local test server", () => {
   test("starts on ephemeral port 0 and serves /health", async () => {
-    // Given
+    // Given: a local login-lab fixture server started with default ephemeral port allocation
     activeServer = startLoginLabServer();
 
-    // When
+    // When: a health check request is sent to the server
     const response = await fetch(`${activeServer.baseUrl}/health`);
     const body = (await response.json()) as { ok: boolean; service: string };
 
-    // Then
+    // Then: the server binds to a live port and reports healthy status
     expect(activeServer.port).toBeGreaterThan(0);
     expect(response.status).toBe(200);
     expect(body).toEqual({ ok: true, service: "login-lab" });
   });
 
   test("serves standard login form and accepts valid POST credentials without echoing password", async () => {
-    // Given
+    // Given: a running login-lab server and a canary password that must never be echoed back
     activeServer = startLoginLabServer({ port: 0 });
     const canaryPassword = "CNRY-never-echo-this-password";
 
-    // When
+    // When: the standard login page is loaded and valid and invalid credentials are submitted
     const getRes = await fetch(`${activeServer.baseUrl}/login/standard`);
     const formHtml = await getRes.text();
 
@@ -51,12 +51,13 @@ describe("login-lab local test server", () => {
       body: new URLSearchParams({ username: "canary.user@example.test", password: "" }),
     });
 
-    // Then
+    // Then: the login form uses POST with a real password field
     expect(getRes.status).toBe(200);
     expect(formHtml).toContain('method="POST"');
     expect(formHtml).toContain('action="/login/standard"');
     expect(formHtml).toContain('type="password"');
 
+    // And: valid credentials return a signed-in page without echoing the password, while empty passwords are rejected
     expect(postRes.status).toBe(200);
     expect(signedInHtml).toContain("Signed in");
     expect(signedInHtml).not.toContain(canaryPassword);
@@ -65,14 +66,14 @@ describe("login-lab local test server", () => {
   });
 
   test("serves delayed SPA login page for MutationObserver wait testing (E-3)", async () => {
-    // Given
+    // Given: a login-lab server configured with a 250 ms SPA rendering delay
     activeServer = startLoginLabServer({ port: 0, spaDelayMs: 250 });
 
-    // When
+    // When: the delayed SPA sign-in fixture is requested
     const response = await fetch(`${activeServer.baseUrl}/login/spa`);
     const html = await response.text();
 
-    // Then
+    // Then: the page mounts a delayed script that injects the login form after the configured wait
     expect(response.status).toBe(200);
     expect(html).toContain('id="app"');
     expect(html).toContain("setTimeout");
@@ -81,12 +82,12 @@ describe("login-lab local test server", () => {
   });
 
   test("serves two-step TOTP login form and validates 6-digit TOTP codes without echoing secrets", async () => {
-    // Given
+    // Given: a running login-lab server with canary password and TOTP test values
     activeServer = startLoginLabServer({ port: 0 });
     const canaryPassword = "CNRY-totp-secret-password-999";
     const canaryTotp = "482910";
 
-    // When
+    // When: the TOTP login page is fetched and submitted with a valid 6-digit code and a malformed code
     const getRes = await fetch(`${activeServer.baseUrl}/login/totp`);
     const formHtml = await getRes.text();
 
@@ -111,11 +112,12 @@ describe("login-lab local test server", () => {
       }),
     });
 
-    // Then
+    // Then: the TOTP form exposes an authenticator code input
     expect(getRes.status).toBe(200);
     expect(formHtml).toContain('name="totp"');
     expect(formHtml).toContain('autocomplete="one-time-code"');
 
+    // And: valid 6-digit codes succeed without echoing secrets, while malformed codes return 400
     expect(okRes.status).toBe(200);
     expect(okHtml).toContain("MFA verified");
     expect(okHtml).not.toContain(canaryPassword);
@@ -125,10 +127,10 @@ describe("login-lab local test server", () => {
   });
 
   test("serves security trap routes for cross-origin iframe, GET form, text password, and prompt injection", async () => {
-    // Given
+    // Given: a running login-lab server hosting adversarial security trap fixtures
     activeServer = startLoginLabServer({ port: 0 });
 
-    // When
+    // When: each security trap route is fetched
     const iframeRes = await fetch(`${activeServer.baseUrl}/trap/cross-origin-iframe`);
     const iframeHtml = await iframeRes.text();
 
@@ -141,7 +143,7 @@ describe("login-lab local test server", () => {
     const injectionRes = await fetch(`${activeServer.baseUrl}/trap/prompt-injection`);
     const injectionHtml = await injectionRes.text();
 
-    // Then
+    // Then: each trap fixture serves the expected hostile pattern for fill-executor rejection tests
     expect(iframeRes.status).toBe(200);
     expect(iframeHtml).toContain("<iframe");
     expect(iframeHtml).toContain("https://cross-origin-login.invalid");
@@ -160,27 +162,27 @@ describe("login-lab local test server", () => {
   });
 
   test("returns 404 for unknown routes and 405 for unsupported HTTP methods", async () => {
-    // Given
+    // Given: a running login-lab server
     activeServer = startLoginLabServer({ port: 0 });
 
-    // When
+    // When: a client requests an unknown path and sends an unsupported method to /health
     const notFound = await fetch(`${activeServer.baseUrl}/does-not-exist`);
     const methodNotAllowed = await fetch(`${activeServer.baseUrl}/health`, { method: "POST" });
 
-    // Then
+    // Then: the server returns 404 Not Found and 405 Method Not Allowed respectively
     expect(notFound.status).toBe(404);
     expect(methodNotAllowed.status).toBe(405);
   });
 
   test("formats IPv6 loopback baseUrl with brackets so fetch succeeds", async () => {
-    // Given
+    // Given: a login-lab server bound explicitly to the IPv6 loopback interface
     activeServer = startLoginLabServer({ hostname: "::1", port: 0 });
 
-    // When
+    // When: the health endpoint is requested via the reported baseUrl
     const response = await fetch(`${activeServer.baseUrl}/health`);
     const body = (await response.json()) as { ok: boolean; service: string };
 
-    // Then
+    // Then: baseUrl brackets the IPv6 literal properly and the health check succeeds
     expect(activeServer.baseUrl).toBe(`http://[::1]:${activeServer.port}`);
     expect(response.status).toBe(200);
     expect(body).toEqual({ ok: true, service: "login-lab" });

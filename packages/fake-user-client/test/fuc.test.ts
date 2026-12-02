@@ -10,7 +10,7 @@ function decodeSecret(secret: SecretBytes): string {
 
 describe("FakeUserClient (FUC) credential request modes", () => {
   test("approves a matching domain with fresh human approval and cloned SecretBytes", async () => {
-    // Given
+    // Given: an unlocked test vault holding a canary login for the target site in fresh-approval mode
     const canary = createCanaryVaultItem({
       internalItemId: "bw-item-001",
       name: "Login Lab Primary",
@@ -22,13 +22,13 @@ describe("FakeUserClient (FUC) credential request modes", () => {
     });
     const requestId = createRequestId();
 
-    // When
+    // When: a credential request arrives for that domain with uppercase casing
     const response = await fuc.handleCredentialRequest({
       requestId,
       domain: "LOGIN-LAB.EXAMPLE.TEST",
     });
 
-    // Then
+    // Then: the user client approves the request with fresh human approval metadata and canary credentials
     expect(response.status).toBe("approved");
     if (response.status !== "approved") {
       throw new Error("Expected approved response");
@@ -44,7 +44,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
     expect(response.credential.totpSeed).toBeDefined();
     expect(decodeSecret(response.credential.totpSeed!)).toBe("JBSWY3DPEHPK3PXP");
 
-    // Cloned secrets can be zeroized without wiping the FUC vault
+    // And: wiping the granted secret copy does not zeroize the vault's stored item
     response.credential.password.zeroize();
     expect(response.credential.password.isZeroized).toBe(true);
     expect(fuc.isZeroized).toBe(false);
@@ -53,7 +53,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
   });
 
   test("marks cached approvals as non-fresh for SEC-2 rejection testing", async () => {
-    // Given
+    // Given: a user client configured to simulate a cached auto-approval policy
     const fuc = new FakeUserClient({
       mode: "auto_approve_cached",
       items: [
@@ -65,13 +65,13 @@ describe("FakeUserClient (FUC) credential request modes", () => {
     });
     const requestId = createRequestId();
 
-    // When
+    // When: a credential request is submitted for the stored domain
     const response = await fuc.handleCredentialRequest({
       requestId,
       domain: "cached.example.test",
     });
 
-    // Then
+    // Then: the response explicitly flags the approval as cached and not a fresh human action
     expect(response.status).toBe("approved");
     if (response.status !== "approved") {
       throw new Error("Expected approved response");
@@ -87,7 +87,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
   });
 
   test("returns denied, timeout, locked, ambiguous, and not_found modes deterministically", async () => {
-    // Given
+    // Given: a user client holding a login item whose approval behavior is switched across failure modes
     const fuc = new FakeUserClient({
       mode: "deny",
       items: [
@@ -99,7 +99,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
     });
     const requestId = createRequestId();
 
-    // When
+    // When: credential requests are issued under deny, timeout, locked, ambiguous, and not-found modes
     const denied = await fuc.handleCredentialRequest({ requestId, domain: "app.example.test" });
 
     fuc.setMode("timeout");
@@ -114,7 +114,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
     fuc.setMode("not_found");
     const notFound = await fuc.handleCredentialRequest({ requestId, domain: "app.example.test" });
 
-    // Then
+    // Then: each mode produces its canonical protocol status and error code without releasing secrets
     expect(fuc.getMode()).toBe("not_found");
     expect(denied).toEqual({
       status: "denied",
@@ -147,7 +147,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
   });
 
   test("returns not_found when no item matches the requested domain", async () => {
-    // Given
+    // Given: an approving user client that only has credentials for a different domain
     const fuc = new FakeUserClient({
       mode: "approve",
       items: [
@@ -159,13 +159,13 @@ describe("FakeUserClient (FUC) credential request modes", () => {
     });
     const requestId = createRequestId();
 
-    // When
+    // When: a credential is requested for an unknown domain
     const response = await fuc.handleCredentialRequest({
       requestId,
       domain: "other.example.test",
     });
 
-    // Then
+    // Then: the user client reports that no matching credential was found
     expect(response).toEqual({
       status: "not_found",
       requestId,
@@ -176,7 +176,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
   });
 
   test("returns ambiguous when multiple items match a domain, and resolves when itemId is supplied", async () => {
-    // Given
+    // Given: a vault containing two distinct accounts registered for the same domain
     const itemA: FakeVaultItemInput = {
       internalItemId: "bw-item-a",
       name: "Work Account",
@@ -195,7 +195,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
     fuc.addItem(itemB);
     const requestId = createRequestId();
 
-    // When
+    // When: a credential is requested first by domain alone and then with an explicit item selection
     const ambiguous = await fuc.handleCredentialRequest({
       requestId,
       domain: "multi.example.test",
@@ -206,7 +206,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
       itemId: "bw-item-b",
     });
 
-    // Then
+    // Then: the domain-only request reports ambiguity with the match count
     expect(fuc.itemCount).toBe(2);
     expect(ambiguous).toEqual({
       status: "ambiguous",
@@ -214,6 +214,8 @@ describe("FakeUserClient (FUC) credential request modes", () => {
       errorCode: "CREDENTIAL_AMBIGUOUS",
       matchCount: 2,
     });
+
+    // And: the disambiguated request approves and returns the selected account
     expect(disambiguated.status).toBe("approved");
     if (disambiguated.status !== "approved") {
       throw new Error("Expected disambiguated approval");
@@ -229,7 +231,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
   });
 
   test("supports optional approvalDelayMs without corrupting response", async () => {
-    // Given
+    // Given: a user client configured to simulate human think time before approving
     const fuc = new FakeUserClient({
       mode: "approve",
       approvalDelayMs: 5,
@@ -242,7 +244,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
     });
     const requestId = createRequestId();
 
-    // When
+    // When: a credential request is processed with the configured delay
     const startedAt = performance.now();
     const response = await fuc.handleCredentialRequest({
       requestId,
@@ -250,7 +252,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
     });
     const elapsedMs = performance.now() - startedAt;
 
-    // Then
+    // Then: the response still succeeds after waiting for the simulated approval delay
     expect(response.status).toBe("approved");
     expect(elapsedMs).toBeGreaterThanOrEqual(3);
 
@@ -260,7 +262,7 @@ describe("FakeUserClient (FUC) credential request modes", () => {
 
 describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / SEC-20)", () => {
   test("returns only internalItemId, name, and hosts without any secret fields", async () => {
-    // Given
+    // Given: a discovery-enabled user client with multiple vault items containing canary secrets
     const fuc = new FakeUserClient({
       mode: "approve",
       supportsDiscovery: true,
@@ -278,12 +280,12 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
       ],
     });
 
-    // When
+    // When: item metadata is queried by name, by empty query, and by host
     const result = await fuc.handleDiscoverItems({ query: "acme", limit: 10 });
     const allItems = await fuc.handleDiscoverItems({ query: "" });
     const byHost = await fuc.handleDiscoverItems({ query: "bank.example.test" });
 
-    // Then
+    // Then: only non-secret item metadata matching each query is returned
     expect(fuc.getSupportsDiscovery()).toBe(true);
     expect(result.status).toBe("ok");
     expect(allItems.status).toBe("ok");
@@ -304,6 +306,7 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
     expect(byHost.items).toHaveLength(1);
     expect(byHost.items[0]?.internalItemId).toBe("bw-item-bank");
 
+    // And: no username, password, or TOTP seed appears anywhere in the serialized discovery output
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain("canary.user@example.test");
     expect(serialized).not.toContain("CNRY-");
@@ -313,7 +316,7 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
   });
 
   test("enforces max 10 item limit and reports truncation", async () => {
-    // Given
+    // Given: a discovery-enabled vault containing more than 10 matching items
     const items = Array.from({ length: 12 }, (_, idx) =>
       createCanaryVaultItem({
         internalItemId: `bw-item-${idx}`,
@@ -323,11 +326,11 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
     );
     const fuc = new FakeUserClient({ items, supportsDiscovery: true });
 
-    // When
+    // When: discovery is requested with an oversized limit and with a smaller explicit limit
     const capped = await fuc.handleDiscoverItems({ query: "service", limit: 50 });
     const limited = await fuc.handleDiscoverItems({ query: "service", limit: 3 });
 
-    // Then
+    // Then: results are capped at 10 items maximum and honor smaller limits while flagging truncation
     expect(capped.status).toBe("ok");
     expect(limited.status).toBe("ok");
     if (capped.status !== "ok" || limited.status !== "ok") {
@@ -343,7 +346,7 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
   });
 
   test("falls back to max discovery limit when limit is NaN or non-finite", async () => {
-    // Given
+    // Given: a discovery-enabled vault containing more than 10 matching items
     const items = Array.from({ length: 12 }, (_, idx) =>
       createCanaryVaultItem({
         internalItemId: `bw-nonfinite-${idx}`,
@@ -353,7 +356,7 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
     );
     const fuc = new FakeUserClient({ items, supportsDiscovery: true });
 
-    // When
+    // When: discovery is invoked with NaN, positive infinity, or negative infinity limits
     const nanResult = await fuc.handleDiscoverItems({ query: "nonfinite", limit: Number.NaN });
     const posInfResult = await fuc.handleDiscoverItems({
       query: "nonfinite",
@@ -364,7 +367,7 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
       limit: Number.NEGATIVE_INFINITY,
     });
 
-    // Then
+    // Then: each non-finite limit safely falls back to the 10-item discovery cap
     expect(nanResult.status).toBe("ok");
     expect(posInfResult.status).toBe("ok");
     expect(negInfResult.status).toBe("ok");
@@ -383,16 +386,16 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
   });
 
   test("returns FEATURE_UNAVAILABLE when supportsDiscovery is false (stock Protocol v0)", async () => {
-    // Given
+    // Given: a user client simulating stock Protocol v0 without the managed discovery extension
     const fuc = new FakeUserClient({
       supportsDiscovery: false,
       items: [createCanaryVaultItem()],
     });
 
-    // When
+    // When: an agent attempts to discover vault items
     const result = await fuc.handleDiscoverItems({ query: "", limit: 10 });
 
-    // Then
+    // Then: discovery is rejected as unsupported with FEATURE_UNAVAILABLE
     expect(fuc.getSupportsDiscovery()).toBe(false);
     expect(result).toEqual({
       status: "unsupported",
@@ -403,17 +406,17 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
   });
 
   test("returns USER_CLIENT_LOCKED during discovery when vault is locked", async () => {
-    // Given
+    // Given: a discovery-enabled user client whose vault is currently locked
     const fuc = new FakeUserClient({
       mode: "locked",
       supportsDiscovery: true,
       items: [createCanaryVaultItem()],
     });
 
-    // When
+    // When: item discovery is requested while locked
     const result = await fuc.handleDiscoverItems({ query: "canary", limit: 5 });
 
-    // Then
+    // Then: the client refuses discovery and reports USER_CLIENT_LOCKED
     expect(result).toEqual({
       status: "locked",
       errorCode: "USER_CLIENT_LOCKED",
@@ -425,7 +428,7 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
 
 describe("FakeUserClient (FUC) SecretBytes zeroization", () => {
   test("zeroizeAll wipes every held SecretBytes and prevents subsequent exposure", async () => {
-    // Given
+    // Given: an unlocked user client holding canary credentials in memory
     const fuc = new FakeUserClient({
       mode: "approve",
       items: [
@@ -437,10 +440,10 @@ describe("FakeUserClient (FUC) SecretBytes zeroization", () => {
     });
     const requestId = createRequestId();
 
-    // When
+    // When: all vault secrets are zeroized on teardown
     fuc.zeroizeAll();
 
-    // Then
+    // Then: the vault is marked zeroized and any subsequent credential exposure is rejected
     expect(fuc.isZeroized).toBe(true);
     await expect(
       fuc.handleCredentialRequest({ requestId, domain: "wipe.example.test" }),
@@ -448,21 +451,21 @@ describe("FakeUserClient (FUC) SecretBytes zeroization", () => {
   });
 
   test("tracks zeroized state accurately on an empty vault", () => {
-    // Given
+    // Given: a newly initialized user client with no vault items
     const emptyFuc = new FakeUserClient();
 
-    // When
+    // When: zeroizeAll is invoked on the empty vault
     const beforeWipe = emptyFuc.isZeroized;
     emptyFuc.zeroizeAll();
     const afterWipe = emptyFuc.isZeroized;
 
-    // Then
+    // Then: the zeroized flag transitions cleanly from false to true
     expect(beforeWipe).toBe(false);
     expect(afterWipe).toBe(true);
   });
 
   test("omits totpSeed when createCanaryVaultItem explicitly passes totpSeed: undefined", async () => {
-    // Given
+    // Given: a canary vault item created without a TOTP seed
     const noTotpItem = createCanaryVaultItem({
       internalItemId: "bw-no-totp",
       hosts: ["nototp.example.test"],
@@ -471,13 +474,13 @@ describe("FakeUserClient (FUC) SecretBytes zeroization", () => {
     const fuc = new FakeUserClient({ mode: "approve", items: [noTotpItem] });
     const requestId = createRequestId();
 
-    // When
+    // When: credentials are requested and approved for that item's domain
     const response = await fuc.handleCredentialRequest({
       requestId,
       domain: "nototp.example.test",
     });
 
-    // Then
+    // Then: no default TOTP seed is injected on the item or returned in the approved payload
     expect("totpSeed" in noTotpItem).toBe(false);
     expect(response.status).toBe("approved");
     if (response.status !== "approved") {
