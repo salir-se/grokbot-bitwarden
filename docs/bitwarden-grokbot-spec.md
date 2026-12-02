@@ -464,6 +464,10 @@ Operator deployment now builds and verifies the real Worker artifacts without Cl
 
 The fixed relay template retains all three merged DO classes/migrations, D1/KV and daily retention Cron. Presence authority defaults deny; real promotion may use strictly validated public controller roots and exact HTTPS audience only from the selected environment's variables. Dry-run always emits no presence authority. Neither artifact-provided configuration nor unverified certificate headers supply that authority, and native upgrades remain disabled.
 
+## Repository secret-scanning safeguards
+
+When a developer commits, the repository SHALL run pinned Gitleaks and TruffleHog against the final added/modified staged file blobs after formatter restaging. When a developer pushes, it SHALL scan every outgoing changed blob and commit message, including merge-only changes and all reachable history for new branches. Missing/erroring scanners SHALL block; no provider verification, update check or candidate-bearing output is permitted. Reviewed allowances SHALL match scanner, rule, exact path and candidate digest. This developer safeguard does not approve native activation or change application dependency licensing; the separately installed TruffleHog development executable has the explicitly requested narrow exception described in [the proposed scanner decision](adr/0019-offline-secret-scanners-in-git-hooks.md).
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -746,6 +750,19 @@ The local proof implements a bounded portion of AC-18.1/2/3/5/10: browser-safe c
 - Given a real publication request, When main/caller SHA/digest, environment IDs or required-reviewer/self-review protection do not match, Then publication fails closed.
 - Given a verified artifact, When the fresh job publishes, Then it runs no repository install/test/build or artifact-supplied hook, uses pinned Wrangler with workflow-owned configs and `--no-bundle`, retains native activation OFF and performs no implicit remote SQL migration.
 - Given merged managed presence and retention handlers, When trusted promotion configs are generated, Then all three DO classes/migrations, D1/KV and daily Cron are preserved; presence roots default deny and are accepted only from validated selected-environment variables. Incomplete/malformed roots, private-key fields, noncanonical/non-HTTPS audience and duplicate JSON keys are rejected; dry-run always emits no presence authority.
+
+## Developer workflow — offline secret scanners
+
+As a contributor, I want normal commits and pushes to reject accidental credentials before publication without transmitting or exposing candidates.
+
+- Given a synthetic credential staged in Git, including a formatter-restaged file, When normal pre-commit runs, Then both real pinned scanners block it and output contains no candidate or candidate-bearing filename. Untracked content and unstaged working-tree bytes are excluded by the scanner.
+- Given a credential in an outgoing intermediate commit, merge-only change or commit message, When pre-push runs with actual Git ref stdin, Then it blocks even if the current tree is clean; new branches scan all reachable history, while deleted refs add no content.
+- Given unavailable tools, malformed reports, unknown remote ancestry or a scanner error, When a hook runs, Then it fails closed with fixed status/counts and no raw diagnostics.
+- Given a published fixture allowance, When its rule, path or candidate value changes, Then the changed finding blocks. A staged symlink is scanned as target text without reading its external target. Private TMPDIR scratch state is cleaned after each run.
+
+- Given malformed indexed source or credential-bearing unstaged diagnostics, When a hook check fails, Then both output streams stay private and later checks do not run. Native staged formatting preserves unstaged edits, respects configured ignores and temporary Git indexes, and never follows working-tree symlink targets.
+
+Evidence is the installed-hook and real-scanner outcomes plus failure/allowance tests; see [scanner architecture and limitations](adr/0019-offline-secret-scanners-in-git-hooks.md). These checks do not replace fresh human approval or runtime canary gates.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 

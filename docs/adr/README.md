@@ -93,4 +93,6 @@ ADR-016 on acceptance supersedes only their specifically affected clauses.
 
 [ADR-017](0017-local-mv3-receiver-capability-proof.md) records the local synthetic receiver capability proof, with production bootstrap/fill still gated. [ADR-018](0018-verified-worker-artifact-promotion.md) proposes verified Worker artifact promotion and a fresh credentialed runner; no production deployment is authorized by its status.
 
-Next available ADR number: **ADR-019**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
+The user-requested offline development safeguard is documented in [ADR-019: Gitleaks and TruffleHog in Git hooks](./0019-offline-secret-scanners-in-git-hooks.md) (**Proposed**). It adds local staged/outgoing-history scanning and a narrow external-development-tool license exception without changing production gates.
+
+The receiver/controller key-authority work reserves ADR-020; the first-release candidate policy work reserves ADR-021. Next available ADR number: **ADR-022**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
