@@ -17,7 +17,7 @@ test("real HTTPS receiver-only input rejects unsafe forms and confirms owned DOM
     for (const [source, naming] of [
       ["fixtures/dom-worker.ts", "worker.js"],
       ["fixtures/dom-probe.ts", "probe.js"],
-      ["../src/content-script.ts", "content.js"],
+      ["fixtures/dom-delayed-content.ts", "content.js"],
     ]) {
       const built = await Bun.build({
         entrypoints: [join(import.meta.dir, source!)],
@@ -87,17 +87,68 @@ test("real HTTPS receiver-only input rejects unsafe forms and confirms owned DOM
       });
       await browser!.call("Page.bringToFront", {}, sessionId);
       const contexts = new Set<number>();
+      const contextFrames = new Map<number, string>();
       const unsubscribe = browser!.onEvent!((event) => {
         if (
           event.sessionId === sessionId &&
           event.method === "Runtime.executionContextCreated" &&
           event.params?.context?.auxData?.isDefault === false
-        )
+        ) {
           contexts.add(event.params.context.id);
+          if (typeof event.params.context.auxData.frameId === "string")
+            contextFrames.set(event.params.context.id, event.params.context.auxData.frameId);
+        }
       });
       let detached = false;
       try {
         await browser!.call("Runtime.enable", {}, sessionId);
+        // A completed page does not prove document_idle content listeners exist yet.
+        // Observe the actual fixed hook in every eligible frame before starting selection.
+        let listenersReady = false;
+        while (Date.now() < deadline) {
+          const { frameTree } = await browser!.call("Page.getFrameTree", {}, sessionId);
+          const expectedFrames = new Set<string>();
+          const visit = (node: any, sameOriginAncestors: boolean) => {
+            let eligible = false;
+            try {
+              eligible = sameOriginAncestors && new URL(node.frame.url).origin === lab.origin;
+            } catch {
+              /* Non-HTTPS and opaque frames are not eligible fill candidates. */
+            }
+            if (eligible) expectedFrames.add(node.frame.id);
+            for (const child of node.childFrames ?? []) visit(child, eligible);
+          };
+          visit(frameTree, true);
+          const readyFrames = new Set<string>();
+          for (const contextId of contexts) {
+            const frameId = contextFrames.get(contextId);
+            if (!frameId || !expectedFrames.has(frameId)) continue;
+            const identity = await browser!.call(
+              "Runtime.evaluate",
+              {
+                expression: `globalThis.chrome?.runtime?.id===${JSON.stringify(new URL(worker.url).hostname)}&&typeof globalThis.__gbbDocumentIdentity==='function'?globalThis.__gbbDocumentIdentity():null`,
+                contextId,
+                awaitPromise: true,
+                returnByValue: true,
+              },
+              sessionId,
+            );
+            if (
+              identity.result?.value?.ok === true &&
+              identity.result.value.target?.origin === lab.origin
+            )
+              readyFrames.add(frameId);
+          }
+          if (
+            expectedFrames.size > 0 &&
+            [...expectedFrames].every((frame) => readyFrames.has(frame))
+          ) {
+            listenersReady = true;
+            break;
+          }
+          await Bun.sleep(10);
+        }
+        if (!listenersReady) throw new Error("Component document identity unavailable");
         await browser!.dispatch(worker.sessionId, { operation: "continue" });
         let settled = false;
         pending.then(
@@ -172,7 +223,31 @@ test("real HTTPS receiver-only input rejects unsafe forms and confirms owned DOM
       }
     };
 
-    // When: the only login form is inside a real same-origin child document.
+    // When: document completion precedes the extension listener's deterministic delayed startup.
+    const delayedListener = await run("/listener-delay");
+    expect({
+      error:
+        delayedListener.error === undefined
+          ? "none"
+          : ["FILL_FAILED", "UNSUPPORTED_PAGE", "PAGE_NOT_ACTIVE"].includes(delayedListener.error)
+            ? delayedListener.error
+            : "OTHER",
+      phase:
+        delayedListener.phase === undefined
+          ? "none"
+          : ["select", "prepare", "execute"].includes(delayedListener.phase)
+            ? delayedListener.phase
+            : "OTHER",
+      receiptPresent: !!delayedListener.receipt,
+    }).toEqual({ error: "none", phase: "none", receiptPresent: true });
+    expect(delayedListener.receipt).toMatchObject({
+      fields: 3,
+      submission: "not_attempted",
+      cleanup: "cleared",
+      error_code: null,
+    });
+
+    // And: the only login form is inside a real same-origin child document.
     const framed = await run("/same-frame", { submit: true });
     expect(framed.error ?? "none").toBe("none");
     expect(framed.activation).toBe(true);
@@ -184,6 +259,19 @@ test("real HTTPS receiver-only input rejects unsafe forms and confirms owned DOM
     expect(framed.frame_id > 0 && framed.document_differs_from_top).toBe(true);
     await Bun.sleep(50);
     expect(lab.counters.matchingPosts).toBe(1);
+    // And: a ready top document cannot substitute for its delayed child listener.
+    const delayedChild = await run("/same-frame-listener-delay");
+    expect({
+      refused: delayedChild.error !== undefined,
+      selectedChild: Number.isSafeInteger(delayedChild.frame_id) && delayedChild.frame_id > 0,
+      receiptPresent: !!delayedChild.receipt,
+    }).toEqual({ refused: false, selectedChild: true, receiptPresent: true });
+    expect(delayedChild.receipt).toMatchObject({
+      fields: 3,
+      submission: "not_attempted",
+      cleanup: "cleared",
+      error_code: null,
+    });
     const initialInput = lab.counters.input;
     const initialPosts = lab.counters.posts;
 
@@ -247,7 +335,43 @@ test("real HTTPS receiver-only input rejects unsafe forms and confirms owned DOM
     });
     await Bun.sleep(50);
     expect(lab.counters.usernamePosts).toBe(1);
-    expect((await run("/username")).receipt.continuation).toBe("none");
+    const unsubmittedUsername = await run("/username");
+    // Keep an actual pre-input refusal diagnosable without printing a page, value or arbitrary error.
+    const allowedErrors = [
+      "PAGE_NOT_ACTIVE",
+      "HOST_MISMATCH",
+      "UNSUPPORTED_PAGE",
+      "NO_LOGIN_FORM",
+      "INSECURE_ORIGIN",
+      "GRANT_EXPIRED",
+      "FILL_FAILED",
+      "FEATURE_UNAVAILABLE",
+    ];
+    expect({
+      error:
+        unsubmittedUsername.error === undefined
+          ? "none"
+          : allowedErrors.includes(unsubmittedUsername.error)
+            ? unsubmittedUsername.error
+            : "OTHER",
+      phase:
+        unsubmittedUsername.phase === undefined
+          ? "none"
+          : ["select", "prepare", "execute"].includes(unsubmittedUsername.phase)
+            ? unsubmittedUsername.phase
+            : "OTHER",
+      activation: unsubmittedUsername.activation === true,
+      receiptPresent: !!unsubmittedUsername.receipt,
+      receiptContinuation: ["none", "password"].includes(unsubmittedUsername.receipt?.continuation)
+        ? unsubmittedUsername.receipt.continuation
+        : "missing-or-invalid",
+    }).toEqual({
+      error: "none",
+      phase: "none",
+      activation: true,
+      receiptPresent: true,
+      receiptContinuation: "none",
+    });
     expect((await run("/password")).receipt).toMatchObject({
       fields: 2,
       continuation: "none",

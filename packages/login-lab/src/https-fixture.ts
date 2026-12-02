@@ -142,7 +142,7 @@ export async function startHttpsLoginLab() {
           kind === "cross-frame"
             ? `<iframe src="https://other.example.test:${server.port}/standard"></iframe>`
             : `<form method="${kind === "get" ? "GET" : "POST"}" action="${action}" ${handler}>${username}${passwordMarkup}<button type="submit" ${extra}>Continue</button></form>`;
-        const frameMarkup = `<iframe title="Same-origin sign-in" src="${kind === "same-frame-focus" ? "/frame-focus-child" : kind === "same-frame-shadow" ? "/open-shadow" : "/standard"}" style="width:${kind === "same-frame-ambiguous" ? 320 : 600}px;height:350px;border:0;${kind === "same-frame-hidden" ? "display:none" : kind === "same-frame-offscreen" ? "position:absolute;left:-900px" : kind === "same-frame-transform" ? "transform:rotate(180deg)" : ""}"></iframe>`;
+        const frameMarkup = `<iframe title="Same-origin sign-in" src="${kind === "same-frame-focus" ? "/frame-focus-child" : kind === "same-frame-shadow" ? "/open-shadow" : kind === "same-frame-listener-delay" ? "/frame-listener-delay" : "/standard"}" style="width:${kind === "same-frame-ambiguous" ? 320 : 600}px;height:350px;border:0;${kind === "same-frame-hidden" ? "display:none" : kind === "same-frame-offscreen" ? "position:absolute;left:-900px" : kind === "same-frame-transform" ? "transform:rotate(180deg)" : ""}"></iframe>`;
         const body =
           kind.startsWith("open-shadow") || kind === "closed-shadow"
             ? `<div id="shadow-host" ${kind === "open-shadow-hidden" ? 'style="opacity:0"' : ""}></div>${kind === "open-shadow-covered" ? '<div style="position:fixed;inset:0;z-index:9999;background:white"></div>' : ""}`

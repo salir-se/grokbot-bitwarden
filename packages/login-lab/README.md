@@ -2,6 +2,8 @@
 
 Zero-dependency local Bun HTTP server (`startLoginLabServer`) serving realistic HTML sign-in flows and adversarial security trap fixtures for `fill-executor` and `e2e-tests` ([`docs/spec/09-test-plan.md`](../../docs/spec/09-test-plan.md)). The separately imported `src/https-fixture.ts` provides isolated HTTPS fixtures for the Extension Credential Receiver DOM component tests.
 
+The HTTPS component fixture also includes `/same-frame-listener-delay`, whose child `/frame-listener-delay` is used with a test-only delayed content entry. It proves page completion and a ready top document do not establish that every eligible child listener is ready. The harness must observe the actual fixed extension document identity before selection; no production readiness or safety guard is relaxed.
+
 ## Responsibilities
 
 1. **Atomic Parallel Test Server**: Binds to `127.0.0.1` on ephemeral port `0` by default so concurrent test suites never collide on TCP ports.
