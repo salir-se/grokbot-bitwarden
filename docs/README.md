@@ -28,3 +28,6 @@ Generated via the `brainstorming-orchestrator` skill:
 - [01 — Session State, Idea Tree & 7-Layer Analysis](brainstorming/01-session-state-and-idea-tree.md)
 - [02 — Deep Analysis, Pre-Mortem & Security Stress-Tests](brainstorming/02-deep-analysis-and-stress-tests.md)
 - [03 — MVP Slicing, Phased Roadmap & Open Decisions](brainstorming/03-mvp-slicing-roadmap-and-decisions.md)
+
+## 4. Platform Integration Analysis (`docs/analysis/`)
+- [Grok Bot Platform Integration Analysis](analysis/grokbot-platform-integration-analysis.md) — Analysis of `Grokbot Application Integration Specification.pdf` (1Password Nitro Enclave partner model vs. public MCP + Cursor Plugin framework and direct impact on `grokbot-bitwarden`)
