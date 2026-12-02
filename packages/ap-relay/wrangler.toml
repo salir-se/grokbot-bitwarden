@@ -1,0 +1,29 @@
+name = "grokbot-bitwarden-ap-relay"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+[[durable_objects.bindings]]
+name = "PEER_RELAY_DO"
+class_name = "PeerRelayDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PeerRelayDurableObject"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "grokbot-bitwarden-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../../migrations"
+
+[[kv_namespaces]]
+binding = "STATUS_KV"
+id = "00000000000000000000000000000000"
+
+[triggers]
+# Daily batched retention purge (90d audit, 30d grants — docs/architecture/database-migrations.md)
+crons = ["0 4 * * *"]

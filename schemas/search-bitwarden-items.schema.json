@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "grokbot:keychain/search-bitwarden-items",
+  "title": "SearchBitwardenItems",
+  "$defs": {
+    "input": {
+      "type": "object",
+      "required": ["query"],
+      "additionalProperties": false,
+      "properties": {
+        "query": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "connection_id": { "type": "string", "pattern": "^bwc_[0-9A-HJKMNP-TV-Z]{26}$" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 10, "default": 5 }
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": ["ok", "items", "truncated"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "const": true },
+        "items": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": ["item_ref", "name", "hosts"],
+            "additionalProperties": false,
+            "properties": {
+              "item_ref": { "type": "string", "pattern": "^bwi_[0-9A-HJKMNP-TV-Z]{26}$" },
+              "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "hosts": {
+                "type": "array",
+                "maxItems": 5,
+                "items": { "type": "string", "maxLength": 253 }
+              }
+            }
+          }
+        },
+        "truncated": { "type": "boolean" }
+      }
+    }
+  }
+}

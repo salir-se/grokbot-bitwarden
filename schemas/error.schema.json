@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "grokbot:keychain/error",
+  "title": "KeychainError",
+  "type": "object",
+  "required": ["code", "message", "retryable", "next_action"],
+  "additionalProperties": false,
+  "properties": {
+    "code": { "$ref": "grokbot:keychain/error-code" },
+    "message": { "type": "string", "maxLength": 300 },
+    "retryable": { "type": "boolean" },
+    "retry_after_s": { "type": "integer", "minimum": 1 },
+    "next_action": {
+      "enum": [
+        "retry",
+        "retry_after",
+        "re_request_logins",
+        "use_secure_form",
+        "request_connect",
+        "reconnect",
+        "wait_user_client",
+        "navigate_to_form",
+        "request_box_help",
+        "use_vault_save_login",
+        "ask_user",
+        "none"
+      ]
+    },
+    "details": {
+      "type": "object",
+      "additionalProperties": { "type": ["string", "number", "boolean"] },
+      "maxProperties": 8
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "grokbot:keychain/request-bitwarden-logins",
+  "title": "RequestBitwardenLogins",
+  "$defs": {
+    "input": {
+      "type": "object",
+      "required": ["goal", "logins"],
+      "additionalProperties": false,
+      "properties": {
+        "goal": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "connection_id": { "type": "string", "pattern": "^bwc_[0-9A-HJKMNP-TV-Z]{26}$" },
+        "logins": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": ["website", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "website": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^https://",
+                "minLength": 9,
+                "maxLength": 2083
+              },
+              "reason": { "type": "string", "minLength": 1, "maxLength": 100 },
+              "item_ref": { "type": "string", "pattern": "^bwi_[0-9A-HJKMNP-TV-Z]{26}$" },
+              "keywords": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 5,
+                "items": { "type": "string", "minLength": 1, "maxLength": 50 }
+              },
+              "repick": { "type": "boolean", "default": false }
+            }
+          }
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": ["ok", "request_id", "status", "grants"],
+      "additionalProperties": false,
+      "properties": {
+        "ok": { "const": true },
+        "request_id": { "type": "string", "pattern": "^bwr_[0-9A-HJKMNP-TV-Z]{26}$" },
+        "status": { "enum": ["pending_approval"] },
+        "approval_timeout_s": { "type": "integer", "minimum": 30, "maximum": 600 },
+        "grants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": ["entry_id", "website", "state"],
+            "additionalProperties": false,
+            "properties": {
+              "entry_id": { "type": "string", "pattern": "^bwg_[0-9A-HJKMNP-TV-Z]{26}$" },
+              "website": { "type": "string" },
+              "state": { "enum": ["pending", "error"] },
+              "error": { "$ref": "grokbot:keychain/error" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
