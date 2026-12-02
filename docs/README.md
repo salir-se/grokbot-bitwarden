@@ -2,6 +2,8 @@
 
 All project documentation lives under `docs/`:
 
+- **[Architecture & Hosting Ownership Map](architecture-hosting-map.md)** — Visual Mermaid diagrams & ownership matrix showing where our code runs, who hosts each component (Cloudflare vs. SpaceXSI vs. User Device vs. Laptop), and secret boundaries.
+
 ## 1. Specification Pack (`docs/spec/`)
 - [Specification Overview](spec/README.md) — Implementer brief, constraints, assumptions register, glossary
 - [01 — References](spec/01-references.md)
