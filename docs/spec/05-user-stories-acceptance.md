@@ -219,3 +219,15 @@ As a maintainer, I want a reviewed draft candidate proposal before any public bi
 - Given the proposal-only pipeline, When it succeeds, Then it creates/updates only a draft RC PR and no tag, GitHub Release or public asset. Publishing, stable graduation and native activation require their separate artifact/security approvals; only the qualified proposal command may run.
 
 [The candidate runbook](../architecture/release-candidates.md) records the current restriction, exact tool qualification and remaining publication gates.
+
+## Release acceptance — complete standalone artifact inventory
+
+These are publication-readiness requirements; no binary publication job is implemented by this documentation change.
+
+- Given a standalone Bun executable and a passing npm license report, When release readiness is reviewed, Then the npm result alone does not close licensing: the actual embedded runtime and architecture-specific artifact inventory must also be qualified.
+- Given an incomplete notice/source/relink package, When a binary release is proposed, Then publication remains pending; the owner-selected qualification direction does not make an incomplete package ready for distribution.
+- Given the browser receiver ZIP or a separately installed development tool, When inventories are prepared, Then their actual distributed contents are recorded separately rather than inheriting an executable's or development tool's license conclusion.
+- Given the owner-selected narrow runtime exception, When a maintainer reviews its scope, Then it applies only to actual native components embedded by pinned Bun 1.4.5 in the standalone controller/Browser Host and authority executables, conditional on completed qualification; application/npm dependencies, receiver contents, unrelated runtimes and unreviewed upgrades are excluded.
+- Given the current runtime proposal, When a maintainer reads its status, Then it identifies the exact verified inputs, outstanding evidence and recorded owner selection without altering accepted architecture records or the npm dependency allowlist, and does not treat the repository decision as a waiver of external marketplace terms.
+
+Evidence and limits are recorded in the [standalone distribution report](../analysis/standalone-bun-runtime-distribution.md) and [proposed decision](../adr/0022-standalone-runtime-distribution-policy.md).

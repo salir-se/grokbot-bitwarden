@@ -476,6 +476,10 @@ When release automation plans a candidate, it SHALL permit only `0.1.0-rc.N` wit
 
 The current workflow SHALL create/update draft proposals only, with GitHub release creation disabled. It SHALL expose failures rather than mask the current repository bot-PR permission restriction. This preparation SHALL NOT publish tags, Releases, binary/extension assets, deploy resources or approve native activation. Artifact publication, version graduation and real-vault use remain separately reviewed gates. See [policy and operator procedure](architecture/release-candidates.md).
 
+## Standalone binary distribution readiness
+
+Before a standalone executable is considered ready for publication, its review SHALL cover the embedded runtime as well as npm dependencies, with target-specific identities, complete artifact inventory, applicable notices/source materials and bound build/test provenance. The existing npm license gate SHALL NOT be described as proof of the complete executable's licensing. The owner selected qualification of a narrow exception for native components embedded by pinned Bun 1.4.5 in the standalone controller/Browser Host and authority executables, subject to the [runtime policy's outstanding qualification conditions](adr/0022-standalone-runtime-distribution-policy.md). Publication SHALL remain pending until those conditions are met. Application/npm dependencies, receiver contents, unrelated runtimes, unreviewed upgrades and external marketplace restrictions remain outside this exception. Local source implementation and compiled functional tests can continue.
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -784,6 +788,18 @@ As a maintainer, I want a reviewed draft candidate proposal before any public bi
 - Given the proposal-only pipeline, When it succeeds, Then it creates/updates only a draft RC PR and no tag, GitHub Release or public asset. Publishing, stable graduation and native activation require their separate artifact/security approvals; only the qualified proposal command may run.
 
 [The candidate runbook](architecture/release-candidates.md) records the current restriction, exact tool qualification and remaining publication gates.
+
+## Release acceptance — complete standalone artifact inventory
+
+These are publication-readiness requirements; no binary publication job is implemented by this documentation change.
+
+- Given a standalone Bun executable and a passing npm license report, When release readiness is reviewed, Then the npm result alone does not close licensing: the actual embedded runtime and architecture-specific artifact inventory must also be qualified.
+- Given an incomplete notice/source/relink package, When a binary release is proposed, Then publication remains pending; the owner-selected qualification direction does not make an incomplete package ready for distribution.
+- Given the browser receiver ZIP or a separately installed development tool, When inventories are prepared, Then their actual distributed contents are recorded separately rather than inheriting an executable's or development tool's license conclusion.
+- Given the owner-selected narrow runtime exception, When a maintainer reviews its scope, Then it applies only to actual native components embedded by pinned Bun 1.4.5 in the standalone controller/Browser Host and authority executables, conditional on completed qualification; application/npm dependencies, receiver contents, unrelated runtimes and unreviewed upgrades are excluded.
+- Given the current runtime proposal, When a maintainer reads its status, Then it identifies the exact verified inputs, outstanding evidence and recorded owner selection without altering accepted architecture records or the npm dependency allowlist, and does not treat the repository decision as a waiver of external marketplace terms.
+
+Evidence and limits are recorded in the [standalone distribution report](analysis/standalone-bun-runtime-distribution.md) and [proposed decision](adr/0022-standalone-runtime-distribution-policy.md).
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 

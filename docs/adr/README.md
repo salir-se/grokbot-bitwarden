@@ -26,6 +26,8 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | [ADR-016](0016-extension-backed-approved-item-autofill.md) | Extension-backed approved-item autofill with an opaque host controller | Proposed, requested direction | 2026-12-02 | Receiver secret ownership and delivery revision |
 | [ADR-017](./0017-local-mv3-receiver-capability-proof.md) | Local MV3 Receiver Capability Proof Before Production Bootstrap | Proposed | 2026-12-02 | Browser-safe protocol, private proof channel and explicit unavailable production capabilities |
 | [ADR-018](0018-verified-worker-artifact-promotion.md) | Verified Worker artifact promotion | Proposed | 2026-12-02 | Credentialless build and isolated publication |
+| [ADR-019](0019-offline-secret-scanners-in-git-hooks.md) | Offline secret scanners in Git hooks | Proposed | 2026-12-02 | Staged/history scanning and a specific external development-tool exception |
+| [ADR-022](0022-standalone-runtime-distribution-policy.md) | Standalone runtime distribution policy | Proposed, owner selected narrow qualification | 2026-12-02 | Complete binary inventory and unfinished bundled-runtime qualification |
 
 ## 2. Technology Radar Summary
 
@@ -49,6 +51,8 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | 016 | Extension-backed approved-item target / TRIAL | Capability, fresh approval, key custody and observation evidence required before activation. |
 | 017 | Local synthetic MV3 capability proof / TRIAL | Browser execution and forced restart evidence do not activate production bootstrap or filling. |
 | 018 | Verified immutable Worker artifacts / TRIAL | Fresh promotion runner, exact SHA/digest, workflow-owned configs and separate SQL migration. |
+| 019 | Offline development scanners / TRIAL | Qualified hooks scan staged/outgoing Git content; the external-tool exception does not authorize bundling copyleft runtimes. |
+| 022 | Standalone runtime redistribution / ASSESS | Owner selected a narrow pinned Bun-runtime exception; complete inventory/source/notice qualification is required before publication. |
 
 ## 3. Y-Statement Summaries
 
@@ -75,6 +79,9 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 
 - **ADR-018:** To keep deployment identity away from repository dependencies/tests, build without credentials and promote verified bundles on a fresh runner, accepting artifact review, protected-environment and scoped-token requirements.
 
+- **ADR-019:** To reject accidental credentials before publication, scan staged content and outgoing history with qualified offline tools, accepting local execution time and narrowly reviewed public fixtures.
+- **ADR-022:** To preserve standalone Bun executables, qualify the owner-selected narrow runtime exception separately from npm dependencies and keep binary publication pending, accepting artifact-specific inventory/source/notice work.
+
 ## 4. ADR Dependency Graph
 
 ```text
@@ -89,12 +96,14 @@ ADR-001 pinned Bitwarden PSK/Noise transport
 Accepted foundations: ADR-010 Bun workspace, ADR-011 local-first,
 ADR-012 CI/hooks, ADR-013 Cloudflare, ADR-014 metadata permission boundary.
 ADR-016 on acceptance supersedes only their specifically affected clauses.
+ADR-012 CI/hooks -> ADR-019 offline development scans
+ADR-010 license constraint + ADR-012 release evidence -> ADR-022 runtime distribution proposal
 ```
 
 [ADR-017](0017-local-mv3-receiver-capability-proof.md) records the local synthetic receiver capability proof, with production bootstrap/fill still gated. [ADR-018](0018-verified-worker-artifact-promotion.md) proposes verified Worker artifact promotion and a fresh credentialed runner; no production deployment is authorized by its status.
 
 The user-requested offline development safeguard is documented in [ADR-019: Gitleaks and TruffleHog in Git hooks](./0019-offline-secret-scanners-in-git-hooks.md) (**Proposed**). It adds local staged/outgoing-history scanning and a narrow external-development-tool license exception without changing production gates.
 
-The receiver/controller key-authority work reserves ADR-020; the standalone runtime distribution review reserves ADR-022. Next available ADR number: **ADR-023**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
+The receiver/controller key-authority work reserves ADR-020. The [standalone distribution proposal](0022-standalone-runtime-distribution-policy.md) records the owner-selected narrow runtime qualification and its unfinished publication conditions. Next available ADR number: **ADR-023**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
 
 The first-candidate automation refinement is recorded in [ADR-021: proposal-only candidate policy](./0021-proposal-only-release-candidate-policy.md) (**Proposed**). It prepares draft RC proposals without approving publication or changing GitHub permissions.
