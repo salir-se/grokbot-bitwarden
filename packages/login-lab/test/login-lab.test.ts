@@ -171,4 +171,18 @@ describe("login-lab local test server", () => {
     expect(notFound.status).toBe(404);
     expect(methodNotAllowed.status).toBe(405);
   });
+
+  test("formats IPv6 loopback baseUrl with brackets so fetch succeeds", async () => {
+    // Given
+    activeServer = startLoginLabServer({ hostname: "::1", port: 0 });
+
+    // When
+    const response = await fetch(`${activeServer.baseUrl}/health`);
+    const body = (await response.json()) as { ok: boolean; service: string };
+
+    // Then
+    expect(activeServer.baseUrl).toBe(`http://[::1]:${activeServer.port}`);
+    expect(response.status).toBe(200);
+    expect(body).toEqual({ ok: true, service: "login-lab" });
+  });
 });

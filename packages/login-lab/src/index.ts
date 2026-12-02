@@ -229,7 +229,7 @@ export function startLoginLabServer(options: LoginLabServerOptions = {}): LoginL
   });
 
   const boundPort = server.port ?? requestedPort;
-  const baseUrl = `http://${hostname}:${boundPort}`;
+  const baseUrl = server.url.origin;
 
   return {
     port: boundPort,

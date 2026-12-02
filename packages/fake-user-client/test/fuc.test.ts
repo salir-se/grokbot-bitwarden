@@ -342,6 +342,46 @@ describe("FakeUserClient (FUC) credential-discover extension (ADR-014 / FR-28 / 
     fuc.zeroizeAll();
   });
 
+  test("falls back to max discovery limit when limit is NaN or non-finite", async () => {
+    // Given
+    const items = Array.from({ length: 12 }, (_, idx) =>
+      createCanaryVaultItem({
+        internalItemId: `bw-nonfinite-${idx}`,
+        name: `NonFinite ${idx}`,
+        hosts: [`nf-${idx}.example.test`],
+      }),
+    );
+    const fuc = new FakeUserClient({ items, supportsDiscovery: true });
+
+    // When
+    const nanResult = await fuc.handleDiscoverItems({ query: "nonfinite", limit: Number.NaN });
+    const posInfResult = await fuc.handleDiscoverItems({
+      query: "nonfinite",
+      limit: Number.POSITIVE_INFINITY,
+    });
+    const negInfResult = await fuc.handleDiscoverItems({
+      query: "nonfinite",
+      limit: Number.NEGATIVE_INFINITY,
+    });
+
+    // Then
+    expect(nanResult.status).toBe("ok");
+    expect(posInfResult.status).toBe("ok");
+    expect(negInfResult.status).toBe("ok");
+    if (nanResult.status !== "ok" || posInfResult.status !== "ok" || negInfResult.status !== "ok") {
+      throw new Error("Expected discovery ok");
+    }
+
+    expect(nanResult.items).toHaveLength(10);
+    expect(nanResult.truncated).toBe(true);
+    expect(posInfResult.items).toHaveLength(10);
+    expect(posInfResult.truncated).toBe(true);
+    expect(negInfResult.items).toHaveLength(10);
+    expect(negInfResult.truncated).toBe(true);
+
+    fuc.zeroizeAll();
+  });
+
   test("returns FEATURE_UNAVAILABLE when supportsDiscovery is false (stock Protocol v0)", async () => {
     // Given
     const fuc = new FakeUserClient({
@@ -419,5 +459,35 @@ describe("FakeUserClient (FUC) SecretBytes zeroization", () => {
     // Then
     expect(beforeWipe).toBe(false);
     expect(afterWipe).toBe(true);
+  });
+
+  test("omits totpSeed when createCanaryVaultItem explicitly passes totpSeed: undefined", async () => {
+    // Given
+    const noTotpItem = createCanaryVaultItem({
+      internalItemId: "bw-no-totp",
+      hosts: ["nototp.example.test"],
+      totpSeed: undefined,
+    });
+    const fuc = new FakeUserClient({ mode: "approve", items: [noTotpItem] });
+    const requestId = createRequestId();
+
+    // When
+    const response = await fuc.handleCredentialRequest({
+      requestId,
+      domain: "nototp.example.test",
+    });
+
+    // Then
+    expect("totpSeed" in noTotpItem).toBe(false);
+    expect(response.status).toBe("approved");
+    if (response.status !== "approved") {
+      throw new Error("Expected approved response");
+    }
+
+    expect(response.credential.totpSeed).toBeUndefined();
+
+    response.credential.username.zeroize();
+    response.credential.password.zeroize();
+    fuc.zeroizeAll();
   });
 });

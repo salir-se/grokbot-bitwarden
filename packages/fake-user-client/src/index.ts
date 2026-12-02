@@ -120,16 +120,27 @@ function generateCanaryPassword(): string {
   return `CNRY-${suffix}`;
 }
 
+export interface CanaryVaultItemOverrides {
+  readonly internalItemId?: string;
+  readonly name?: string;
+  readonly hosts?: readonly string[];
+  readonly username?: string | SecretBytes;
+  readonly password?: string | SecretBytes;
+  readonly totpSeed?: string | SecretBytes | undefined;
+}
+
 export function createCanaryVaultItem(
-  overrides: Partial<FakeVaultItemInput> = {},
+  overrides: CanaryVaultItemOverrides = {},
 ): FakeVaultItemInput {
+  const resolvedTotpSeed = "totpSeed" in overrides ? overrides.totpSeed : "JBSWY3DPEHPK3PXP";
+
   return {
     internalItemId: overrides.internalItemId ?? "bw-canary-item-001",
     name: overrides.name ?? "Canary Login Lab",
     hosts: overrides.hosts ?? ["login-lab.example.test"],
     username: overrides.username ?? "canary.user@example.test",
     password: overrides.password ?? generateCanaryPassword(),
-    totpSeed: overrides.totpSeed ?? "JBSWY3DPEHPK3PXP",
+    ...(resolvedTotpSeed !== undefined ? { totpSeed: resolvedTotpSeed } : {}),
   };
 }
 
@@ -313,10 +324,11 @@ export class FakeUserClient {
     }
 
     const normalizedQuery = input.query.trim().toLowerCase();
-    const clampedLimit = Math.min(
-      MAX_DISCOVERY_LIMIT,
-      Math.max(1, Math.floor(input.limit ?? MAX_DISCOVERY_LIMIT)),
-    );
+    const rawLimit =
+      typeof input.limit === "number" && Number.isFinite(input.limit)
+        ? input.limit
+        : MAX_DISCOVERY_LIMIT;
+    const clampedLimit = Math.min(MAX_DISCOVERY_LIMIT, Math.max(1, Math.floor(rawLimit)));
 
     const matched = this.#items.filter((item) => {
       if (normalizedQuery.length === 0) {
