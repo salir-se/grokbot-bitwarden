@@ -27,6 +27,8 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | [ADR-017](./0017-local-mv3-receiver-capability-proof.md) | Local MV3 Receiver Capability Proof Before Production Bootstrap | Proposed | 2026-12-02 | Browser-safe protocol, private proof channel and explicit unavailable production capabilities |
 | [ADR-018](0018-verified-worker-artifact-promotion.md) | Verified Worker artifact promotion | Proposed | 2026-12-02 | Credentialless build and isolated publication |
 | [ADR-019](0019-offline-secret-scanners-in-git-hooks.md) | Offline secret scanners in Git hooks | Proposed | 2026-12-02 | Staged/history scanning and a specific external development-tool exception |
+| [ADR-020](0020-independent-receiver-enrollment-and-live-leases.md) | Independent receiver enrollment, sealed bootstrap and short live-use leases | Proposed, local implementation authorized | 2026-12-02 | Independent authority, receiver key custody and opaque controller lifecycle |
+| [ADR-021](0021-proposal-only-release-candidate-policy.md) | Proposal-only release candidate policy | Proposed | 2026-12-02 | Qualified draft RC proposals without publication or permission changes |
 | [ADR-022](0022-standalone-runtime-distribution-policy.md) | Standalone runtime distribution policy | Proposed, owner selected narrow qualification | 2026-12-02 | Complete binary inventory and unfinished bundled-runtime qualification |
 
 ## 2. Technology Radar Summary
@@ -52,6 +54,8 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | 017 | Local synthetic MV3 capability proof / TRIAL | Browser execution and forced restart evidence do not activate production bootstrap or filling. |
 | 018 | Verified immutable Worker artifacts / TRIAL | Fresh promotion runner, exact SHA/digest, workflow-owned configs and separate SQL migration. |
 | 019 | Offline development scanners / TRIAL | Qualified hooks scan staged/outgoing Git content; the external-tool exception does not authorize bundling copyleft runtimes. |
+| 020 | Independent enrollment and live leases / TRIAL | Functional local process/restore proof; production identity, real approval and input/observation remain gated. |
+| 021 | Proposal-only release candidates / TRIAL | Pinned qualified CLI and frozen RC counter; no tag, release asset or automatic permission change. |
 | 022 | Standalone runtime redistribution / ASSESS | Owner selected a narrow pinned Bun-runtime exception; complete inventory/source/notice qualification is required before publication. |
 
 ## 3. Y-Statement Summaries
@@ -80,6 +84,8 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 - **ADR-018:** To keep deployment identity away from repository dependencies/tests, build without credentials and promote verified bundles on a fresh runner, accepting artifact review, protected-environment and scoped-token requirements.
 
 - **ADR-019:** To reject accidental credentials before publication, scan staged content and outgoing history with qualified offline tools, accepting local execution time and narrowly reviewed public fixtures.
+- **ADR-020:** To keep mutable metadata and the ordinary controller from authorizing key use, independently enroll the receiver and require committed checkpoints and short live leases, accepting separate authority supervision and unqualified production identity.
+- **ADR-021:** To review the first RC before publication, qualify a pinned proposal-only CLI with a frozen candidate and separate write job, accepting explicit repository permission and artifact-release gates.
 - **ADR-022:** To preserve standalone Bun executables, qualify the owner-selected narrow runtime exception separately from npm dependencies and keep binary publication pending, accepting artifact-specific inventory/source/notice work.
 
 ## 4. ADR Dependency Graph
@@ -97,6 +103,8 @@ Accepted foundations: ADR-010 Bun workspace, ADR-011 local-first,
 ADR-012 CI/hooks, ADR-013 Cloudflare, ADR-014 metadata permission boundary.
 ADR-016 on acceptance supersedes only their specifically affected clauses.
 ADR-012 CI/hooks -> ADR-019 offline development scans
+ADR-003 bootstrap + ADR-016 receiver boundary -> ADR-020 independent enrollment and live leases
+ADR-012 release evidence -> ADR-021 draft-only candidate proposals
 ADR-010 license constraint + ADR-012 release evidence -> ADR-022 runtime distribution proposal
 ```
 
@@ -104,6 +112,6 @@ ADR-010 license constraint + ADR-012 release evidence -> ADR-022 runtime distrib
 
 The user-requested offline development safeguard is documented in [ADR-019: Gitleaks and TruffleHog in Git hooks](./0019-offline-secret-scanners-in-git-hooks.md) (**Proposed**). It adds local staged/outgoing-history scanning and a narrow external-development-tool license exception without changing production gates.
 
-The receiver/controller key-authority work reserves ADR-020. The [standalone distribution proposal](0022-standalone-runtime-distribution-policy.md) records the owner-selected narrow runtime qualification and its unfinished publication conditions. Next available ADR number: **ADR-023**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
+The [independent enrollment and live-lease decision](0020-independent-receiver-enrollment-and-live-leases.md) records the functional local receiver/controller profile. The [standalone distribution proposal](0022-standalone-runtime-distribution-policy.md) records the owner-selected narrow runtime qualification and its unfinished publication conditions. Next available ADR number: **ADR-023**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
 
 The first-candidate automation refinement is recorded in [ADR-021: proposal-only candidate policy](./0021-proposal-only-release-candidate-policy.md) (**Proposed**). It prepares draft RC proposals without approving publication or changing GitHub permissions.

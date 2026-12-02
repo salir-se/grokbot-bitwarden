@@ -1,7 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-export async function buildReceiver(outdir = resolve(import.meta.dir, "dist")) {
+import type { AuthorityPublicConfiguration } from "@salir/gbb-common/browser";
+
+export async function buildReceiver(
+  outdir = resolve(import.meta.dir, "dist"),
+  options: { authority?: AuthorityPublicConfiguration; buildId?: string } = {},
+) {
   const result = await Bun.build({
     entrypoints: [join(import.meta.dir, "src/worker.ts")],
     target: "browser",
@@ -9,6 +14,7 @@ export async function buildReceiver(outdir = resolve(import.meta.dir, "dist")) {
     outdir,
     naming: "worker.js",
     minify: false,
+    define: { GBB_LOCAL_CONFIG: JSON.stringify(options) },
   });
   if (!result.success) throw new Error("Receiver browser build failed");
   const manifest = {
@@ -33,7 +39,8 @@ export async function buildReceiver(outdir = resolve(import.meta.dir, "dist")) {
     join(outdir, "build-receipt.json"),
     JSON.stringify(
       {
-        profile: "local-synthetic-v1",
+        profile: options.authority ? "local-sealed-v1" : "local-synthetic-v1",
+        ...(options.authority ? { authority_id: options.authority.authority_id } : {}),
         production: false,
         worker_sha256: Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join(""),
       },

@@ -1,16 +1,30 @@
 import {
+  type AuthorityPublicConfiguration,
+  type BootstrapCapsuleBody,
   cborBytes,
+  type CheckpointSubmission,
   createGrantId,
+  createRecipientKey,
   createRelayAuthResponse,
   decodeProtocolMessage,
+  deriveReceiverRequestId,
   encodeProtocolMessage,
+  hashBytes,
+  isCanonicalUuid,
   isSameRegistrableDomain,
   isValidPrefixedId,
+  LiveLeaseGuard,
+  metadataBytes,
   NoiseHandshake,
-  type NoiseTransport,
+  NoiseTransport,
   normalizeHttpsOrigin,
+  openRecipient,
+  type ReceiverEnrollmentOffer,
+  sealRecipient,
   SecretBytes,
+  signMetadata,
   V0_CIPHERSUITE,
+  verifyMetadata,
   verifyRelayAuthResponse,
 } from "@salir/gbb-common/browser";
 
@@ -23,9 +37,20 @@ type Grant = {
   context: Context;
   requestId: string;
   origin: string;
-  state: "pending" | "granted" | "denied" | "expired" | "timed_out";
+  state:
+    | "pending"
+    | "granted"
+    | "denied"
+    | "expired"
+    | "timed_out"
+    | "cancelled"
+    | "error"
+    | "not_found"
+    | "ambiguous";
+  errorCode?: string;
   expiresAt?: number;
   credential?: SecretBytes | undefined;
+  checkpointSeq?: number;
   deadline: number;
   timer?: ReturnType<typeof setTimeout>;
 };
@@ -56,15 +81,38 @@ const identifier = (value: unknown) => {
   return value;
 };
 
+export interface ReceiverOptions {
+  authority?: AuthorityPublicConfiguration;
+  buildId?: string;
+  monotonic?: () => number;
+}
+
 /** Local synthetic capability proof. Production bootstrap and every form-input operation fail closed. */
 export class Receiver {
   #epoch = crypto.randomUUID();
+  #recipient: Awaited<ReturnType<typeof createRecipientKey>> | undefined;
+  #offer: ReceiverEnrollmentOffer | undefined;
+  #enrollmentPreparing: string | undefined;
+  #identity: SecretBytes | undefined;
+  #capsule: BootstrapCapsuleBody | undefined;
+  #lease: LiveLeaseGuard | undefined;
+  #leaseTimer: ReturnType<typeof setTimeout> | undefined;
+  #stateSeq = 0;
+  #ackSeq = 0;
+  #checkpoint: { seq: number; digest: string } | undefined;
+  #sealedStarting = false;
+  #recoveryProbe: Uint8Array | undefined;
+  #relaySession = "";
+  private readonly options: ReceiverOptions;
   #owner: { user: string; connection: string } | undefined;
   #socket: WebSocket | undefined;
   #handshake: NoiseHandshake | undefined;
   #transport: NoiseTransport | undefined;
   #grants = new Map<string, Grant>();
   #active = new Map<string, string>();
+  #seenIntents = new Set<string>();
+  #seenEntries = new Set<string>();
+  #pskId = "";
   #peer = "";
   #self = "";
   #processing = Promise.resolve();
@@ -72,18 +120,32 @@ export class Receiver {
   constructor(
     private readonly socketFactory = (url: string) => new WebSocket(url),
     private readonly now = Date.now,
-  ) {}
+    options: ReceiverOptions = {},
+  ) {
+    this.options = {
+      ...options,
+      ...(options.authority ? { authority: Object.freeze({ ...options.authority }) } : {}),
+    };
+  }
 
   #capabilities(): Reply {
     return {
       ok: true,
-      profile: "local-synthetic-v1",
+      profile: this.options.authority ? "local-sealed-v1" : "local-synthetic-v1",
       build: "receiver-proof-1",
       receiver_epoch: this.#epoch,
       initialized: true,
-      ready: !!this.#transport,
+      checkpoint_seq: this.#stateSeq,
+      checkpoint_acked_seq: this.#ackSeq,
+      ready:
+        !!this.#transport &&
+        (!this.options.authority || this.#ackSeq > 0) &&
+        (!this.#lease || this.#lease.active()),
+      ...(this.#self
+        ? { receiver_fingerprint: this.#self, relay_session: this.#relaySession }
+        : {}),
       production: false,
-      key_bootstrap: "synthetic-only",
+      key_bootstrap: this.options.authority ? "local-sealed" : "synthetic-only",
       fresh_approval_verified: false,
       fill: false,
       discovery: false,
@@ -91,6 +153,21 @@ export class Receiver {
     };
   }
   #clear() {
+    this.#identity?.zeroize();
+    this.#identity = undefined;
+    this.#capsule = undefined;
+    this.#lease = undefined;
+    clearTimeout(this.#leaseTimer);
+    this.#leaseTimer = undefined;
+    this.#stateSeq = 0;
+    this.#ackSeq = 0;
+    this.#checkpoint = undefined;
+    this.#sealedStarting = false;
+    this.#recoveryProbe = undefined;
+    this.#relaySession = "";
+    this.#recipient = undefined;
+    this.#offer = undefined;
+    this.#enrollmentPreparing = undefined;
     this.#handshake?.zeroize();
     this.#transport?.zeroize();
     this.#handshake = undefined;
@@ -101,9 +178,12 @@ export class Receiver {
     }
     this.#grants.clear();
     this.#active.clear();
+    this.#seenIntents.clear();
+    this.#seenEntries.clear();
     this.#owner = undefined;
     this.#self = "";
     this.#peer = "";
+    this.#pskId = "";
     this.#epoch = crypto.randomUUID();
     this.#settle?.(false);
     this.#settle = undefined;
@@ -134,6 +214,10 @@ export class Receiver {
     return { ...value } as Context;
   }
   #expire() {
+    if (this.#lease && !this.#lease.active()) {
+      this.#close();
+      return;
+    }
     for (const grant of this.#grants.values())
       if (
         (grant.state === "granted" || grant.state === "pending") &&
@@ -155,7 +239,22 @@ export class Receiver {
         shape(raw, ["operation"]);
         return this.#capabilities();
       }
-      if (operation === "bootstrapSynthetic") return await this.#bootstrap(raw);
+      if (operation === "beginBootstrap") return await this.#beginSealedBootstrap(raw);
+      if (operation === "renewLease") {
+        const value = shape(raw, ["operation", "lease"]);
+        this.#installLease(value.lease);
+        return { ok: true };
+      }
+      if (operation === "exportCheckpoint") {
+        shape(raw, ["operation"]);
+        return { ok: true, checkpoint: await this.#exportCheckpoint() };
+      }
+      if (operation === "ackCheckpoint") return this.#ackCheckpoint(raw);
+      if (operation === "prepareEnrollment") return await this.#prepareEnrollment(raw);
+      if (operation === "bootstrapSynthetic") {
+        if (this.options.authority) reject("FEATURE_UNAVAILABLE");
+        return await this.#bootstrap(raw);
+      }
       if (operation === "revokeSession") {
         const value = shape(raw, ["operation", "user_id", "connection_id", "receiver_epoch"]);
         if (
@@ -168,19 +267,65 @@ export class Receiver {
         this.#close();
         return { ok: true, revoked: true };
       }
+      if (operation === "cancelSubcontext") {
+        const value = shape(raw, ["operation", "context"]);
+        const context = this.#context(value.context);
+        let cancelled = 0;
+        for (const grant of this.#grants.values()) {
+          if (
+            (grant.state === "pending" || grant.state === "granted") &&
+            Object.keys(context).every(
+              (key) => context[key as keyof Context] === grant.context[key as keyof Context],
+            )
+          ) {
+            grant.credential?.zeroize();
+            grant.credential = undefined;
+            clearTimeout(grant.timer);
+            this.#active.delete(grant.requestId);
+            grant.state = "cancelled";
+            cancelled++;
+          }
+        }
+        return { ok: true, cancelled };
+      }
       if (operation === "fillGrantedLogin") {
         shape(raw, ["operation", "context", "entry_id"]);
         this.#context((raw as Record<string, unknown>).context);
         reject("FEATURE_UNAVAILABLE");
       }
       if (operation === "beginRequest") {
-        const value = shape(raw, ["operation", "context", "website"]);
+        const fields = ["operation", "context", "website"];
+        if (Object.hasOwn(raw as object, "entry_id")) fields.push("entry_id");
+        if (Object.hasOwn(raw as object, "host_intent_id")) fields.push("host_intent_id");
+        const value = shape(raw, fields);
+        if (
+          this.options.authority &&
+          (!Object.hasOwn(value, "entry_id") || !Object.hasOwn(value, "host_intent_id"))
+        )
+          reject();
         const context = this.#context(value.context);
-        if (!this.#transport) reject("NOT_CONNECTED");
+        if (!this.#transport || (this.options.authority && this.#ackSeq === 0))
+          reject("NOT_CONNECTED");
         if (typeof value.website !== "string") reject();
         const website = normalizeHttpsOrigin(value.website);
         if (!website.ok) reject(website.code);
-        if (this.#active.size >= 3) reject("RATE_LIMITED");
+        const entryId = value.entry_id ?? createGrantId(this.now());
+        const intentId = value.host_intent_id ?? crypto.randomUUID();
+        if (
+          typeof entryId !== "string" ||
+          !isValidPrefixedId("grant", entryId) ||
+          !isCanonicalUuid(intentId)
+        )
+          reject();
+        if (this.#seenEntries.has(entryId) || this.#seenIntents.has(intentId))
+          reject("FILL_IN_PROGRESS");
+        // Epoch-wide tombstones survive receipt eviction; bounded exhaustion requires a fresh epoch.
+        if (
+          this.#seenEntries.size >= 4096 ||
+          this.#seenIntents.size >= 4096 ||
+          this.#active.size >= 3
+        )
+          reject("RATE_LIMITED");
         if (this.#grants.size >= 20) {
           for (const [id, grant] of this.#grants)
             if (grant.state !== "pending" && grant.state !== "granted") {
@@ -189,8 +334,9 @@ export class Receiver {
             }
           if (this.#grants.size >= 20) reject("RATE_LIMITED");
         }
-        const entryId = createGrantId(this.now());
-        const requestId = crypto.randomUUID();
+        const requestId = deriveReceiverRequestId(context, intentId);
+        this.#seenEntries.add(entryId);
+        this.#seenIntents.add(intentId);
         const grant: Grant = {
           context,
           requestId,
@@ -202,9 +348,15 @@ export class Receiver {
         this.#grants.set(entryId, grant);
         this.#active.set(requestId, entryId);
         const plaintext = SecretBytes.fromUtf8(
-          JSON.stringify({ requestId, query: { domain: website.host } }),
+          JSON.stringify({
+            type: "credential_request",
+            timestamp: this.now(),
+            requestId,
+            query: { domain: website.host },
+          }),
         );
         try {
+          this.#stateSeq++;
           this.#send({
             type: "credential-request",
             encrypted: b64(this.#transport.encrypt(plaintext)),
@@ -215,7 +367,13 @@ export class Receiver {
         } finally {
           plaintext.zeroize();
         }
-        return { ok: true, entry_id: entryId, state: "pending", receiver_epoch: this.#epoch };
+        return {
+          ok: true,
+          entry_id: entryId,
+          state: "pending",
+          receiver_epoch: this.#epoch,
+          protocol_request_id: requestId,
+        };
       }
       if (operation === "getRequestStatus") {
         const value = shape(raw, ["operation", "context", "entry_id"]);
@@ -235,7 +393,11 @@ export class Receiver {
         return {
           ok: true,
           entry_id: entryId,
-          state: grant.state,
+          state:
+            grant.state === "granted" && (grant.checkpointSeq ?? 0) > this.#ackSeq
+              ? "pending"
+              : grant.state,
+          ...(grant.errorCode ? { error: { code: grant.errorCode } } : {}),
           ...(grant.expiresAt === undefined
             ? {}
             : { expires_at: new Date(grant.expiresAt).toISOString() }),
@@ -244,6 +406,280 @@ export class Receiver {
       reject();
     } catch (error) {
       return { ok: false, error: { code: error instanceof Rejected ? error.code : "INTERNAL" } };
+    }
+  }
+  #installLease(raw: unknown) {
+    if (!this.#lease || !this.#lease.accept(raw)) reject("INVALID_ARGUMENT");
+    const epoch = this.#epoch;
+    const lease = this.#lease;
+    clearTimeout(this.#leaseTimer);
+    this.#leaseTimer = setTimeout(() => {
+      if (this.#epoch === epoch && this.#lease === lease) this.#close();
+    }, lease.remainingMs);
+  }
+  async #beginSealedBootstrap(raw: unknown): Promise<Reply> {
+    const value = shape(raw, ["operation", "capsule", "lease"]);
+    if (!this.options.authority || !this.#recipient || !this.#offer) reject("FEATURE_UNAVAILABLE");
+    if (this.#sealedStarting || this.#socket || this.#capsule) reject("FILL_IN_PROGRESS");
+    const wrapper = shape(value.capsule, ["body", "signature"]);
+    const body = shape(wrapper.body, [
+      "version",
+      "profile",
+      "purpose",
+      "enrollment_ref",
+      "user_id",
+      "connection_id",
+      "receiver_epoch",
+      "recipient_key_hash",
+      "nonce",
+      "build_id",
+      "generation",
+      "key_version",
+      "state_seq",
+      "issued_at",
+      "expires_at",
+      "peer_fingerprint",
+      "relay_url",
+      "sealed",
+    ]);
+    if (!verifyMetadata(this.options.authority.signing_public_key, body, wrapper.signature))
+      reject();
+    const offer = this.#offer;
+    if (
+      [
+        "version",
+        "profile",
+        "user_id",
+        "connection_id",
+        "receiver_epoch",
+        "recipient_key_hash",
+        "nonce",
+        "build_id",
+      ].some((key) => body[key] !== (offer as unknown as Record<string, unknown>)[key]) ||
+      !["pair", "recover"].includes(String(body.purpose)) ||
+      !isCanonicalUuid(body.enrollment_ref) ||
+      typeof body.peer_fingerprint !== "string" ||
+      !/^[a-f0-9]{64}$/.test(body.peer_fingerprint) ||
+      ![body.generation, body.key_version, body.state_seq, body.issued_at, body.expires_at].every(
+        Number.isSafeInteger,
+      ) ||
+      Number(body.generation) < 1 ||
+      body.key_version !== 1 ||
+      Number(body.state_seq) < 0 ||
+      Number(body.issued_at) > this.now() + 1000 ||
+      Number(body.expires_at) <= this.now() ||
+      Number(body.expires_at) <= Number(body.issued_at) ||
+      Number(body.expires_at) - Number(body.issued_at) > 30000
+    )
+      reject();
+    let relay: URL;
+    try {
+      relay = new URL(String(body.relay_url));
+    } catch {
+      reject();
+    }
+    if (
+      typeof body.relay_url !== "string" ||
+      relay.protocol !== "ws:" ||
+      relay.hostname !== "127.0.0.1" ||
+      !relay.port ||
+      relay.username ||
+      relay.password ||
+      relay.search ||
+      relay.hash ||
+      !["/", "/ws"].includes(relay.pathname)
+    )
+      reject();
+    const epoch = this.#epoch;
+    this.#sealedStarting = true;
+    try {
+      this.#lease = new LiveLeaseGuard(
+        this.options.authority.signing_public_key,
+        {
+          user_id: offer.user_id,
+          connection_id: offer.connection_id,
+          receiver_epoch: epoch,
+          enrollment_ref: body.enrollment_ref,
+          generation: Number(body.generation),
+          recipient_key_hash: offer.recipient_key_hash,
+        },
+        this.now,
+        this.options.monotonic,
+      );
+      this.#installLease(value.lease);
+      const { sealed, ...binding } = body;
+      const material = await openRecipient(
+        this.#recipient,
+        sealed as never,
+        metadataBytes(binding),
+      );
+      try {
+        if (epoch !== this.#epoch || !this.#lease?.active()) reject("GRANT_GONE");
+        const payload = JSON.parse(
+          material.expose((bytes) => new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+        );
+        shape(
+          payload,
+          body.purpose === "pair"
+            ? ["psk", "relay_identity_seed"]
+            : ["noise_state", "relay_identity_seed"],
+        );
+        const identity = unb64(payload.relay_identity_seed);
+        if (identity.length !== 32 || b64(identity) !== payload.relay_identity_seed) reject();
+        this.#identity = SecretBytes.fromBytes(identity);
+        identity.fill(0);
+        if (body.purpose === "pair") {
+          const bytes = unb64(payload.psk);
+          if (bytes.length !== 32 || b64(bytes) !== payload.psk) reject();
+          const psk = SecretBytes.fromBytes(bytes);
+          bytes.fill(0);
+          try {
+            this.#pskId = psk.expose((bytes) => hashBytes(bytes).slice(0, 16));
+            this.#handshake = new NoiseHandshake("initiator", psk, {
+              now: () => Math.floor(this.now() / 1000),
+            });
+          } finally {
+            psk.zeroize();
+          }
+        } else {
+          const bytes = unb64(payload.noise_state);
+          if (!bytes.length || bytes.length > 16384 || b64(bytes) !== payload.noise_state) reject();
+          const state = SecretBytes.fromBytes(bytes);
+          bytes.fill(0);
+          try {
+            this.#transport = NoiseTransport.restoreState(state, {
+              now: () => Math.floor(this.now() / 1000),
+            });
+          } finally {
+            state.zeroize();
+          }
+        }
+      } finally {
+        material.zeroize();
+      }
+      this.#capsule = body as unknown as BootstrapCapsuleBody;
+      this.#peer = body.peer_fingerprint;
+      this.#stateSeq = Number(body.state_seq) + (body.purpose === "recover" ? 1 : 0);
+      await this.#connect(relay.href);
+      if (epoch !== this.#epoch) reject("GRANT_GONE");
+      return {
+        ok: true,
+        checkpoint_required: true,
+        receiver_epoch: this.#epoch,
+        checkpoint: await this.#exportCheckpoint(),
+      };
+    } catch (error) {
+      if (epoch === this.#epoch) this.#close();
+      if (error instanceof Rejected) throw error;
+      return reject("FEATURE_UNAVAILABLE");
+    } finally {
+      if (epoch === this.#epoch) this.#sealedStarting = false;
+    }
+  }
+  async #exportCheckpoint(): Promise<CheckpointSubmission> {
+    if (
+      !this.#capsule ||
+      !this.#transport ||
+      !this.#identity ||
+      !this.options.authority ||
+      !this.#lease?.active()
+    )
+      reject("NOT_CONNECTED");
+    const epoch = this.#epoch;
+    const body = {
+      enrollment_ref: this.#capsule.enrollment_ref,
+      receiver_epoch: epoch,
+      generation: this.#capsule.generation,
+      state_seq: this.#stateSeq,
+      nonce: this.#capsule.nonce,
+    };
+    const state = this.#transport.saveState();
+    const digest = state.expose(hashBytes);
+    try {
+      const sealed = await sealRecipient(
+        this.options.authority.sealing_public_key,
+        state,
+        metadataBytes(body),
+      );
+      if (epoch !== this.#epoch || !this.#identity || !this.#lease?.active()) reject("GRANT_GONE");
+      const submission = { ...body, sealed };
+      this.#checkpoint = { seq: body.state_seq, digest };
+      return { ...submission, signature: signMetadata(this.#identity, submission) };
+    } finally {
+      state.zeroize();
+    }
+  }
+  #ackCheckpoint(raw: unknown): Reply {
+    const value = shape(raw, ["operation", "ack"]);
+    const ack = shape(value.ack, ["body", "signature"]);
+    const body = shape(ack.body, [
+      "purpose",
+      "enrollment_ref",
+      "receiver_epoch",
+      "generation",
+      "state_seq",
+      "nonce",
+      "state_digest",
+      "issued_at",
+      "expires_at",
+    ]);
+    const capsule = this.#capsule;
+    if (!capsule || !this.options.authority || !this.#checkpoint || !this.#lease?.active())
+      reject("NOT_CONNECTED");
+    if (
+      !verifyMetadata(this.options.authority.signing_public_key, body, ack.signature) ||
+      body.purpose !== "checkpoint_ack" ||
+      body.enrollment_ref !== capsule.enrollment_ref ||
+      body.receiver_epoch !== this.#epoch ||
+      body.generation !== capsule.generation ||
+      body.nonce !== capsule.nonce ||
+      body.state_seq !== this.#checkpoint.seq ||
+      body.state_digest !== this.#checkpoint.digest ||
+      ![body.issued_at, body.expires_at].every(Number.isSafeInteger) ||
+      Number(body.issued_at) > this.now() + 1000 ||
+      Number(body.expires_at) <= this.now() ||
+      Number(body.expires_at) <= Number(body.issued_at) ||
+      Number(body.expires_at) - Number(body.issued_at) > 30000
+    )
+      reject();
+    this.#ackSeq = Math.max(this.#ackSeq, Number(body.state_seq));
+    return this.#capabilities();
+  }
+  async #prepareEnrollment(raw: unknown): Promise<Reply> {
+    const value = shape(raw, ["operation", "profile", "user_id", "connection_id"]);
+    if (value.profile !== "local-sealed-v1" || !this.options.authority)
+      reject("FEATURE_UNAVAILABLE");
+    const user = identifier(value.user_id);
+    const connection = identifier(value.connection_id);
+    if (!isValidPrefixedId("connection", connection)) reject();
+    if (this.#owner || this.#enrollmentPreparing) reject("FILL_IN_PROGRESS");
+    const epoch = this.#epoch;
+    this.#owner = { user, connection };
+    this.#enrollmentPreparing = epoch;
+    try {
+      const recipient = await createRecipientKey();
+      if (epoch !== this.#epoch) reject("GRANT_GONE");
+      const publicBytes = Uint8Array.from(atob(recipient.publicKey), (c) => c.charCodeAt(0));
+      const hash = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", publicBytes)));
+      if (epoch !== this.#epoch) reject("GRANT_GONE");
+      this.#recipient = recipient;
+      this.#offer = {
+        version: 1,
+        profile: "local-sealed-v1",
+        user_id: user,
+        connection_id: connection,
+        receiver_epoch: epoch,
+        recipient_public_key: recipient.publicKey,
+        recipient_key_hash: hash,
+        nonce: crypto.randomUUID(),
+        build_id: this.options.buildId ?? "receiver-local-1",
+      };
+      return { ok: true, offer: { ...this.#offer } };
+    } catch (error) {
+      if (epoch === this.#epoch) this.#clear();
+      throw error;
+    } finally {
+      if (this.#enrollmentPreparing === epoch) this.#enrollmentPreparing = undefined;
     }
   }
   async #bootstrap(raw: unknown): Promise<Reply> {
@@ -290,10 +726,15 @@ export class Receiver {
     this.#peer = value.peer_fingerprint;
     // Published synthetic key, identical to the fake UserClient fixture; never a production bootstrap.
     const psk = SecretBytes.fromBytes(Uint8Array.from({ length: 32 }, (_, index) => index));
+    this.#pskId = psk.expose((bytes) => hashBytes(bytes).slice(0, 16));
     this.#handshake = new NoiseHandshake("initiator", psk, {
       now: () => Math.floor(this.now() / 1000),
     });
     psk.zeroize();
+    await this.#connect(url.href);
+    return this.#capabilities();
+  }
+  async #connect(url: string): Promise<void> {
     const epoch = this.#epoch;
     let timer: ReturnType<typeof setTimeout>;
     const completed = new Promise<boolean>((resolve) => {
@@ -303,7 +744,7 @@ export class Receiver {
       }, 5000);
     });
     try {
-      const socket = this.socketFactory(url.href);
+      const socket = this.socketFactory(url);
       this.#socket = socket;
       socket.addEventListener("close", () => {
         if (socket === this.#socket) {
@@ -339,7 +780,6 @@ export class Receiver {
           });
       });
       if (!(await completed)) reject("RELAY_UNAVAILABLE");
-      return this.#capabilities();
     } catch (error) {
       if (this.#epoch === epoch) this.#close();
       throw error;
@@ -360,53 +800,79 @@ export class Receiver {
   }
   #message(text: string) {
     this.#expire();
+    if (!this.#socket) return;
     if (encoder.encode(text).length > 263164) reject("PROTOCOL_ERROR");
     const frame = JSON.parse(text);
     if (Object.hasOwn(frame, "AuthChallenge")) {
       const value = shape(frame, ["AuthChallenge"]);
       const challenge = value.AuthChallenge;
       if (
-        !this.#handshake ||
+        (!this.#handshake && !this.#transport) ||
         this.#self ||
         !Array.isArray(challenge) ||
         challenge.length !== 32 ||
         challenge.some((b) => !Number.isInteger(b) || b < 0 || b > 255)
       )
         reject("PROTOCOL_ERROR");
-      const seed = SecretBytes.fromBytes(new Uint8Array(32).fill(0x72));
+      this.#relaySession = hashBytes(Uint8Array.from(challenge));
+      const seed = this.#identity ?? SecretBytes.fromBytes(new Uint8Array(32).fill(0x72));
       try {
         const proof = createRelayAuthResponse(seed, Uint8Array.from(challenge));
         this.#self = hex(verifyRelayAuthResponse(proof, Uint8Array.from(challenge))!);
         this.#socket!.send(JSON.stringify(proof));
       } finally {
-        seed.zeroize();
+        if (!this.#identity) seed.zeroize();
+      }
+      if (!this.#handshake && this.#transport) {
+        this.#recoveryProbe = crypto.getRandomValues(new Uint8Array(32));
+        this.#socket!.send(
+          JSON.stringify({
+            Send: { destination: [...fromHex(this.#self)], payload: [...this.#recoveryProbe] },
+          }),
+        );
+        return;
       }
       this.#send({
         type: "handshake-init",
         ciphersuite: V0_CIPHERSUITE,
-        data: b64(this.#handshake.writeMessage()),
+        data: b64(this.#handshake!.writeMessage()),
+        psk_id: this.#pskId,
       });
       return;
     }
     const send = shape(shape(frame, ["Send"]).Send, ["source", "destination", "payload"]);
     if (
-      hex(cborBytes(send.source as never, 32)) !== this.#peer ||
       hex(cborBytes(send.destination as never, 32)) !== this.#self ||
       !Array.isArray(send.payload) ||
       send.payload.length > 65535 ||
       send.payload.some((b) => !Number.isInteger(b) || b < 0 || b > 255)
     )
       reject("PROTOCOL_ERROR");
+    const source = hex(cborBytes(send.source as never, 32));
+    if (
+      this.#recoveryProbe &&
+      source === this.#self &&
+      send.payload.length === this.#recoveryProbe.length &&
+      send.payload.every((b: number, i: number) => b === this.#recoveryProbe![i])
+    ) {
+      this.#recoveryProbe = undefined;
+      this.#settle?.(true);
+      return;
+    }
+    if (source !== this.#peer) reject("PROTOCOL_ERROR");
     const application = decodeProtocolMessage(Uint8Array.from(send.payload));
     if (application.type === "handshake-response" && this.#handshake && !this.#transport) {
       this.#handshake.readMessage(unb64(application.data));
       this.#transport = this.#handshake.finish();
+      this.#stateSeq++;
       this.#handshake = undefined;
+      this.#pskId = "";
       this.#settle?.(true);
       return;
     }
     if (application.type !== "credential-response" || !this.#transport) reject("PROTOCOL_ERROR");
     const plaintext = this.#transport.decrypt(unb64(application.encrypted));
+    this.#stateSeq++;
     try {
       const response = JSON.parse(
         plaintext.expose((bytes) => new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
@@ -427,10 +893,29 @@ export class Receiver {
       const grant = this.#grants.get(entryId)!;
       if (response.error != null) {
         clearTimeout(grant.timer);
-        grant.state = "denied";
+        const codes: Record<string, { state: Grant["state"]; code: string }> = {
+          denied: { state: "denied", code: "APPROVAL_DENIED" },
+          "Request denied": { state: "denied", code: "APPROVAL_DENIED" },
+          APPROVAL_DENIED: { state: "denied", code: "APPROVAL_DENIED" },
+          APPROVAL_TIMEOUT: { state: "timed_out", code: "APPROVAL_TIMEOUT" },
+          USER_CLIENT_LOCKED: { state: "error", code: "USER_CLIENT_LOCKED" },
+          CREDENTIAL_NOT_FOUND: { state: "not_found", code: "CREDENTIAL_NOT_FOUND" },
+          CREDENTIAL_AMBIGUOUS: { state: "ambiguous", code: "CREDENTIAL_AMBIGUOUS" },
+        };
+        const result = Object.hasOwn(codes, response.error)
+          ? codes[response.error]!
+          : { state: "error" as const, code: "PROTOCOL_ERROR" };
+        grant.state = result.state;
+        grant.errorCode = result.code;
         return;
       }
       const credential = response.credential;
+      if (credential == null) {
+        clearTimeout(grant.timer);
+        grant.state = "not_found";
+        grant.errorCode = "CREDENTIAL_NOT_FOUND";
+        return;
+      }
       if (!credential || typeof credential !== "object" || Array.isArray(credential))
         reject("PROTOCOL_ERROR");
       const allowed = ["username", "password", "totp", "uri", "notes", "credentialId", "domain"];
@@ -456,6 +941,7 @@ export class Receiver {
       );
       clearTimeout(grant.timer);
       grant.state = "granted";
+      grant.checkpointSeq = this.options.authority ? this.#stateSeq : 0;
       grant.expiresAt = this.now() + 300000;
       grant.deadline = grant.expiresAt;
       grant.timer = setTimeout(() => this.#expire(), 300000);

@@ -2,6 +2,7 @@ import {
   createRelayAuthResponse,
   decodeProtocolMessage,
   encodeProtocolMessage,
+  hashBytes,
   NoiseHandshake,
   type NoiseTransport,
   SecretBytes,
@@ -9,7 +10,7 @@ import {
   verifyRelayAuthResponse,
 } from "@salir/gbb-common/browser";
 
-import { Receiver } from "../src/receiver.ts";
+import { Receiver, type ReceiverOptions } from "../src/receiver.ts";
 
 // Public fixture identity is deterministic: derive it once, while every test owns its live transport.
 const fixturePeer = (() => {
@@ -24,8 +25,12 @@ const fixturePeer = (() => {
 
 export function receiverFixture(
   mode: "approve" | "deny" | "delay" | "wrong-origin" | "full" = "approve",
+  options: { psk?: Uint8Array; receiver?: ReceiverOptions } = {},
 ) {
   const challenge = new Uint8Array(32).fill(1);
+  const pairingPsk = SecretBytes.fromBytes(
+    options.psk ?? Uint8Array.from({ length: 32 }, (_, index) => index),
+  );
   const peer = fixturePeer.slice();
   let transport: NoiseTransport | undefined;
   let self: number[];
@@ -53,7 +58,6 @@ export function receiverFixture(
     close() {
       this.readyState = 3;
       this.dispatchEvent(new Event("close"));
-      transport?.zeroize();
     }
     send(text: string) {
       const frame = JSON.parse(text);
@@ -61,9 +65,20 @@ export function receiverFixture(
         self = [...verifyRelayAuthResponse(frame, challenge)!];
         return;
       }
+      if (
+        frame.Send.payload.length === 32 &&
+        JSON.stringify(frame.Send.destination) === JSON.stringify(self)
+      ) {
+        queueMicrotask(() =>
+          this.incoming({ Send: { source: self, destination: self, payload: frame.Send.payload } }),
+        );
+        return;
+      }
       const application = decodeProtocolMessage(Uint8Array.from(frame.Send.payload));
       if (application.type === "handshake-init") {
-        const psk = SecretBytes.fromBytes(Uint8Array.from({ length: 32 }, (_, index) => index));
+        if (application.psk_id !== pairingPsk.expose((bytes) => hashBytes(bytes).slice(0, 16)))
+          throw new Error("Pinned PSK selector required");
+        const psk = pairingPsk.expose((bytes) => SecretBytes.fromBytes(bytes));
         const handshake = new NoiseHandshake("responder", psk, {
           now: () => Math.floor(now / 1000),
         });
@@ -72,6 +87,7 @@ export function receiverFixture(
           Uint8Array.from(atob(application.data), (char) => char.charCodeAt(0)),
         );
         const finish = handshake.writeMessage();
+        transport?.zeroize();
         transport = handshake.finish();
         queueMicrotask(() =>
           this.application({
@@ -91,6 +107,14 @@ export function receiverFixture(
       } finally {
         plaintext.zeroize();
       }
+      const request = lastRequest as unknown as Record<string, unknown>;
+      if (
+        request.type !== "credential_request" ||
+        !Number.isSafeInteger(request.timestamp) ||
+        Number(request.timestamp) < 0 ||
+        Object.keys(request).sort().join(",") !== "query,requestId,timestamp,type"
+      )
+        throw new Error("Pinned request payload required");
       requests.push(lastRequest.query.domain);
       if (mode !== "delay") queueMicrotask(() => this.answer());
     }
@@ -104,6 +128,9 @@ export function receiverFixture(
       });
     }
     answer(requestId = lastRequest.requestId, responseFields: object = {}) {
+      socket.application(this.encryptedAnswer(requestId, responseFields));
+    }
+    encryptedAnswer(requestId = lastRequest.requestId, responseFields: object = {}) {
       const plaintext = SecretBytes.fromUtf8(
         JSON.stringify(
           mode === "deny"
@@ -112,12 +139,12 @@ export function receiverFixture(
         ),
       );
       try {
-        this.application({
-          type: "credential-response",
+        return {
+          type: "credential-response" as const,
           encrypted: btoa(
             Array.from(transport!.encrypt(plaintext), (byte) => String.fromCharCode(byte)).join(""),
           ),
-        });
+        };
       } finally {
         plaintext.zeroize();
       }
@@ -131,6 +158,7 @@ export function receiverFixture(
       return socket as unknown as WebSocket;
     },
     () => now,
+    options.receiver,
   );
   const bootstrap = {
     operation: "bootstrapSynthetic",
@@ -154,12 +182,17 @@ export function receiverFixture(
     context,
     requests,
     credential,
+    now: () => now,
     advance: (milliseconds: number) => {
       now += milliseconds;
     },
     get socket() {
       return socket!;
     },
-    stop: () => socket?.close(),
+    stop: () => {
+      socket?.close();
+      transport?.zeroize();
+      pairingPsk.zeroize();
+    },
   };
 }

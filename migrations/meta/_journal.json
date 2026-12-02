@@ -22,6 +22,13 @@
       "when": 1796225648326,
       "tag": "0003_active_connection_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796233530343,
+      "tag": "0004_receiver_session",
+      "breakpoints": true
     }
   ]
 }

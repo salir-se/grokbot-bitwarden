@@ -1,7 +1,7 @@
 # Bitwarden native credential-provider integration for Grok Bot: spec pack
 
 Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-02. Owner: Oleksandr Kucherenko.
-Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the native receiver/controller integration is not implemented or connected. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
+Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](13-extension-autofill-profile.md#137-functional-local-sealed-profile). Production platform/key/approval and actual fill remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
 
 ## Authority and delivery boundary
 

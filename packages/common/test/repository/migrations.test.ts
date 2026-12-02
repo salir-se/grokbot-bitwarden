@@ -62,7 +62,7 @@ describe("immutable migration and recovery integration", () => {
       );
     }
     expect(client.query("SELECT count(*) AS count FROM __drizzle_migrations").get()).toEqual({
-      count: 3,
+      count: 4,
     });
     expect(client.query("PRAGMA foreign_key_check").all()).toEqual([]);
 

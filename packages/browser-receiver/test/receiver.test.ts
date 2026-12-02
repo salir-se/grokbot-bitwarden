@@ -391,3 +391,192 @@ test("requires a canonical string grant ID instead of coercing private status co
     fixture.stop();
   }
 });
+
+test("cancels only one operation context without rotating the shared connection transport", async () => {
+  // Given: two independent operation contexts hold grants behind the same connection epoch.
+  const fixture = receiverFixture();
+  try {
+    const first = await readyGrant(fixture);
+    const context = { ...first.context, conversation_id: "conversation-b" };
+    const second = await fixture.receiver.dispatch({
+      operation: "beginRequest",
+      context,
+      website: "https://example.test",
+    });
+    const status = { operation: "getRequestStatus", context, entry_id: second.entry_id };
+    for (let index = 0; index < 4; index++) await fixture.receiver.dispatch(status);
+
+    // When: the trusted runtime ends the first operation context.
+    expect(
+      await fixture.receiver.dispatch({ operation: "cancelSubcontext", context: first.context }),
+    ).toMatchObject({ ok: true, cancelled: 1 });
+
+    // Then: its value is discarded while the other grant and connection epoch remain live.
+    expect(await fixture.receiver.dispatch(first.command)).toMatchObject({ state: "cancelled" });
+    expect(await fixture.receiver.dispatch(status)).toMatchObject({ state: "granted" });
+    expect(await fixture.receiver.dispatch({ operation: "getCapabilities" })).toMatchObject({
+      ready: true,
+      receiver_epoch: first.context.receiver_epoch,
+    });
+  } finally {
+    fixture.stop();
+  }
+});
+
+test("never rebinds a cancelled request intent or evicted public handle within an epoch", async () => {
+  // Given: a pending request which the owner cancels before its approval arrives.
+  const fixture = receiverFixture("delay");
+  try {
+    const ready = await fixture.receiver.dispatch(fixture.bootstrap);
+    const context = fixture.context(ready.receiver_epoch);
+    const host_intent_id = crypto.randomUUID();
+    const first = await fixture.receiver.dispatch({
+      operation: "beginRequest",
+      context,
+      website: "https://example.test",
+      host_intent_id,
+    });
+    expect(first.ok).toBe(true);
+    await fixture.receiver.dispatch({ operation: "cancelSubcontext", context });
+
+    // When: another context reuses the intent or a caller supplies a wire response ID directly.
+    const reused = await fixture.receiver.dispatch({
+      operation: "beginRequest",
+      context: { ...context, agent_id: "agent-b" },
+      website: "https://example.test",
+      host_intent_id,
+    });
+    const direct = await fixture.receiver.dispatch({
+      operation: "beginRequest",
+      context,
+      website: "https://example.test",
+      protocol_request_id: first.protocol_request_id,
+    });
+    fixture.socket.answer(first.protocol_request_id as string);
+
+    // Then: the late approval cannot authorize a replacement request and the old handle stays cancelled.
+    expect(reused).toMatchObject({ ok: false, error: { code: "FILL_IN_PROGRESS" } });
+    expect(direct).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENT" } });
+    expect(
+      await fixture.receiver.dispatch({
+        operation: "getRequestStatus",
+        context,
+        entry_id: first.entry_id,
+      }),
+    ).toMatchObject({ state: "cancelled" });
+    for (let index = 0; index < 21; index++) {
+      await fixture.receiver.dispatch({
+        operation: "beginRequest",
+        context,
+        website: "https://example.test",
+      });
+      await fixture.receiver.dispatch({ operation: "cancelSubcontext", context });
+    }
+    expect(
+      await fixture.receiver.dispatch({
+        operation: "getRequestStatus",
+        context,
+        entry_id: first.entry_id,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "GRANT_GONE" } });
+    expect(
+      await fixture.receiver.dispatch({
+        operation: "beginRequest",
+        context,
+        website: "https://example.test",
+        entry_id: first.entry_id,
+        host_intent_id: crypto.randomUUID(),
+      }),
+    ).toMatchObject({ ok: false, error: { code: "FILL_IN_PROGRESS" } });
+  } finally {
+    fixture.stop();
+  }
+});
+
+test("keeps explicit denial distinct from timeout, lock, missing items and malformed upstream errors", async () => {
+  // Given: a live receiver awaits several independent replies from its authenticated sample peer.
+  const fixture = receiverFixture("delay");
+  try {
+    const ready = await fixture.receiver.dispatch(fixture.bootstrap);
+    const context = fixture.context(ready.receiver_epoch);
+    for (const [code, state] of [
+      ["APPROVAL_TIMEOUT", "timed_out"],
+      ["USER_CLIENT_LOCKED", "error"],
+      ["CREDENTIAL_NOT_FOUND", "not_found"],
+      ["CREDENTIAL_AMBIGUOUS", "ambiguous"],
+      ["unknown peer diagnostic", "error"],
+    ]) {
+      const request = await fixture.receiver.dispatch({
+        operation: "beginRequest",
+        context,
+        website: "https://example.test",
+      });
+
+      // When: a non-denial error arrives instead of a credential approval.
+      fixture.socket.answer(request.protocol_request_id as string, {
+        credential: null,
+        error: code,
+      });
+      let status = await fixture.receiver.dispatch({
+        operation: "getRequestStatus",
+        context,
+        entry_id: request.entry_id,
+      });
+      for (let index = 0; index < 6 && status.state === "pending"; index++)
+        status = await fixture.receiver.dispatch({
+          operation: "getRequestStatus",
+          context,
+          entry_id: request.entry_id,
+        });
+
+      // Then: it cannot increment the explicit-denial policy or expose the peer's arbitrary diagnostic.
+      expect(status).toMatchObject({
+        state,
+        error: { code: code === "unknown peer diagnostic" ? "PROTOCOL_ERROR" : code },
+      });
+      expect(JSON.stringify(status)).not.toContain("unknown peer diagnostic");
+    }
+  } finally {
+    fixture.stop();
+  }
+});
+
+test("maps the pinned approved response without a credential to not found without corrupting the transport", async () => {
+  // Given: a pending request and a pinned UserClient reply whose optional credential/error fields are absent.
+  const fixture = receiverFixture("delay");
+  try {
+    const ready = await fixture.receiver.dispatch(fixture.bootstrap);
+    const context = fixture.context(ready.receiver_epoch);
+    const request = await fixture.receiver.dispatch({
+      operation: "beginRequest",
+      context,
+      website: "https://example.test",
+    });
+
+    // When: the authenticated peer returns only the matching request correlation.
+    fixture.socket.answer(request.protocol_request_id as string, {
+      credential: undefined,
+      error: undefined,
+    });
+    let status = await fixture.receiver.dispatch({
+      operation: "getRequestStatus",
+      context,
+      entry_id: request.entry_id,
+    });
+    for (let index = 0; index < 6 && status.state === "pending"; index++)
+      status = await fixture.receiver.dispatch({
+        operation: "getRequestStatus",
+        context,
+        entry_id: request.entry_id,
+      });
+
+    // Then: the released client's missing-result degradation is preserved and the connection remains usable.
+    expect(status).toMatchObject({ state: "not_found", error: { code: "CREDENTIAL_NOT_FOUND" } });
+    expect(await fixture.receiver.dispatch({ operation: "getCapabilities" })).toMatchObject({
+      ready: true,
+      receiver_epoch: ready.receiver_epoch,
+    });
+  } finally {
+    fixture.stop();
+  }
+});
