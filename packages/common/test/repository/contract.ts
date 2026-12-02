@@ -72,6 +72,368 @@ export async function grant(
 
 export function repositoryContract(name: string, factory: Factory) {
   describe(name, () => {
+    test("activates receiver metadata atomically without fabricating encrypted host keys", async () => {
+      // Given: independently authorized receiver metadata and two concurrent connection writers.
+      let authorized = true;
+      const { repository, count } = await factory({
+        revocations: {
+          async status() {
+            return "active";
+          },
+        },
+        receiverSessions: {
+          async authorize() {
+            return authorized ? "active" : "unknown";
+          },
+        },
+      });
+      const connectionId = createConnectionId();
+      await repository.createConnection(owner.userId, {
+        connectionId,
+        label: "Receiver",
+        relayUrl: "wss://relay.example.test",
+        now,
+      });
+      const session = {
+        receiverEpoch: crypto.randomUUID(),
+        enrollmentRef: crypto.randomUUID(),
+        authorityId: "a".repeat(64),
+        authorityGeneration: 1,
+        artifactSha256: "b".repeat(64),
+        receiverFingerprint: "c".repeat(64),
+        peerFingerprint: "f".repeat(64),
+        relaySession: "d".repeat(64),
+        checkpointSeq: 1,
+        checkpointDigest: "e".repeat(64),
+        now,
+      };
+
+      // When: both writers activate the same last observed version using different approved metadata.
+      const results = await Promise.all([
+        repository.activateReceiverSession(owner.userId, connectionId, 1, session),
+        repository.activateReceiverSession(owner.userId, connectionId, 1, {
+          ...session,
+          checkpointSeq: 2,
+        }),
+      ]);
+
+      // Then: one complete session wins and no legacy key row is forged to make the connection ready.
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect(await count("receiver_session")).toBe(1);
+      expect((await repository.getConnection(owner.userId, connectionId))?.state).toBe("connected");
+      expect(await repository.readKeyMaterial(owner.userId, connectionId)).toBeNull();
+      expect(await repository.getReceiverSession("foreign", connectionId)).toBeNull();
+      expect((await repository.getReceiverSession(owner.userId, connectionId))?.receiverEpoch).toBe(
+        session.receiverEpoch,
+      );
+      const entryId = await grant(repository, connectionId);
+
+      // And: restored metadata cannot authorize new work when independent session authority becomes unknown.
+      authorized = false;
+      expect(
+        await repository.createGrant(owner, {
+          entryId: createGrantId(),
+          requestId: createRequestId(),
+          connectionId,
+          websiteOrigin: "https://example.test",
+          reason: "Sign in",
+          protoRequestId: crypto.randomUUID(),
+          now,
+        }),
+      ).toBe(false);
+      expect(
+        await repository.transitionGrant(owner, entryId, 1, {
+          state: "granted",
+          expiresAt: "2026-12-02T12:05:00.000Z",
+          now,
+        }),
+      ).toBe(false);
+      expect(
+        await repository.updateConnection(owner.userId, connectionId, 2, {
+          state: "degraded",
+          now,
+        }),
+      ).toBe(false);
+      expect(
+        await repository.revokeConnection(owner.userId, connectionId, 2, "user_disconnect", now),
+      ).toBe(true);
+      expect(await count("receiver_session")).toBe(0);
+    });
+
+    test("fences stale receiver metadata and preserves uncertain submission across epoch rotation", async () => {
+      // Given: one independently authorized receiver epoch with an uncertain submission already recorded.
+      const { repository } = await factory({
+        revocations: {
+          async status() {
+            return "active";
+          },
+        },
+        receiverSessions: {
+          async authorize() {
+            return "active";
+          },
+        },
+      });
+      const connectionId = createConnectionId();
+      await repository.createConnection(owner.userId, {
+        connectionId,
+        label: "Receiver",
+        relayUrl: "wss://relay.example.test",
+        now,
+      });
+      const session = {
+        receiverEpoch: crypto.randomUUID(),
+        enrollmentRef: crypto.randomUUID(),
+        authorityId: "a".repeat(64),
+        authorityGeneration: 1,
+        artifactSha256: "b".repeat(64),
+        receiverFingerprint: "c".repeat(64),
+        peerFingerprint: "f".repeat(64),
+        relaySession: "d".repeat(64),
+        checkpointSeq: 1,
+        checkpointDigest: "e".repeat(64),
+        now,
+      };
+      expect(await repository.activateReceiverSession(owner.userId, connectionId, 1, session)).toBe(
+        true,
+      );
+      const entryId = await grant(repository, connectionId);
+      await repository.transitionGrant(owner, entryId, 1, {
+        state: "granted",
+        expiresAt: "2026-12-02T12:05:00.000Z",
+        now,
+      });
+      await repository.transitionGrant(owner, entryId, 2, {
+        state: "granted",
+        submissionOutcome: "pending",
+        now,
+      });
+
+      const pendingId = await grant(repository, connectionId);
+
+      // When: a writer reuses a checkpoint number with different bytes, then legitimately rotates the epoch.
+      expect(
+        await repository.activateReceiverSession(owner.userId, connectionId, 2, {
+          ...session,
+          checkpointDigest: "f".repeat(64),
+        }),
+      ).toBe(false);
+      const rotated = {
+        ...session,
+        receiverEpoch: crypto.randomUUID(),
+        enrollmentRef: crypto.randomUUID(),
+        authorityGeneration: 2,
+        relaySession: "1".repeat(64),
+        checkpointSeq: 2,
+      };
+      expect(await repository.activateReceiverSession(owner.userId, connectionId, 2, rotated)).toBe(
+        true,
+      );
+
+      // Then: old metadata cannot return and a possible submission remains terminal uncertainty, never replayable input.
+      expect(await repository.activateReceiverSession(owner.userId, connectionId, 3, session)).toBe(
+        false,
+      );
+      expect(await repository.getGrant(owner, entryId)).toMatchObject({
+        state: "consumed",
+        errorCode: "SUBMISSION_UNKNOWN",
+      });
+      expect(await repository.getGrant(owner, pendingId)).toMatchObject({
+        state: "error",
+        errorCode: "GRANT_GONE",
+      });
+      expect((await repository.getReceiverSession(owner.userId, connectionId))?.receiverEpoch).toBe(
+        rotated.receiverEpoch,
+      );
+    });
+
+    test("blocks denied retries and pauses only after five distinct explicit denials", async () => {
+      // Given: explicit user denials are durable and direct owner authorization is a separate one-use port.
+      let retry = false;
+      const { repository } = await factory({
+        revocations: {
+          async status() {
+            return "active";
+          },
+        },
+        deniedRetries: {
+          async consume() {
+            const allowed = retry;
+            retry = false;
+            return allowed;
+          },
+        },
+      });
+      const connectionId = await connect(repository);
+      const reserve = async (origin: string, at = now) =>
+        repository.createGrant(owner, {
+          entryId: createGrantId(),
+          requestId: createRequestId(),
+          connectionId,
+          websiteOrigin: origin,
+          reason: "Continue task",
+          protoRequestId: crypto.randomUUID(),
+          now: at,
+        });
+      const first = await grant(repository, connectionId);
+      await repository.transitionGrant(owner, first, 1, {
+        state: "denied",
+        errorCode: "APPROVAL_DENIED",
+        now,
+      });
+
+      // When: an agent retries the same origin or the owner authorizes exactly one new attempt.
+      expect(await reserve("https://example.test")).toBe(false);
+      retry = true;
+      expect(await reserve("https://example.test")).toBe(true);
+      expect(await reserve("https://example.test")).toBe(false);
+      for (let index = 0; index < 4; index++) {
+        const entryId = createGrantId();
+        expect(
+          await repository.createGrant(owner, {
+            entryId,
+            requestId: createRequestId(),
+            connectionId,
+            websiteOrigin: `https://site${index}.test`,
+            reason: "Continue task",
+            protoRequestId: crypto.randomUUID(),
+            now,
+          }),
+        ).toBe(true);
+        expect(
+          await repository.transitionGrant(owner, entryId, 1, {
+            state: "denied",
+            errorCode: "APPROVAL_DENIED",
+            now,
+          }),
+        ).toBe(true);
+      }
+
+      // Then: the fifth denial pauses the connection and resuming cannot erase the prior origin denial.
+      expect((await repository.getConnection(owner.userId, connectionId))?.pausedUntil).toBe(
+        "2026-12-02T12:10:00.000Z",
+      );
+      expect(await reserve("https://fresh.test")).toBe(false);
+      expect(
+        await repository.resumeRequests(owner.userId, connectionId, "2026-12-02T12:01:00.000Z"),
+      ).toBe(true);
+      expect(await reserve("https://fresh.test", "2026-12-02T12:01:00.000Z")).toBe(true);
+      expect(await reserve("https://example.test", "2026-12-02T12:01:00.000Z")).toBe(false);
+    });
+
+    test("does not count non-denial failures and resumes an elapsed pause exactly once", async () => {
+      // Given: several terminal failures are distinct from an explicit human denial.
+      const { repository } = await factory();
+      const connectionId = await connect(repository);
+      const reserve = async (index: number, at = now) => {
+        const entryId = createGrantId();
+        expect(
+          await repository.createGrant(owner, {
+            entryId,
+            requestId: createRequestId(),
+            connectionId,
+            websiteOrigin: `https://failure${index}.test`,
+            reason: "Continue task",
+            protoRequestId: crypto.randomUUID(),
+            now: at,
+          }),
+        ).toBe(true);
+        return entryId;
+      };
+      for (const [index, state, code] of [
+        [0, "error", "USER_CLIENT_LOCKED"],
+        [1, "timed_out", "APPROVAL_TIMEOUT"],
+        [2, "not_found", "CREDENTIAL_NOT_FOUND"],
+        [3, "ambiguous", "CREDENTIAL_AMBIGUOUS"],
+        [4, "error", "PROTOCOL_ERROR"],
+      ] as const) {
+        const entryId = await reserve(index);
+        await repository.transitionGrant(owner, entryId, 1, { state, errorCode: code, now });
+      }
+      expect((await repository.getConnection(owner.userId, connectionId))?.pausedUntil).toBeNull();
+
+      // When: five actual denials pause requests and the exact pause deadline subsequently passes.
+      for (let index = 5; index < 10; index++) {
+        const entryId = await reserve(index);
+        await repository.transitionGrant(owner, entryId, 1, {
+          state: "denied",
+          errorCode: "APPROVAL_DENIED",
+          now,
+        });
+      }
+      const after = "2026-12-02T12:10:00.000Z";
+      await reserve(10, after);
+      await reserve(11, after);
+
+      // Then: automatic resume resets the denial window once and never relabels other failures as denials.
+      expect((await repository.getConnection(owner.userId, connectionId))?.pausedUntil).toBeNull();
+      const audit = await repository.listAudit(owner.userId);
+      expect(audit.filter((event) => event.type === "approval_denied")).toHaveLength(5);
+      expect(audit.filter((event) => event.type === "requests_paused")).toHaveLength(1);
+      expect(audit.filter((event) => event.type === "requests_resumed")).toHaveLength(1);
+    });
+
+    test("never substitutes legacy encrypted rows for missing receiver authority evidence", async () => {
+      // Given: restored legacy key ciphertext exists but the receiver profile has no enrolled pointer.
+      const { repository } = await factory({
+        revocations: {
+          async status() {
+            return "active";
+          },
+        },
+        receiverSessions: {
+          async authorize() {
+            return "unknown";
+          },
+        },
+      });
+      const connectionId = await connect(repository);
+
+      // When: live grant admission is attempted under the explicitly configured receiver profile.
+      const accepted = await repository.createGrant(owner, {
+        entryId: createGrantId(),
+        requestId: createRequestId(),
+        connectionId,
+        websiteOrigin: "https://example.test",
+        reason: "Continue task",
+        protoRequestId: crypto.randomUUID(),
+        now,
+      });
+
+      // Then: ciphertext presence cannot act as fabricated readiness or bypass independent receiver authorization.
+      expect(accepted).toBe(false);
+    });
+
+    test("reserves bounded pending and hourly request capacity before protocol dispatch", async () => {
+      // Given: a connected owner reserves requests durably before any external credential request.
+      const { repository } = await factory();
+      const connectionId = await connect(repository);
+      const reserve = () =>
+        repository.createGrant(owner, {
+          entryId: createGrantId(),
+          requestId: createRequestId(),
+          connectionId,
+          websiteOrigin: "https://example.test",
+          reason: "Sign in",
+          protoRequestId: crypto.randomUUID(),
+          now,
+        });
+      const pending = [];
+      for (let index = 0; index < 3; index++) pending.push(await grant(repository, connectionId));
+
+      // When: pending capacity is full, and later completed attempts exhaust the hourly budget.
+      expect(await reserve()).toBe(false);
+      for (const id of pending)
+        await repository.transitionGrant(owner, id, 1, { state: "error", now });
+      for (let index = 3; index < 20; index++) {
+        const id = await grant(repository, connectionId);
+        await repository.transitionGrant(owner, id, 1, { state: "error", now });
+      }
+
+      // Then: both budgets are enforced at reservation time and cannot be bypassed by completing requests.
+      expect(await reserve()).toBe(false);
+    });
+
     test("fences concurrent connection writers and keeps dependent keys with the winning version", async () => {
       // Given: two executors share the same last observed connection version.
       const { repository, batches } = await factory();

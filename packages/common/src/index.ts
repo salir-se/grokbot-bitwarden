@@ -8,3 +8,4 @@ export * from "./validators.ts";
 export * from "./cbor.ts";
 export * from "./noise.ts";
 export * from "./protocol.ts";
+export * from "./bootstrap.ts";

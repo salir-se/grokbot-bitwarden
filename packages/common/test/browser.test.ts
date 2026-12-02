@@ -51,3 +51,39 @@ test("runs pinned protocol vectors with only browser globals", async () => {
   expect(bundle).not.toContain('from "bun:');
   expect(bundle).not.toContain('from "node:');
 });
+
+test("opens recipient-sealed bootstrap bytes using browser globals without host crypto imports", async () => {
+  // Given: the browser export surface bundled into an environment without Node or Bun globals.
+  const build = await Bun.build({
+    entrypoints: [new URL("../src/browser.ts", import.meta.url).pathname],
+    target: "browser",
+    format: "esm",
+  });
+  expect(build.success).toBe(true);
+  const body = (await build.outputs[0]!.text()).replace(/export\s*\{[^}]*\};?\s*$/, "");
+  const context = createContext({
+    crypto,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    ArrayBuffer,
+    atob,
+    btoa,
+  });
+
+  // When: the authority seals randomized bytes and that receiver opens its context-bound capsule.
+  const result = await new Script(`${body}\n(async () => {
+    const receiver = await createRecipientKey();
+    const secret = SecretBytes.fromBytes(crypto.getRandomValues(new Uint8Array(32)));
+    const binding = new TextEncoder().encode('owned-local-bootstrap');
+    try {
+      const sealed = await sealRecipient(receiver.publicKey, secret, binding);
+      const opened = await openRecipient(receiver, sealed, binding);
+      try { return { same: opened.expose(bytes => secret.expose(expected => bytes.every((b,i) => b === expected[i]))), extractable: receiver.privateKey.extractable, node: typeof process, bun: typeof Bun }; }
+      finally { opened.zeroize(); }
+    } finally { secret.zeroize(); }
+  })()`).runInContext(context);
+
+  // Then: the browser implementation decrypts without exporting the receiver key or requiring a host runtime.
+  expect(result).toEqual({ same: true, extractable: false, node: "undefined", bun: "undefined" });
+});

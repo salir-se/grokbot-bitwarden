@@ -1,6 +1,6 @@
 # 7. Architecture, data, flows, state machines, invariants
 
-Status: **DRAFT v4 proposal**. These designs resolve internal contract gaps; they are not implemented or owner-approved production controls. The [extension profile](13-extension-autofill-profile.md) and [proposed receiver decision](../adr/0016-extension-backed-approved-item-autofill.md) define the target; the requirements-resolution ledger (section 12) records release gates. Current host-plaintext `FillBackend` stubs are legacy and do not implement this profile.
+Status: **DRAFT v4 proposal**. These designs resolve internal contract gaps; production controls remain proposed rather than owner-approved. Section 13.7 records the implemented local sealed prototype and its limits. The [extension profile](13-extension-autofill-profile.md) and [proposed receiver decision](../adr/0016-extension-backed-approved-item-autofill.md) define the target; the requirements-resolution ledger (section 12) records release gates. The legacy host-plaintext `FillBackend` interface is removed; this does not establish production platform, approval or input-isolation support.
 
 ## 7.1 Components
 

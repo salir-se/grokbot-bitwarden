@@ -31,6 +31,7 @@
       "name": "@salir/gbb-common",
       "version": "0.1.0",
       "dependencies": {
+        "@hpke/core": "1.10.1",
         "@noble/ciphers": "2.4.0",
         "@noble/curves": "2.4.0",
         "@noble/hashes": "2.4.0",
@@ -53,6 +54,13 @@
     },
     "packages/fill-executor": {
       "name": "@salir/gbb-fill-executor",
+      "version": "0.1.0",
+      "dependencies": {
+        "@salir/gbb-common": "workspace:*",
+      },
+    },
+    "packages/key-authority": {
+      "name": "@salir/gbb-key-authority",
       "version": "0.1.0",
       "dependencies": {
         "@salir/gbb-common": "workspace:*",
@@ -136,6 +144,10 @@
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.25.12", "", { "os": "win32", "cpu": "x64" }, "sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA=="],
 
+    "@hpke/common": ["@hpke/common@1.13.0", "", {}, "sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA=="],
+
+    "@hpke/core": ["@hpke/core@1.10.1", "", { "dependencies": { "@hpke/common": "^1.13.0" } }, "sha512-VZOk0rHC4vPsbW/fIRz7Q2IviSl0+9dRhP9yi/PmkKVKjj4vZDs1ufkN47twBFLZmiw37YFtTqBrxKAI7dlOrg=="],
+
     "@noble/ciphers": ["@noble/ciphers@2.4.0", "", {}, "sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw=="],
 
     "@noble/curves": ["@noble/curves@2.4.0", "", { "dependencies": { "@noble/hashes": "2.4.0" } }, "sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew=="],
@@ -153,6 +165,8 @@
     "@salir/gbb-fake-user-client": ["@salir/gbb-fake-user-client@workspace:packages/fake-user-client"],
 
     "@salir/gbb-fill-executor": ["@salir/gbb-fill-executor@workspace:packages/fill-executor"],
+
+    "@salir/gbb-key-authority": ["@salir/gbb-key-authority@workspace:packages/key-authority"],
 
     "@salir/gbb-login-lab": ["@salir/gbb-login-lab@workspace:packages/login-lab"],
 

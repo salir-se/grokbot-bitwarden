@@ -12,7 +12,7 @@ The original raw-CDP/host-plaintext decision is replaced by the requested target
 
 1. **Unified RC Scope:** Deliver **Track 1** (`ap-relay` + `fill-executor` + `e2e-tests`) and **Track 2** (`mcp-plugin`) together using the original 12 numbered steps plus the explicitly added PR-08a capability proof toward `v0.1.0-rc.1`. Real-vault production activation remains gated behind the feature flag (`credential_provider_bitwarden`, default off) until external fresh-human approval attestation and SpaceXSI platform boundaries are verified.
 2. **Real GitHub PR per Step:** Each PR lives on its own branch (`feat/pr-NN-<slug>`), opens a real GitHub Pull Request via `gh pr create`, passes CI + user review, and merges to `main` before dependent PRs branch off it.
-3. **Protocol v0 Interop Strategy (`PR-02`):** Implement `Noise_NNpsk2` + `XChaCha20-Poly1305` + CBOR using permissive-licensed `@noble/*` primitives validated against checked-in deterministic golden test vectors from upstream `bitwarden/agent-access` v0.11.0, plus an optional local `aac` smoke test when the binary is present (keeping CI 100% native Bun with zero Rust toolchain overhead).
+3. **Protocol v0 Interop Strategy (`PR-02`):** Implement the `Noise_NNpsk2_25519_ChaChaPoly_SHA256` handshake plus pinned custom `XChaCha20-Poly1305` transport and CBOR using permissive-licensed `@noble/*` primitives validated against checked-in deterministic golden test vectors from upstream `bitwarden/agent-access` v0.11.0, plus an optional local `aac` smoke test when the binary is present (keeping CI 100% native Bun with zero Rust toolchain overhead).
 4. **Local-First Cloudflare Development (Wave 2):** Develop and test `ap-relay` and `mcp-plugin` 100% locally via the approved `wrangler dev` CLI boundary plus `wrangler deploy --dry-run` in CI until Cloudflare Account ID, D1, and KV IDs are provisioned for staging.
 5. **Extension Receiver and Opaque Host Controller (`PR-08a` / `PR-08` / `PR-09`):** The restricted managed extension is Agent Access `RemoteClient`, approved-item decryptor and transient secret owner. The host `packages/fill-executor` remains a Bun Fill Controller using opaque grants/receipts only. Its private CDP can control the extension worker and trusted browser metadata, never carry credentials or type passwords. Bun builds/tests host and browser-safe TypeScript; the MV3 extension executes in Chromium without Bun/Node globals. No automatic host-plaintext fallback.
 6. **Immediate Coverage & Discovery Inclusion:** Enforce the **>= 85% line/function coverage hard floor** (target **>= 95%**) in `bun run verify` and CI `code-check` immediately, and include opt-in two-stage metadata discovery (`SearchBitwardenItems` / `PR-10`) inside `v0.1.0-rc.1`.
@@ -77,7 +77,7 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 #### `PR-02` — `feat/pr-02-protocol-v0-noise-cbor`
 - **Packages:** `packages/common`
 - **Deliverables:**
-  - Agent Access Protocol v0 wire codec: `Noise_NNpsk2` (`XChaCha20-Poly1305`), Ed25519 identity/challenge signing, and deterministic CBOR framing via permissive-licensed `@noble/*` packages.
+  - Agent Access Protocol v0 wire codec: `Noise_NNpsk2_25519_ChaChaPoly_SHA256` handshake, pinned custom `XChaCha20-Poly1305` transport, Ed25519 identity/challenge signing, and deterministic CBOR framing via permissive-licensed `@noble/*` packages.
   - Checked-in golden test vectors aligned to upstream `bitwarden/agent-access` v0.11.0 + optional local `aac` smoke test when `AAC_BIN` is set.
 - **Tests:** Golden-vector contract tests, replay/nonce rejection, malformed CBOR rejection, `SecretBytes` zeroization checks.
 
@@ -101,6 +101,7 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 - **Tests:** Unit + actual local `wrangler dev`/workerd integration tests for blind forwarding, frame-size rejection, and fan-out caps.
 
 #### `PR-05` — `feat/pr-05-ap-relay-presence-and-cron`
+- **Status:** Merged as [#15](https://github.com/salir-se/grokbot-bitwarden/pull/15), main `8bd27b8`.
 - **Packages:** `packages/ap-relay`
 - **Deliverables:**
   - Private controller HTTP registration/revocation authenticated by Cloudflare runtime mTLS metadata plus per-controller Ed25519 signatures and configured owner scope. The unchanged §7.8 `PeerStatus` query/response remains on the authenticated receiver WebSocket, scoped to that receiver's paired UserClient/connection/epoch/session; no public HTTP fingerprint lookup is introduced.
@@ -125,7 +126,7 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 - **Tests:** Fixture smoke tests verifying every `login-lab` trap route and `FUC` response mode.
 
 #### `PR-08a` — Capability, browser protocol and key-bootstrap proof (new bounded prerequisite)
-- **Status:** Local synthetic capability implementation prepared for review; before PR-08/09 production estimates. Preserve existing PR-08/09 IDs; this adds a qualification step.
+- **Status:** Merged as [#16](https://github.com/salir-se/grokbot-bitwarden/pull/16), main `32c5a1b`; local synthetic qualification only. Preserve existing PR-08/09 IDs.
 - **Delivered boundary:** buildable `@salir/gbb-browser-receiver`, browser-safe codec, actual Chromium/workerd encrypted sample flow, numeric tab identity and forced MV3 stop/start. All production bootstrap and fill remain refused. [Capability matrix](../spec/13-extension-autofill-profile.md#136-pr-08a-capability-evidence-and-unavailable-production-surfaces) records remaining gates; this is not completed hosted/Grok qualification.
 - **Packages:** browser-safe `packages/common` imports, `packages/fill-executor` controller adapter and a proposed managed MV3 receiver artifact; any new package must have a C4 README.
 - **Deliverables:**
@@ -137,13 +138,15 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 - **Exit:** record supported and unsupported capabilities and remaining Gates A–C. A failed production capability leaves native activation off but does not stop sample-only contract/receiver work or enable F1 fallback.
 
 #### `PR-08` — Receiver protocol, key bootstrap and opaque grants (revised original step)
+- **Status:** Functional local implementation in progress on `feat/pr-08-receiver-protocol-grants`; independent review and final publication gates pending. No production activation.
+- **Bounded local delivery:** standalone opaque controller + independent Browser Host/authority, random recipient-sealed bootstrap, durable checkpoint/PSK retirement, short live-use leases, request reservation/epoch-bound wire IDs, transient grants, owner-managed denial policy and metadata-first revoke. [ADR-020](../adr/0020-independent-receiver-enrollment-and-live-leases.md) records the provisional local mechanism and production limits.
 - **Packages:** `packages/fill-executor` host controller, browser receiver artifact and shared browser-safe protocol contracts.
 - **Deliverables:**
   - Receiver owns Agent Access transport, approved-item decryption and transient memory. Controller/backend receive only opaque request/grant references, absolute expiry and allow-listed state/outcomes.
   - Implement the qualified key bootstrap/envelope mechanism with owner/connection/purpose/version binding, secure PSK ingress and independent authoritative restore/revocation fences. Preserve CAS, encrypted key-row lifecycle and immutable migrations; add fields only through generated additive migrations.
   - Correlate owner/conversation/agent/browser/receiver epoch/request/entry/revision. Bound status polling, stop on final decisions, enforce denial policy and fresh approval per release.
   - Receiver-only grants expire at original TTL (default 300 s, maximum 900 s); restart fences old grants/request IDs without reconstructing secrets from storage. Preserve one approved item's same-workflow intermediate stages only within that original TTL.
-  - Migrate the current `FillBackend.fill(request, credential: SecretBytes)` stub to opaque operation/grant commands. Existing stubs and Bun tests are implementation debt, not proof of this profile.
+  - Replace the legacy host-plaintext `FillBackend` export and stub-only test with functional opaque controller ports. Real browser/process outcomes qualify only the local boundaries; production identity/approval and PR-09 input remain gated.
 - **Tests:** BDD channel/capability contracts, real receiver protocol tests, cross-owner/epoch/replay negatives, approval policy, worker restart, TTL, remote cleanup outage and restored-DB independent authority tests.
 
 #### `PR-09` — Extension fill and Browser Broker observation control (revised original step)
@@ -181,4 +184,4 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 
 ## 4. Existing PR checkpoint
 
-Merged original steps: PR-01 ([#6](https://github.com/salir-se/grokbot-bitwarden/pull/6)), PR-06 ([#7](https://github.com/salir-se/grokbot-bitwarden/pull/7)) and PR-07 ([#5](https://github.com/salir-se/grokbot-bitwarden/pull/5)). Also merged after independent bug hunts, regression fixes, normal hooks and full verification: PR-02 [#8](https://github.com/salir-se/grokbot-bitwarden/pull/8), PR-03 [#10](https://github.com/salir-se/grokbot-bitwarden/pull/10), PR-04 [#11](https://github.com/salir-se/grokbot-bitwarden/pull/11), and independent connection guide [#9](https://github.com/salir-se/grokbot-bitwarden/pull/9). PR-05 and PR-08a/08/09/10/11/12 are planned, with no future PR URL inferred. See [HANDOFF](HANDOFF.md) for combined-tree assurance, exact-commit CI and publication checkpoints.
+Merged original steps: PR-01 ([#6](https://github.com/salir-se/grokbot-bitwarden/pull/6)), PR-06 ([#7](https://github.com/salir-se/grokbot-bitwarden/pull/7)) and PR-07 ([#5](https://github.com/salir-se/grokbot-bitwarden/pull/5)). Also merged after independent bug hunts, regression fixes, normal hooks and full verification: PR-02 [#8](https://github.com/salir-se/grokbot-bitwarden/pull/8), PR-03 [#10](https://github.com/salir-se/grokbot-bitwarden/pull/10), PR-04 [#11](https://github.com/salir-se/grokbot-bitwarden/pull/11), and independent connection guide [#9](https://github.com/salir-se/grokbot-bitwarden/pull/9). PR-05 [#15](https://github.com/salir-se/grokbot-bitwarden/pull/15) (`8bd27b8`) and PR-08a [#16](https://github.com/salir-se/grokbot-bitwarden/pull/16) (`32c5a1b`) are also merged. Infrastructure safeguards subsequently merged as [#17](https://github.com/salir-se/grokbot-bitwarden/pull/17) (`18e7d54`, qualified offline scanner hooks), [#14](https://github.com/salir-se/grokbot-bitwarden/pull/14) (`b46cd11`, verified artifact promotion) and [#18](https://github.com/salir-se/grokbot-bitwarden/pull/18) (`681cf72`, isolated promotion setup). The first native commit is based on `b46cd11` and must synchronize to `681cf72` before publication; exact-head CI is tracked separately. PR-08 is the functional local receiver/controller slice in progress; PR-09/10/11/12 remain planned, with no future PR URL inferred. See [HANDOFF](HANDOFF.md) for combined-tree assurance, exact-commit CI and publication checkpoints.

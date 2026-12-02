@@ -3,12 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
+  "bin": {
+    "gbb-controller": "./dist/gbb-controller"
+  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "bun test"
+    "test": "bun test",
+    "build": "bun run build.ts"
   },
   "dependencies": {
     "@salir/gbb-common": "workspace:*"

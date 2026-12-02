@@ -104,3 +104,9 @@ Storage integration tests live in `test/repository/`. They run one contract agai
 ## Browser protocol subpath
 
 `@salir/gbb-common/browser` exports the pinned protocol/CBOR/Noise, owned secret buffers, opaque IDs and shared origin checks without host repository adapters or Bun/Node imports. Encoding uses browser APIs and audited noble utilities. The original host entrypoints and wire bytes are unchanged. `test/browser.test.ts` builds the subpath for a browser and checks independent vectors with Bun, Buffer and process absent; the managed [receiver proof](../browser-receiver/README.md) additionally runs it in real Chromium. This does not certify a production browser receiver or fresh human approval.
+
+## Receiver bootstrap and metadata pointer
+
+The browser-safe subpath exports recipient HPKE, signed metadata, a monotonic-anchored live-lease guard and epoch/full-context-bound UUIDv8 correlation. It deliberately excludes host SQLite adapters and key-authority persistence. Browser VM and actual MV3 tests verify Web APIs rather than inferring browser support from Bun.
+
+Generated additive migration `0004_receiver_session.sql` stores only authority/artifact/epoch/checkpoint pointer metadata. The repository checks independent authority plus current receiver evidence before live activation/use; no row by itself authorizes unwrap or recovery. Epoch rotation fences old grants/pending work and preserves uncertain submission as `SUBMISSION_UNKNOWN`. Shared real SQLite/D1 tests cover migration/CAS/outbox/restore, explicit denial/pause policy and loss of independent authority. Legacy encrypted-key compatibility APIs remain for existing callers; the local native controller never manufactures ciphertext rows as readiness evidence. See [sealed enrollment decision](../../docs/adr/0020-independent-receiver-enrollment-and-live-leases.md).

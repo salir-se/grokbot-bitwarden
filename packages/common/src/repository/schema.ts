@@ -49,6 +49,24 @@ export const keyMaterial = sqliteTable("connection_key_material", {
   updatedAt: text("updated_at").notNull(),
 });
 
+/** Non-secret receiver pointer; never sufficient authority to open keys or use a grant. */
+export const receiverSessions = sqliteTable("receiver_session", {
+  connectionId: text("connection_id")
+    .primaryKey()
+    .references(() => connections.connectionId, { onDelete: "cascade" }),
+  receiverEpoch: text("receiver_epoch").notNull(),
+  enrollmentRef: text("enrollment_ref").notNull(),
+  authorityId: text("authority_id").notNull(),
+  authorityGeneration: integer("authority_generation").notNull(),
+  artifactSha256: text("artifact_sha256").notNull(),
+  receiverFingerprint: text("receiver_fingerprint").notNull(),
+  peerFingerprint: text("peer_fingerprint").notNull(),
+  relaySession: text("relay_session").notNull(),
+  checkpointSeq: integer("checkpoint_seq").notNull(),
+  checkpointDigest: text("checkpoint_digest").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export const grants = sqliteTable(
   "credential_grant",
   {
