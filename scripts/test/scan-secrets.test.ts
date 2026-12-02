@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 
 import { scanSecrets } from "../scan-secrets.ts";
 
+// These contracts launch Git/scanner subprocesses; allow bounded CI scheduling latency.
 // Hooks export their caller's absolute Git directory/index. Fixture children must never inherit it.
 const cleanEnv = () =>
   Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
@@ -98,7 +99,7 @@ test("precise public-vector allowances retain path, rule and candidate boundarie
   } finally {
     await f.cleanup();
   }
-});
+}, 30_000);
 
 test("missing tools, scanner failures, malformed reports and escaped report paths fail closed", async () => {
   // Given: scanners may fail without producing a trustworthy complete result
@@ -131,7 +132,7 @@ test("missing tools, scanner failures, malformed reports and escaped report path
   } finally {
     await f.cleanup();
   }
-});
+}, 30_000);
 
 test("symlink target text is scanned without reading its external target or changing the index", async () => {
   // Given: a staged symlink points at an untracked private fixture file
@@ -153,7 +154,7 @@ test("symlink target text is scanned without reading its external target or chan
   } finally {
     await f.cleanup();
   }
-});
+}, 30_000);
 
 test("pre-commit scans only modified index blobs, treating renames as additions and excluding deletion", async () => {
   // Given: an unchanged tracked fixture contains a finding and an unrelated safe file is newly staged
@@ -179,7 +180,7 @@ test("pre-commit scans only modified index blobs, treating renames as additions 
   } finally {
     await f.cleanup();
   }
-});
+}, 30_000);
 
 test("push ranges include merge-only content and messages while deletion and malformed refs are safe", async () => {
   // Given: two safe parents have a merge result containing a synthetic finding
@@ -230,7 +231,7 @@ test("push ranges include merge-only content and messages while deletion and mal
   } finally {
     await f.cleanup();
   }
-});
+}, 30_000);
 
 test("incomplete history and unsupported index entries cannot silently pass", async () => {
   // Given: a shallow checkout cannot prove the complete outgoing history
@@ -258,7 +259,7 @@ test("incomplete history and unsupported index entries cannot silently pass", as
   } finally {
     await f.cleanup();
   }
-});
+}, 30_000);
 
 test("Git fixtures never inherit the caller's absolute index during hooks", async () => {
   // Given: a hook caller exports its own Git directory and absolute index path
@@ -302,4 +303,4 @@ test("Git fixtures never inherit the caller's absolute index during hooks", asyn
   } finally {
     await caller.cleanup();
   }
-});
+}, 30_000);
