@@ -23,7 +23,7 @@ This file defines the non-negotiable engineering, testing, security, and communi
      - **Smoke & E2E tests:** verify end-to-end flows (`packages/e2e-tests`) against self-hosted Vaultwarden + Flashwright + canary secret traps.
 
 4. **DRY / KISS / TDD / BDD / Instrument-Before-Optimize**
-   - Prefer simple, explicit code over premature abstractions (**KISS**) and consolidate real shared primitives in `@grokbot-bitwarden/common` (**DRY**).
+   - Prefer simple, explicit code over premature abstractions (**KISS**) and consolidate real shared primitives in `@salir/gbb-common` (**DRY**).
    - Never optimize speculatively: add structured telemetry, timings, or benchmarks first (**instrument-before-optimize**) before introducing complexity.
 
 5. **Documentation & Feature-Flag Hygiene in the Same PR**

@@ -1,5 +1,5 @@
 /**
- * @grokbot-bitwarden/ap-relay
+ * @salir/gbb-ap-relay
  * Hardened Cloudflare Workers + Durable Objects WebSocket relay for Bitwarden Agent Access Protocol v0
  * (ADR-007, ADR-013). Relay is cryptographically blind to Noise_NNpsk2 ciphertext payloads.
  */

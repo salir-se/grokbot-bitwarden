@@ -1,10 +1,10 @@
 /**
- * @grokbot-bitwarden/fill-executor
+ * @salir/gbb-fill-executor
  * Host-side isolated Bun daemon holding transient SecretBytes grants in RAM
  * and filling login forms via host-only Unix-socket CDP (ADR-002, ADR-008, ADR-010).
  */
 
-import type { ConnectionId, GrantId, ItemRef, SecretBytes } from "@grokbot-bitwarden/common";
+import type { ConnectionId, GrantId, ItemRef, SecretBytes } from "@salir/gbb-common";
 
 export interface KmsProvider {
   readonly providerName: string;

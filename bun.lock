@@ -10,48 +10,48 @@
       },
     },
     "packages/ap-relay": {
-      "name": "@grokbot-bitwarden/ap-relay",
+      "name": "@salir/gbb-ap-relay",
       "version": "0.1.0",
       "dependencies": {
-        "@grokbot-bitwarden/common": "workspace:*",
+        "@salir/gbb-common": "workspace:*",
       },
     },
     "packages/common": {
-      "name": "@grokbot-bitwarden/common",
+      "name": "@salir/gbb-common",
       "version": "0.1.0",
     },
     "packages/e2e-tests": {
-      "name": "@grokbot-bitwarden/e2e-tests",
+      "name": "@salir/gbb-e2e-tests",
       "version": "0.1.0",
       "dependencies": {
-        "@grokbot-bitwarden/common": "workspace:*",
+        "@salir/gbb-common": "workspace:*",
       },
     },
     "packages/fill-executor": {
-      "name": "@grokbot-bitwarden/fill-executor",
+      "name": "@salir/gbb-fill-executor",
       "version": "0.1.0",
       "dependencies": {
-        "@grokbot-bitwarden/common": "workspace:*",
+        "@salir/gbb-common": "workspace:*",
       },
     },
     "packages/mcp-plugin": {
-      "name": "@grokbot-bitwarden/mcp-plugin",
+      "name": "@salir/gbb-mcp-plugin",
       "version": "0.1.0",
       "dependencies": {
-        "@grokbot-bitwarden/common": "workspace:*",
+        "@salir/gbb-common": "workspace:*",
       },
     },
   },
   "packages": {
-    "@grokbot-bitwarden/ap-relay": ["@grokbot-bitwarden/ap-relay@workspace:packages/ap-relay"],
+    "@salir/gbb-ap-relay": ["@salir/gbb-ap-relay@workspace:packages/ap-relay"],
 
-    "@grokbot-bitwarden/common": ["@grokbot-bitwarden/common@workspace:packages/common"],
+    "@salir/gbb-common": ["@salir/gbb-common@workspace:packages/common"],
 
-    "@grokbot-bitwarden/e2e-tests": ["@grokbot-bitwarden/e2e-tests@workspace:packages/e2e-tests"],
+    "@salir/gbb-e2e-tests": ["@salir/gbb-e2e-tests@workspace:packages/e2e-tests"],
 
-    "@grokbot-bitwarden/fill-executor": ["@grokbot-bitwarden/fill-executor@workspace:packages/fill-executor"],
+    "@salir/gbb-fill-executor": ["@salir/gbb-fill-executor@workspace:packages/fill-executor"],
 
-    "@grokbot-bitwarden/mcp-plugin": ["@grokbot-bitwarden/mcp-plugin@workspace:packages/mcp-plugin"],
+    "@salir/gbb-mcp-plugin": ["@salir/gbb-mcp-plugin@workspace:packages/mcp-plugin"],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 

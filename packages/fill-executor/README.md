@@ -1,4 +1,4 @@
-# `@grokbot-bitwarden/fill-executor`
+# `@salir/gbb-fill-executor`
 
 Host-side isolated **Bun daemon** acting as the Bitwarden Agent Access `RemoteClient`, holding approved credentials transiently in zeroizable [`SecretBytes`](../common/src/secret.ts) RAM, and injecting credentials into the box browser over a host-only Unix-socket CDP channel ([`ADR-002`](../../docs/adr/0002-fill-executor-and-backend-abstraction.md), [`ADR-008`](../../docs/adr/0008-browser-cdp-control-plane-isolation.md), [`ADR-010`](../../docs/adr/0010-polyglot-monorepo-structure.md)).
 

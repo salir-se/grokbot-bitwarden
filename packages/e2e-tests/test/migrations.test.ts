@@ -7,7 +7,7 @@ import {
   createConnectionId,
   createGrantId,
   createRequestId,
-} from "@grokbot-bitwarden/common";
+} from "@salir/gbb-common";
 
 const MIGRATION_0001 = resolve(import.meta.dir, "../../../migrations/0001_initial_schema.sql");
 

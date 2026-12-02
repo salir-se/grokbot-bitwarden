@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
-import { createGrantId, createItemRef, SecretBytes } from "@grokbot-bitwarden/common";
+import { createGrantId, createItemRef, SecretBytes } from "@salir/gbb-common";
 
 import type { EphemeralItemDiscoveryEntry, FillBackend } from "../src/index.ts";
 
-describe("@grokbot-bitwarden/fill-executor contracts", () => {
+describe("@salir/gbb-fill-executor contracts", () => {
   test("FillBackend interface accepts SecretBytes and returns FillOutcome", async () => {
     const stubBackend: FillBackend = {
       backendKind: "f1_host_cdp",

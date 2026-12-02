@@ -1,4 +1,4 @@
-# `@grokbot-bitwarden/ap-relay`
+# `@salir/gbb-ap-relay`
 
 Hardened **Cloudflare Workers + Durable Objects (WebSocket Hibernation API)** relay for Bitwarden Agent Access Protocol v0 ([`ADR-007`](../../docs/adr/0007-self-hosted-hardened-ap-relay-with-presence.md), [`ADR-013`](../../docs/adr/0013-cloudflare-first-production-infrastructure.md)).
 

@@ -10,4 +10,4 @@ Canonical JSON Schema (Draft 2020-12) definitions extracted from [`docs/spec/06-
 - [`request-bitwarden-logins.schema.json`](./request-bitwarden-logins.schema.json) — `RequestBitwardenLogins` Stage 2 approval request (`§6.4`)
 - [`fill-credential.schema.json`](./fill-credential.schema.json) — `FillCredential` dispatch contract (`§6.5`)
 
-Every schema is verified against `@grokbot-bitwarden/common` constants (`ERROR_CODES`, `NEXT_ACTIONS`, `ID_PREFIXES`) in `packages/common/test/schemas.test.ts` on every `mise run check`.
+Every schema is verified against `@salir/gbb-common` constants (`ERROR_CODES`, `NEXT_ACTIONS`, `ID_PREFIXES`) in `packages/common/test/schemas.test.ts` on every `mise run check`.

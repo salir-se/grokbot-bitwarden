@@ -1,4 +1,4 @@
-# `@grokbot-bitwarden/mcp-plugin`
+# `@salir/gbb-mcp-plugin`
 
 Track 2 **Public Streamable HTTP MCP Companion** hosted on **Cloudflare Workers** ([`ADR-013`](../../docs/adr/0013-cloudflare-first-production-infrastructure.md), [`docs/analysis/grokbot-platform-integration-analysis.md`](../../docs/analysis/grokbot-platform-integration-analysis.md)).
 
@@ -19,7 +19,7 @@ flowchart TB
 
   subgraph MCP["Container: packages/mcp-plugin (Cloudflare Worker)"]
     HTTP["[Component] Streamable HTTP MCP Endpoint\n/health, /mcp"]:::edge
-    GUARD["[Component] SEC-5 Token Redactor\n(@grokbot-bitwarden/common)"]:::comp
+    GUARD["[Component] SEC-5 Token Redactor\n(@salir/gbb-common)"]:::comp
   end
 
   AGENT <-->|"HTTPS Streamable HTTP MCP"| HTTP

@@ -1,5 +1,5 @@
 {
-  "name": "grokbot-bitwarden",
+  "name": "@salir/gbb",
   "version": "0.1.0",
   "private": true,
   "description": "Bitwarden native credential-provider integration & Agent Access stack for Grok Bot",

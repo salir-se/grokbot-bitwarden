@@ -1,4 +1,4 @@
-# `@grokbot-bitwarden/e2e-tests`
+# `@salir/gbb-e2e-tests`
 
 End-to-end, real-vault, browser-fill, and security-canary verification harness for `grokbot-bitwarden` ([`09-test-plan.md`](../../docs/spec/09-test-plan.md), [`testing-strategy.md`](../../docs/architecture/testing-strategy.md)).
 

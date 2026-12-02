@@ -6,7 +6,7 @@ import relayWorker, {
   MAX_NOISE_MESSAGE_BYTES,
 } from "../src/index.ts";
 
-describe("@grokbot-bitwarden/ap-relay", () => {
+describe("@salir/gbb-ap-relay", () => {
   test("enforces MAX_NOISE_MESSAGE_BYTES (65,535 B)", () => {
     expect(isValidFrameSize(0)).toBe(false);
     expect(isValidFrameSize(1)).toBe(true);

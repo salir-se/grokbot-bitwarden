@@ -1,5 +1,5 @@
 /**
- * @grokbot-bitwarden/mcp-plugin
+ * @salir/gbb-mcp-plugin
  * Track 2 Public Streamable HTTP MCP Companion hosted on Cloudflare Workers (ADR-013).
  * Strictly non-secret scope: guides pairing, checks status, and never handles plaintext passwords.
  */

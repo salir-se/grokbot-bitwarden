@@ -1,4 +1,4 @@
-# `@grokbot-bitwarden/common`
+# `@salir/gbb-common`
 
 Shared, zero-dependency domain primitives and vetted security controls for every package in the `grokbot-bitwarden` monorepo ([Security Principle #1](../../docs/architecture/security-principles.md)).
 
@@ -18,7 +18,7 @@ flowchart TB
   classDef comp fill:#85BBF0,stroke:#5D82A8,color:#000000
   classDef consumer fill:#999999,stroke:#6B6B6B,color:#FFFFFF
 
-  subgraph COMMON["Container / Library: packages/common (@grokbot-bitwarden/common)"]
+  subgraph COMMON["Container / Library: packages/common (@salir/gbb-common)"]
     IDS["[Component] ids.ts\nPrefixed ULIDs (bwc_/bwr_/bwg_/bwi_/bwa_)"]:::comp
     ERR["[Component] errors.ts\nERROR_CODES, NEXT_ACTIONS, KeychainError"]:::comp
     SEC["[Component] secret.ts\nSecretBytes (Uint8Array + .zeroize())"]:::comp
