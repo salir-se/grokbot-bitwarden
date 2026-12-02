@@ -38,6 +38,8 @@ async function fixture() {
     CF_ACCOUNT_ID: "",
     CF_D1_ID: "",
     CF_KV_ID: "",
+    CF_PRESENCE_AUDIENCE: "",
+    CF_PRESENCE_CONTROLLERS: "",
   };
   return { root, artifact, output, env };
 }
@@ -137,6 +139,19 @@ for (const mode of [
         expect(config.build).toBeUndefined();
         expect(config.main).toBe(join(f.artifact, "ap-relay.mjs"));
         expect(config.d1_databases[0].database_id).toMatch(/^[a-f0-9-]+$/);
+        expect(config.durable_objects.bindings).toEqual([
+          { name: "PEER_RELAY_DO", class_name: "PeerRelayDurableObject" },
+          { name: "CONNECTION_GATEWAY_DO", class_name: "ConnectionGatewayDurableObject" },
+          { name: "PRESENCE_BINDING_DO", class_name: "PresenceBindingDurableObject" },
+        ]);
+        expect(config.migrations).toEqual([
+          { tag: "v1", new_sqlite_classes: ["PeerRelayDurableObject"] },
+          { tag: "v2-connection-gateway", new_sqlite_classes: ["ConnectionGatewayDurableObject"] },
+          { tag: "v3-presence-binding", new_sqlite_classes: ["PresenceBindingDurableObject"] },
+        ]);
+        expect(config.triggers).toEqual({ crons: ["0 4 * * *"] });
+        expect(config.vars.PRESENCE_AUDIENCE).toBe("");
+        expect(config.vars.PRESENCE_CONTROLLERS).toBe("{}");
       }
     } finally {
       // And: no untrusted artifact or temporary configuration survives the scenario
@@ -175,7 +190,7 @@ test("keeps default verification outside protected environments and gives only p
   expect(publish.if).toBe("${{ !inputs.dry_run }}");
 
   // Then: verification has no protected-environment vars/secrets, while publication exposes its token only last
-  expect(Object.values(dryRun!.env!)).toEqual(["", "", ""]);
+  expect(Object.values(dryRun!.env!)).toEqual(["", "", "", "", ""]);
   expect(JSON.stringify(dryRun)).not.toContain("secrets.");
   const dryCommands = dryRun!.steps
     .flatMap((step) => (step.run ?? "").split("\n"))
@@ -199,4 +214,86 @@ test("keeps default verification outside protected environments and gives only p
   const shared = (job: typeof publish) =>
     job.steps.find((step) => step.run?.includes("# BEGIN_PROMOTION_VERIFIER"))!.run;
   expect(shared(dryRun!)).toBe(shared(publish));
+  expect(publish.env!.CF_PRESENCE_AUDIENCE).toBe("${{ vars.PRESENCE_AUDIENCE }}");
+  expect(publish.env!.CF_PRESENCE_CONTROLLERS).toBe("${{ vars.PRESENCE_CONTROLLERS }}");
 });
+
+for (const mode of [
+  "selected",
+  "dry",
+  "missing-audience",
+  "missing-roots",
+  "http",
+  "url-path",
+  "numeric-user",
+  "empty-user",
+  "private-key",
+  "bad-cert",
+  "bad-key",
+  "duplicate-key",
+] as const)
+  test(`promotion ${mode === "selected" || mode === "dry" ? "validates" : "rejects"} ${mode} presence authority`, async () => {
+    // Given: deployment authority is provisioned only in the selected environment, never the artifact
+    const f = await fixture();
+    const root: Record<string, unknown> = {
+      public_key: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+      cert_sha256: "a".repeat(64),
+      users: ["tenantA:owner"],
+    };
+    try {
+      f.env.DRY_RUN = mode === "dry" ? "true" : "false";
+      f.env.CF_ACCOUNT_ID = "1".repeat(32);
+      f.env.CF_D1_ID = "11111111-1111-1111-1111-111111111111";
+      f.env.CF_KV_ID = "2".repeat(32);
+      await writeFile(
+        join(f.output, "protection.json"),
+        JSON.stringify({
+          protection_rules: [
+            { type: "required_reviewers", prevent_self_review: true, reviewers: [{ id: 1 }] },
+          ],
+        }),
+      );
+      f.env.CF_PRESENCE_AUDIENCE =
+        mode === "http"
+          ? "http://relay.example.test"
+          : mode === "url-path"
+            ? "https://relay.example.test/control"
+            : mode === "missing-audience"
+              ? ""
+              : "https://relay.example.test";
+      if (mode === "numeric-user") root.users = [7];
+      if (mode === "empty-user") root.users = [""];
+      if (mode === "private-key") root.private_key = "not-a-permitted-config-field";
+      if (mode === "bad-cert") root.cert_sha256 = "invalid";
+      if (mode === "bad-key") root.public_key = "AQ==";
+      f.env.CF_PRESENCE_CONTROLLERS =
+        mode === "missing-roots" ? "" : JSON.stringify({ controllerA: root });
+      if (mode === "duplicate-key")
+        f.env.CF_PRESENCE_CONTROLLERS =
+          '{"controllerA":{},"controllerA":' + JSON.stringify(root) + "}";
+
+      // When: the actual trusted workflow verifier constructs publication configuration
+      const child = Bun.spawn(["python3", "-c", await promotionVerifier()], {
+        env: f.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const status = await child.exited;
+
+      // Then: only selected valid roots authorize presence; dry-run always emits no authority
+      expect(status).toBe(mode === "selected" || mode === "dry" ? 0 : 1);
+      if (status === 0) {
+        const config = JSON.parse(await readFile(join(f.output, "ap-relay.json"), "utf8"));
+        expect(config.vars.PRESENCE_AUDIENCE).toBe(
+          mode === "dry" ? "" : "https://relay.example.test",
+        );
+        expect(JSON.parse(config.vars.PRESENCE_CONTROLLERS)).toEqual(
+          mode === "dry" ? {} : { controllerA: root },
+        );
+        expect(config.vars.APP_ENV).toBe("production");
+      }
+    } finally {
+      // And: no generated authority or artifact survives the scenario
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });

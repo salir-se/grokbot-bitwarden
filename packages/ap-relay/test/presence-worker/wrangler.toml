@@ -1,0 +1,29 @@
+# Local synthetic-runtime integration entry only. Never deploy this fixture.
+name = "gbb-presence-integration"
+main = "index.ts"
+compatibility_date = "2025-07-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[durable_objects.bindings]]
+name = "PEER_RELAY_DO"
+class_name = "PeerRelayDurableObject"
+[[durable_objects.bindings]]
+name = "CONNECTION_GATEWAY_DO"
+class_name = "ConnectionGatewayDurableObject"
+[[durable_objects.bindings]]
+name = "PRESENCE_BINDING_DO"
+class_name = "PresenceBindingDurableObject"
+[[migrations]]
+tag = "test-v1"
+new_sqlite_classes = [
+  "PeerRelayDurableObject",
+  "ConnectionGatewayDurableObject",
+  "PresenceBindingDurableObject",
+]
+[[d1_databases]]
+binding = "DB"
+database_name = "gbb-presence-integration"
+database_id = "00000000-0000-0000-0000-000000000005"
+[[kv_namespaces]]
+binding = "STATUS_KV"
+id = "00000000000000000000000000000005"

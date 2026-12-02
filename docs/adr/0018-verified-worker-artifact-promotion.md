@@ -41,7 +41,7 @@ Worker and D1 names are explicitly environment-suffixed. This does not rename ex
 
 Repository application/dependency/test code cannot share the runner that later receives the Cloudflare token. Digests provide byte identity, not proof that reviewed source is benign; an administrator or malicious trusted tool can still defeat the boundary. Protected-environment and scoped-token setup remain administrator responsibilities. GitHub-hosted runners, pinned official actions, Python, mise and Wrangler remain trusted infrastructure.
 
-This PR prepares Worker promotion only. It does not implement native receiver fill, a standalone controller binary, RC packaging, production deployment, account settings, migration execution or first-public-release completion. PR-05 must carry its new presence DO, migration, trust variables and Cron into the fixed template when those handlers merge.
+This PR prepares Worker promotion only. It does not implement native receiver fill, a standalone controller binary, RC packaging, production deployment, account settings, migration execution or first-public-release completion. The integrated PR-05 template preserves all three relay DOs, their additive migrations, daily retention Cron and D1/KV. Presence trust defaults deny; optional roots come only from the selected protected environment after strict schema/HTTPS validation. Credentialless dry-run always emits no presence authority. Runtime edge mTLS provisioning remains a separate gate.
 
 ## Implementation Requirements and Evidence
 

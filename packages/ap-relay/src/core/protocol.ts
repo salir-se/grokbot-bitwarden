@@ -6,7 +6,9 @@ export const MAX_RELAY_ENVELOPE_BYTES = MAX_NOISE_MESSAGE_BYTES * 4 + 1_024;
 
 export type AuthResponse = [{ cose_key_bytes: number[] }, { cose_sign1_bytes: number[] }];
 export type ClientMessage =
-  { AuthResponse: AuthResponse } | { Send: { destination: number[]; payload: number[] } };
+  | { AuthResponse: AuthResponse }
+  | { Send: { destination: number[]; payload: number[] } }
+  | { type: "PeerStatus"; profile: "grokbot-presence-v1"; request_id: string; fingerprint: string };
 
 function bytes(value: unknown, maximum: number, exact = false): value is number[] {
   return (
@@ -28,6 +30,16 @@ export function parseClientMessage(text: string): ClientMessage {
   }
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw invalid();
   const object = value as Record<string, unknown>;
+  if (
+    Object.keys(object).length === 4 &&
+    object.type === "PeerStatus" &&
+    object.profile === "grokbot-presence-v1" &&
+    typeof object.request_id === "string" &&
+    /^[A-Za-z0-9_-]{1,96}$/.test(object.request_id) &&
+    typeof object.fingerprint === "string" &&
+    /^[a-f0-9]{64}$/.test(object.fingerprint)
+  )
+    return object as Extract<ClientMessage, { type: string }>;
   if (Object.keys(object).length !== 1) throw invalid();
   if (Array.isArray(object.AuthResponse) && object.AuthResponse.length === 2) {
     const [identity, proof] = object.AuthResponse;
