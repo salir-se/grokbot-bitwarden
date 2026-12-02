@@ -15,7 +15,10 @@ All project documentation lives under `docs/`:
 - [09 — Test Plan & Definition of Done](spec/09-test-plan.md)
 - [10 — Interim Plan & Feature Request](spec/10-interim-and-feature-request.md)
 - [11 — Gap Analysis & Primary-Source Research (G-01..G-21)](spec/11-gap-analysis-and-research.md)
-- [Single-File Full Specification (v2)](bitwarden-grokbot-spec.md)
+- [12 — Requirements Resolution, Traceability & Decision Gates (v3)](spec/12-requirements-resolution.md)
+- [Single-File Full Specification (DRAFT v3)](bitwarden-grokbot-spec.md)
+
+The v3 pack is a proposed first-party integration, not an implemented connector. Read the [authority and delivery boundary](spec/README.md#authority-and-delivery-boundary) and [remaining activation gates](spec/12-requirements-resolution.md#essential-decision-bundles) before treating a recommendation as an approved commitment.
 
 ## 2. Architecture Decision Records (`docs/adr/`)
 Extracted and structured via the `adr-architect` skill:
@@ -31,3 +34,10 @@ Generated via the `brainstorming-orchestrator` skill:
 
 ## 4. Platform Integration Analysis (`docs/analysis/`)
 - [Grok Bot Platform Integration Analysis](analysis/grokbot-platform-integration-analysis.md) — Analysis of `Grokbot Application Integration Specification.pdf` (1Password Nitro Enclave partner model vs. public MCP + Cursor Plugin framework and direct impact on `grokbot-bitwarden`)
+
+## 5. Well-Architected Framework Review (`docs/well-architected/`)
+Generated via the `well-architected` skill across all 6 cloud-agnostic pillars (43 gaps identified: 23 High, 18 Medium, 2 Low):
+- [Executive Dashboard, Cross-Pillar Trade-Offs & Remediation Plan](well-architected/README.md)
+- [01 — Security & Reliability Review](well-architected/01-security-and-reliability.md) (`WA-SEC-01..10`, `WA-REL-01..08`)
+- [02 — Operational Excellence & Performance Efficiency Review](well-architected/02-operational-excellence-and-performance.md) (`WA-OPS-01..07`, `WA-PERF-01..07`)
+- [03 — Cost Optimization & Sustainability Review](well-architected/03-cost-and-sustainability.md) (`WA-COST-01..06`, `WA-SUS-01..05`)
