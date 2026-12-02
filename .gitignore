@@ -1,0 +1,8 @@
+# Temporary folder for sharing files with the AI assistant
+.inbox/
+
+# OS / editor noise
+.DS_Store
+*.swp
+*.swo
+*~

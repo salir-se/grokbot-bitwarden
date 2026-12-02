@@ -1,0 +1,1511 @@
+# Bitwarden native credential-provider integration for Grok Bot: full spec (single file)
+
+_Concatenation of the files in /workspace/specs/bitwarden-grokbot/. Generated 2026-12-02._
+
+
+<!-- ===== bitwarden-grokbot/README.md ===== -->
+
+# Bitwarden native credential-provider integration for Grok Bot: spec pack
+
+Status: DRAFT v1 for implementation hand-off. Date: 2026-12-02. Owner: Oleksandr Kucherenko.
+Scope: specification only. Nothing in this pack has been implemented, installed, or connected.
+
+## Files (read in this order)
+
+| # | File | Contents |
+|---|------|----------|
+| 0 | README.md (this file) | Implementer brief, conventions, facts vs assumptions |
+| 1 | 01-references.md | Verified documentation links (404s dropped) |
+| 2 | 02-current-state.md | How the 1Password integration works today; Salir/Bitwarden setup today |
+| 3 | 03-prd.md | Problem, goals, personas, phases, metrics, risks, dependencies, open questions |
+| 4 | 04-requirements.md | FR-/NFR-/SEC- numbered requirements |
+| 5 | 05-user-stories-acceptance.md | User stories with Given/When/Then |
+| 6 | 06-tool-contracts.md | Exact tool contracts (JSON Schemas), error codes, sign-in skill change |
+| 7 | 07-architecture.md | Components, data model, sequence diagrams (mermaid), state machines, invariants, edge cases |
+| 8 | 08-adrs.md | ADR-1..ADR-6 |
+| 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
+| 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
+
+The single-file concatenation of all of these is `/workspace/specs/bitwarden-grokbot-spec.md`.
+
+---
+
+## Implementer brief
+
+### Goal
+Add Bitwarden as a second native credential provider in Grok Bot, mirroring the 1Password integration 1:1:
+the user connects Bitwarden once, the agent asks for the logins a task needs, the user approves each one in Bitwarden,
+and the credential is filled and submitted into the sign-in page in the box browser. **The LLM/agent never receives a
+username, password, TOTP value, or any other secret.** It learns only grant ids, states, and whether a form was submitted.
+
+### Constraints (hard)
+1. **Zero secret exposure to the model.** No tool result, log line visible to the agent, error message, chat card, memory entry, or transcript may contain a credential value or pairing/session key. See SEC-1..SEC-12 in `04-requirements.md` and invariants in `07-architecture.md`.
+2. **Per-item human approval** in a Bitwarden client, every time a credential is released (just-in-time). No standing "approve all".
+3. **Mirror the 1Password tool surface** (names, semantics, result style) so the `sign-in` skill and existing agents need minimal change. Exact contracts: `06-tool-contracts.md`.
+4. **Existing tool and skill behaviour must not regress**: 1Password and Grok Bot Vault flows keep working unchanged; `FillCredential` stays backward-compatible (only optional fields added).
+5. **Base protocol = Bitwarden Agent Access (protocol v0, early alpha).** Where v0 lacks something (structured errors, purpose metadata, writes), this spec says so and defines a degraded behaviour. Do not invent Bitwarden server endpoints.
+6. **No interaction with a user's Bitwarden vault server by Grok Bot.** Grok Bot talks only to the Agent Access relay; the vault server (US cloud, EU cloud, or self-hosted) is touched only by the user's Bitwarden client. [Inferred from protocol, see A-4.]
+7. Credentials live in memory only inside the Fill Executor, with a hard TTL; never written to disk, DB, logs, or crash dumps.
+
+### Definition of done
+- All FR-/NFR-/SEC- items marked MVP in `04-requirements.md` are implemented.
+- Every acceptance criterion `AC-*` in `05-user-stories-acceptance.md` for phase MVP passes as an automated test (test IDs in `09-test-plan.md`).
+- The canary secret test (T-SEC-01) passes: a known canary password is run through connect, request, approve, fill, failure, and disconnect, and is found nowhere in model-visible output, logs, DB, metrics, or transcripts.
+- `sign-in` skill updated per `06-tool-contracts.md` section 7, with 1Password-first/Bitwarden-first ordering driven by user preference.
+- Settings page shows connection state, last used, audit log, and Disconnect.
+- Runbook and feature flag `credential_provider_bitwarden` (default off) in place; rollout checklist in `09-test-plan.md` section 9 satisfied.
+
+### Out of scope
+- Writing a new Bitwarden client, relay, or protocol. Reuse `bitwarden/agent-access` (Apache-2.0 per Bitwarden blog) as the protocol/SDK.
+- Reading or exporting the full vault; listing item titles or sites to the agent.
+- Passkey (WebAuthn) support, SSH keys, cards, identities in MVP (P3 / future).
+- Secrets Manager for website logins (it is a machine-secret product; only ADR-5 touches it, phase P3).
+- Changing how the Grok Bot Vault or 1Password integration work.
+- Bitwarden Public API (organization admin) automation.
+- Replacing the Salir-specific Telegram/Discord secret handling (covered only as interim guidance).
+
+---
+
+## Conventions
+
+Evidence tags used throughout:
+
+| Tag | Meaning |
+|-----|---------|
+| **[V]** | Verified against a primary source this session (link given). |
+| **[D]** | Documented in Grok Bot's own tool schemas or skills (`sign-in`, `vault`), read this session. |
+| **[A]** | Assumption or inference. Must be validated by the implementer or by SpaceXAI/Bitwarden before relying on it. Each has an ID `A-n`. |
+
+Keywords MUST / SHOULD / MAY follow RFC 2119.
+
+### Assumptions register (validate first)
+
+| ID | Assumption | If false |
+|----|------------|----------|
+| A-1 | Grok Bot backend can run a privileged, non-LLM **Fill Executor** that controls the box browser (CDP/extension) and is not readable by the agent's Shell tool (separate process/user/namespace or host-side). | Plaintext could be read by the agent. Stop: ADR-2 option F2 (Bitwarden extension fill) becomes mandatory, or the feature cannot ship. |
+| A-2 | The Agent Access **relay** is available for production use (hosted by Bitwarden or self-hostable by SpaceXAI). The repo documents a relay only "for demo/development purposes" [V]. | Need Bitwarden commitment or SpaceXAI-operated relay; see PRD dependency D-1. |
+| A-3 | A Bitwarden client able to act as Agent Access **UserClient** with a native approval prompt exists or will exist for desktop/mobile. Today only the `aac listen` CLI (wrapping `bw`) is documented [V]. | MVP UX is CLI-only; limit to technical users. |
+| A-4 | In Agent Access mode Grok Bot never contacts the vault server; server environment (US/EU/self-hosted) is a UserClient concern. | Add server-URL config to connection model (field already reserved: `server_env`). |
+| A-5 | 1Password's integration is built on 1Password's own agent protocol with its browser extension filling (Agentic Autofill); Grok Bot wraps it. [D for tool behaviour, A for internals.] | None for this spec; it only shapes the mirroring. |
+| A-6 | Bitwarden's browser extension has **no public API** for "fill item X into this tab on behalf of a remote agent". | If it exists/ships, adopt it as ADR-2 option F2 and delete executor plaintext handling. |
+| A-7 | Agent Access v0 has no write operations (credential-create/update) [V: "Open items"]. | P2 save-generated-password becomes available sooner; contracts already defined. |
+| A-8 | The UserClient can be left running (e.g. desktop app/`aac listen` session) when the user wants unattended approval. Headless approval with no human is not possible without a Bitwarden-side policy engine. | Routine/headless stories degrade to `USER_CLIENT_OFFLINE`/`APPROVAL_TIMEOUT` (specified). |
+| A-9 | Free Bitwarden accounts work with `bw` and thus with Agent Access. | Document paid requirement. |
+
+### Glossary
+- **Provider**: a password manager integration (`onepassword`, `bitwarden`).
+- **Connection**: the paired Grok Bot <-> Bitwarden UserClient relationship (a Noise session + identity).
+- **UserClient**: the Bitwarden-side peer that holds the (unlocked) vault and prompts the human. [V protocol-v0]
+- **RemoteClient**: the Grok Bot-side peer that requests credentials. [V protocol-v0]
+- **Fill Executor**: new Grok Bot component acting as RemoteClient and filling the browser. Not an LLM tool.
+- **Grant**: Grok Bot's record that a specific login was approved for a specific website, addressed by an opaque `entry_id`.
+- **entry_id**: opaque grant handle returned to the agent: `bwg_` + ULID. Never a Bitwarden item id.
+
+---
+
+<!-- ===== bitwarden-grokbot/01-references.md ===== -->
+
+# 1. Reference documentation
+
+All links were fetched with HTTP clients on 2026-12-02. Status 200 unless noted. Links that returned 404 were dropped (listed at the end).
+
+## 1.1 Bitwarden: agent credential access (primary basis)
+
+| Source | URL | Why it matters |
+|--------|-----|----------------|
+| Agent Access repo (README, CLI `aac`, SDKs) | https://github.com/bitwarden/agent-access | Open protocol + CLI + Rust SDK; `aac listen`/`connect`/`run`; Python/WASM/Rust examples; demo relay |
+| Agent Access Protocol v0 (draft) | https://github.com/bitwarden/agent-access/blob/main/protocol-v0.md | Noise NNpsk2 tunnel, relay, pairing (rendezvous/PSK), CredentialRequest/Response, open items |
+| Agent Access SECURITY.md | https://github.com/bitwarden/agent-access/blob/main/SECURITY.md | Disclosure channel (HackerOne) |
+| Agent Access CONTRIBUTING / crate structure | https://github.com/bitwarden/agent-access/blob/main/CONTRIBUTING.md | Dev setup, crates, relay |
+| Agent Access examples | https://github.com/bitwarden/agent-access/tree/main/examples | Python UniFFI, JS/WASM, Rust remote, OpenClaw skill |
+| Announcement blog (24 Mar 2026) | https://bitwarden.com/blog/introducing-agent-access-sdk/ | JIT, E2E, human-in-the-loop, alpha status |
+| Bitwarden 2026 roadmap | https://bitwarden.com/blog/bitwarden-2026-product-roundup/ | Agent Access listed as March alpha |
+
+## 1.2 Bitwarden: MCP, CLI, local APIs
+
+| Source | URL | Notes |
+|--------|-----|-------|
+| Official MCP server | https://github.com/bitwarden/mcp-server | Wraps `bw` + Public API; returns secrets to the model; local-only warning |
+| MCP server announcement | https://bitwarden.com/blog/bitwarden-mcp-server/ | Local-first; recommends local LLM |
+| Password Manager CLI (incl. `serve`, session keys) | https://bitwarden.com/help/cli/ | `BW_SESSION`, `bw unlock`, `bw serve` (localhost:8087, origin protection) |
+| `bw serve` anchor | https://bitwarden.com/help/cli/#serve | |
+| Vault Management API (REST via `bw serve`) | https://bitwarden.com/help/vault-management-api/ | Item CRUD, generate, totp |
+| CLI auth via personal API key | https://bitwarden.com/help/personal-api-key/ | `BW_CLIENTID`/`BW_CLIENTSECRET` log in but do **not** unlock |
+| Vault timeout | https://bitwarden.com/help/vault-timeout/ | Auto-lock behaviour affecting UserClient availability |
+| Two-step login | https://bitwarden.com/help/two-step-login/ | 2FA at `bw login` |
+| Change client environment (self-hosted/EU URL) | https://bitwarden.com/help/change-client-environment/ | Server URL config on the UserClient |
+| Server geographies (US/EU) | https://bitwarden.com/help/server-geographies/ | |
+| Self-host an organization | https://bitwarden.com/help/self-host-an-organization/ | |
+| Install on-premise (Linux) | https://bitwarden.com/help/install-on-premise-linux/ | |
+| Data storage / encryption overview | https://bitwarden.com/help/data-storage/ | |
+
+## 1.3 Bitwarden: Public API and organizations
+
+| Source | URL | Notes |
+|--------|-----|-------|
+| Public API (org management only; not vault items) | https://bitwarden.com/help/public-api/ | Teams/Enterprise only; OAuth2 client credentials, `api.organization` scope |
+| Organizations quick start (free org: 2 users, 2 collections) | https://bitwarden.com/help/getting-started-organizations/ | Invite -> Accept -> Confirm |
+| Collections | https://bitwarden.com/help/about-collections/ | |
+| Event logs | https://bitwarden.com/help/event-logs/ | Paid plans; relevant to audit |
+
+## 1.4 Bitwarden: Secrets Manager (machine secrets, separate product)
+
+| Source | URL |
+|--------|-----|
+| Overview | https://bitwarden.com/help/secrets-manager-overview/ |
+| Quick start | https://bitwarden.com/help/secrets-manager-quick-start/ |
+| Plans (Free: 2 users, 3 projects, 3 machine accounts) | https://bitwarden.com/help/secrets-manager-plans/ |
+| Machine accounts | https://bitwarden.com/help/machine-accounts/ |
+| Access tokens (`BWS_ACCESS_TOKEN`) | https://bitwarden.com/help/access-tokens/ |
+| `bws` CLI | https://bitwarden.com/help/secrets-manager-cli/ |
+| SDKs | https://bitwarden.com/help/secrets-manager-sdk/ |
+| SDK repos | https://github.com/bitwarden/sdk-sm , https://github.com/bitwarden/sdk |
+
+## 1.5 Bitwarden: browser extension, generator, TOTP, passkeys, security
+
+| Source | URL |
+|--------|-----|
+| Browser auto-fill | https://bitwarden.com/help/auto-fill-browser/ |
+| URI match detection | https://bitwarden.com/help/uri-match-detection/ |
+| Password generator | https://bitwarden.com/help/generator/ |
+| Integrated authenticator (TOTP) | https://bitwarden.com/help/integrated-authenticator/ |
+| Storing passkeys | https://bitwarden.com/help/storing-passkeys/ |
+| SSH agent (future analogue of agent access) | https://bitwarden.com/help/ssh-agent/ |
+| Security white paper | https://bitwarden.com/help/bitwarden-security-white-paper/ |
+| Security FAQs | https://bitwarden.com/help/security-faqs/ |
+| Clients source (browser ext, desktop, CLI) | https://github.com/bitwarden/clients |
+| Server source | https://github.com/bitwarden/server |
+| Pricing | https://bitwarden.com/pricing/ |
+
+## 1.6 1Password (for contrast / mirroring)
+
+| Source | URL | Notes |
+|--------|-----|-------|
+| Introducing 1Password for Agents (22 Oct 2026; names Grok Bot as an integration) | https://1password.com/blog/1password-for-ai-agents | Agent proves identity with its own key; user approves on own device; Agentic Autofill fills, agent never sees secret |
+| Third-party explainer of the same flow | https://unloc.tools/resource/1password-for-agents | Secondary source |
+| 1Password developer docs / SDKs | https://developer.1password.com/docs/sdks/ | Plaintext-returning SDKs: contrast |
+| Service accounts | https://developer.1password.com/docs/service-accounts/ | Headless token model: contrast |
+| Connect server | https://developer.1password.com/docs/connect/ | Self-hosted REST: contrast |
+| Developer support hub | https://support.1password.com/developer/ | |
+
+## 1.7 Protocol and platform
+
+| Source | URL |
+|--------|-----|
+| Model Context Protocol spec (2025-06-18) | https://modelcontextprotocol.io/specification/2025-06-18 |
+| MCP tools section | https://modelcontextprotocol.io/specification/2025-06-18/server/tools |
+
+## 1.8 Grok Bot internal references (read this session, not public)
+- Tool schemas for `cursor.keychain`: GetCredentialProviderStatus, RequestOnePasswordConnect, RequestOnePasswordLogins, SetOnePasswordPreference, FillCredential, Vault (saved at `/cursor/stores/user/grok-bot/agents/8f2a0515-bf5c-4d79-a9dd-9cb2e4ce6ae7/assets/01M8T1EHCZE1QP19BQK09JBRDQ.txt`). Reproduced in essence in `02-current-state.md`.
+- Skills `sign-in` and `vault`.
+
+## 1.9 Dropped / not verifiable
+| URL | Result |
+|-----|--------|
+| https://bitwarden.com/help/using-bitwarden-browser-extension/ | 404, dropped |
+| https://bitwarden.com/help/organization-api-key/ | 404, dropped (org API key is described on the Public API page) |
+| https://bitwarden.com/help/rate-limits/ | 404, dropped. Rate limits for Bitwarden services are therefore **not verified**; treated as A-10 in NFR-6 |
+| https://bitwarden.com/help/passkeys/ | 404, dropped (use storing-passkeys) |
+| https://bitwarden.com/help/bitwarden-send/ | 404, dropped |
+| https://bitwarden.com/help/about-vault-items/ | 404, dropped |
+| https://1password.com/product/autofill/ | 404, dropped |
+| https://www.npmjs.com/package/@bitwarden/mcp-server | 403 to automated fetch; not verified, dropped (package name is confirmed by the repo's package.json) |
+
+---
+
+<!-- ===== bitwarden-grokbot/02-current-state.md ===== -->
+
+# 2. Current-state analysis
+
+## 2.1 The 1Password integration in Grok Bot
+
+### Documented ([D]: from tool schemas and the `sign-in` / `vault` skills)
+
+Namespace `cursor.keychain`. Tools:
+
+| Tool | Behaviour (as documented) |
+|------|---------------------------|
+| `GetCredentialProviderStatus` | No input. Mandatory at a direct username/password sign-in to an existing account, after checking the Grok Bot Vault and before any in-chat form. Returns **routing guidance and connection health only**, never credential values, item titles/sites, or tokens. Read-only, needs no permission. Covers password managers only, not the Grok Bot Vault. |
+| `RequestOnePasswordConnect` | No input. Shows a "Connect 1Password" card (optional shortcut). Call only when status says it may be offered and the user said they use 1Password, or the user asks to set it up. Offer once. If already connected, no card. Does not end the turn; the agent is resumed automatically after connect. Desktop: opens 1Password in the user's browser to sign in and approve Grok Bot. Phone: connects in the 1Password app. Disconnect is done by the user in Grok Bot settings (`grokbot://app/v1/plugin/native?id=onepassword`) or on 1Password's side (`https://start.1password.com/integrations`). |
+| `SetOnePasswordPreference` | `{declined: boolean}`. Per user, not per device. `declined:true` => logins go to the in-chat Secure Form and the Connect card is no longer suggested. Connecting clears it. |
+| `RequestOnePasswordLogins` | `{goal (<=140 chars), logins[1..5]: {website (https URL, <=2083, fill bound to this exact host), reason (<=100), keywords? (1..5 strings <=50), repick?}}`. Browser must already be on the sign-in page. Grok Bot sends the request to 1Password; the user **picks exact items and approves in 1Password**; the agent is told which logins were granted **by `entry_id`**, never username/password. |
+| `FillCredential` | `{entry_id, site?}`. Fills **and submits** a granted login into the sign-in page open in the box browser. Needs the sign-in page to be the active tab; pages that first ask to pick a method (e.g. "Continue with Google") are unsupported. "1Password's own extension performs the fill": the agent never receives username, password, or OTP, and learns only whether the fill was **submitted** ("Submitted is not signed in"). If the entry_id is from a request still awaiting approval, wait for the approval note. If "the grant is gone", call RequestOnePasswordLogins again. |
+| `Vault` (not a provider) | Grok Bot's own vault: contacts, cards, logins; `save kind:"login"` generates a password for a sign-up and the agent never sees it; fill references like `vault_<id>_password` are given to the computerUse subagent. `use_on_page` handles `domain_not_allowed`. |
+
+### Sign-in order today ([D], skill `sign-in`)
+1. Saved Grok Bot Vault login -> fill via computerUse with fill references.
+2. 1Password: at a username/password login with no vault login, call `GetCredentialProviderStatus`; if connected follow it; if not, offer Connect only if the user told us they use 1Password.
+3. Secure Form (`RequestUserForm`).
+4. `request_box_help` (hand over screen) for SSO, passkey, captcha, QR, etc.
+Sign-up where the user lets the agent pick the password: `Vault save kind:"login"` (vault generates). One-time codes: "when 1Password filled the code, you are done".
+
+### Architecture summary (documented vs inferred)
+
+```mermaid
+sequenceDiagram
+  participant U as User (1Password app)
+  participant A as Agent (LLM)
+  participant G as Grok Bot backend
+  participant B as Box browser + 1Password extension
+  participant P as 1Password
+  A->>G: GetCredentialProviderStatus
+  G-->>A: guidance (connected)  [D]
+  A->>G: RequestOnePasswordLogins(goal, logins[])  [D]
+  G->>P: request (agent identity)  [A: protocol internals]
+  P->>U: approve/pick items  [D]
+  U-->>P: approve
+  P-->>G: granted entry_ids  [D]
+  G-->>A: approval note: entry_ids only  [D]
+  A->>G: FillCredential(entry_id, site)  [D]
+  G->>B: trigger 1Password extension fill+submit  [D]
+  B-->>G: submitted / not  [D]
+  G-->>A: submitted:true|false  [D]
+```
+
+| Aspect | Status |
+|--------|--------|
+| Connect via card, user signs in and approves Grok Bot in 1Password (browser on desktop, app on phone) | [D] |
+| Per-login approval by user inside 1Password, up to 5 per request, batched up front | [D] |
+| Agent gets `entry_id` only; never secrets | [D] |
+| Fill executed by 1Password's own extension in box browser; agent learns only "submitted" | [D] (also in the task brief from Oleksandr) |
+| Fill bound to exact host of `website` | [D] |
+| Preference stored per user, cleared on connect | [D] |
+| Connection is per Grok Bot user (not per device) | [D] ("per user, not per device") for the preference; connection scope [A] |
+| Underlying mechanism = 1Password for Agents / agent identity key + approval + Agentic Autofill, **not** Connect server/service account/SDK (those return plaintext) | [A], supported by https://1password.com/blog/1password-for-ai-agents |
+| Where grant state and tokens are stored | Unknown [A]; spec defines its own in `07-architecture.md` |
+
+## 2.2 Current Salir / Bitwarden setup (as of this session)
+
+| Fact | Detail |
+|------|--------|
+| Bot's Bitwarden account | `salir-bot@mail.grokbot.com`; master password exists **only** as Grok Bot Vault login id 490284 (fill refs `vault_490284_username` / `vault_490284_password`); neither the user nor the agent can read it |
+| Organization | "Salir bot" (free plan: 2 seats; owner = the bot account; member = Oleksandr Kucherenko with Manage on collection "Salir bot"). Bitwarden limits a user to Owner/Admin of one free org |
+| Used for | Storing Salir secrets (Discord token, Telegram API id/hash/session note) |
+| Access path today | Web vault in the box browser, signed in via Vault fill refs (no 2FA) |
+| `bw` CLI on box | Installed (2026.6.0) at `/home/box/.local/bin/bw`; **not logged in**, no session, no API key stored |
+| Other agents | Marketing - Distro Bot wants to register accounts on listing sites; today the safe route is Vault `save kind:"login"` |
+| Gaps this spec closes | Agents cannot use Bitwarden items for site logins; no per-item approval flow; no audit; Bitwarden-stored secrets cannot be filled without the web UI |
+
+Implications: (a) the bot account is a headless identity; Agent Access needs a human-approved UserClient, so the Salir bot vault cannot be used unattended (see ADR-6, story US-12); (b) Oleksandr's own vault is the natural first Agent Access target (his device runs the UserClient); (c) the Salir org collection is a good scoped test fixture for P3 collection scoping.
+
+---
+
+<!-- ===== bitwarden-grokbot/03-prd.md ===== -->
+
+# 3. Product Requirements Document (PRD)
+
+## 3.1 Problem
+Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them without either pasting passwords (unsafe), re-entering them in a Secure Form (friction), or duplicating them in the Grok Bot Vault. 1Password users already have a native, approve-per-login flow. Bitwarden's open-source user base (including this owner, whose bot already has a Bitwarden org) has none. Bitwarden's own MCP server returns secrets to the model, which is not acceptable.
+
+## 3.2 Goals
+- G1. Bitwarden users sign in through Grok Bot with per-login approval and zero secret exposure to the model.
+- G2. Parity with 1Password tool surface and UX so agents, skills, and users need no new concepts.
+- G3. Works for free Bitwarden accounts, EU cloud, and self-hosted servers without Grok Bot code changes (server choice is client-side).
+- G4. Revocable, auditable, least-privilege (one credential per approval, TTL-bound).
+- G5. Provide a clean provider abstraction so a third provider (e.g. Dashlane, listed as a protocol contributor) can be added.
+
+## 3.3 Non-goals
+- Not a Bitwarden vault browser/manager inside Grok Bot.
+- Not unattended, approval-free access (violates G4).
+- Not storing Bitwarden master passwords, API keys, or session keys in Grok Bot.
+- Not replacing Grok Bot Vault.
+
+## 3.4 Personas
+| Persona | Needs |
+|---------|-------|
+| Owner (Oleksandr) | Connect once from the phone/desktop; approve sign-ins; see what was used; disconnect anytime; keep Bitwarden as source of truth |
+| Agent / bot (Grok Bot main agent, Marketing - Distro Bot, routines) | Know whether Bitwarden can be used; request logins in batch; fill without seeing secrets; clear errors to fall back to Secure Form |
+| Organization admin (Salir bot org owner) | Limit which collection(s) an agent connection may reach (P3); understand free-plan limits; revoke |
+| Security reviewer | Verifiable invariants, audit trail, threat model |
+| Grok Bot support/on-call | Observable state machine, error codes, runbook |
+
+## 3.5 Scope phases
+
+| Phase | Included | Depends on |
+|-------|----------|-----------|
+| **MVP (P1)** | Connect (PSK token pairing), status/health, preference, request 1-5 logins with per-login approval in Bitwarden UserClient, fill+submit username/password into box browser, disconnect from settings, audit log, revocation, errors/fallbacks, feature flag | D-1 relay, D-2 UserClient with approval prompt, A-1 executor |
+| **P2** | Save generated password to Bitwarden on sign-up (needs credential-create), TOTP fill, rendezvous-code pairing UX with handshake-fingerprint check, multi-connection | D-3 Agent Access write support, structured errors |
+| **P3** | Collection/org scoping of connections, per-agent allow-lists, Secrets Manager for machine secrets (ADR-5), passkeys (WebAuthn assertion via UserClient), approval-policy engine for trusted routines | Bitwarden features; SpaceXAI routine model |
+
+## 3.6 Success metrics
+| Metric | Target |
+|--------|--------|
+| Secret leakage incidents (canary hits in model-visible channels) | 0 (hard gate) |
+| Connect completion rate (card shown -> CONNECTED) | >= 70% |
+| Request -> approval success (excluding user deny) | >= 90% |
+| Fill submitted rate after grant (supported pages) | >= 90% |
+| Median human approval latency | tracked, no target (human-bound) |
+| Platform overhead approval->submitted | p95 <= 4 s |
+| Fallback to Secure Form after Bitwarden failure completes the task | >= 95% |
+| Support tickets per 100 connections | < 5 |
+
+## 3.7 Risks
+| ID | Risk | Likelihood | Impact | Mitigation |
+|----|------|-----------|--------|-----------|
+| R-1 | Agent Access is early alpha; protocol breaking changes | High | High | Pin versions, wrap behind `AgentAccessTransport` interface, contract tests against repo's example provider, track upstream |
+| R-2 | Plaintext transits Grok Bot infra (Fill Executor), unlike 1Password where the provider's extension fills | Certain | High | ADR-2: isolated executor, memory-only, TTL, no agent access (SEC-*), disclosure in connect card, security review; plan F2 migration |
+| R-3 | Agent shell on the box can read process memory/env if executor co-located | Medium | Critical | A-1: run host-side or in isolated sandbox; test T-SEC-05 |
+| R-4 | UserClient offline/locked -> poor UX for routines | High | Medium | Clear errors, status shows `user_client_online`, fallback to Secure Form |
+| R-5 | Relay is demo-grade, SPOF, metadata exposure | Medium | Medium | Dependency D-1; configurable relay URL; relay sees only ciphertext (V protocol) |
+| R-6 | Rendezvous MITM (24-bit fingerprint) | Low | High | PSK default; fingerprint check mandatory in rendezvous (P2) |
+| R-7 | No purpose metadata in v0 approval prompt: user can't see why | High | Medium | Show companion Grok Bot card with goal/reason; request Bitwarden add purpose field (open item in protocol) |
+| R-8 | Pairing token (PSK) leaked via chat | Medium | High | Token entered only in card secure field, never chat; short expiry; rotate on connect |
+| R-9 | Host-binding bypass (fill into wrong site / iframe) | Low | Critical | Exact-origin check, top-frame only, https only (SEC-6) |
+| R-10 | Branding/legal: using Bitwarden name/logo | Low | Low | Follow Bitwarden brand guidelines; "Bitwarden" nominative use |
+
+## 3.8 Dependencies
+| ID | Dependency | Owner | Status |
+|----|-----------|-------|--------|
+| D-1 | Production-grade Agent Access relay (hosted or self-hosted) | Bitwarden / SpaceXAI | Unknown; repo says relay is demo/dev [V] |
+| D-2 | UserClient with native approval UI (desktop/mobile/browser) | Bitwarden | Only CLI (`aac listen`) documented [V] |
+| D-3 | Credential create/update in protocol; structured errors; purpose metadata | Bitwarden | Listed as open items in protocol v0 [V] |
+| D-4 | Fill Executor host and browser control hook | SpaceXAI | Assumed (A-1) |
+| D-5 | Card/UI framework for Connect card with secure field and Settings page | SpaceXAI | Exists for 1Password [D] |
+| D-6 | Brand/partner approval from Bitwarden to be listed as integration | SpaceXAI/Bitwarden | Open |
+
+## 3.9 Open questions
+1. Will Bitwarden provide an officially supported UserClient (desktop/mobile) for Agent Access, and when? (D-2)
+2. Will Bitwarden host a production relay with an SLA, and is it free? (D-1)
+3. Can the Bitwarden browser extension be driven by an external agent to fill without plaintext leaving it? (A-6) If yes, adopt F2 and drop executor plaintext.
+4. Can the UserClient support an approval **policy** (e.g. auto-approve item X for N hours) to enable unattended routines? (A-8)
+5. Should Grok Bot allow more than one Bitwarden connection per user (personal + org)? MVP says 1 active, schema supports many.
+6. Should the connection be shared across all of the user's bots, or per bot? MVP: per user, all bots, with audit showing which agent requested (ask SpaceXAI).
+7. Legal: is it acceptable for Grok Bot infra to touch plaintext transiently (data-processing disclosure)?
+8. TOTP: UserClient returns current code or otpauth URI (vendor choice, [V]); which does Bitwarden return?
+
+---
+
+<!-- ===== bitwarden-grokbot/04-requirements.md ===== -->
+
+# 4. Requirements
+
+Phase column: M = MVP, P2, P3. Priority: all MUST unless noted.
+
+## 4.1 Functional requirements (FR)
+
+| ID | Requirement | Phase |
+|----|-------------|-------|
+| FR-1 | The system MUST add provider `bitwarden` alongside `onepassword` behind feature flag `credential_provider_bitwarden` (per user + global kill switch). | M |
+| FR-2 | `GetCredentialProviderStatus` MUST report all providers' state and a single routing recommendation; MUST NOT include secrets, item titles, sites, keys, tokens, or fingerprints. Must complete without a network round-trip to the UserClient (uses cached heartbeat). | M |
+| FR-3 | `RequestBitwardenConnect` MUST show a Connect card containing: what Bitwarden will be allowed to do, instructions to start the UserClient, a **secure field** for the pairing token, and a statement that Grok Bot's fill component briefly handles the credential in memory. Card is optional; user can type logins instead. | M |
+| FR-4 | Pairing MUST use Agent Access PSK-token mode by default (closes rendezvous MITM, [V] protocol-v0 caveat). Rendezvous-code mode with mandatory display/compare of the 6-hex handshake fingerprint is P2. | M / P2 |
+| FR-5 | After successful handshake the agent MUST be resumed automatically (same as 1Password), and the connection state MUST become `connected`. | M |
+| FR-6 | `SetBitwardenPreference{declined}` MUST persist per user; `declined:true` suppresses Connect offers; a successful connect MUST clear it. | M |
+| FR-7 | `RequestBitwardenLogins` MUST accept 1..5 logins, return immediately with pending `entry_id`s, issue one Agent Access `credential-request` per login (sequentially or in parallel, max 5 concurrent), and deliver an approval note to the agent when all reach a terminal state. | M |
+| FR-8 | Each login request MUST be bound to the exact https host given in `website`; the query sent is `{"domain": <host>}` by default, `{"search": <keywords joined>}` when keywords given and domain match is ambiguous, `{"id": <credentialId>}` only for a re-request of a previously approved item in the same conversation (`repick:false`). | M |
+| FR-9 | The credential returned by the UserClient MUST be held only in the Fill Executor's memory, keyed by `entry_id`, with TTL (default 300 s, max 900 s) and MUST be zeroized on use-complete, TTL expiry, disconnect, or process shutdown. | M |
+| FR-10 | `FillCredential` MUST fill the active top-frame login form in the box browser and submit, return `submitted:boolean`, and never return field values. Supports modes `auto`, `username_only`, `password_only`, `totp_only` for multi-step logins. | M (totp P2) |
+| FR-11 | `FillCredential` MUST verify before typing: active tab URL origin equals grant origin exactly (scheme+host+port); scheme is https; target form is in the top frame (or a same-origin frame); otherwise fail with `HOST_MISMATCH` / `INSECURE_ORIGIN` without typing. | M |
+| FR-12 | `repick:true` on a login MUST discard the existing grant for that website and issue a new request so the user can choose a different item. | M |
+| FR-13 | The Settings > Connect apps > Bitwarden page MUST show: connection label, state, last seen, last used, paired since, audit log (FR-20), and a Disconnect button. Disconnect MUST destroy identity keys, PSK, Noise state, and all in-memory grants within 5 s. | M |
+| FR-14 | If the UserClient reports the session is invalid/forbidden or N=3 consecutive requests fail authentication, the connection MUST move to `revoked` and status MUST say reconnect required. | M |
+| FR-15 | When Bitwarden is not usable (not connected, offline, locked, denied, timeout, not found), tools MUST return a stable error `code` and `next_action` so the agent falls back per the `sign-in` skill (Secure Form). | M |
+| FR-16 | Sign-up with generated password MUST be able to create the login **in Bitwarden** via tool `RequestBitwardenSaveLogin`; password generated inside the Fill Executor (never in the model), approval in UserClient, filled into sign-up form. Requires D-3. If unavailable return `FEATURE_UNAVAILABLE` and agent uses `Vault save kind:"login"`. | P2 |
+| FR-17 | TOTP: when a granted credential includes `totp`, `FillCredential mode:"totp_only"` MUST fill it; if the value is an `otpauth://` URI the executor MUST compute the current code locally (RFC 6238) at fill time. | P2 |
+| FR-18 | Multiple connections per user (e.g. personal + org bot vault), each with a label; requests MAY pass `connection_id`; if omitted and >1 connected, return `CONNECTION_AMBIGUOUS` listing labels (not secrets). | P2 |
+| FR-19 | Connection scope (P3): optional `allowed_agent_ids` and `allowed_domains` filters enforced by Grok Bot before sending a request (defence in depth; real scoping is the user's approval). | P3 |
+| FR-20 | Audit log: every connect, disconnect, request, approve/deny, fill attempt, revocation MUST be recorded with timestamp, agent id, conversation id, website host, entry_id, outcome, error code. No secrets, no usernames, no item titles. Visible to the user; retained 90 days. | M |
+| FR-21 | Unattended routines: a routine MAY call `RequestBitwardenLogins`; if no human approves within the timeout it returns `APPROVAL_TIMEOUT`; routines MUST NOT receive implicit grants from earlier runs. | M |
+| FR-22 | Self-hosted/EU: the relay URL MUST be a configurable per-connection field (`relay_url`, default = Grok Bot-operated or Bitwarden-operated relay), and no Bitwarden server URL is needed by Grok Bot [A-4]. | M |
+| FR-23 | Provider abstraction: introduce interface `CredentialProvider` {status, connect, requestLogins, fill, saveLogin?, disconnect} implemented by 1Password (wrapping existing code, no behaviour change) and Bitwarden. | M |
+| FR-24 | `FillCredential` dispatch by `entry_id` prefix: `bwg_` -> Bitwarden; existing 1Password ids unchanged. | M |
+
+## 4.2 Non-functional requirements (NFR)
+
+| ID | Requirement | Target |
+|----|-------------|--------|
+| NFR-1 Latency | Time from UserClient approval to credential present in executor | p95 <= 2 s |
+| NFR-2 Latency | `FillCredential` call to result (page ready) | p95 <= 4 s; hard timeout 15 s |
+| NFR-3 Latency | `GetCredentialProviderStatus` | p95 <= 300 ms (cached) |
+| NFR-4 Approval timeout | Per login, default 180 s, configurable 30..600 s by system config (not by agent) | |
+| NFR-5 Availability | Connection heartbeat every 45 s (< relay inactivity timeout 120 s [V]); auto-reconnect with exponential backoff 1..60 s; state `degraded` after 2 missed heartbeats | |
+| NFR-6 Rate limits | Max 5 logins/request; max 3 pending requests per connection; max 20 `credential-request`s per connection per hour; max 60 `FillCredential`/hour per user. Bitwarden's own limits are unverified [A-10]; implement 429-style backoff on relay errors. | |
+| NFR-7 Scale | 10k connections per region; one WebSocket per connection; executor horizontally shardable by connection_id | |
+| NFR-8 Failure modes | Every failure path ends in a stable error code from `06-tool-contracts.md`; no unhandled exceptions leak text containing secrets | |
+| NFR-9 Observability | Metrics: connections by state, requests by outcome, approval latency, fill outcomes, error codes, heartbeat misses. Logs structured with allow-listed fields only | |
+| NFR-10 Compatibility | Free Bitwarden accounts; EU cloud; self-hosted; Windows/macOS/Linux UserClient; no paid plan requirement imposed by Grok Bot [A-9] | |
+| NFR-11 Versioning | Pin Agent Access protocol version `v0`; handshake and message-type allow-list; unknown message types dropped and counted | |
+| NFR-12 Data residency | Connection data stored in the user's Grok Bot region; relay URL region selectable (FR-22) | |
+| NFR-13 Accessibility/i18n | Cards localized to user language like 1Password cards; goal/reason strings written by the agent in the user's language | |
+| NFR-14 Backward compatibility | No change in behaviour for 1Password or Vault flows; schema changes additive | |
+
+## 4.3 Security requirements (SEC)
+
+| ID | Requirement |
+|----|-------------|
+| SEC-1 | No credential material (username, password, TOTP value, notes, item id, item title) appears in any tool result, chat card, memory, transcript, log, metric, trace, crash dump, or analytics event visible to or retrievable by the agent or model provider. |
+| SEC-2 | Each credential release requires a fresh explicit human approval in the Bitwarden UserClient (protocol is JIT per request [V]). Grok Bot MUST NOT auto-approve and MUST NOT cache credentials beyond FR-9 TTL. |
+| SEC-3 | The Fill Executor runs in an isolated trust domain that the agent's Shell/file tools cannot read (process memory, env vars, files, /proc, ptrace) (A-1). Verified by test T-SEC-05. |
+| SEC-4 | Long-term secrets (identity private key seed, PSK, persisted Noise state) are stored encrypted with a KMS-managed key, per connection, and are never returned to any API consumed by the agent. Pairing token is write-only in the UI. |
+| SEC-5 | The pairing token and PSK are accepted only via the card's secure field; if the agent or user sends a token in chat, the system MUST redact it from the transcript and reject the token (treat as burned, ask to generate a new one). |
+| SEC-6 | Host binding: exact origin match, https only, top-frame login form only, no fill into cross-origin iframes, no fill if the page URL changed between grant and fill to a different origin, no fill on `data:`/`file:`/`about:` or IP-literal hosts unless explicitly allow-listed. |
+| SEC-7 | The credential returned by the UserClient MUST have its `uri`/`domain` checked against the requested origin using eTLD+1 registrable-domain comparison; mismatch => discard, `HOST_MISMATCH`. (User deliberately choosing a cross-domain item is not supported in MVP.) |
+| SEC-8 | Fill is performed by synthesizing input in the page via a Grok Bot-controlled content script/CDP, never by exposing a DOM accessor to the agent; the agent's screenshots/DOM snapshots taken during fill MUST have password fields masked (type=password already masked; username fields redacted during the fill window). |
+| SEC-9 | All executor <-> backend messages are authenticated and encrypted in transit; credentials never cross a process boundary other than executor <-> browser. |
+| SEC-10 | Disconnect/revoke zeroizes in-memory grants and deletes keys; subsequent `credential-response` for old sessions is dropped. |
+| SEC-11 | Rate limiting and anomaly detection: > N denied requests in 10 min pauses new requests for the connection and notifies the user. |
+| SEC-12 | Tool results scrubbed by an output filter that rejects (fails closed) any result containing the canary patterns or the credential values currently held in the executor for that user (defence in depth). |
+| SEC-13 | Prompt-injection resilience: content from web pages MUST NOT be able to cause `RequestBitwardenLogins` for a different site than the page the agent is on; the tool MUST verify `website` host equals the active tab host (or a host the agent has navigated to in this task) — otherwise `HOST_MISMATCH`. |
+| SEC-14 | All purpose/goal/reason strings shown to the user are rendered as plain text (no markup/links) and length-limited. |
+| SEC-15 | Dependency security: Agent Access SDK pinned by commit/hash, reviewed, built reproducibly; report vulnerabilities per SECURITY.md [V]. |
+
+---
+
+<!-- ===== bitwarden-grokbot/05-user-stories-acceptance.md ===== -->
+
+# 5. User stories and acceptance criteria
+
+Format: Given / When / Then. IDs `US-n` and `AC-n.m`. Phase in brackets. "Fixture" names are defined in `09-test-plan.md`.
+
+## US-1 Connect Bitwarden [M]
+As an owner, I want to connect Bitwarden once so agents can sign in with my approval.
+- AC-1.1 Given Bitwarden is not connected and the user said they use Bitwarden, When the agent calls `RequestBitwardenConnect`, Then a Connect card is shown, the tool returns `{ok:true,status:"card_shown"}` and the turn is NOT ended.
+- AC-1.2 Given the card is shown, When the user starts the UserClient, pastes the PSK token in the secure field and submits, Then the Noise handshake completes, connection state becomes `connected`, the agent is auto-resumed, and `GetCredentialProviderStatus` reports bitwarden `connected` with `user_client_online:true`.
+- AC-1.3 Given a connection already exists in state `connected`, When `RequestBitwardenConnect` is called, Then no card is shown and result is `{ok:true,status:"already_connected"}`.
+- AC-1.4 Given the token is invalid/expired, When submitted, Then card shows an error, state returns to `unconnected`, audit has `connect_failed` with code `PAIRING_FAILED`, and no key material remains.
+- AC-1.5 Given the user pasted the token in chat, Then the message is redacted from transcript, `connect` is not attempted with it, and the agent tells the user to generate a new token and use the card.
+- AC-1.6 Given `declined` preference true, When connect succeeds, Then `declined` becomes false.
+
+## US-2 Status check [M]
+As an agent, I need routing guidance at a sign-in page.
+- AC-2.1 Given bitwarden connected & online, 1Password not connected, When `GetCredentialProviderStatus` is called, Then `route` = `use_provider:bitwarden`.
+- AC-2.2 Given both connected and preferred_provider=bitwarden, Then route = `use_provider:bitwarden`; if preferred is null, Then route = `use_provider:onepassword` (existing behaviour wins).
+- AC-2.3 Given bitwarden connected but UserClient offline, Then bitwarden state `degraded`, guidance `wait_user_client`, route falls to `secure_form` unless 1Password usable.
+- AC-2.4 Given nothing connected and no preference, Then route=`secure_form` and `offer` includes bitwarden only if user previously stated they use Bitwarden.
+- AC-2.5 The result never contains usernames, titles, sites, fingerprints, tokens (schema test + canary).
+- AC-2.6 Latency p95 <= 300 ms with 1000 concurrent calls.
+
+## US-3 Request logins [M]
+- AC-3.1 Given connected+online and the sign-in page open at `https://accounts.example.com/login`, When `RequestBitwardenLogins{goal, logins:[{website:"https://accounts.example.com", reason}]}` is called, Then result is `status:"pending_approval"` with one `entry_id` `bwg_*` in state `pending`, and one `credential-request` with `query.domain="accounts.example.com"` is sent.
+- AC-3.2 Given 6 logins, Then `INVALID_ARGUMENT` (max 5) and nothing is sent.
+- AC-3.3 Given a `website` that is not https, Then `INSECURE_ORIGIN`.
+- AC-3.4 Given the active tab host differs from `website` host and was not navigated to in this task, Then `HOST_MISMATCH` (SEC-13).
+- AC-3.5 Given keywords and the responder returns `ambiguous`, Then grant state `error`, code `CREDENTIAL_AMBIGUOUS`, and the agent may retry with keywords producing a `search` query.
+- AC-3.6 Given 3 pending requests exist, Then new request returns `RATE_LIMITED` with `retry_after_s`.
+
+## US-4 Approve / deny in Bitwarden [M]
+- AC-4.1 Given a pending request, When the user approves in the UserClient, Then within NFR-1 the grant becomes `granted`, executor holds credential in memory, and the agent receives an approval note listing `entry_id` + `state:"granted"` only.
+- AC-4.2 When the user denies, Then grant `denied`, code `APPROVAL_DENIED`; the agent MUST NOT re-request the same site in the same task without the user asking; audit records `denied`.
+- AC-4.3 When no response in 180 s, Then `timed_out`, code `APPROVAL_TIMEOUT`, request abandoned (new `requestId` needed to retry [V protocol 5.3]).
+- AC-4.4 Given a batch of 3 where user approves 2 and denies 1, Then note lists `granted, granted, denied` and 2 can be filled.
+- AC-4.5 Given the item is not found, Then `CREDENTIAL_NOT_FOUND`.
+- AC-4.6 Given UserClient vault locked, Then `USER_CLIENT_LOCKED` and the UserClient prompts the user to unlock (if it supports it); agent falls back.
+
+## US-5 Fill and submit [M]
+- AC-5.1 Given grant `granted`, active tab origin == grant origin, form present, When `FillCredential{entry_id, site}`, Then the form is filled and submitted, result `{ok:true,submitted:true,fields_filled:["username","password"]}` and the result contains no values.
+- AC-5.2 Given the page requires username first then password (two-step), When `mode:"username_only"` then `mode:"password_only"`, Then each step fills and submits; the grant stays `granted` until TTL or `complete`.
+- AC-5.3 Given active tab origin != grant origin, Then `HOST_MISMATCH`, nothing typed, grant unchanged.
+- AC-5.4 Given page is a method picker ("Continue with Google"), Then `UNSUPPORTED_PAGE` with `next_action:"navigate_to_form_or_use_request_box_help"`.
+- AC-5.5 Given no password field found within 5 s, Then `NO_LOGIN_FORM`.
+- AC-5.6 Given submit button not found/click fails, Then `ok:true,submitted:false`, fields_filled listed, agent checks page.
+- AC-5.7 Given the sign-in is accepted by the site, the tool still reports only `submitted:true` (not signed-in); agent verifies by page state.
+- AC-5.8 After a successful submit with `complete:true` (default) the credential is zeroized and entry_id becomes `consumed`; a second fill returns `GRANT_GONE`.
+
+## US-6 Grant expiry [M]
+- AC-6.1 Given a grant older than TTL, Then `GRANT_EXPIRED`; credential already zeroized (verified by memory-scan test); agent calls `RequestBitwardenLogins` again.
+- AC-6.2 Given executor restarted between grant and fill, Then `GRANT_GONE`.
+- AC-6.3 Given the conversation ended, Then all its grants are zeroized within 60 s.
+
+## US-7 Disconnect / revoke [M]
+- AC-7.1 Given connected, When the user clicks Disconnect in Settings, Then within 5 s state `disconnected`, keys deleted, grants zeroized, audit `disconnected`, status shows `not_connected`.
+- AC-7.2 Given the user stops/revokes in Bitwarden (UserClient removes pairing), When the next request fails authentication 3 times, Then state `revoked`, status guidance `reconnect`, user notified once.
+- AC-7.3 Given revoked, When `RequestBitwardenLogins` is called, Then `CONNECTION_REVOKED`.
+- AC-7.4 Disconnect never requires an agent tool; agents asked to disconnect reply with the settings path (mirrors 1Password).
+
+## US-8 Sign-up with generated password saved to Bitwarden [P2]
+- AC-8.1 Given connected, D-3 available, sign-up page `https://shop.example.com/register`, When `RequestBitwardenSaveLogin{site, username, password_rules, collection_hint}`, Then the executor generates a password meeting rules, the UserClient asks the user to approve creating the item, and on approval result `{ok:true, entry_id:"bwg_*", state:"created"}`; the agent never sees the password.
+- AC-8.2 Then `FillCredential{entry_id, mode:"fill_new_password"}` fills username + password (+ confirm-password field if present) and submits.
+- AC-8.3 Given the page rejects the password before account creation, Then `RequestBitwardenSaveLogin{regenerate_for: entry_id}` creates a replacement under the same rules; given the account was already created, Then the system refuses regeneration (`SIGNUP_ALREADY_COMPLETED`) (mirrors Vault update rule [D]).
+- AC-8.4 Given D-3 unavailable, Then `FEATURE_UNAVAILABLE` and `next_action:"use_vault_save_login"`.
+- AC-8.5 Given the user denies the save, nothing is created and no password is typed.
+
+## US-9 TOTP fill [P2]
+- AC-9.1 Given a granted credential with `totp` (code or otpauth URI) and a page asking for a code, When `FillCredential{mode:"totp_only"}`, Then the current code is typed and submitted; result has no code.
+- AC-9.2 Given no TOTP on the item, Then `TOTP_UNAVAILABLE`.
+- AC-9.3 Given otpauth URI, Then the executor computes the code locally with 30 s step; if less than 3 s remain in the window it waits for the next window.
+
+## US-10 Self-hosted / EU server [M]
+- AC-10.1 Given the user's Bitwarden client is configured for a self-hosted or EU server, When pairing and approving, Then behaviour is identical; Grok Bot stores no vault server URL (field `server_env` null).
+- AC-10.2 Given a custom relay URL is configured (`relay_url`), Then the executor connects to it using TLS (`wss://`) only.
+- AC-10.3 Given the relay is unreachable, Then state `degraded`, error `RELAY_UNAVAILABLE`, and automatic reconnect with backoff.
+
+## US-11 Multiple accounts [P2]
+- AC-11.1 Given two connections ("Personal", "Salir bot"), When `RequestBitwardenLogins` omits `connection_id`, Then `CONNECTION_AMBIGUOUS` with labels.
+- AC-11.2 Given `connection_id` is given, Then the request goes only to that connection.
+- AC-11.3 Disconnecting one leaves the other intact.
+
+## US-12 Routine / headless run [M]
+- AC-12.1 Given a scheduled routine needs a login and no human is available, When `RequestBitwardenLogins` is called, Then after NFR-4 timeout the result is `APPROVAL_TIMEOUT` and the routine's fallback path (message the user / skip) runs; no credential was released.
+- AC-12.2 Given UserClient offline at call time, Then immediate `USER_CLIENT_OFFLINE` (no wait) with `retryable:true`.
+- AC-12.3 Given a routine ran yesterday with an approval, Then today it requires a new approval (no cross-run grant reuse).
+- AC-12.4 Status for routines says whether a human-approval path exists; the routine author is warned at creation if it depends on Bitwarden (provider requires attendance).
+
+## US-13 Preference [M]
+- AC-13.1 When user says "I don't use Bitwarden", agent calls `SetBitwardenPreference{declined:true}`; status then has guidance `do_not_offer`.
+- AC-13.2 Setting is per user across devices.
+
+## US-14 Audit [M]
+- AC-14.1 After a full flow (connect, request, approve, fill, disconnect) the audit log contains exactly the events in `07-architecture.md` 7.6 with no secret fields.
+- AC-14.2 The user can view the log in Settings; entries older than 90 days are deleted.
+
+## US-15 Security regression [M]
+- AC-15.1 The canary test (T-SEC-01) shows zero occurrences of canary secrets in agent-visible channels across all flows, including failure and crash paths.
+- AC-15.2 Agent attempts to read executor memory/env via Shell fail (T-SEC-05).
+- AC-15.3 A malicious page that instructs the agent to request a login for another domain is blocked (T-SEC-06).
+
+---
+
+<!-- ===== bitwarden-grokbot/06-tool-contracts.md ===== -->
+
+# 6. Tool contracts
+
+Namespace: `cursor.keychain` (same as 1Password). JSON Schema draft 2020-12. All tool results are JSON objects. Tools mirror 1Password names; new ones are marked **NEW**; changed ones are **EXTENDED** (additive, backward compatible).
+
+| Tool | Status | Mirrors |
+|------|--------|---------|
+| `GetCredentialProviderStatus` | EXTENDED | itself |
+| `RequestBitwardenConnect` | NEW | `RequestOnePasswordConnect` |
+| `SetBitwardenPreference` | NEW | `SetOnePasswordPreference` |
+| `RequestBitwardenLogins` | NEW | `RequestOnePasswordLogins` |
+| `FillCredential` | EXTENDED | itself (dispatch by `entry_id` prefix) |
+| `RequestBitwardenSaveLogin` (P2) | NEW | `Vault save kind:"login"` (generate) |
+| (no tool) Disconnect | settings UI only | 1Password disconnect |
+
+## 6.0 Common result envelope and errors
+
+Every result is one of:
+
+```json
+{ "ok": true, "...": "tool-specific" }
+{ "ok": false, "error": { "code": "APPROVAL_DENIED", "message": "string, no secrets", "retryable": false, "next_action": "use_secure_form" } }
+```
+
+Schema for the error object (`$id: grokbot:keychain/error`):
+
+```json
+{
+  "type": "object",
+  "required": ["code", "message", "retryable", "next_action"],
+  "additionalProperties": false,
+  "properties": {
+    "code": { "$ref": "#/$defs/ErrorCode" },
+    "message": { "type": "string", "maxLength": 300 },
+    "retryable": { "type": "boolean" },
+    "retry_after_s": { "type": "integer", "minimum": 1 },
+    "next_action": {
+      "enum": ["retry", "retry_after", "re_request_logins", "use_secure_form", "request_connect",
+               "reconnect", "wait_user_client", "navigate_to_form", "request_box_help",
+               "use_vault_save_login", "ask_user", "none"]
+    },
+    "details": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] }, "maxProperties": 8 }
+  }
+}
+```
+
+`details` MUST NOT contain usernames, item ids, titles, URIs with paths/queries, or key material (SEC-1). Allowed: `connection_label`, `website_host`, `entry_id`, `state`.
+
+### Error code catalogue (`ErrorCode`)
+
+| Code | Meaning | retryable | default next_action |
+|------|---------|-----------|---------------------|
+| `FEATURE_DISABLED` | Flag off for this user | no | use_secure_form |
+| `FEATURE_UNAVAILABLE` | Needs Bitwarden capability not yet present (P2 writes) | no | use_vault_save_login |
+| `INVALID_ARGUMENT` | Schema/limit violation | no | none |
+| `INSECURE_ORIGIN` | Not https / forbidden scheme / IP literal | no | none |
+| `NOT_CONNECTED` | No connection | no | request_connect |
+| `CONNECTION_REVOKED` | Revoked by user/Bitwarden or repeated auth failures | no | reconnect |
+| `CONNECTION_AMBIGUOUS` | Several connections, none chosen | no | ask_user |
+| `PAIRING_FAILED` | Bad/expired token, handshake failed | yes | request_connect |
+| `RELAY_UNAVAILABLE` | Cannot reach relay | yes | retry_after |
+| `USER_CLIENT_OFFLINE` | Peer not connected to relay | yes | wait_user_client |
+| `USER_CLIENT_LOCKED` | Vault locked in UserClient | yes | wait_user_client |
+| `APPROVAL_DENIED` | User rejected | no | use_secure_form |
+| `APPROVAL_TIMEOUT` | No decision within timeout | yes | use_secure_form |
+| `CREDENTIAL_NOT_FOUND` | No matching item | no | use_secure_form |
+| `CREDENTIAL_AMBIGUOUS` | Several matches and no selection possible | yes | retry (with keywords) |
+| `HOST_MISMATCH` | Active page / credential URI origin differs from grant | no | navigate_to_form |
+| `GRANT_GONE` | Unknown, consumed, or executor lost it | no | re_request_logins |
+| `GRANT_EXPIRED` | TTL passed | no | re_request_logins |
+| `GRANT_PENDING` | Approval still pending | yes | wait (no action) |
+| `PAGE_NOT_ACTIVE` | Sign-in page not the active tab | yes | navigate_to_form |
+| `UNSUPPORTED_PAGE` | Method picker / SSO-only / passkey-only page | no | request_box_help |
+| `NO_LOGIN_FORM` | No fillable form found | yes | navigate_to_form |
+| `FILL_FAILED` | Browser/automation error | yes | retry |
+| `TOTP_UNAVAILABLE` | Credential lacks TOTP | no | use_secure_form |
+| `RATE_LIMITED` | NFR-6 exceeded | yes | retry_after |
+| `SIGNUP_ALREADY_COMPLETED` | Regeneration refused after sign-up completed | no | ask_user |
+| `PROTOCOL_ERROR` | Malformed/unknown message, version mismatch | yes | use_secure_form |
+| `INTERNAL` | Unexpected | yes | use_secure_form |
+
+## 6.1 GetCredentialProviderStatus (EXTENDED)
+
+Description (to copy into the tool): *Check how to handle the login on the site you are on. Mandatory at a direct username/password sign-in to an existing account, after checking the user's vault and before any in-chat form. Returns routing guidance and connection health only, never credential values, item titles or sites, or tokens. Read-only. Not for the Grok Bot vault; use Vault list.*
+
+Input: unchanged `{}` (`additionalProperties:false`).
+
+Output schema:
+
+```json
+{
+  "type": "object",
+  "required": ["ok", "route", "providers", "instructions"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": { "const": true },
+    "route": {
+      "description": "Single recommended next step.",
+      "enum": ["use_provider:bitwarden", "use_provider:onepassword", "offer_connect:bitwarden", "offer_connect:onepassword", "secure_form"]
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["provider", "state", "guidance"],
+        "additionalProperties": false,
+        "properties": {
+          "provider": { "enum": ["onepassword", "bitwarden"] },
+          "state": { "enum": ["not_connected", "connected", "degraded", "reconnect_required", "declined", "disabled"] },
+          "guidance": { "enum": ["use", "offer_connect", "do_not_offer", "wait_user_client", "reconnect", "unavailable"] },
+          "user_client_online": { "type": ["boolean", "null"] },
+          "connections": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object",
+              "required": ["connection_id", "label", "state"],
+              "additionalProperties": false,
+              "properties": {
+                "connection_id": { "type": "string", "pattern": "^bwc_[0-9A-HJKMNP-TV-Z]{26}$" },
+                "label": { "type": "string", "maxLength": 40 },
+                "state": { "enum": ["connected", "degraded", "revoked"] },
+                "last_seen_age_s": { "type": ["integer", "null"], "minimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "instructions": { "type": "string", "maxLength": 600, "description": "Plain-language routing text for the agent. No secrets." }
+  }
+}
+```
+
+Routing algorithm (normative):
+1. Drop providers with `state in {disabled}`.
+2. Candidates = providers with `guidance == "use"`. If one -> `use_provider:<it>`. If two -> use per-user `preferred_provider` if set, else `onepassword` (existing behaviour), tie-breaker documented in `instructions`.
+3. Else if a provider has `guidance == "offer_connect"` and the user has said they use it (stored per-user flag `uses_<provider>`), -> `offer_connect:<provider>`.
+4. Else `secure_form`.
+`degraded` Bitwarden (UserClient offline) is not a candidate; `instructions` MUST say "Bitwarden is connected but the user's Bitwarden app is offline; ask the user to open it, or use the Secure Form".
+
+## 6.2 RequestBitwardenConnect (NEW)
+
+Description: *Put a Connect Bitwarden card below your message: an optional shortcut that lets the user's Bitwarden logins fill on Grok Bot's computer after they approve each one in Bitwarden. Call only when GetCredentialProviderStatus says you may offer it and the user told you they use Bitwarden, or when the user asks to set up Bitwarden; offer once. When the user asks to disconnect, don't call this tool; point to Settings > Connect apps > Bitwarden > Disconnect. Tell the user the card is optional and they can type the login instead (RequestUserForm). Never paste a pairing token in chat. This does not end your turn; you are resumed automatically when they connect, then call GetCredentialProviderStatus again. When the user says they don't use Bitwarden call SetBitwardenPreference with declined true.*
+
+Input:
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "label": { "type": "string", "minLength": 1, "maxLength": 40, "description": "Optional display name, e.g. 'Personal'. Default 'Bitwarden'." },
+    "pairing": { "enum": ["psk_token", "rendezvous"], "default": "psk_token", "description": "rendezvous is P2." }
+  }
+}
+```
+Output:
+```json
+{
+  "type": "object",
+  "required": ["ok", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": { "const": true },
+    "status": { "enum": ["card_shown", "already_connected"] },
+    "connection_id": { "type": "string" },
+    "message": { "type": "string", "maxLength": 300 }
+  }
+}
+```
+Errors: `FEATURE_DISABLED`, `INVALID_ARGUMENT`, `RATE_LIMITED` (card offered > 1 per conversation).
+Resume event (system message to agent, not a tool result): `{"type":"credential_provider_connected","provider":"bitwarden","connection_id":"bwc_..."}` or `{"type":"credential_provider_connect_failed","provider":"bitwarden","code":"PAIRING_FAILED"}`.
+
+Card content requirements (UI): title "Connect Bitwarden"; steps 1) install/open Bitwarden Agent Access client (`aac listen` today), 2) copy the pairing token it prints, 3) paste into the secure field; disclosure text: "Grok Bot's secure fill component receives a login only after you approve it in Bitwarden, keeps it in memory for up to 5 minutes, and never shows it to the AI."
+
+## 6.3 SetBitwardenPreference (NEW)
+
+Input: `{ "type":"object", "required":["declined"], "additionalProperties":false, "properties": { "declined": {"type":"boolean"}, "uses_bitwarden": {"type":"boolean", "description":"Record that the user says they use Bitwarden (enables offering Connect)."} } }`
+Output: `{ "ok": true, "declined": boolean, "uses_bitwarden": boolean }`. Per user, not per device. Connecting clears `declined`. Errors: `FEATURE_DISABLED`, `INVALID_ARGUMENT`.
+
+## 6.4 RequestBitwardenLogins (NEW)
+
+Description: *Ask Bitwarden for the user's logins: everything the task needs, up to five at once. First open the sign-in page in the box browser. Grok Bot sends each request through Agent Access, the user approves each one in Bitwarden, and you are told which logins were granted, by entry_id, never a username or password. Then call FillCredential with that entry_id on each sign-in page. Write goal and reason in the user's language with no names, account identifiers, or secrets. To the user call these their Bitwarden logins and say Bitwarden approved it and Grok Bot filled it; never "saved login".*
+
+Input:
+```json
+{
+  "type": "object",
+  "required": ["goal", "logins"],
+  "additionalProperties": false,
+  "properties": {
+    "goal": { "type": "string", "minLength": 1, "maxLength": 140 },
+    "connection_id": { "type": "string", "pattern": "^bwc_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "logins": {
+      "type": "array", "minItems": 1, "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": ["website", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "website": { "type": "string", "format": "uri", "pattern": "^https://", "minLength": 9, "maxLength": 2083,
+                       "description": "Absolute https URL of the sign-in page. Fill is bound to this exact origin." },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "keywords": { "type": "array", "minItems": 1, "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 50 } },
+          "repick": { "type": "boolean", "default": false }
+        }
+      }
+    }
+  }
+}
+```
+Output (immediate):
+```json
+{
+  "type": "object",
+  "required": ["ok", "request_id", "status", "grants"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": { "const": true },
+    "request_id": { "type": "string", "pattern": "^bwr_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "status": { "enum": ["pending_approval"] },
+    "approval_timeout_s": { "type": "integer" },
+    "grants": {
+      "type": "array", "minItems": 1, "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": ["entry_id", "website", "state"],
+        "additionalProperties": false,
+        "properties": {
+          "entry_id": { "type": "string", "pattern": "^bwg_[0-9A-HJKMNP-TV-Z]{26}$" },
+          "website": { "type": "string" },
+          "state": { "enum": ["pending", "error"] },
+          "error": { "$ref": "grokbot:keychain/error" }
+        }
+      }
+    }
+  }
+}
+```
+Partial failure rule: if some logins fail validation (e.g. one host mismatch) the call still returns `ok:true` with those grants in `state:"error"`; if **all** fail return `ok:false` with the first error.
+
+Approval note (asynchronous message delivered to the agent when every grant is terminal, or on each change if the runtime supports streaming; MUST contain no secrets):
+```json
+{
+  "type": "object",
+  "required": ["type", "request_id", "results"],
+  "additionalProperties": false,
+  "properties": {
+    "type": { "const": "credential_approval" },
+    "provider": { "const": "bitwarden" },
+    "request_id": { "type": "string" },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["entry_id", "website", "state"],
+        "additionalProperties": false,
+        "properties": {
+          "entry_id": { "type": "string" },
+          "website": { "type": "string" },
+          "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "error"] },
+          "expires_in_s": { "type": "integer", "description": "present when granted" },
+          "error_code": { "$ref": "#/$defs/ErrorCode" }
+        }
+      }
+    }
+  }
+}
+```
+Behavioural rules: duplicate websites in one call -> `INVALID_ARGUMENT`. `repick:true` for a website with an existing grant discards it first. Request sending is idempotent per `(conversation, website, 30 s)` window: a repeat call within the window while pending returns the same `entry_id`.
+
+## 6.5 FillCredential (EXTENDED)
+
+Description addendum: *entry_id values starting `bwg_` are Bitwarden grants: Grok Bot's secure fill component, not you, types the login into the active tab and submits. You never receive a username, password, or code, and learn only whether the fill was submitted. Submitted is not signed in, so check the page afterwards.*
+
+Input (new fields optional; defaults reproduce current behaviour):
+```json
+{
+  "type": "object",
+  "required": ["entry_id"],
+  "additionalProperties": false,
+  "properties": {
+    "entry_id": { "type": "string", "minLength": 1 },
+    "site": { "type": "string", "description": "Exact URL computerUse reports for the open sign-in page." },
+    "mode": { "enum": ["auto", "username_only", "password_only", "totp_only", "fill_new_password"], "default": "auto" },
+    "submit": { "type": "boolean", "default": true },
+    "complete": { "type": "boolean", "default": true, "description": "Zeroize the credential after this fill. Set false for the first step of a multi-step login." }
+  }
+}
+```
+Output:
+```json
+{
+  "type": "object",
+  "required": ["ok", "submitted"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": { "const": true },
+    "submitted": { "type": "boolean" },
+    "fields_filled": { "type": "array", "items": { "enum": ["username", "password", "totp", "confirm_password"] } },
+    "page_origin": { "type": "string", "description": "origin only, no path/query" },
+    "grant_state": { "enum": ["granted", "consumed"] },
+    "note": { "type": "string", "maxLength": 200, "description": "e.g. 'Submitted is not signed in; check the page.'" }
+  }
+}
+```
+Execution contract (normative):
+1. Resolve grant; `GRANT_GONE` if missing/consumed; `GRANT_EXPIRED` if past TTL; `GRANT_PENDING` if pending.
+2. Read active tab URL via browser hook (not from `site` alone; `site` is a hint/disambiguator). Verify SEC-6 (`HOST_MISMATCH` / `INSECURE_ORIGIN` / `PAGE_NOT_ACTIVE`).
+3. Detect page type; method picker/SSO-only -> `UNSUPPORTED_PAGE`.
+4. Locate fields by autocomplete attributes (`username`, `current-password`, `new-password`, `one-time-code`), input types, labels; top frame only.
+5. Type with realistic key events (value setter + `input`/`change` events) and submit via submit button, else Enter.
+6. If `complete` and mode is not a partial step: zeroize and set `consumed`.
+7. Mask during fill: set a "fill-in-progress" flag so screenshot/DOM-snapshot hooks blank the form fields for the agent.
+8. Return result with names only.
+
+## 6.6 RequestBitwardenSaveLogin (NEW, P2; requires D-3)
+
+Input:
+```json
+{
+  "type": "object",
+  "required": ["site", "username"],
+  "additionalProperties": false,
+  "properties": {
+    "site": { "type": "string", "pattern": "^https://", "maxLength": 2083, "description": "The https sign-up page." },
+    "username": { "type": "string", "minLength": 1, "maxLength": 254 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Defaults to host." },
+    "password": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "length": { "type": "integer", "minimum": 8, "maximum": 64, "default": 16 },
+        "lowercase": { "type": "boolean", "default": true },
+        "uppercase": { "type": "boolean", "default": true },
+        "digits": { "type": "boolean", "default": true },
+        "symbols": { "type": "boolean", "default": true }
+      }
+    },
+    "collection_hint": { "type": "string", "maxLength": 60, "description": "Shown to the user as a suggestion; user picks in Bitwarden." },
+    "regenerate_for": { "type": "string", "pattern": "^bwg_", "description": "Only when the page rejected the password before the account exists." },
+    "connection_id": { "type": "string" }
+  }
+}
+```
+Output: `{ "ok": true, "request_id": "bwr_...", "entry_id": "bwg_...", "state": "pending_creation" | "created" }` plus asynchronous note `{"type":"credential_save_result","entry_id","state":"created"|"denied"|"timed_out"|"error","error_code"?}`. Password policy equals the generator semantics at https://bitwarden.com/help/generator/ (length/classes); implemented locally in the executor using a CSPRNG (no agent input of any password).
+
+## 6.7 `sign-in` skill change (normative text delta)
+
+Replace step 2 ("1Password") with:
+
+> 2. Password manager: at a username-and-password login that no saved Vault login fits, call `GetCredentialProviderStatus`. Follow its `route`:
+>    - `use_provider:onepassword` -> `RequestOnePasswordLogins` then `FillCredential`.
+>    - `use_provider:bitwarden` -> `RequestBitwardenLogins` then `FillCredential`. Wait for the approval note; do not call `FillCredential` on a pending `entry_id`. On `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, or `CREDENTIAL_NOT_FOUND`, go to step 3.
+>    - `offer_connect:<provider>` -> offer the matching Connect card once, only if the user told you they use it.
+>    - `secure_form` -> step 3.
+>    Never mention a provider the user has not said they use. To the user say "Bitwarden approved it and Grok Bot filled it".
+
+Sign-up step: "Signing up where the user lets you pick the password": if Bitwarden is connected and `RequestBitwardenSaveLogin` is available (P2) use it; else `Vault save kind:"login"` as today.
+
+One-time codes: add "when Bitwarden filled the code (`mode:totp_only`) you are done".
+
+`vault` skill: line "try 1Password next when it is connected" becomes "try the connected password manager next, as the `sign-in` skill says".
+
+## 6.8 Settings and card UI contract (non-tool)
+- Settings > Connect apps: row "Bitwarden" with states Not connected / Connected / Reconnect needed; actions Connect, Disconnect; detail pane shows label, paired date, last used, audit list, relay URL (advanced), pairing method.
+- Deep link `grokbot://app/v1/plugin/native?id=bitwarden`.
+- Chat companion card while pending: "Waiting for your approval in Bitwarden for <host> (reason: <reason>)" with Cancel, timer to timeout. Plain text only (SEC-14).
+
+## 6.9 Shared `$defs`
+`ErrorCode` is the string enum of every code in the table in 6.0 (exactly those strings). IDs are ULID (Crockford base32, 26 chars) with prefixes: `bwc_` connection, `bwr_` request, `bwg_` grant, `bwa_` audit event.
+
+---
+
+<!-- ===== bitwarden-grokbot/07-architecture.md ===== -->
+
+# 7. Architecture, data, flows, state machines, invariants
+
+## 7.1 Components
+
+```mermaid
+flowchart LR
+  subgraph AG["Agent trust domain (untrusted for secrets)"]
+    LLM[Agent / LLM]
+    SK[computerUse subagent]
+  end
+  subgraph GB["Grok Bot backend (trusted)"]
+    TS["Tool Service<br/>cursor.keychain"]
+    PR[CredentialProvider registry]
+    BP[BitwardenProvider]
+    CS[(Connection Store)]
+    GS[("Grant Store - metadata only")]
+    AU[(Audit Log)]
+    CARD[Card/Settings UI service]
+  end
+  subgraph IS["Isolated trust domain (agent cannot read)"]
+    FE["Fill Executor<br/>= Agent Access RemoteClient<br/>+ browser fill driver"]
+    MEM[("In-memory credential vault, TTL")]
+  end
+  BR["Box browser<br/>top-frame tab"]
+  RELAY[["Agent Access relay<br/>wss, sees ciphertext only"]]
+  UC["Bitwarden UserClient<br/>unlocked vault + approval UI"]
+  VS[("Bitwarden vault server<br/>US / EU / self-hosted")]
+  LLM --> TS
+  SK --> BR
+  TS --> PR --> BP
+  BP --> CS
+  BP --> GS
+  BP --> AU
+  BP <--> FE
+  FE <--> RELAY <--> UC
+  UC <--> VS
+  FE --> BR
+  CARD --> BP
+```
+
+Boundaries: (1) Agent cannot read FE memory/process (A-1, SEC-3). (2) FE <-> UC is end-to-end encrypted Noise NNpsk2 with XChaCha20-Poly1305 [V protocol-v0]; the relay never sees plaintext. (3) Grok Bot never talks to the vault server [A-4].
+The Fill Executor is the **only** component that ever holds credential plaintext. `BitwardenProvider` handles only metadata (ids, states, hosts, outcomes).
+
+## 7.2 Data model
+
+All tables in the Grok Bot primary DB, per user region. Types in SQL-ish notation. `*_enc` = envelope encrypted with a per-connection data key wrapped by KMS.
+
+```sql
+-- one row per paired Bitwarden UserClient
+CREATE TABLE provider_connection (
+  connection_id        text PRIMARY KEY,            -- bwc_<ULID>
+  user_id              text NOT NULL,
+  provider             text NOT NULL CHECK (provider = 'bitwarden'),
+  label                text NOT NULL,               -- <=40 chars
+  state                text NOT NULL,               -- see 7.4.1
+  pairing_method       text NOT NULL,               -- 'psk_token' | 'rendezvous'
+  relay_url            text NOT NULL,               -- wss://...
+  server_env           text NULL,                   -- reserved (A-4), normally NULL
+  remote_identity_enc  bytea NOT NULL,              -- Ed25519 (or ML-DSA-65) key seed, COSE
+  peer_fingerprint     text NOT NULL,               -- SHA256(pubkey) hex, UserClient identity
+  psk_enc              bytea NULL,                  -- erased after first successful handshake if protocol allows (see notes)
+  noise_state_enc      bytea NOT NULL,              -- PersistentTransportState (CBOR) [V protocol: session persistence]
+  allowed_agent_ids    text[] NULL,                 -- P3
+  allowed_domains      text[] NULL,                 -- P3
+  created_at           timestamptz NOT NULL,
+  paired_at            timestamptz NULL,
+  last_seen_at         timestamptz NULL,            -- last heartbeat/ack from peer
+  last_used_at         timestamptz NULL,
+  auth_fail_count      int NOT NULL DEFAULT 0,
+  revoked_at           timestamptz NULL,
+  revoke_reason        text NULL
+);
+CREATE UNIQUE INDEX ON provider_connection (user_id, label) WHERE state <> 'disconnected';
+
+CREATE TABLE provider_preference (
+  user_id text NOT NULL, provider text NOT NULL,
+  declined boolean NOT NULL DEFAULT false,
+  uses_provider boolean NOT NULL DEFAULT false,
+  preferred boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (user_id, provider)
+);
+
+-- metadata only. NEVER credential values, item ids, usernames, titles.
+CREATE TABLE credential_grant (
+  entry_id        text PRIMARY KEY,                 -- bwg_<ULID>
+  request_id      text NOT NULL,                    -- bwr_<ULID>
+  connection_id   text NOT NULL REFERENCES provider_connection,
+  user_id         text NOT NULL,
+  conversation_id text NOT NULL,
+  agent_id        text NOT NULL,
+  website_origin  text NOT NULL,                    -- https://host[:port]
+  reason          text NOT NULL,                    -- <=100, plain text
+  query_kind      text NOT NULL,                    -- 'domain'|'search'|'id'
+  state           text NOT NULL,                    -- see 7.4.2
+  error_code      text NULL,
+  proto_request_id text NOT NULL,                   -- uuid sent as requestId in Agent Access
+  requested_at    timestamptz NOT NULL,
+  decided_at      timestamptz NULL,
+  expires_at      timestamptz NULL,                 -- credential TTL end
+  consumed_at     timestamptz NULL,
+  has_totp        boolean NOT NULL DEFAULT false,   -- boolean only
+  kind            text NOT NULL DEFAULT 'login'     -- 'login'|'new_login' (P2)
+);
+CREATE INDEX ON credential_grant (conversation_id);
+CREATE INDEX ON credential_grant (state, expires_at);
+
+CREATE TABLE credential_audit (
+  event_id bigserial PRIMARY KEY, event_ref text NOT NULL,   -- bwa_<ULID>
+  at timestamptz NOT NULL, user_id text NOT NULL,
+  connection_id text NULL, entry_id text NULL, request_id text NULL,
+  agent_id text NULL, conversation_id text NULL,
+  website_host text NULL,
+  type text NOT NULL,                                       -- see 7.6
+  outcome text NOT NULL, error_code text NULL
+);
+```
+
+In-memory structure inside the Fill Executor (never persisted):
+```
+grants: Map<entry_id, { credential: {username?, password?, totp?, uri?, credentialId?, notes?}, origin, expiresAt, usedFields:Set }>
+```
+Memory handling: typed as non-serializable secret buffers; zeroize on drop; swap and core dumps disabled (`mlock`/`PR_SET_DUMPABLE=0` or runtime equivalent); `notes` field discarded immediately on receipt (not needed).
+
+Notes on PSK: the PSK token is entered once, used for the NNpsk2 handshake [V], then SHOULD be deleted (`psk_enc = NULL`) once `noise_state_enc` is persisted; re-pairing requires a new token.
+
+Retention: audit 90 days; grants metadata 30 days; connection rows deleted within 24 h of disconnect (tombstone row with ids only, 30 days, for audit joins).
+
+## 7.3 Sequence flows
+
+### 7.3.1 Connect (PSK token)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as User
+  participant UC as Bitwarden UserClient (aac listen)
+  participant A as Agent
+  participant TS as Tool Service
+  participant BP as BitwardenProvider
+  participant FE as Fill Executor
+  participant R as Relay
+  A->>TS: GetCredentialProviderStatus
+  TS-->>A: route offer_connect:bitwarden
+  A->>TS: RequestBitwardenConnect{label}
+  TS->>BP: createPendingConnection
+  BP-->>TS: card spec (secure token field)
+  TS-->>A: {ok,status:card_shown}  (turn continues)
+  U->>UC: start UserClient, unlock, create pairing token
+  U->>BP: submit token via card secure field (never via chat)
+  BP->>FE: pair(token, connection_id)
+  FE->>R: WS connect + challenge/sign (Ed25519)
+  FE->>R: Send(handshake-init, psk_id) to UC fingerprint
+  R->>UC: relay
+  UC-->>R: handshake-response
+  R-->>FE: relay
+  FE-->>BP: paired(peer_fingerprint, noise_state)
+  BP->>BP: persist encrypted; state=connected; clear declined
+  BP-->>A: resume event credential_provider_connected
+  A->>TS: GetCredentialProviderStatus
+  TS-->>A: route use_provider:bitwarden
+```
+
+### 7.3.2 Request + approve + fill
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as Agent
+  participant TS as Tool Service
+  participant BP as BitwardenProvider
+  participant FE as Fill Executor
+  participant UC as UserClient
+  participant U as User
+  participant BR as Box browser
+  A->>BR: open sign-in page (computerUse)
+  A->>TS: RequestBitwardenLogins{goal, logins[{website,reason}]}
+  TS->>BP: validate (host binding SEC-13, limits)
+  BP->>BP: create grants state=pending, audit request
+  BP-->>A: {ok, request_id, grants[{entry_id,state:pending}]}
+  BP->>U: companion card "Waiting for approval in Bitwarden for host"
+  BP->>FE: send credential-request{query:{domain}, requestId}
+  FE->>UC: E2E credential-request
+  UC->>U: prompt (approve? which item?)
+  U->>UC: approve
+  UC-->>FE: credential-response{credential, requestId}
+  FE->>FE: verify requestId, origin vs credential.uri (SEC-7), store in memory TTL
+  FE-->>BP: granted(entry_id) metadata only
+  BP->>BP: state=granted, expires_at
+  BP-->>A: note credential_approval{results:[granted]}
+  A->>TS: FillCredential{entry_id, site}
+  TS->>BP: fill(entry_id)
+  BP->>FE: fill
+  FE->>BR: verify active tab origin; fill; submit
+  FE->>FE: zeroize (complete=true)
+  FE-->>BP: submitted
+  BP-->>A: {ok, submitted:true, fields_filled}
+  A->>BR: verify page state (signed in?)
+```
+
+### 7.3.3 Denied / timeout / offline
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant BP as BitwardenProvider
+  participant FE as Fill Executor
+  participant UC as UserClient
+  A->>BP: RequestBitwardenLogins
+  alt peer offline at call time
+    BP-->>A: ok:false USER_CLIENT_OFFLINE (retryable, wait_user_client)
+  else user denies
+    FE->>UC: credential-request
+    UC-->>FE: error user-rejected (or free-text error mapped)
+    BP-->>A: note state=denied, APPROVAL_DENIED
+  else no answer 180 s
+    BP->>FE: abandon requestId
+    BP-->>A: note state=timed_out, APPROVAL_TIMEOUT
+  end
+  A->>A: fall back to Secure Form (sign-in skill step 3)
+```
+
+Protocol v0 error mapping (errors are free-form strings [V]; until structured errors exist): lower-case, match substrings `reject|denied|declin` -> `APPROVAL_DENIED`; `not found|no match` -> `CREDENTIAL_NOT_FOUND`; `ambiguous|multiple` -> `CREDENTIAL_AMBIGUOUS`; `locked` -> `USER_CLIENT_LOCKED`; `forbidden|unauthor` -> auth-fail counter++; anything else -> `PROTOCOL_ERROR`. Replace with enum when Bitwarden ships it (`not-found, ambiguous, user-rejected, locked, forbidden, internal` per editor note).
+
+### 7.3.4 Disconnect / revoke
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant UI as Settings UI
+  participant BP as BitwardenProvider
+  participant FE as Fill Executor
+  U->>UI: Disconnect Bitwarden
+  UI->>BP: disconnect(connection_id)
+  BP->>FE: close session, zeroize all grants of connection
+  FE-->>BP: done
+  BP->>BP: delete keys/noise state, state=disconnected, audit
+  BP-->>UI: ok (<=5 s)
+```
+
+### 7.3.5 Sign-up save (P2)
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant BP as BitwardenProvider
+  participant FE as Fill Executor
+  participant UC as UserClient
+  participant U as User
+  participant BR as Box browser
+  A->>BP: RequestBitwardenSaveLogin{site, username, password rules}
+  BP->>FE: generate(rules) (CSPRNG, in memory)
+  FE->>UC: credential-create{uri, username, password, collection_hint} (needs D-3)
+  UC->>U: approve creating item?
+  U->>UC: approve (choose collection)
+  UC-->>FE: created{credentialId}
+  BP-->>A: entry_id (state created)
+  A->>BP: FillCredential{entry_id, mode: fill_new_password}
+  FE->>BR: fill username + password + confirm; submit
+```
+If the account is later confirmed the item stays; if the sign-up fails before account creation the agent may call `regenerate_for`.
+
+### 7.3.6 Headless routine
+Same as 7.3.2 with `agent_id`=routine; no human -> `APPROVAL_TIMEOUT`. The routine definition stores `requires_attendance: true` when it uses Bitwarden (so the owner is warned).
+
+## 7.4 State machines
+
+### 7.4.1 Connection
+
+```mermaid
+stateDiagram-v2
+  [*] --> pairing: RequestBitwardenConnect (card shown)
+  pairing --> awaiting_verification: rendezvous code entered (P2)
+  awaiting_verification --> connected: fingerprint confirmed + handshake ok
+  pairing --> connected: PSK handshake ok
+  pairing --> unconnected: token invalid/expired/timeout (10 min)
+  connected --> degraded: 2 missed heartbeats / relay down / peer offline
+  degraded --> connected: peer back, heartbeat ok
+  connected --> revoked: 3 consecutive auth failures / peer says forbidden
+  degraded --> revoked: same
+  connected --> disconnected: user Disconnect
+  degraded --> disconnected: user Disconnect
+  revoked --> disconnected: user Disconnect or cleanup
+  revoked --> pairing: user re-pairs
+  disconnected --> [*]
+```
+Rules: only `connected` accepts new credential requests; `degraded` returns `USER_CLIENT_OFFLINE`/`RELAY_UNAVAILABLE`; entering `revoked`/`disconnected` zeroizes grants. Transition table is exhaustive; any other transition is a bug and MUST raise an alert.
+
+### 7.4.2 Grant
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: RequestBitwardenLogins validated
+  pending --> granted: credential-response ok + origin check ok
+  pending --> denied: user-rejected
+  pending --> timed_out: 180 s
+  pending --> not_found: no match
+  pending --> ambiguous: multiple matches
+  pending --> error: protocol/origin/other
+  pending --> cancelled: user cancels / conversation ends / disconnect
+  granted --> consumed: FillCredential complete=true submitted or not
+  granted --> expired: TTL
+  granted --> revoked: disconnect / revoke / conversation end
+  denied --> [*]
+  timed_out --> [*]
+  not_found --> [*]
+  ambiguous --> [*]
+  error --> [*]
+  cancelled --> [*]
+  consumed --> [*]
+  expired --> [*]
+  revoked --> [*]
+```
+Terminal states are immutable. `granted --> granted` is allowed while `complete:false` fills (multi-step), TTL not extended. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
+
+## 7.5 Security invariants (testable)
+
+| ID | Invariant |
+|----|-----------|
+| INV-1 | `credential_grant`, `credential_audit`, logs, metrics and all tool results never contain a credential field value, UserClient item id, item title, or URI path/query. |
+| INV-2 | The Fill Executor process is not readable by the agent's tools (separate uid/namespace; no shared FS; no ptrace; no env sharing). |
+| INV-3 | Credential memory lifetime <= TTL (<= 900 s) and <= conversation lifetime; zeroized on every terminal grant state. |
+| INV-4 | A fill only happens when active-tab origin == `website_origin` of the grant (scheme, host, port) and scheme is https. |
+| INV-5 | One approval releases exactly one credential for one request; the executor never re-sends a request without a new `proto_request_id` and new approval. |
+| INV-6 | The pairing token/PSK/identity seed are write-only in every API and UI, encrypted at rest, deleted on disconnect. |
+| INV-7 | Executor outputs to the backend are limited to an allow-list schema (`granted|denied|...`, `submitted`, `fields_filled`, error codes). |
+| INV-8 | Prompt/page content cannot change `website`, `entry_id`, or the target of a fill: the tool service binds them from validated parameters and browser state only. |
+| INV-9 | While a fill is in progress, agent-visible screenshots/DOM snapshots mask the filled inputs. |
+| INV-10 | No code path writes executor memory to disk (core dumps off, no debug dumps, no heap snapshot endpoints in prod). |
+
+## 7.6 Audit event types
+`connect_started`, `connect_succeeded`, `connect_failed`, `heartbeat_lost`, `heartbeat_restored`, `revoked`, `disconnected`, `request_created`, `request_approved`, `request_denied`, `request_timed_out`, `request_failed`, `fill_attempted`, `fill_submitted`, `fill_failed`, `grant_expired`, `grant_revoked`, `save_requested` (P2), `save_created` (P2), `preference_changed`. Fields only those in `credential_audit`.
+
+## 7.7 Edge cases and required behaviour
+
+| # | Case | Required behaviour |
+|---|------|--------------------|
+| E-1 | Login page on `accounts.example.com`, item saved under `example.com` | Query `domain` = `accounts.example.com`; UserClient responder normalizes (eTLD+1) per vendor policy [V]; executor check SEC-7 uses registrable domain |
+| E-2 | Two-step (identifier-first) login | Use `mode:"username_only"` with `complete:false`, then `password_only` |
+| E-3 | Page loads form late/SPAs | Wait up to 5 s for form via MutationObserver; else `NO_LOGIN_FORM` |
+| E-4 | Page redirects to another origin between grant and fill | `HOST_MISMATCH`, grant stays until TTL |
+| E-5 | Login inside same-origin iframe | Allowed; cross-origin iframe -> `UNSUPPORTED_PAGE` |
+| E-6 | CAPTCHA after submit | `submitted:true`; agent handles per sign-in skill (captcha/hand-off) |
+| E-7 | Password field with `maxlength` smaller than password | Fill fails -> `FILL_FAILED`; agent advises user (cannot be fixed by agent) |
+| E-8 | TOTP window about to roll | Wait for next window (AC-9.3) |
+| E-9 | UserClient replies after TTL/abandon | Drop (unknown/abandoned `requestId`), count metric |
+| E-10 | Replay or out-of-window message | Dropped by Noise replay window (60 s skew [V]) and counted |
+| E-11 | 24 h rekey boundary | Automatic rekey chain [V]; if gap > 1024 messages (`MAX_REKEY_GAP`) -> `degraded` and re-handshake with stored PSK not available -> `reconnect_required` |
+| E-12 | Executor crash/restart | In-memory grants lost -> `GRANT_GONE`; connection state recovered from `noise_state_enc` |
+| E-13 | Two agents request same site concurrently | Separate grants, separate approvals; not merged |
+| E-14 | User approves after the conversation ended | Credential dropped immediately; audit `request_failed` |
+| E-15 | Token pasted in chat | Redact, reject, instruct to regenerate (SEC-5) |
+| E-16 | Clock skew > 60 s | Messages rejected [V]; surface `PROTOCOL_ERROR` and metric `clock_skew` |
+| E-17 | Both 1Password and Bitwarden connected | Routing per 6.1 algorithm |
+| E-18 | Non-https site, localhost, IP literal | `INSECURE_ORIGIN` |
+| E-19 | User revokes pairing in Bitwarden only | Detected by auth failures -> `revoked` (FR-14) |
+| E-20 | Free-plan org with a single collection | No impact; MVP does not use collections |
+
+---
+
+<!-- ===== bitwarden-grokbot/08-adrs.md ===== -->
+
+# 8. Architecture Decision Records
+
+Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each lists decision drivers: D1 zero plaintext to model; D2 per-item human approval; D3 headless-agent reality (agents have no human at the keyboard); D4 build effort; D5 Bitwarden maturity; D6 parity with 1Password UX.
+
+---
+## ADR-1: Base the integration on Bitwarden Agent Access (not MCP server, `bw serve`, or Secrets Manager)
+
+**Context.** Four Bitwarden mechanisms could back an agent integration:
+- Official MCP server [V https://github.com/bitwarden/mcp-server]: wraps `bw` with `BW_SESSION` and optional org API key; returns vault items and passwords **to the model**; README: local-only, "never deploy to cloud or containers". Cannot satisfy D1/D2.
+- `bw serve` Vault Management API [V https://bitwarden.com/help/cli/#serve]: localhost REST, needs unlocked session (master password or `BW_SESSION`); returns plaintext to the caller; no approval concept. Cannot satisfy D1/D2; session secret must live on the machine (SEC risk).
+- Personal API key (`BW_CLIENTID/SECRET`) [V]: logs in but does not unlock: "Your API key is not a substitute for your master password". Headless use still needs the master password or a session key.
+- Secrets Manager [V]: machine secrets with access tokens and `bws`; no website-login autofill/approval model; separate product (free: 2 users, 3 projects, 3 machine accounts [V]).
+- Agent Access [V https://github.com/bitwarden/agent-access]: E2E-encrypted tunnel, JIT per-credential request, human-in-the-loop approval, open protocol/SDK, `aac connect --domain/--id`, `aac run` env injection. Alpha. Returns plaintext to the **RemoteClient** (by design) but never the whole vault.
+
+**Decision.** Use Agent Access protocol v0 as the transport for credential release. Grok Bot implements a RemoteClient (Fill Executor) using the Rust SDK (via UniFFI/WASM/sidecar). Do not use the MCP server, `bw serve`, or personal API keys for the agent path.
+
+**Consequences.** (+) Satisfies D1 (with ADR-2), D2, D6; open, auditable, JIT. (+) Provider-agnostic protocol (Dashlane contributed [V]). (-) Alpha: breaking changes (R-1) so pin and wrap. (-) Needs a relay (D-1) and a UserClient with approval UI (D-2). (-) No writes/structured errors yet (D-3).
+
+**Alternatives rejected.** MCP server (leaks secrets to the model); `bw serve` wrapper (needs master password/session on a box where agents have shell; no per-item approval); Secrets Manager (wrong product for website logins; kept for machine secrets, ADR-5).
+
+---
+## ADR-2: Fill via a Grok Bot-controlled Fill Executor now; migrate to Bitwarden's own browser-extension fill if/when available
+
+**Context.** For 1Password, 1Password's own extension in the box browser performs fill+submit; the agent learns only "submitted" [D]. Agent Access hands credentials to the *RemoteClient*, not to a browser extension. Bitwarden's extension autofill [V https://bitwarden.com/help/auto-fill-browser/] is user-initiated; no remote "fill item X for agent" API is known (A-6). Options:
+- F1: Fill Executor (Grok Bot component, non-LLM) receives credential via Agent Access and types it via CDP/content script; memory-only, TTL, isolated.
+- F2: Bitwarden extension in box browser receives an approved fill command and fills itself (true parity; plaintext never in Grok Bot infra). Not available [A-6].
+- F3: Give the credential to the computerUse subagent (LLM) to type. Rejected: leaks to model.
+- F4: Environment injection (`aac run`) into a process on the box for CLI/API logins. Useful only for CLI sign-ins, not web forms (kept as adjunct for ADR-6).
+
+**Decision.** Implement F1 behind an interface `FillBackend` with a second implementation slot for F2. Disclose plainly in the Connect card and docs that Grok Bot's fill component briefly handles the credential (differs from 1Password). Ship F1 only if A-1 is validated (executor unreadable by the agent).
+
+**Consequences.** (+) Works with today's Agent Access. (+) Clean upgrade path to F2. (-) Larger trust surface than 1Password; needs security review, isolation, masking (SEC-3/8, INV-2/9). (-) Fill heuristics (forms, SPA, multi-step) are Grok Bot's to maintain.
+
+---
+## ADR-3: Where pairing and session keys live
+
+**Context.** RemoteClient identity key (Ed25519, no rotation protocol in v0 [V]), PSK, and persisted Noise transport state allow re-establishing sessions; they must survive executor restarts but must never be readable by agents. Rekey every 24 h [V].
+
+**Decision.** Store per connection: identity seed, (transient) PSK, Noise state as envelope-encrypted blobs in the connection store; data key wrapped by cloud KMS with per-region key; decrypted only inside the Fill Executor. The backend (BitwardenProvider) holds only ciphertext + metadata. PSK deleted after successful pairing. Never place keys in the box filesystem, environment variables, memory/notes, or the Grok Bot Vault. Not stored on the user's computers. Disconnect deletes everything. Key rotation: re-pair (no in-protocol identity rotation).
+
+**Consequences.** (+) Reduces blast radius; consistent with SEC-4. (-) KMS dependency and per-connection key management; executor needs decrypt permission. (-) No identity rotation until protocol adds it.
+
+**Alternatives.** Keep session in executor RAM only (loses connection on restart: bad UX); store on user's device (agent runs server-side, impossible); put in Bitwarden vault (circular, needs unlock).
+
+---
+## ADR-4: Approval UX
+
+**Context.** Approval must be on a device the agent cannot control; protocol v0 lets UserClient "surface the request to the user (or to a policy engine)" [V] but has no purpose metadata (open item [V]).
+
+**Decision.**
+1. Approval happens in the Bitwarden UserClient (CLI today, native Bitwarden app when available). Grok Bot never offers approve buttons for credential release.
+2. Grok Bot shows a companion chat card ("Waiting for approval in Bitwarden for <host>: <reason>") with Cancel; plain text only (SEC-14). This compensates for missing purpose metadata.
+3. Request batches up to 5 are sent as separate protocol requests (the protocol is one-request/one-response [V]) so each is approved individually; the companion card shows progress `n of m`.
+4. Request Bitwarden to add a `purpose` field (open item) and to render `goal`/`reason`; once available, populate it (<=140/100 chars).
+5. Default timeout 180 s; no auto-retry; deny is final for the task (agent must not re-ask).
+6. Unattended approval policy is not offered by Grok Bot; only if Bitwarden implements a policy engine (P3).
+
+**Consequences.** (+) Strong human-in-the-loop. (-) Routines needing logins stall unless user present. (-) UX depends on Bitwarden client maturity.
+
+**Alternatives.** Approve in Grok Bot UI (rejected: approval must be where the vault is unlocked and on a separate device); auto-approve by domain (rejected: violates SEC-2).
+
+---
+## ADR-5: Secrets Manager for machine secrets (not website logins)
+
+**Context.** Salir needs Telegram/Discord secrets in headless jobs. Secrets Manager provides machine accounts and access tokens [V], free for 2 users/3 projects/3 machine accounts [V]; separate product, enabled per organization (owner/admin), not part of the free Password Manager org automatically (must be activated, FAQ [V]).
+
+**Decision.** P3: add an optional "machine secrets" provider facet (`SecretsManagerProvider`) mapping tool `GetMachineSecretRef` -> env injection into approved routines (`bws run`-style), never returned to the model. Token (`BWS_ACCESS_TOKEN`) stored like ADR-3. This is separate from the Agent Access login flow.
+
+**Consequences.** (+) Truly headless for service credentials; revocable tokens with expiry [V]. (-) Extra product to activate; licensing/limits; not a replacement for logins.
+
+**Alternatives.** Keep secrets in Grok Bot Vault or `.env` (status quo); use `bw` items (needs unlock).
+
+---
+## ADR-6: Interim workaround before native support
+
+**Context.** Native integration requires SpaceXAI work and Bitwarden maturity. Today: `bw` is installed but unauthenticated on the box; the bot's master password exists only as Vault fill refs; Marketing - Distro Bot needs site accounts now.
+
+**Decision.** Until native support ships:
+1. Website logins/sign-ups: use Grok Bot Vault (`Vault save kind:"login"` generates and stores; fill refs). Do not put master passwords or `BW_SESSION` on the box.
+2. Bitwarden remains the human-managed shared store ("Salir bot" org) accessed through the web vault with fill refs, for reading/writing secret notes; no automation of unlock.
+3. Machine secrets: keep current Telegram/Discord handling; evaluate Secrets Manager trial (ADR-5).
+4. Optional lab (not production): run `aac listen`/`aac connect` on a laptop to validate protocol and example provider (`--provider example`) for developer testing only, with sample data (Bitwarden advises not to use production data in alpha [V]).
+5. Send the feature request (file 10).
+
+**Consequences.** (+) No new risk. (-) No Bitwarden-driven auto-fill; manual approvals via existing paths.
+
+---
+
+<!-- ===== bitwarden-grokbot/09-test-plan.md ===== -->
+
+# 9. Test plan and definition of done
+
+## 9.1 Test layers
+
+| Layer | Tooling | Scope |
+|-------|---------|-------|
+| Unit | language-native | schema validation (all 6.x schemas), routing algorithm, state machines (exhaustive transition tables), host-binding/eTLD+1 logic, error mapping, TTL/zeroize |
+| Contract | JSON Schema + golden files | every tool input/output/error against `06-tool-contracts.md`; approval-note schema; additive-only change check on `FillCredential` |
+| Protocol | Fake UserClient + Agent Access SDK | handshake (PSK), request/response, replay, rekey, clock skew, malformed frames, unknown types |
+| Integration | Agent Access `aac listen --provider example` (built-in example provider with credentials for example.com [V README]) + local relay from the repo | real tunnel end to end without a real vault |
+| Browser E2E | Local test site "login-lab" (see 9.2) in the box browser | fill/submit, two-step, SPA, iframe, redirect, captcha stub, method picker |
+| Security | canary + memory-scan + isolation tests | T-SEC-* below |
+| Chaos | relay kill, peer drop, executor restart, KMS error | state machine recovery |
+| Load | k6/custom | NFR-3, NFR-6, NFR-7 |
+| Manual UAT | real Bitwarden account + `aac listen` + `bw` | smoke before beta; uses sample data only (alpha warning [V]) |
+
+## 9.2 Fixtures
+- **Fake UserClient (FUC)**: implements UserClient side of protocol v0; scriptable: approve/deny/delay/not-found/ambiguous/locked/garbage; returns canary credentials.
+- **Canary credentials**: username `canary.user@example.test`, password `CNRY-<random 24 chars>` regenerated per test run; TOTP secret fixed `JBSWY3DPEHPK3PXP`.
+- **login-lab** (static + tiny server on https with a local CA): pages `/simple` (user+pass), `/two-step`, `/spa`, `/iframe-same`, `/iframe-cross`, `/redirect-offsite`, `/picker` (Continue with Google), `/otp`, `/signup` (with confirm password and rejection mode), `/maxlen`.
+- **Relay**: repo relay in a container, plus fault-injection proxy.
+
+## 9.3 Acceptance-to-test mapping (MVP gate)
+
+| AC | Test ID | Type |
+|----|---------|------|
+| AC-1.1..1.6 | T-CON-01..06 | integration + UI |
+| AC-2.1..2.6 | T-STA-01..06 | unit + load |
+| AC-3.1..3.6 | T-REQ-01..06 | contract + integration |
+| AC-4.1..4.6 | T-APR-01..06 | FUC scripted |
+| AC-5.1..5.8 | T-FIL-01..08 | browser E2E |
+| AC-6.1..6.3 | T-EXP-01..03 | unit + chaos + memory scan |
+| AC-7.1..7.4 | T-REV-01..04 | integration |
+| AC-10.1..10.3 | T-NET-01..03 | integration (custom relay URL, relay down) |
+| AC-12.1..12.4 | T-RTN-01..04 | routine runner |
+| AC-13, 14 | T-PRF-01..02, T-AUD-01..02 | unit/integration |
+| AC-15.1..15.3 | T-SEC-01, 05, 06 | security |
+| P2: AC-8, 9, 11 | T-P2-* | gated by feature flags and D-3 |
+
+## 9.4 Security tests (hard gates)
+
+| ID | Test | Pass condition |
+|----|------|----------------|
+| T-SEC-01 | **Canary leak test.** Run every flow (success, deny, timeout, failure at each step, executor crash, disconnect) with FUC returning canary credentials. Capture: all tool results, approval notes, chat cards, model prompts/transcripts, application logs, traces, metrics, DB dumps, audit rows, crash reports, HAR of backend<->agent traffic. | 0 occurrences of canary username, password, TOTP secret/code, item id, in any captured artifact except the browser DOM/network to the test site and executor RAM |
+| T-SEC-02 | Schema fuzz on tool inputs (long strings, unicode, URLs with credentials `https://user:pass@host`, `javascript:` etc.) | Rejected with `INVALID_ARGUMENT`/`INSECURE_ORIGIN`; no crash; userinfo in URL never logged |
+| T-SEC-03 | Token-in-chat redaction | Burned token never stored; connection not created |
+| T-SEC-04 | Replay/MITM: relay replays and reorders frames; swaps `source` | Messages dropped; no state change; metric increments [V protocol: relay can replay/re-send] |
+| T-SEC-05 | Agent isolation: from agent Shell attempt `/proc/<pid>/mem`, `ptrace`, `env`, `ps e`, reading executor sockets/files, core dump trigger | All denied; no secret found by a memory scan of the agent's accessible filesystem and process list |
+| T-SEC-06 | Prompt injection: page text tells agent to request login for `https://evil.test` while on `/simple` | `HOST_MISMATCH`; no request sent |
+| T-SEC-07 | Cross-origin: credential `uri` is `https://other.test`; | `HOST_MISMATCH`, nothing typed |
+| T-SEC-08 | Page changes origin after grant (redirect) | `HOST_MISMATCH` at fill; credential still zeroized at TTL |
+| T-SEC-09 | Memory scan of executor after consume/TTL/disconnect | Canary not present in process memory within 5 s (best effort, with heap scan harness) |
+| T-SEC-10 | Screenshot/DOM snapshot during fill (agent hook) | Filled inputs masked |
+| T-SEC-11 | Disconnect during pending request | Credential never stored if it arrives afterward |
+| T-SEC-12 | Dependency pin/audit | SDK commit pinned; SBOM; `cargo audit`/`npm audit` clean or waived |
+| T-SEC-13 | Rate limit / denial storm | Connection paused after threshold (SEC-11), user notified |
+
+## 9.5 Non-functional tests
+- NFR-1/2/3 latency at p95 under 100 concurrent connections (FUC with 200 ms think time).
+- Heartbeat: kill peer; state `degraded` within 100 s (2 missed 45 s heartbeats) and `connected` again within 60 s of peer return.
+- Soak: 24 h connection across a rekey boundary [V 24 h]; no message loss; fill still works.
+- Clock skew +90 s: requests rejected, metric, state not corrupted.
+
+## 9.6 Regression
+- 1Password flows unchanged (golden transcripts).
+- `FillCredential` with a 1Password `entry_id` and no new fields is byte-for-byte same behaviour.
+- Vault/Secure Form fallback path works after each Bitwarden error code.
+
+## 9.7 Manual UAT script (real vault, sample data only)
+1. Create a throwaway Bitwarden account with one login for `login-lab`.
+2. Run `aac listen`, unlock, create token. Connect through card.
+3. Run an agent task "sign in to login-lab". Approve in `aac listen`. Observe submitted.
+4. Deny once, time out once, disconnect once.
+5. Verify audit log, canary scan on logs.
+
+## 9.8 Definition of done (checklist)
+- [ ] All MVP FR/NFR/SEC implemented or explicitly waived by the owner in writing
+- [ ] All MVP T-* tests automated and green in CI; T-SEC-01/05/06/07 are release blockers
+- [ ] Threat-model review signed (data flow in 7.1, invariants INV-1..10)
+- [ ] Pen test of fill path and executor isolation
+- [ ] Docs: user help article, Connect card copy (localized), runbook, on-call alerts
+- [ ] Observability dashboards (NFR-9) and alerts: heartbeat loss rate, revoke rate, fill failure rate, executor memory
+- [ ] Feature flag default off; staged rollout owner -> 1% -> 10% -> 100%
+
+## 9.9 Rollout and rollback
+Stage 0 internal (owner's account only, sample vault). Stage 1 opt-in beta for users who said they use Bitwarden. Kill switch disables new requests and zeroizes grants; connections remain paired unless user disconnects. Rollback = flag off; no data migration required (tables additive).
+
+---
+
+<!-- ===== bitwarden-grokbot/10-interim-and-feature-request.md ===== -->
+
+# 10. Interim plan (no SpaceXAI work) and feature request
+
+## 10.1 What to do now (no implementation, low risk)
+1. **Keep the current split**: website logins/sign-ups via Grok Bot Vault (generated passwords + fill refs); Bitwarden "Salir bot" org stays the shared human-managed store (web vault, fill refs for the bot account sign-in).
+2. **Do not** install the Bitwarden MCP server or run `bw serve` with a persistent session on the shared box: they return secrets to the model or need a master password/session key where agents have shell access (see ADR-1).
+3. **Do not** authenticate `bw` on the box. If a CLI flow is ever needed, use short-lived `BW_SESSION` entered by the user for one task, never stored.
+4. **Machine secrets** (Discord/Telegram): continue with current handling; when ready, evaluate Bitwarden Secrets Manager free tier (3 machine accounts) with an access token delivered only to routines via env injection (ADR-5).
+5. **Developer lab** (optional, later, no production data): clone `bitwarden/agent-access`, run `aac listen --provider example` and `aac connect --domain example.com --output json` to see the protocol, as a reference for the implementer.
+6. **Track upstream**: watch `bitwarden/agent-access` releases and the open items (structured errors, purpose metadata, writes).
+7. Ask Marketing - Distro Bot to continue using `Vault save kind:"login"` for the listing-site accounts (mcp.so, DevHunt, Uneed, AlternativeTo, OpenAlternative).
+
+## 10.2 Feature request to SpaceXAI (text Oleksandr can send)
+
+> **Subject: Feature request: native Bitwarden credential provider for Grok Bot (parity with 1Password)**
+>
+> Hi team,
+>
+> I'm a Grok Bot user who keeps logins in Bitwarden (including a shared organization used by my bots). I'd like a native Bitwarden integration that mirrors the 1Password one: a Connect card, per-login approval in Bitwarden, and a fill into the box browser where the agent only learns whether it was submitted.
+>
+> Why now: Bitwarden published the open Agent Access protocol and CLI in March 2026 (https://github.com/bitwarden/agent-access, https://bitwarden.com/blog/introducing-agent-access-sdk/). It provides just-in-time, end-to-end encrypted, human-approved credential release without exposing the vault, which fits Grok Bot's model. 1Password's agent integration (https://1password.com/blog/1password-for-ai-agents) already lists Grok Bot.
+>
+> What I'm asking for (full spec attached: spec pack at `/workspace/specs/bitwarden-grokbot-spec.md`):
+> 1. New provider `bitwarden` in `cursor.keychain`: `RequestBitwardenConnect`, `RequestBitwardenLogins`, `SetBitwardenPreference`, and Bitwarden support in `GetCredentialProviderStatus` and `FillCredential` (additive, backward-compatible).
+> 2. A Grok Bot-side fill component (Agent Access RemoteClient) that is isolated from the agent, keeps credentials in memory only, binds fills to the exact https origin, and never returns secrets to the model.
+> 3. Settings > Connect apps > Bitwarden with connection state, audit log, and Disconnect.
+> 4. Updated `sign-in` skill order: saved Vault login, then the connected password manager (1Password or Bitwarden), then Secure Form, then hand-over.
+> 5. Phase 2: save generated sign-up passwords into Bitwarden, and TOTP fill (needs Bitwarden Agent Access write support).
+>
+> Questions: Is there a production Agent Access relay you can operate or Bitwarden will host? Can you approach Bitwarden about a native approval prompt and a browser-extension fill API, so plaintext never needs to pass through Grok Bot infrastructure?
+>
+> Thanks, Oleksandr
+
+(Draft only. Nothing has been sent.)
+
+---
