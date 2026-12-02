@@ -206,3 +206,15 @@ As a contributor, I want normal commits and pushes to reject accidental credenti
 - Given malformed indexed source or credential-bearing unstaged diagnostics, When a hook check fails, Then both output streams stay private and later checks do not run. Native staged formatting preserves unstaged edits, respects configured ignores and temporary Git indexes, and never follows working-tree symlink targets.
 
 Evidence is the installed-hook and real-scanner outcomes plus failure/allowance tests; see [scanner architecture and limitations](../adr/0019-offline-secret-scanners-in-git-hooks.md). These checks do not replace fresh human approval or runtime canary gates.
+
+## Maintainer workflow — first-candidate proposals
+
+As a maintainer, I want a reviewed draft candidate proposal before any public binary or extension publication.
+
+- Given an empty manifest and no recorded release, When the actual pinned upstream strategy runs, Then it proposes `0.1.0-rc.1` as a draft; a recorded RC advances only its canonical positive counter for fixes, features and breaking inputs.
+- Given a stable/different-window manifest, unsupported policy shape, human `Release-As` footer or applicable merged-PR override, When qualification runs, Then it blocks. The actual supported CLI SHALL prove that a workflow-owned frozen RC wins even if mutable metadata supplies a stable override after read-only validation.
+- Given tampered/extra/symlink tool inputs, a stale main SHA, failed tool installation or CLI error, When a proposal is attempted, Then it fails with fixed diagnostics. Source checkout/tests and tool installation SHALL run without write identity; only the final tool-only step receives that identity.
+- Given the current GitHub bot-PR restriction, When the write step reaches PR creation, Then the permission failure remains visible and no setting changes automatically. Given passing local qualification, Then no real GitHub write is inferred from synthetic SCM evidence.
+- Given the proposal-only pipeline, When it succeeds, Then it creates/updates only a draft RC PR and no tag, GitHub Release or public asset. Publishing, stable graduation and native activation require their separate artifact/security approvals; only the qualified proposal command may run.
+
+[The candidate runbook](../architecture/release-candidates.md) records the current restriction, exact tool qualification and remaining publication gates.
