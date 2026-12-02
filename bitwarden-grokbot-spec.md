@@ -1,13 +1,13 @@
 # Bitwarden native credential-provider integration for Grok Bot: full spec (single file)
 
-_Concatenation of the files in /workspace/specs/bitwarden-grokbot/. Generated 2026-12-02._
+_Concatenation of the files in bitwarden-grokbot/. Generated 2026-12-02 (DRAFT v2)._
 
 
 <!-- ===== bitwarden-grokbot/README.md ===== -->
 
 # Bitwarden native credential-provider integration for Grok Bot: spec pack
 
-Status: DRAFT v1 for implementation hand-off. Date: 2026-12-02. Owner: Oleksandr Kucherenko.
+Status: DRAFT v2 (gap-remediated) for implementation hand-off. Date: 2026-12-02. Owner: Oleksandr Kucherenko.
 Scope: specification only. Nothing in this pack has been implemented, installed, or connected.
 
 ## Files (read in this order)
@@ -25,8 +25,9 @@ Scope: specification only. Nothing in this pack has been implemented, installed,
 | 8 | 08-adrs.md | ADR-1..ADR-6 |
 | 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
 | 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
+| 11 | 11-gap-analysis-and-research.md | Full gap analysis (G-01..G-21) and primary-source verification |
 
-The single-file concatenation of all of these is `/workspace/specs/bitwarden-grokbot-spec.md`.
+The single-file concatenation of all of these is `bitwarden-grokbot-spec.md`.
 
 ---
 
@@ -78,19 +79,20 @@ Evidence tags used throughout:
 
 Keywords MUST / SHOULD / MAY follow RFC 2119.
 
-### Assumptions register (validate first)
+### Assumptions register (validated 2026-12-02; see `11-gap-analysis-and-research.md`)
 
-| ID | Assumption | If false |
-|----|------------|----------|
-| A-1 | Grok Bot backend can run a privileged, non-LLM **Fill Executor** that controls the box browser (CDP/extension) and is not readable by the agent's Shell tool (separate process/user/namespace or host-side). | Plaintext could be read by the agent. Stop: ADR-2 option F2 (Bitwarden extension fill) becomes mandatory, or the feature cannot ship. |
-| A-2 | The Agent Access **relay** is available for production use (hosted by Bitwarden or self-hostable by SpaceXAI). The repo documents a relay only "for demo/development purposes" [V]. | Need Bitwarden commitment or SpaceXAI-operated relay; see PRD dependency D-1. |
-| A-3 | A Bitwarden client able to act as Agent Access **UserClient** with a native approval prompt exists or will exist for desktop/mobile. Today only the `aac listen` CLI (wrapping `bw`) is documented [V]. | MVP UX is CLI-only; limit to technical users. |
-| A-4 | In Agent Access mode Grok Bot never contacts the vault server; server environment (US/EU/self-hosted) is a UserClient concern. | Add server-URL config to connection model (field already reserved: `server_env`). |
-| A-5 | 1Password's integration is built on 1Password's own agent protocol with its browser extension filling (Agentic Autofill); Grok Bot wraps it. [D for tool behaviour, A for internals.] | None for this spec; it only shapes the mirroring. |
-| A-6 | Bitwarden's browser extension has **no public API** for "fill item X into this tab on behalf of a remote agent". | If it exists/ships, adopt it as ADR-2 option F2 and delete executor plaintext handling. |
-| A-7 | Agent Access v0 has no write operations (credential-create/update) [V: "Open items"]. | P2 save-generated-password becomes available sooner; contracts already defined. |
-| A-8 | The UserClient can be left running (e.g. desktop app/`aac listen` session) when the user wants unattended approval. Headless approval with no human is not possible without a Bitwarden-side policy engine. | Routine/headless stories degrade to `USER_CLIENT_OFFLINE`/`APPROVAL_TIMEOUT` (specified). |
-| A-9 | Free Bitwarden accounts work with `bw` and thus with Agent Access. | Document paid requirement. |
+| ID | Assumption | Status / If false |
+|----|------------|-------------------|
+| A-1 | Grok Bot backend can run a privileged, non-LLM **Fill Executor** that controls the box browser (CDP/extension) and is not readable by the agent's Shell tool (separate process/user/namespace or host-side), **including isolating the browser CDP control plane from the agent Shell** (G-09). | **Must validate.** If false, plaintext could be read by the agent via memory or CDP attach; ADR-2 option F2 becomes mandatory, or the feature cannot ship. |
+| A-2 | The Agent Access **relay** is available for production use (hosted by Bitwarden or self-hostable by SpaceXAI). | **Resolved [V] (G-04):** Default relay `wss://ap.lesspassword.dev` is explicitly *"not hardened for production"*. `ap-relay` is Apache-2.0, so **SpaceXAI-hosted hardened relay** is the MVP baseline (D-1). |
+| A-3 | A Bitwarden client able to act as Agent Access **UserClient** with a native approval prompt exists or will exist for desktop/mobile. | **False today [V] (G-04):** Confirmed by open issue #166 (2026-11-30). Only `aac listen` CLI TUI exists (no Linux ARM64 binary, #165). MVP targets technical users running `aac listen`. |
+| A-4 | In Agent Access mode Grok Bot never contacts the vault server; server environment (US/EU/self-hosted) is a UserClient concern. | **Confirmed [V].** Field `server_env` kept NULL/reserved. |
+| A-5 | 1Password's integration is built on 1Password for Agents with its browser extension filling (Agentic Autofill); Grok Bot wraps it. | **Confirmed [V].** |
+| A-6 | Bitwarden's browser extension has **no public API** for "fill item X into this tab on behalf of a remote agent". | **Confirmed [V] (G-04):** Open issue #167 (2026-11-30). ADR-2 F1 required for MVP; F2 slot retained. |
+| A-7 | Agent Access v0 has no write operations (credential-create/update). | **Confirmed [V]:** Listed under `protocol-v0.md` §5.4 Open items. |
+| A-8 | Headless approval with no human is not possible without a Bitwarden-side policy engine. | **Partially updated [V] (G-04):** `aac listen` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`) in TUI, but no headless/persistent mode yet (#147–#149, #156, #163). Routines remain attended in MVP. |
+| A-9 | Free Bitwarden accounts work with `bw` and thus with Agent Access. | **Confirmed [V] (G-03):** Works for logins AND raw `login.totp` extraction (`bitwarden.rs` uses `bw get item`, not Premium-only `bw get totp`). |
+| A-10 | Bitwarden cloud rate limits are unverified. | **Resolved [V] (G-14):** Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. SpaceXAI must add rate limits to its self-hosted `ap-relay`. |
 
 ### Glossary
 - **Provider**: a password manager integration (`onepassword`, `bitwarden`).
@@ -118,6 +120,11 @@ All links were fetched with HTTP clients on 2026-12-02. Status 200 unless noted.
 | Agent Access SECURITY.md | https://github.com/bitwarden/agent-access/blob/main/SECURITY.md | Disclosure channel (HackerOne) |
 | Agent Access CONTRIBUTING / crate structure | https://github.com/bitwarden/agent-access/blob/main/CONTRIBUTING.md | Dev setup, crates, relay |
 | Agent Access examples | https://github.com/bitwarden/agent-access/tree/main/examples | Python UniFFI, JS/WASM, Rust remote, OpenClaw skill |
+| Agent Access `bitwarden.rs` provider | https://github.com/bitwarden/agent-access/blob/main/crates/ap-cli/src/providers/bitwarden.rs | Uses `bw get item` (raw `login.totp`, `uris.first()`, `notes: None`, 88-char `BW_SESSION` heuristic) |
+| Agent Access `listen.rs` | https://github.com/bitwarden/agent-access/blob/main/crates/ap-cli/src/command/listen.rs | Interactive TUI `ApprovalCache` (`AutoApprove { minutes }`) |
+| Agent Access `ap-relay` README | https://github.com/bitwarden/agent-access/blob/main/crates/ap-relay/README.md | Explicitly *"not hardened for production"*; default relay `wss://ap.lesspassword.dev` |
+| Agent Access LICENSE | https://github.com/bitwarden/agent-access/blob/main/LICENSE.txt | Apache License 2.0 |
+| Agent Access issues & releases | https://github.com/bitwarden/agent-access/issues | `v0.11.0` (2026-03-21); open issues #147–#149, #156, #161–#167 |
 | Announcement blog (24 Mar 2026) | https://bitwarden.com/blog/introducing-agent-access-sdk/ | JIT, E2E, human-in-the-loop, alpha status |
 | Bitwarden 2026 roadmap | https://bitwarden.com/blog/bitwarden-2026-product-roundup/ | Agent Access listed as March alpha |
 
@@ -176,6 +183,7 @@ All links were fetched with HTTP clients on 2026-12-02. Status 200 unless noted.
 | Clients source (browser ext, desktop, CLI) | https://github.com/bitwarden/clients |
 | Server source | https://github.com/bitwarden/server |
 | Pricing | https://bitwarden.com/pricing/ |
+| Brand & Trademark Guidelines | https://bitwarden.com/brand/ | Open-source license ≠ trademark license; no logo without written agreement; "Bitwarden" capitalization |
 
 ## 1.6 1Password (for contrast / mirroring)
 
@@ -363,15 +371,15 @@ Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them wi
 | D-5 | Card/UI framework for Connect card with secure field and Settings page | SpaceXAI | Exists for 1Password [D] |
 | D-6 | Brand/partner approval from Bitwarden to be listed as integration | SpaceXAI/Bitwarden | Open |
 
-## 3.9 Open questions
-1. Will Bitwarden provide an officially supported UserClient (desktop/mobile) for Agent Access, and when? (D-2)
-2. Will Bitwarden host a production relay with an SLA, and is it free? (D-1)
-3. Can the Bitwarden browser extension be driven by an external agent to fill without plaintext leaving it? (A-6) If yes, adopt F2 and drop executor plaintext.
-4. Can the UserClient support an approval **policy** (e.g. auto-approve item X for N hours) to enable unattended routines? (A-8)
-5. Should Grok Bot allow more than one Bitwarden connection per user (personal + org)? MVP says 1 active, schema supports many.
-6. Should the connection be shared across all of the user's bots, or per bot? MVP: per user, all bots, with audit showing which agent requested (ask SpaceXAI).
-7. Legal: is it acceptable for Grok Bot infra to touch plaintext transiently (data-processing disclosure)?
-8. TOTP: UserClient returns current code or otpauth URI (vendor choice, [V]); which does Bitwarden return?
+## 3.9 Open questions (updated 2026-12-02; see `11-gap-analysis-and-research.md`)
+1. **Native UserClient (D-2):** No desktop/mobile approval UI has shipped yet (open request `bitwarden/agent-access#166`, 2026-11-30). MVP targets technical users on `aac listen`; ask Bitwarden for a roadmap date.
+2. **Production relay (D-1):** Bitwarden's default relay (`wss://ap.lesspassword.dev`) is explicitly *"not hardened for production"* (`ap-relay/README.md`). Baseline MVP on a **SpaceXAI-operated, hardened fork/build of Apache-2.0 `ap-relay`** with peer-presence & rate limiting (G-01, G-04, G-14).
+3. **Browser extension fill API (A-6):** Does not exist yet (open request `bitwarden/agent-access#167`, 2026-11-30). Keep ADR-2 F1 with F2 slot.
+4. **Approval policy for routines (A-8):** `aac listen` already has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`), but no headless/persistent policy yet (#147–#149, #156, #163). Routines remain attended in MVP.
+5. **Multiple connections per user:** MVP = 1 active, schema supports N (no external blocker).
+6. **Connection scope (per user vs per bot):** MVP = per user, all bots, with `agent_id` in audit log (confirm with SpaceXAI).
+7. **Legal/DPA (G-13):** Confirm SpaceXAI privacy/DPA disclosure for ephemeral in-memory plaintext handling in the Fill Executor (zero retention, zero logging, zero LLM exposure).
+8. **TOTP format (Resolved [V], G-03):** `bitwarden.rs` returns raw `login.totp` verbatim (bare Base32 secret, `otpauth://`, or `steam://`) via `bw get item` — **works on Free Bitwarden accounts**. Executor MUST classify and compute codes for all formats and fail closed on unrecognized values.
 
 ---
 
@@ -401,7 +409,7 @@ Phase column: M = MVP, P2, P3. Priority: all MUST unless noted.
 | FR-14 | If the UserClient reports the session is invalid/forbidden or N=3 consecutive requests fail authentication, the connection MUST move to `revoked` and status MUST say reconnect required. | M |
 | FR-15 | When Bitwarden is not usable (not connected, offline, locked, denied, timeout, not found), tools MUST return a stable error `code` and `next_action` so the agent falls back per the `sign-in` skill (Secure Form). | M |
 | FR-16 | Sign-up with generated password MUST be able to create the login **in Bitwarden** via tool `RequestBitwardenSaveLogin`; password generated inside the Fill Executor (never in the model), approval in UserClient, filled into sign-up form. Requires D-3. If unavailable return `FEATURE_UNAVAILABLE` and agent uses `Vault save kind:"login"`. | P2 |
-| FR-17 | TOTP: when a granted credential includes `totp`, `FillCredential mode:"totp_only"` MUST fill it; if the value is an `otpauth://` URI the executor MUST compute the current code locally (RFC 6238) at fill time. | P2 |
+| FR-17 | TOTP: when a granted credential includes `totp`, `FillCredential mode:"totp_only"` MUST classify and handle: (1) `otpauth://totp/...` URI (compute RFC 6238 with URI params), (2) `steam://...` URI (Steam Guard or `TOTP_UNAVAILABLE`), (3) 6–8 digit numeric string (fill directly), (4) bare Base32 secret (`^[A-Z2-7]+=*$`, len >= 16; compute RFC 6238 SHA-1/6-digit/30 s). Unrecognized values MUST fail closed with `TOTP_UNAVAILABLE` (G-03). | P2 |
 | FR-18 | Multiple connections per user (e.g. personal + org bot vault), each with a label; requests MAY pass `connection_id`; if omitted and >1 connected, return `CONNECTION_AMBIGUOUS` listing labels (not secrets). | P2 |
 | FR-19 | Connection scope (P3): optional `allowed_agent_ids` and `allowed_domains` filters enforced by Grok Bot before sending a request (defence in depth; real scoping is the user's approval). | P3 |
 | FR-20 | Audit log: every connect, disconnect, request, approve/deny, fill attempt, revocation MUST be recorded with timestamp, agent id, conversation id, website host, entry_id, outcome, error code. No secrets, no usernames, no item titles. Visible to the user; retained 90 days. | M |
@@ -417,13 +425,13 @@ Phase column: M = MVP, P2, P3. Priority: all MUST unless noted.
 | NFR-1 Latency | Time from UserClient approval to credential present in executor | p95 <= 2 s |
 | NFR-2 Latency | `FillCredential` call to result (page ready) | p95 <= 4 s; hard timeout 15 s |
 | NFR-3 Latency | `GetCredentialProviderStatus` | p95 <= 300 ms (cached) |
-| NFR-4 Approval timeout | Per login, default 180 s, configurable 30..600 s by system config (not by agent) | |
-| NFR-5 Availability | Connection heartbeat every 45 s (< relay inactivity timeout 120 s [V]); auto-reconnect with exponential backoff 1..60 s; state `degraded` after 2 missed heartbeats | |
-| NFR-6 Rate limits | Max 5 logins/request; max 3 pending requests per connection; max 20 `credential-request`s per connection per hour; max 60 `FillCredential`/hour per user. Bitwarden's own limits are unverified [A-10]; implement 429-style backoff on relay errors. | |
+| NFR-4 Approval timeout | Per login, default 180 s, configurable 30..600 s by system config (not by agent). MUST be enforced by Fill Executor independently of `ap-client` SDK timeouts (mitigates upstream #161, G-04). | |
+| NFR-5 Availability | WebSocket keepalive every 45 s (< relay `CLIENT_INACTIVITY_TIMEOUT` 120 s [V]); auto-reconnect with exponential backoff 1..60 s. Note (G-01): Protocol v0 has no E2E ping/pong and stock `ap-relay` silently drops messages to offline peers; peer-online detection (`user_client_online`) requires SpaceXAI relay presence extension (`PeerStatus` / `DeliveryFailed`), else `user_client_online: null` and `degraded` reflects relay health only. | |
+| NFR-6 Rate limits | Max 5 logins/request; max 3 pending requests per connection; max 20 `credential-request`s per connection per hour; max 60 `FillCredential`/hour per user. Bitwarden Cloud limits are unpublished (`HTTP 429`, no headers [V, A-10]); SpaceXAI's self-hosted relay MUST enforce per-IP connection, per-fingerprint message rate, and `MAX_NOISE_MESSAGE_SIZE` (65,535 B) limits (G-14). | |
 | NFR-7 Scale | 10k connections per region; one WebSocket per connection; executor horizontally shardable by connection_id | |
 | NFR-8 Failure modes | Every failure path ends in a stable error code from `06-tool-contracts.md`; no unhandled exceptions leak text containing secrets | |
 | NFR-9 Observability | Metrics: connections by state, requests by outcome, approval latency, fill outcomes, error codes, heartbeat misses. Logs structured with allow-listed fields only | |
-| NFR-10 Compatibility | Free Bitwarden accounts; EU cloud; self-hosted; Windows/macOS/Linux UserClient; no paid plan requirement imposed by Grok Bot [A-9] | |
+| NFR-10 Compatibility | Free Bitwarden accounts (including TOTP via `bw get item`, G-03); EU cloud; self-hosted; Windows/macOS/Linux x86_64 UserClient (Linux ARM64 requires building `aac` from source per upstream #165, G-04); no paid plan requirement imposed by Grok Bot [A-9] | |
 | NFR-11 Versioning | Pin Agent Access protocol version `v0`; handshake and message-type allow-list; unknown message types dropped and counted | |
 | NFR-12 Data residency | Connection data stored in the user's Grok Bot region; relay URL region selectable (FR-22) | |
 | NFR-13 Accessibility/i18n | Cards localized to user language like 1Password cards; goal/reason strings written by the agent in the user's language | |
@@ -435,12 +443,12 @@ Phase column: M = MVP, P2, P3. Priority: all MUST unless noted.
 |----|-------------|
 | SEC-1 | No credential material (username, password, TOTP value, notes, item id, item title) appears in any tool result, chat card, memory, transcript, log, metric, trace, crash dump, or analytics event visible to or retrievable by the agent or model provider. |
 | SEC-2 | Each credential release requires a fresh explicit human approval in the Bitwarden UserClient (protocol is JIT per request [V]). Grok Bot MUST NOT auto-approve and MUST NOT cache credentials beyond FR-9 TTL. |
-| SEC-3 | The Fill Executor runs in an isolated trust domain that the agent's Shell/file tools cannot read (process memory, env vars, files, /proc, ptrace) (A-1). Verified by test T-SEC-05. |
+| SEC-3 | The Fill Executor runs in an isolated trust domain that the agent's Shell/file tools cannot read (process memory, env vars, files, `/proc`, `ptrace`) AND the box browser's CDP control plane MUST NOT be reachable from the agent's Shell network namespace or filesystem (A-1, G-09). Verified by tests T-SEC-05 and T-SEC-05b. |
 | SEC-4 | Long-term secrets (identity private key seed, PSK, persisted Noise state) are stored encrypted with a KMS-managed key, per connection, and are never returned to any API consumed by the agent. Pairing token is write-only in the UI. |
-| SEC-5 | The pairing token and PSK are accepted only via the card's secure field; if the agent or user sends a token in chat, the system MUST redact it from the transcript and reject the token (treat as burned, ask to generate a new one). |
+| SEC-5 | The pairing token and PSK are accepted only via the card's secure field; if the agent or user sends a token in chat, the system MUST redact it from the transcript and reject the token (treat as burned, ask to generate a new one). Detection patterns (G-07): PSK token `\b[0-9a-fA-F]{64}_[0-9a-fA-F]{64}\b` (129 chars), Rendezvous code `\b[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{3}\b` (when connect card active), and `BW_SESSION` 88-char Base64 heuristic. |
 | SEC-6 | Host binding: exact origin match, https only, top-frame login form only, no fill into cross-origin iframes, no fill if the page URL changed between grant and fill to a different origin, no fill on `data:`/`file:`/`about:` or IP-literal hosts unless explicitly allow-listed. |
-| SEC-7 | The credential returned by the UserClient MUST have its `uri`/`domain` checked against the requested origin using eTLD+1 registrable-domain comparison; mismatch => discard, `HOST_MISMATCH`. (User deliberately choosing a cross-domain item is not supported in MVP.) |
-| SEC-8 | Fill is performed by synthesizing input in the page via a Grok Bot-controlled content script/CDP, never by exposing a DOM accessor to the agent; the agent's screenshots/DOM snapshots taken during fill MUST have password fields masked (type=password already masked; username fields redacted during the fill window). |
+| SEC-7 | The credential returned by the UserClient MUST have its `uri`/`domain` checked against the requested origin using eTLD+1 registrable-domain comparison; if both `uri` and `domain` are absent or mismatched => discard, `HOST_MISMATCH` (G-08). (Note G-02: `aac` v0.11.0 `bitwarden.rs` returns only `uris[0]`, so multi-URI items with different registrable domains are unsupported until upstream returns the matched URI.) |
+| SEC-8 | Fill is performed by synthesizing input in the page via a Grok Bot-controlled CDP/content script, never by exposing a DOM accessor to the agent; the agent's screenshots/DOM snapshots taken during the fill window MUST have password and username fields masked. Note (G-10): destination websites may echo the username after submission; Grok Bot itself MUST still never emit `username` in any tool result, log, DB, card, or audit record (SEC-1). |
 | SEC-9 | All executor <-> backend messages are authenticated and encrypted in transit; credentials never cross a process boundary other than executor <-> browser. |
 | SEC-10 | Disconnect/revoke zeroizes in-memory grants and deletes keys; subsequent `credential-response` for old sessions is dropped. |
 | SEC-11 | Rate limiting and anomaly detection: > N denied requests in 10 min pauses new requests for the connection and notifies the user. |
@@ -495,7 +503,7 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-5.1 Given grant `granted`, active tab origin == grant origin, form present, When `FillCredential{entry_id, site}`, Then the form is filled and submitted, result `{ok:true,submitted:true,fields_filled:["username","password"]}` and the result contains no values.
 - AC-5.2 Given the page requires username first then password (two-step), When `mode:"username_only"` then `mode:"password_only"`, Then each step fills and submits; the grant stays `granted` until TTL or `complete`.
 - AC-5.3 Given active tab origin != grant origin, Then `HOST_MISMATCH`, nothing typed, grant unchanged.
-- AC-5.4 Given page is a method picker ("Continue with Google"), Then `UNSUPPORTED_PAGE` with `next_action:"navigate_to_form_or_use_request_box_help"`.
+- AC-5.4 Given page is a method picker ("Continue with Google"), Then `UNSUPPORTED_PAGE` with `next_action:"request_box_help"`.
 - AC-5.5 Given no password field found within 5 s, Then `NO_LOGIN_FORM`.
 - AC-5.6 Given submit button not found/click fails, Then `ok:true,submitted:false`, fields_filled listed, agent checks page.
 - AC-5.7 Given the sign-in is accepted by the site, the tool still reports only `submitted:true` (not signed-in); agent verifies by page state.
@@ -520,9 +528,9 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-8.5 Given the user denies the save, nothing is created and no password is typed.
 
 ## US-9 TOTP fill [P2]
-- AC-9.1 Given a granted credential with `totp` (code or otpauth URI) and a page asking for a code, When `FillCredential{mode:"totp_only"}`, Then the current code is typed and submitted; result has no code.
-- AC-9.2 Given no TOTP on the item, Then `TOTP_UNAVAILABLE`.
-- AC-9.3 Given otpauth URI, Then the executor computes the code locally with 30 s step; if less than 3 s remain in the window it waits for the next window.
+- AC-9.1 Given a granted credential with `totp` (pre-computed 6–8 digit code, `otpauth://` URI, or bare Base32 secret — G-03) and a page asking for a code, When `FillCredential{mode:"totp_only"}`, Then the current code is typed and submitted; result has no code.
+- AC-9.2 Given no TOTP on the item or an unrecognized `totp` string format, Then fail closed with `TOTP_UNAVAILABLE` (never type raw seed strings into the form).
+- AC-9.3 Given an `otpauth://` URI or bare Base32 secret, Then the executor computes the code locally using RFC 6238 (defaulting to SHA-1, 6 digits, 30 s step for bare Base32); if less than 3 s remain in the window it waits for the next window.
 
 ## US-10 Self-hosted / EU server [M]
 - AC-10.1 Given the user's Bitwarden client is configured for a self-hosted or EU server, When pairing and approving, Then behaviour is identical; Grok Bot stores no vault server URL (field `server_env` null).
@@ -536,7 +544,7 @@ As an agent, I need routing guidance at a sign-in page.
 
 ## US-12 Routine / headless run [M]
 - AC-12.1 Given a scheduled routine needs a login and no human is available, When `RequestBitwardenLogins` is called, Then after NFR-4 timeout the result is `APPROVAL_TIMEOUT` and the routine's fallback path (message the user / skip) runs; no credential was released.
-- AC-12.2 Given UserClient offline at call time, Then immediate `USER_CLIENT_OFFLINE` (no wait) with `retryable:true`.
+- AC-12.2 Given UserClient offline at call time (when relay presence extension is active per G-01), Then immediate `USER_CLIENT_OFFLINE` (no wait) with `retryable:true`; on stock Protocol v0 relay without presence, degrades to `APPROVAL_TIMEOUT` with guidance to check UserClient.
 - AC-12.3 Given a routine ran yesterday with an approval, Then today it requires a new approval (no cross-run grant reuse).
 - AC-12.4 Status for routines says whether a human-approval path exists; the routine author is warned at creation if it depends on Bitwarden (provider requires attendance).
 
@@ -626,7 +634,7 @@ Schema for the error object (`$id: grokbot:keychain/error`):
 | `HOST_MISMATCH` | Active page / credential URI origin differs from grant | no | navigate_to_form |
 | `GRANT_GONE` | Unknown, consumed, or executor lost it | no | re_request_logins |
 | `GRANT_EXPIRED` | TTL passed | no | re_request_logins |
-| `GRANT_PENDING` | Approval still pending | yes | wait (no action) |
+| `GRANT_PENDING` | Approval still pending | yes | none |
 | `PAGE_NOT_ACTIVE` | Sign-in page not the active tab | yes | navigate_to_form |
 | `UNSUPPORTED_PAGE` | Method picker / SSO-only / passkey-only page | no | request_box_help |
 | `NO_LOGIN_FORM` | No fillable form found | yes | navigate_to_form |
@@ -666,7 +674,8 @@ Output schema:
           "provider": { "enum": ["onepassword", "bitwarden"] },
           "state": { "enum": ["not_connected", "connected", "degraded", "reconnect_required", "declined", "disabled"] },
           "guidance": { "enum": ["use", "offer_connect", "do_not_offer", "wait_user_client", "reconnect", "unavailable"] },
-          "user_client_online": { "type": ["boolean", "null"] },
+          "user_client_online": { "type": ["boolean", "null"], "description": "null when relay does not support peer presence (G-01)." },
+          "requires_human_approval": { "type": "boolean", "description": "true for Bitwarden MVP; used to warn routine authors (AC-12.4, G-20)." },
           "connections": {
             "type": "array",
             "maxItems": 5,
@@ -801,7 +810,7 @@ Approval note (asynchronous message delivered to the agent when every grant is t
 ```json
 {
   "type": "object",
-  "required": ["type", "request_id", "results"],
+  "required": ["type", "provider", "request_id", "results"],
   "additionalProperties": false,
   "properties": {
     "type": { "const": "credential_approval" },
@@ -816,7 +825,7 @@ Approval note (asynchronous message delivered to the agent when every grant is t
         "properties": {
           "entry_id": { "type": "string" },
           "website": { "type": "string" },
-          "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "error"] },
+          "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "cancelled", "error"] },
           "expires_in_s": { "type": "integer", "description": "present when granted" },
           "error_code": { "$ref": "#/$defs/ErrorCode" }
         }
@@ -825,7 +834,7 @@ Approval note (asynchronous message delivered to the agent when every grant is t
   }
 }
 ```
-Behavioural rules: duplicate websites in one call -> `INVALID_ARGUMENT`. `repick:true` for a website with an existing grant discards it first. Request sending is idempotent per `(conversation, website, 30 s)` window: a repeat call within the window while pending returns the same `entry_id`.
+Behavioural rules: duplicate websites in one call -> `INVALID_ARGUMENT`. `repick:true` for a website with an existing grant discards it first and **bypasses** the 30 s idempotency window (G-19). Request sending is idempotent per `(conversation_id, website_origin, keywords_hash, 30 s)` window: a repeat call within the window while pending returns the same `entry_id`.
 
 ## 6.5 FillCredential (EXTENDED)
 
@@ -842,7 +851,7 @@ Input (new fields optional; defaults reproduce current behaviour):
     "site": { "type": "string", "description": "Exact URL computerUse reports for the open sign-in page." },
     "mode": { "enum": ["auto", "username_only", "password_only", "totp_only", "fill_new_password"], "default": "auto" },
     "submit": { "type": "boolean", "default": true },
-    "complete": { "type": "boolean", "default": true, "description": "Zeroize the credential after this fill. Set false for the first step of a multi-step login." }
+    "complete": { "type": "boolean", "default": true, "description": "Zeroize the credential after this fill. Defaults to true for auto/fill_new_password; ignored (kept granted) for username_only unless explicitly needed. Set true on the final step (password_only/totp_only) to zeroize (G-18)." }
   }
 }
 ```
@@ -863,12 +872,12 @@ Output:
 }
 ```
 Execution contract (normative):
-1. Resolve grant; `GRANT_GONE` if missing/consumed; `GRANT_EXPIRED` if past TTL; `GRANT_PENDING` if pending.
+1. Resolve grant; `GRANT_GONE` if missing/consumed; `GRANT_EXPIRED` if past TTL; `GRANT_PENDING` if pending. Verify `mode` matches grant `kind` (e.g., `fill_new_password` requires `kind:"new_login"`; mismatch -> `INVALID_ARGUMENT`, G-21). Verify required credential fields exist (e.g., missing `password` in `auto`/`password_only` -> `FILL_FAILED`, G-08).
 2. Read active tab URL via browser hook (not from `site` alone; `site` is a hint/disambiguator). Verify SEC-6 (`HOST_MISMATCH` / `INSECURE_ORIGIN` / `PAGE_NOT_ACTIVE`).
 3. Detect page type; method picker/SSO-only -> `UNSUPPORTED_PAGE`.
-4. Locate fields by autocomplete attributes (`username`, `current-password`, `new-password`, `one-time-code`), input types, labels; top frame only.
-5. Type with realistic key events (value setter + `input`/`change` events) and submit via submit button, else Enter.
-6. If `complete` and mode is not a partial step: zeroize and set `consumed`.
+4. Locate fields by autocomplete attributes (`username`, `current-password`, `new-password`, `one-time-code`), input types, labels; top frame (and same-origin iframes) including open Shadow DOM roots (G-12).
+5. Type via CDP `Input.insertText` on focused elements (or native `HTMLInputElement.prototype.value` setter + bubbling `input`/`change` events for React/Vue/Angular controlled inputs, G-12) and submit via submit button, else Enter.
+6. If `complete` is true and `mode` is not `username_only`: zeroize and set `consumed` (G-18).
 7. Mask during fill: set a "fill-in-progress" flag so screenshot/DOM-snapshot hooks blank the form fields for the agent.
 8. Return result with names only.
 
@@ -908,7 +917,7 @@ Replace step 2 ("1Password") with:
 
 > 2. Password manager: at a username-and-password login that no saved Vault login fits, call `GetCredentialProviderStatus`. Follow its `route`:
 >    - `use_provider:onepassword` -> `RequestOnePasswordLogins` then `FillCredential`.
->    - `use_provider:bitwarden` -> `RequestBitwardenLogins` then `FillCredential`. Wait for the approval note; do not call `FillCredential` on a pending `entry_id`. On `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, or `CREDENTIAL_NOT_FOUND`, go to step 3.
+>    - `use_provider:bitwarden` -> wait for any login redirect to settle on the actual sign-in form URL (G-12), then `RequestBitwardenLogins` then `FillCredential`. Wait for the approval note; do not call `FillCredential` on a pending `entry_id`. On `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, or `CREDENTIAL_NOT_FOUND`, go to step 3.
 >    - `offer_connect:<provider>` -> offer the matching Connect card once, only if the user told you they use it.
 >    - `secure_form` -> step 3.
 >    Never mention a provider the user has not said they use. To the user say "Bitwarden approved it and Grok Bot filled it".
@@ -920,7 +929,7 @@ One-time codes: add "when Bitwarden filled the code (`mode:totp_only`) you are d
 `vault` skill: line "try 1Password next when it is connected" becomes "try the connected password manager next, as the `sign-in` skill says".
 
 ## 6.8 Settings and card UI contract (non-tool)
-- Settings > Connect apps: row "Bitwarden" with states Not connected / Connected / Reconnect needed; actions Connect, Disconnect; detail pane shows label, paired date, last used, audit list, relay URL (advanced), pairing method.
+- Settings > Connect apps: row "Bitwarden" with states Not connected / Connected / Reconnect needed; actions Connect, Disconnect; detail pane shows label, paired date, last used, audit list, relay URL (advanced), pairing method. Use plain text "Bitwarden" (never "BitWarden") and a generic vault/key icon until Bitwarden trademark/logo clearance (D-6, G-13) is obtained; include attribution *"Bitwarden is a trademark of Bitwarden, Inc."*
 - Deep link `grokbot://app/v1/plugin/native?id=bitwarden`.
 - Chat companion card while pending: "Waiting for your approval in Bitwarden for <host> (reason: <reason>)" with Cancel, timer to timeout. Plain text only (SEC-14).
 
@@ -1209,7 +1218,7 @@ stateDiagram-v2
   pairing --> unconnected: token invalid/expired/timeout (10 min)
   connected --> degraded: 2 missed heartbeats / relay down / peer offline
   degraded --> connected: peer back, heartbeat ok
-  connected --> revoked: 3 consecutive auth failures / peer says forbidden
+  connected --> revoked: 3 consecutive auth failures / peer says forbidden / Noise Desynchronized
   degraded --> revoked: same
   connected --> disconnected: user Disconnect
   degraded --> disconnected: user Disconnect
@@ -1217,7 +1226,7 @@ stateDiagram-v2
   revoked --> pairing: user re-pairs
   disconnected --> [*]
 ```
-Rules: only `connected` accepts new credential requests; `degraded` returns `USER_CLIENT_OFFLINE`/`RELAY_UNAVAILABLE`; entering `revoked`/`disconnected` zeroizes grants. Transition table is exhaustive; any other transition is a bug and MUST raise an alert.
+Rules: only `connected` accepts new credential requests; `degraded` returns `USER_CLIENT_OFFLINE`/`RELAY_UNAVAILABLE`; entering `revoked`/`disconnected` zeroizes grants; internal state `revoked` (including `noise_desync`) is surfaced as `state: "reconnect_required"` in `GetCredentialProviderStatus` (G-11). On transient KMS failure: live connections continue using cached in-memory Noise state; cold-start KMS failure returns `INTERNAL` (`retryable: true`) without transitioning to `revoked` (G-11). Transition table is exhaustive; any other transition is a bug and MUST raise an alert.
 
 ### 7.4.2 Grant
 
@@ -1244,14 +1253,14 @@ stateDiagram-v2
   expired --> [*]
   revoked --> [*]
 ```
-Terminal states are immutable. `granted --> granted` is allowed while `complete:false` fills (multi-step), TTL not extended. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
+Terminal states are immutable. **First-terminal-response-wins (G-05):** because the relay fans out `Send` to all connected devices sharing a UserClient fingerprint (`protocol-v0.md` §3.3), once a grant leaves `pending`, `Fill Executor` removes `proto_request_id` from its active map and silently drops (and zeroizes) any subsequent `credential-response` for that `proto_request_id`. `granted --> granted` is allowed while `complete:false` fills (multi-step), TTL not extended. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
 
 ## 7.5 Security invariants (testable)
 
 | ID | Invariant |
 |----|-----------|
 | INV-1 | `credential_grant`, `credential_audit`, logs, metrics and all tool results never contain a credential field value, UserClient item id, item title, or URI path/query. |
-| INV-2 | The Fill Executor process is not readable by the agent's tools (separate uid/namespace; no shared FS; no ptrace; no env sharing). |
+| INV-2 | The Fill Executor process AND the box browser's CDP control plane are not readable/reachable by the agent's tools (separate uid/namespace; no shared FS; no ptrace; no env sharing; CDP isolated on host-only socket/namespace, G-09). |
 | INV-3 | Credential memory lifetime <= TTL (<= 900 s) and <= conversation lifetime; zeroized on every terminal grant state. |
 | INV-4 | A fill only happens when active-tab origin == `website_origin` of the grant (scheme, host, port) and scheme is https. |
 | INV-5 | One approval releases exactly one credential for one request; the executor never re-sends a request without a new `proto_request_id` and new approval. |
@@ -1268,7 +1277,7 @@ Terminal states are immutable. `granted --> granted` is allowed while `complete:
 
 | # | Case | Required behaviour |
 |---|------|--------------------|
-| E-1 | Login page on `accounts.example.com`, item saved under `example.com` | Query `domain` = `accounts.example.com`; UserClient responder normalizes (eTLD+1) per vendor policy [V]; executor check SEC-7 uses registrable domain |
+| E-1 | Login page on `accounts.example.com`, item saved under `example.com` | Query `domain` = `accounts.example.com`; UserClient responder normalizes (eTLD+1) per vendor policy [V]; executor check SEC-7 uses registrable domain (note G-02: `aac` v0.11.0 `bitwarden.rs` returns only `uris[0]`, so multi-URI items across different registrable domains fail SEC-7 until upstream returns the matched URI) |
 | E-2 | Two-step (identifier-first) login | Use `mode:"username_only"` with `complete:false`, then `password_only` |
 | E-3 | Page loads form late/SPAs | Wait up to 5 s for form via MutationObserver; else `NO_LOGIN_FORM` |
 | E-4 | Page redirects to another origin between grant and fill | `HOST_MISMATCH`, grant stays until TTL |
@@ -1277,8 +1286,8 @@ Terminal states are immutable. `granted --> granted` is allowed while `complete:
 | E-7 | Password field with `maxlength` smaller than password | Fill fails -> `FILL_FAILED`; agent advises user (cannot be fixed by agent) |
 | E-8 | TOTP window about to roll | Wait for next window (AC-9.3) |
 | E-9 | UserClient replies after TTL/abandon | Drop (unknown/abandoned `requestId`), count metric |
-| E-10 | Replay or out-of-window message | Dropped by Noise replay window (60 s skew [V]) and counted |
-| E-11 | 24 h rekey boundary | Automatic rekey chain [V]; if gap > 1024 messages (`MAX_REKEY_GAP`) -> `degraded` and re-handshake with stored PSK not available -> `reconnect_required` |
+| E-10 | Replay or out-of-window message | Dropped by Noise replay window (`MAX_MESSAGE_AGE` = 86,400 s / 24 h past; `CLOCK_SKEW_TOLERANCE` = 60 s future [V]) and counted. Because `seen_nonces` is in-memory only and cleared on restart, Fill Executor also rejects any `credential-response` whose `requestId` is not in its active pending map (G-06). |
+| E-11 | 24 h rekey boundary | Automatic rekey chain [V]; if gap > 1024 intervals (`MAX_REKEY_GAP`) or `c < recv_rekey_counter` -> `Desynchronized` -> transition to `revoked` (`revoke_reason: "noise_desync"`, surfaced as `reconnect_required` since PSK is deleted after pairing, G-11) |
 | E-12 | Executor crash/restart | In-memory grants lost -> `GRANT_GONE`; connection state recovered from `noise_state_enc` |
 | E-13 | Two agents request same site concurrently | Separate grants, separate approvals; not merged |
 | E-14 | User approves after the conversation ended | Credential dropped immediately; audit `request_failed` |
@@ -1322,7 +1331,7 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 - F3: Give the credential to the computerUse subagent (LLM) to type. Rejected: leaks to model.
 - F4: Environment injection (`aac run`) into a process on the box for CLI/API logins. Useful only for CLI sign-ins, not web forms (kept as adjunct for ADR-6).
 
-**Decision.** Implement F1 behind an interface `FillBackend` with a second implementation slot for F2. Disclose plainly in the Connect card and docs that Grok Bot's fill component briefly handles the credential (differs from 1Password). Ship F1 only if A-1 is validated (executor unreadable by the agent).
+**Decision.** Implement F1 behind an interface `FillBackend` with a second implementation slot for F2 (tracking `bitwarden/agent-access#167`). Disclose plainly in the Connect card and docs that Grok Bot's fill component briefly handles the credential (differs from 1Password). Ship F1 only if A-1 is validated — including isolating the box browser's CDP control plane from the agent Shell (G-09).
 
 **Consequences.** (+) Works with today's Agent Access. (+) Clean upgrade path to F2. (-) Larger trust surface than 1Password; needs security review, isolation, masking (SEC-3/8, INV-2/9). (-) Fill heuristics (forms, SPA, multi-step) are Grok Bot's to maintain.
 
@@ -1426,11 +1435,12 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 
 | ID | Test | Pass condition |
 |----|------|----------------|
-| T-SEC-01 | **Canary leak test.** Run every flow (success, deny, timeout, failure at each step, executor crash, disconnect) with FUC returning canary credentials. Capture: all tool results, approval notes, chat cards, model prompts/transcripts, application logs, traces, metrics, DB dumps, audit rows, crash reports, HAR of backend<->agent traffic. | 0 occurrences of canary username, password, TOTP secret/code, item id, in any captured artifact except the browser DOM/network to the test site and executor RAM |
+| T-SEC-01 | **Canary leak test.** Run every flow (success, deny, timeout, failure at each step, executor crash, disconnect) with FUC returning canary credentials. Capture: all tool results, approval notes, chat cards, model prompts/transcripts, application logs, traces, metrics, DB dumps, audit rows, crash reports, HAR of backend<->agent traffic. | 0 occurrences of canary password, TOTP secret/code, item id, or notes in ANY captured artifact except browser DOM/network to test site and executor RAM; 0 occurrences of canary username in any Grok Bot-controlled artifact (tool results, logs, DB, audit, cards, errors; post-submit text echoed by destination websites in screenshots is out-of-band per G-10) |
 | T-SEC-02 | Schema fuzz on tool inputs (long strings, unicode, URLs with credentials `https://user:pass@host`, `javascript:` etc.) | Rejected with `INVALID_ARGUMENT`/`INSECURE_ORIGIN`; no crash; userinfo in URL never logged |
-| T-SEC-03 | Token-in-chat redaction | Burned token never stored; connection not created |
-| T-SEC-04 | Replay/MITM: relay replays and reorders frames; swaps `source` | Messages dropped; no state change; metric increments [V protocol: relay can replay/re-send] |
+| T-SEC-03 | Token-in-chat redaction (129-char `PskToken` `[0-9a-fA-F]{64}_[0-9a-fA-F]{64}`, 11-char Rendezvous code, 88-char `BW_SESSION` — G-07) | Burned token redacted before transcript/LLM; never stored; connection not created |
+| T-SEC-04 | Replay/MITM: relay replays and reorders frames; swaps `source`; replays captured response after executor restart (G-06) | Messages dropped; no state change; metric increments [V protocol: relay can replay/re-send] |
 | T-SEC-05 | Agent isolation: from agent Shell attempt `/proc/<pid>/mem`, `ptrace`, `env`, `ps e`, reading executor sockets/files, core dump trigger | All denied; no secret found by a memory scan of the agent's accessible filesystem and process list |
+| T-SEC-05b | Browser CDP isolation (G-09): from agent Shell attempt connecting to browser CDP ports/sockets, reading browser profile, or injecting DOM `input` listeners before `FillCredential` | All denied; agent cannot intercept filled credentials via CDP |
 | T-SEC-06 | Prompt injection: page text tells agent to request login for `https://evil.test` while on `/simple` | `HOST_MISMATCH`; no request sent |
 | T-SEC-07 | Cross-origin: credential `uri` is `https://other.test`; | `HOST_MISMATCH`, nothing typed |
 | T-SEC-08 | Page changes origin after grant (redirect) | `HOST_MISMATCH` at fill; credential still zeroized at TTL |
@@ -1495,7 +1505,7 @@ Stage 0 internal (owner's account only, sample vault). Stage 1 opt-in beta for u
 >
 > Why now: Bitwarden published the open Agent Access protocol and CLI in March 2026 (https://github.com/bitwarden/agent-access, https://bitwarden.com/blog/introducing-agent-access-sdk/). It provides just-in-time, end-to-end encrypted, human-approved credential release without exposing the vault, which fits Grok Bot's model. 1Password's agent integration (https://1password.com/blog/1password-for-ai-agents) already lists Grok Bot.
 >
-> What I'm asking for (full spec attached: spec pack at `/workspace/specs/bitwarden-grokbot-spec.md`):
+> What I'm asking for (full spec attached: spec pack at `bitwarden-grokbot-spec.md`, including gap analysis in section 11):
 > 1. New provider `bitwarden` in `cursor.keychain`: `RequestBitwardenConnect`, `RequestBitwardenLogins`, `SetBitwardenPreference`, and Bitwarden support in `GetCredentialProviderStatus` and `FillCredential` (additive, backward-compatible).
 > 2. A Grok Bot-side fill component (Agent Access RemoteClient) that is isolated from the agent, keeps credentials in memory only, binds fills to the exact https origin, and never returns secrets to the model.
 > 3. Settings > Connect apps > Bitwarden with connection state, audit log, and Disconnect.
@@ -1509,3 +1519,389 @@ Stage 0 internal (owner's account only, sample vault). Stage 1 opt-in beta for u
 (Draft only. Nothing has been sent.)
 
 ---
+
+<!-- ===== bitwarden-grokbot/11-gap-analysis-and-research.md ===== -->
+
+# 11. Gap Analysis, Research Findings, and Spec Remediation
+
+Date: 2026-12-02.
+Scope: Complete audit of the Bitwarden native credential-provider specification pack (`README.md`, `01-references.md` through `10-interim-and-feature-request.md`), identification of technical, security, protocol, and contract gaps, and primary-source research covering each gap.
+
+Evidence tags follow `README.md`:
+- **[V]** Verified directly against primary source code, specification, or official documentation on 2026-12-02.
+- **[G]** Internal specification gap or contradiction identified by cross-checking documents `01`–`10`.
+- **[R]** Recommended specification change or engineering mitigation.
+
+---
+
+## 1. Executive Summary & Gap Matrix
+
+The draft v1 specification is well-structured and security-conscious, particularly around zero-plaintext-to-model invariants (`INV-1..10`) and 1Password tool-surface parity. However, cross-checking the spec against the actual `bitwarden/agent-access` source code (`protocol-v0.md`, `crates/ap-cli`, `crates/ap-relay`), Bitwarden CLI/account documentation, and internal schema definitions surfaced **21 concrete gaps**, including **4 critical blockers** that would cause implementation failures or broken acceptance criteria if built as written.
+
+| ID | Severity | Category | Summary | Affected Spec Sections |
+|----|----------|----------|---------|------------------------|
+| **G-01** | Critical | Protocol | Heartbeat & `user_client_online` detection are impossible in Protocol v0 (no E2E ping; relay silently drops offline peer messages) | FR-2, NFR-5, AC-2.3, AC-12.2, §6.1, §7.3.3, §7.4.1 |
+| **G-02** | Critical | Upstream Impl | `aac listen`'s `bitwarden.rs` only returns `uris[0]`, maps ambiguous matches to `NotFound`, and misses locked state when a session is cached | SEC-7, AC-3.5, AC-4.6, E-1 |
+| **G-03** | High | Protocol / Plans | TOTP in `bitwarden.rs` returns raw `login.totp` (works on Free accounts!), NOT a 6-digit code — but FR-17 misses bare Base32 & `steam://` | FR-17, NFR-10, AC-9.1..9.3, A-9, Open Q #8 |
+| **G-04** | High | Upstream Maturity | `bitwarden/agent-access` stalled at `v0.11.0` (Mar 2026); demo relay `wss://ap.lesspassword.dev` is non-prod; open bugs (#161, #162, #165–#167) | A-2, A-3, A-6, A-7, A-8, D-1..D-3, NFR-10 |
+| **G-05** | High | Protocol | Multi-device UserClient fan-out produces duplicate `credential-response` messages; no deduplication rule specified | §7.3.2, §7.4.2 |
+| **G-06** | Medium | Protocol / Security | `E-10` conflates `CLOCK_SKEW_TOLERANCE` (60 s) with `MAX_MESSAGE_AGE` (24 h); `seen_nonces` is lost on executor restart | E-10, E-12, T-SEC-04 |
+| **G-07** | Medium | Security / UX | Pairing token redaction (SEC-5) lacks exact format/regex (`PskToken` = 129 chars; `RendezvousCode` = 11 chars) | SEC-5, AC-1.5, T-SEC-03 |
+| **G-08** | Medium | Protocol / Security | All `CredentialResponse` fields are optional; missing behavior when `uri` & `domain` are absent or `password` is null | SEC-7, §6.5, §7.3.2 |
+| **G-09** | Critical | Security / Arch | Box browser CDP isolation threat: if Fill Executor uses local CDP, agent Shell could attach to CDP and steal credentials | A-1, SEC-3, INV-2, ADR-2, T-SEC-05 |
+| **G-10** | High | Security / Browser | Post-fill username leakage in DOM/screenshots (`computerUse` sees filled username or "Welcome back, user" error messages) | SEC-1, SEC-8, INV-9, T-SEC-01, T-SEC-10 |
+| **G-11** | High | Reliability / KMS | Deleting PSK after pairing makes `MAX_REKEY_GAP` or state-loss desyncs unrecoverable; KMS outage has no error code or transition | ADR-3, E-11, §7.4.1, §9.1 |
+| **G-12** | Medium | Browser Fill | Missing SPA controlled-input mechanics (React/Vue), Shadow DOM traversal, and cross-origin federated login redirects | §6.5, E-2, E-3, E-4, E-5 |
+| **G-13** | Medium | Legal / Brand | Bitwarden Trademark Guidelines forbid logo/shield use without written agreement; DPA/privacy framing for transient plaintext | R-10, D-6, Open Q #7 |
+| **G-14** | Medium | Operations | Bitwarden Cloud rate limits are unpublished (`HTTP 429`, no headers); self-hosted `ap-relay` has no built-in rate limiting | NFR-6, A-10, §1.9 |
+| **G-15** | High | Contract | `next_action` enum mismatches in AC-5.4 (`navigate_to_form_or_use_request_box_help`) and §6.0 (`wait (no action)`) | AC-5.4, §6.0 |
+| **G-16** | Medium | Contract | `cancelled` grant state (§7.4.2, §6.8) is missing from the approval note `state` enum in §6.4 | §6.4, §6.8, §7.4.2 |
+| **G-17** | Medium | Contract | `provider` field is in `properties` of the approval note schema (§6.4) but omitted from `required` | §6.4 |
+| **G-18** | Medium | Contract | `FillCredential` `complete: true` default conflicts with partial-step description (`username_only`) | §6.5, AC-5.2 |
+| **G-19** | Medium | Contract | 30 s idempotency window in `RequestBitwardenLogins` does not specify precedence with `repick: true` or changed `keywords` | §6.4, FR-12 |
+| **G-20** | Low | Data Model | Routine `requires_attendance: true` (AC-12.4, §7.3.6) is absent from DB schema (§7.2) and status contract (§6.1) | AC-12.4, §6.1, §7.2, §7.3.6 |
+| **G-21** | Low | Contract | Undefined error behavior when `FillCredential` `mode` mismatches grant `kind` (e.g., `fill_new_password` on a `login` grant) | §6.5, §6.6 |
+
+---
+
+## 2. Critical Protocol & Upstream Implementation Gaps
+
+### G-01 (Critical): Heartbeat and `user_client_online` Detection Are Impossible in Protocol v0
+
+**Gap [G]:**
+The specification mandates:
+- `FR-2` / `§6.1`: `GetCredentialProviderStatus` returns `user_client_online: boolean` using a cached heartbeat.
+- `NFR-5` / `§7.4.1`: "Connection heartbeat every 45 s (< relay inactivity timeout 120 s); state `degraded` after 2 missed heartbeats."
+- `AC-2.3` / `AC-12.2` / `§7.3.3`: When `UserClient` is offline at call time, `RequestBitwardenLogins` must return `USER_CLIENT_OFFLINE` **immediately without waiting**.
+
+**Research Findings [V]:**
+Inspecting `bitwarden/agent-access/blob/main/protocol-v0.md` (§3, §3.3, §5) and `crates/ap-relay-protocol/src/messages.rs`:
+1. The relay's `CLIENT_INACTIVITY_TIMEOUT = 120 s` and WebSocket ping/pong frames (§3) **only check liveness between the Fill Executor and the Relay** — they do not probe the remote `UserClient`.
+2. Relay `Messages` only has: `AuthChallenge`, `AuthResponse`, `GetRendezvous`, `RendezvousInfo`, `GetIdentity`, `IdentityInfo`, and `Send { source?, destination, payload }`. There is **no peer-presence query** and **no delivery receipt / offline error**.
+3. §3.3 explicitly states: *"If `destination` has multiple connections, the message is delivered to all of them (fan-out). **If none are connected, the message is silently dropped with a log warning** (Editor note: We'd like to address this to be more resilient)."*
+4. Application `ProtocolMessage` (§5) has only four message types: `handshake-init`, `handshake-response`, `credential-request`, `credential-response`. There is **no E2E ping/pong message**. Sending a dummy `credential-request` to probe liveness would pop up a bogus approval prompt in the user's Bitwarden client.
+
+**Impact:**
+On stock Protocol v0 + stock `ap-relay`, the Fill Executor **cannot** know if `UserClient` is online, **cannot** detect 2 missed peer heartbeats, and **cannot** distinguish "UserClient offline" from "User ignoring the approval prompt" (both manifest as silence until the 180 s timeout).
+
+**Remediation [R]:**
+- **Option A (Self-hosted SpaceXAI relay — recommended for MVP):** Since `ap-relay` is Apache-2.0 and not production-hardened anyway (see G-04), SpaceXAI should operate its own relay and add two backwards-compatible extensions: (1) a `PeerStatus(fingerprint) -> PeerStatusResponse { online: bool }` relay frame (or `DeliveryFailed { destination, reason: "offline" }` on `Send`), and/or (2) propose an E2E `ping`/`pong` `ProtocolMessage` upstream to `bitwarden/agent-access` v1.
+- **Option B (Stock v0 fallback):** If running against an unmodified relay, set `user_client_online: null` in `GetCredentialProviderStatus`, treat `degraded` as **relay-connection health only**, and relax `AC-2.3` / `AC-12.2` so offline peers surface as `APPROVAL_TIMEOUT` with guidance *"Bitwarden did not respond — check that your Bitwarden client is open and online, or use the Secure Form."*
+
+---
+
+### G-02 (Critical): `aac listen` Bitwarden Provider (`bitwarden.rs`) Mismatches Spec Assumptions
+
+**Gap [G]:**
+The spec assumes `aac listen` returns `ambiguous` on multiple matches (`AC-3.5`), returns `locked` when the vault locks (`AC-4.6`), and returns a URI that matches the requested origin (`SEC-7`, `E-1`).
+
+**Research Findings [V]:**
+Direct inspection of `crates/ap-cli/src/providers/bitwarden.rs` (lines 151–188, 288–304) in `bitwarden/agent-access` reveals four concrete behaviors:
+1. **Only the first URI is returned (`lines 171–175`):**
+   ```rust
+   let uri = login.uris.as_ref().and_then(|uris| uris.first()).and_then(|u| u.uri.clone());
+   ```
+   If a Bitwarden login item has multiple URIs (e.g., `https://console.aws.amazon.com` as URI #1 and `https://signin.aws.amazon.com` or `https://example.org` as URI #2), `aac listen` returns **only `uris[0]`**. When the user signs into URI #2, Grok Bot's `SEC-7` registrable-domain check (`eTLD+1`) against `credential.uri` will **falsely reject a legitimate user-approved login with `HOST_MISMATCH`**.
+2. **Multiple matches return `NotFound`, not `ambiguous` (`lines 154–166`):**
+   `bitwarden.rs` shells out to `bw get item <search>`. When multiple items match, `bw get item` exits non-zero with `"More than one result was found. Try getting a specific object by id instead."` — `lookup_credential()` logs this and returns `None`, which `lookup()` maps to `LookupResult::NotFound`. Thus `AC-3.5` (`CREDENTIAL_AMBIGUOUS`) **never triggers** with current `aac listen`.
+3. **Cached session masks locked/expired vaults (`lines 294–302`):**
+   `lookup()` only runs `check_bw_cli_status` when `self.session.is_none()`. After the user runs `/unlock`, `self.session` is `Some(...)`; if the vault later auto-locks or the session invalidates, `bw get item` fails and `bitwarden.rs` returns `NotFound` instead of `Vault is locked` (`AC-4.6`).
+4. **`notes` is hardcoded to `None` (`line 184`):**
+   Good for security (reduces unintended secret leakage), though note that custom UserClients may still populate `notes`, so Fill Executor's immediate discard rule (`§7.2`) remains necessary.
+
+**Remediation [R]:**
+- For **multi-URI items**: Update `SEC-7` to allow either: (a) requesting upstream `protocol-v0` / `bitwarden.rs` to return the *matched* URI (or `uris: string[]`), or (b) when `credential.uri` fails `eTLD+1` matching, treat it as a strict warning/reject unless explicitly overridden in a future version (documenting the multi-URI limitation in MVP release notes).
+- For **`CREDENTIAL_AMBIGUOUS` & `USER_CLIENT_LOCKED`**: Document that with `aac` v0.11.0, both multi-match and post-unlock lock conditions degrade to `CREDENTIAL_NOT_FOUND`; file/track upstream fixes in `bitwarden/agent-access` (using `bw list items --search` instead of `bw get item`).
+
+---
+
+### G-03 (High): TOTP Format & Free-Account Compatibility (Resolves Open Question #8, A-9, FR-17)
+
+**Gap [G]:**
+- `03-prd.md` Open Question #8 asks: *"TOTP: UserClient returns current code or `otpauth://` URI (vendor choice, [V]); which does Bitwarden return?"*
+- `NFR-10` / `A-9` states free Bitwarden accounts must work with no paid plan requirement, whereas Bitwarden's integrated TOTP authenticator (`bw get totp`) is a **Bitwarden Premium** feature.
+
+**Research Findings [V]:**
+1. **Bitwarden CLI & Plans [V]:** Official Bitwarden documentation confirms that **Free accounts CAN store TOTP secret keys** in `login.totp`, but **generating TOTP codes** via the integrated authenticator (`bw get totp`) requires **Bitwarden Premium** (or a paid org: Families/Teams/Enterprise).
+2. **`bitwarden.rs` implementation (`line 182`) [V]:** `aac listen` does **NOT** call `bw get totp`. It calls `bw get item` and returns `login.totp` **verbatim**!
+3. **Bitwarden `login.totp` formats [V]:** In Bitwarden's data model, `login.totp` can be any of:
+   - A **bare Base32 secret** (e.g., `JBSWY3DPEHPK3PXP`, optionally with spaces or lowercase), defaulting to SHA-1, 6 digits, 30 s period;
+   - An **`otpauth://totp/...` URI** (may specify `algorithm=SHA256|SHA512`, `digits=6|8`, `period=30|60`);
+   - A **`steam://...` URI** (Steam Guard 5-char alphanumeric TOTP).
+   - *(Other Agent Access providers may still return a pre-computed 6–8 digit numeric string per `protocol-v0.md` §5.2.)*
+
+**Impact:**
+- **Good news:** TOTP works on **Free Bitwarden accounts** via Agent Access because `bw get item` exposes `login.totp` without requiring Premium! `A-9` and `NFR-10` hold even for P2 TOTP.
+- **Spec Gap:** `FR-17` and `AC-9.3` only specify computing codes for `otpauth://` URIs and hardcode a 30 s step. Passing a bare Base32 secret (Bitwarden's most common stored format!) into an `otpauth://`-only parser would fail or type the raw Base32 secret into the website's OTP input box!
+
+**Remediation [R]:**
+Update `FR-17` and `AC-9.3` so the Fill Executor parses `credential.totp` using a strict classifier:
+1. Matches `^otpauth://totp/` → parse URI (`secret`, `algorithm`, `digits`, `period`), compute RFC 6238 code.
+2. Matches `^steam://` → compute Steam Guard code (or return `TOTP_UNAVAILABLE` if unsupported).
+3. Matches `^[0-9]{6,8}$` → treat as pre-computed TOTP code from provider, fill directly.
+4. Matches Base32 secret (strip whitespace/hyphens, uppercase, `^[A-Z2-7]+=*$`, length ≥ 16) → compute RFC 6238 code (SHA-1, 6 digits, 30 s).
+5. Anything else → **fail closed** with `TOTP_UNAVAILABLE` (never type an unrecognized string, to prevent leaking raw TOTP seeds into a web form!).
+
+---
+
+### G-04 (High): Upstream Maturity, Demo Relay, and Open Bugs (Resolves A-2, A-3, A-6, A-7, A-8, D-1..D-3)
+
+**Research Findings [V]:**
+Direct inspection of `bitwarden/agent-access` (releases, commits, license, README, and open issues as of 2026-12-02):
+- **License:** Apache License 2.0 (`LICENSE.txt`) — permissive for SpaceXAI to embed the SDK and self-host/harden `ap-relay`.
+- **Release cadence & maintenance risk:** Latest release is **`v0.11.0` (2026-03-21)**; last commit on `main` is **`51275627` (2026-08-20)** — no protocol or feature commits in >3 months.
+- **Default relay URL:** `crates/ap-cli/src/command/mod.rs` hardcodes `DEFAULT_RELAY_URL = "wss://ap.lesspassword.dev"`. `crates/ap-relay/README.md` explicitly warns: *"This relay is not hardened for production. There are known reliability & safety improvements to be made."*
+- **Verified open issues directly impacting this spec:**
+  - **#167 (2026-11-30):** *Approved browser autofill for agents without returning plaintext credentials to the agent* → confirms **A-6 / ADR-2 F2** does not exist yet.
+  - **#166 (2026-11-30):** *Mobile/web approval for Agent Access requests without a persistent Terminal window* → confirms **A-3 / D-2**: only the `aac listen` CLI TUI exists; no desktop/mobile native UI.
+  - **#165 (2026-11-24):** *Linux ARM64 users have no native `aac` release archive* → **NFR-10** ("Windows/macOS/Linux UserClient") must note Linux ARM64 requires building from source.
+  - **#163 / #156 / #149 / #148 / #147:** `aac listen` uses `ratatui` TUI (panics under headless `systemd`/LaunchAgent). However, **`crates/ap-cli/src/command/listen.rs` (lines 46–51, 438–440) ALREADY implements an in-memory `ApprovalCache` (`AutoApprove { minutes }`)** inside the TUI! This partially answers **Open Question #4 / A-8**: time-bounded auto-approval exists interactively in-memory, but is not persistent or headless-configurable yet.
+  - **#162 (2026-11-17):** `aac listen --reusable-psk` daemon denies all credential requests with `request_id` mismatch after host reboot → real session-desync bug; Grok Bot's `Fill Executor` must handle `request_id` mismatches cleanly and surface `reconnect_required` if persistent.
+  - **#161 (2026-11-13):** `aac run` / `aac connect` hang indefinitely when the relay accepts a connection but never responds (`--timeout` does not apply) → Fill Executor MUST enforce its own independent application-level timer (NFR-4) rather than relying on `ap-client` timeouts.
+
+**Remediation [R]:**
+- Elevate **self-hosting a hardened `ap-relay`** from an option to the **baseline MVP architecture** (since `wss://ap.lesspassword.dev` is explicitly non-production and lacks presence/rate-limiting).
+- Add explicit `Fill Executor` timeout enforcement outside the Rust SDK (`tokio::time::timeout`) to mitigate #161.
+- Scope MVP target audience to technical users running `aac listen` on macOS (arm64/x86_64), Linux (x86_64), or Windows (x86_64) until Bitwarden ships native app approval (#166).
+
+---
+
+### G-05 (High): Multi-Device UserClient Fan-Out & Duplicate Responses
+
+**Gap [G]:**
+`protocol-v0.md` §3.1 and §3.3 specify that a single `UserClient` identity fingerprint may have **multiple simultaneous connections** (e.g., laptop + phone), and `Send` **fans out to all of them**. The Grok Bot spec does not define how `Fill Executor` and `BitwardenProvider` handle receiving **multiple `credential-response` messages** for the same `proto_request_id` (e.g., user approves on Device A, then Device B times out or sends a deny).
+
+**Remediation [R]:**
+Add an explicit rule to `§7.3.2` and `§7.4.2`:
+- **First terminal response wins:** Once a grant transitions out of `pending` (to `granted`, `denied`, `not_found`, etc.), `Fill Executor` MUST immediately remove `proto_request_id` from the active-requests map. Any subsequent `credential-response` for the same `proto_request_id` MUST be silently dropped (and zeroized immediately if it contains a credential) and counted in a `duplicate_response_dropped` metric.
+
+---
+
+### G-06 (Medium): Replay Window Misconception (`MAX_MESSAGE_AGE` vs `CLOCK_SKEW_TOLERANCE`)
+
+**Gap [G]:**
+`07-architecture.md` `E-10` states: *"Replay or out-of-window message → Dropped by Noise replay window (60 s skew [V]) and counted."*
+
+**Research Findings [V]:**
+In `protocol-v0.md` §4.4, §4.5, §4.7, and §6:
+- `CLOCK_SKEW_TOLERANCE = 60 s` applies only to **future** timestamps (`timestamp > now + 60 s`).
+- `MAX_MESSAGE_AGE = 86,400 s` (**24 hours**) applies to **past** timestamps (`timestamp < now - 86,400 s`).
+- `seen_nonces` is **in-memory only** and is NOT persisted in `PersistentTransportState`.
+
+**Impact:**
+After an executor restart (`E-12`), `seen_nonces` is empty, so a malicious relay can replay any captured `TransportPacket` from the last **24 hours** and it will pass `ap-noise` decryption!
+
+**Remediation [R]:**
+1. Correct `E-10` to cite `MAX_MESSAGE_AGE = 86,400 s` and `CLOCK_SKEW_TOLERANCE = 60 s`.
+2. Add a defense-in-depth invariant: because `Fill Executor` only accepts `credential-response` frames whose `requestId` matches an active in-memory `pending` request (which is cleared on restart), replayed responses from before a restart are rejected at the application layer and immediately zeroized. Optionally persist a per-connection `last_seen_timestamp` high-water mark (as suggested in `protocol-v0.md` §4.5 editor note).
+
+---
+
+### G-07 (Medium): Exact Pairing Token & Rendezvous Code Formats (Closes SEC-5 / T-SEC-03)
+
+**Gap [G]:**
+`SEC-5`, `AC-1.5`, and `T-SEC-03` require detecting and redacting a pairing token if a user accidentally pastes it into chat, but the spec never defines the token's format or regex.
+
+**Research Findings [V]:**
+From `protocol-v0.md` §3.2 & §6:
+- **PSK Token (`PskToken`):** `hex(psk) || "_" || hex(fingerprint)` = 64 hex chars + `_` + 64 hex chars = **129 characters exact**.
+  - Detection regex: `\b[0-9a-fA-F]{64}_[0-9a-fA-F]{64}\b`
+- **Rendezvous Code (P2):** `[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{3}` (11 chars, 300 s TTL, single-use).
+  - Detection regex (context-gated when a Bitwarden connect card is active, to avoid false positives on license keys): `\b[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{3}\b`
+- **Bitwarden `BW_SESSION` key (bonus defense-in-depth from `bitwarden.rs` line 144):** 88-char Base64 string (`^[A-Za-z0-9+/]{86}==$`), useful to guard against users pasting `BW_SESSION` in chat.
+
+**Remediation [R]:**
+Add these exact patterns to `SEC-5` and `T-SEC-03` so the chat ingress scrubber can deterministically redact and burn leaked tokens before transcript persistence or LLM ingestion.
+
+---
+
+### G-08 (Medium): Optional `CredentialResponse` Fields & Missing `uri`/`domain`
+
+**Gap [G]:**
+`protocol-v0.md` §5.2 specifies that **every field** in `credential` (`credentialId`, `domain`, `uri`, `username`, `password`, `totp`, `notes`) is optional and *"Callers MUST tolerate any subset."*
+The spec does not define what happens when:
+1. Both `credential.uri` and `credential.domain` are `null`/absent (e.g., an item saved without a URI, matched via `search`).
+2. `credential.password` is `null` (e.g., username-only or TOTP-only item) when `FillCredential` is called in `mode: "auto"`.
+
+**Remediation [R]:**
+- **Missing `uri` & `domain`:** Fail closed in MVP (`HOST_MISMATCH` in `SEC-7`), because the executor cannot verify the returned credential belongs to the requested origin. Document that Bitwarden items used with Grok Bot must have a matching URI saved.
+- **Missing `password` / `username`:** If `mode: "auto"` and `password` is absent (or `mode: "password_only"` and `password` is absent), return `FILL_FAILED` (or a dedicated `CREDENTIAL_INCOMPLETE` code) without submitting an empty password.
+
+---
+
+## 3. Architecture, Security & Browser Automation Gaps
+
+### G-09 (Critical): Box Browser CDP Isolation Threat (A-1 / SEC-3 / INV-2)
+
+**Gap [G]:**
+`ADR-2` and `SEC-8` state that the Fill Executor fills the box browser via **CDP (Chrome DevTools Protocol) or a content script**, while `A-1`, `SEC-3`, and `INV-2` require that the agent's Shell tool cannot read executor memory or intercept credentials.
+However, in typical sandboxed browser containers ("box browser"), **CDP is exposed on `localhost:9222`** (or a shared socket) inside the same container where the agent's Shell and `computerUse` run! If the agent's Shell can connect to CDP:
+- It can attach `Runtime.evaluate` / `Page.addScriptToEvaluateOnNewDocument` or DOM `input` event listeners before calling `FillCredential`, capturing the plaintext password as the Fill Executor types it!
+- This completely bypasses `SEC-3` / `INV-2` even if the Fill Executor runs in a separate host process!
+
+**Remediation [R]:**
+Expand `A-1`, `SEC-3`, and `T-SEC-05` with explicit **browser-control-plane isolation requirements**:
+1. The box browser's CDP endpoint MUST NOT be reachable from the agent's Shell network namespace or filesystem (e.g., bind CDP to a host-only Unix domain socket or separate network namespace, proxied only through a filtered broker that strips `Input`/`DOM`/`Runtime` inspection on password fields for `computerUse`).
+2. Alternatively, run the browser inside a restricted UID/namespace where the agent has **only** the `computerUse` screenshot/input RPC (never raw Shell access to the browser process, `/proc/<browser_pid>`, or CDP port).
+3. Add a dedicated security test (`T-SEC-05b`): from the agent Shell, attempt to connect to CDP ports/sockets, read browser profile/cookies, or inject a listener into the active tab before `FillCredential` — all MUST fail.
+
+---
+
+### G-10 (High): Post-Fill Username Leakage in Screenshots & DOM (SEC-1 vs SEC-8)
+
+**Gap [G]:**
+`SEC-1` and `T-SEC-01` (hard release blocker) mandate **zero occurrences of canary username** in any model-visible channel (including prompts/transcripts). `SEC-8` / `INV-9` masks the username field *during the fill window*.
+**Problem:** Immediately after `FillCredential` returns `submitted: true`, the `sign-in` skill tells the agent: *"Submitted is not signed in, so check the page afterwards."* The agent (`computerUse`) immediately takes a screenshot or DOM snapshot. On real websites:
+- In two-step logins (`username_only`), the next page almost always displays the username in plain text (e.g., *"Signing in as canary.user@example.test — Enter password"*).
+- On failed logins, the form re-renders with `<input name="email" value="canary.user@example.test">` visible.
+- After successful login, the site header/profile menu displays the username/email!
+
+This creates an **unsolvable contradiction** between `T-SEC-01` ("0 occurrences of canary username in any captured artifact") and real-world `computerUse` visual verification.
+
+**Remediation [R]:**
+- Distinguish **secret material** (`password`, `totp` secret/code, `notes`, `credentialId`, `PSK`, `IdentityKeyPair` — **strictly zero exposure, hard gate**) from **page-reflected identifiers** (`username` rendered back by the destination website *after* form submission).
+- Keep `SEC-1` strict for **all Grok Bot-controlled outputs** (tool results, logs, DB, metrics, audit, errors, cards — never include `username`), and keep `SEC-8` masking during the fill window, but scope `T-SEC-01` so that post-submit page-rendered text on the destination website is recognized as out-of-band website behavior (or test `login-lab` without echoing the username on `/simple` while testing separately that Grok Bot itself never leaks `username`).
+
+---
+
+### G-11 (High): Rekey Desync Recovery & KMS Outage Handling (ADR-3, E-11, §9.1)
+
+**Gap [G]:**
+1. **Unrecoverable Noise desync (`E-11`, `ADR-3`):** `ADR-3` deletes `psk_enc` immediately after pairing. `protocol-v0.md` §4.6 states that if `c < recv_rekey_counter` or `c > recv_rekey_counter + MAX_REKEY_GAP` (1,024 intervals = 1,024 days, or corrupted/rolled-back DB state), the session is `Desynchronized` and **must re-handshake**. Without a PSK, automatic re-handshake is impossible — the connection must transition to `reconnect_required` (note: §7.4.1 state diagram does not even have a `reconnect_required` state; it only has `revoked`, whereas §6.1 `GetCredentialProviderStatus` has `state: "reconnect_required"`!).
+2. **KMS outage (`§9.1` Chaos tests):** `09-test-plan.md` §9.1 lists `KMS error` under Chaos tests, but neither `06-tool-contracts.md` nor `07-architecture.md` defines how the executor/backend behaves when KMS decrypt fails (error code, state transition, caching of DEK in executor RAM).
+
+**Remediation [R]:**
+- Align state names between `§6.1` (`reconnect_required`) and `§7.4.1` (`revoked`) — e.g., map internal state `revoked` (and `desynchronized`) to external status `reconnect_required`.
+- Add `Desynchronized` transition `connected/degraded -> revoked (reason: "noise_desync")` in `§7.4.1`.
+- Specify KMS failure handling: `Fill Executor` caches decrypted session state in memory while the WebSocket is live (so transient KMS outages don't break active connections); on cold-start KMS failure, return `INTERNAL` (`retryable: true`, `next_action: "retry_after"`) without transitioning the connection to `revoked`.
+
+---
+
+### G-12 (Medium): SPA Frameworks, Shadow DOM & Federated Redirects
+
+**Gap [G]:**
+1. **SPA controlled inputs:** `§6.5` step 5 mentions *"value setter + `input`/`change` events"*. For React 16+/Vue/Angular, setting `el.value = ...` directly does not trigger synthetic state updates unless using `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, val)` followed by dispatching `new Event('input', { bubbles: true })` and `new Event('change', { bubbles: true })`, or CDP `Input.insertText` / `Input.dispatchKeyEvent`.
+2. **Shadow DOM:** Modern login components (e.g., Shoelace, Lit, enterprise SSO portals) render `<input>` inside open Shadow DOM roots. Standard `document.querySelectorAll('input')` misses them.
+3. **Cross-origin federated redirects (`E-4`):** Many sites host the "Sign in" button on `https://app.example.com`, which redirects to `https://auth.example.com` or `https://id.example.com`. If the agent calls `RequestBitwardenLogins` before the redirect settles, `SEC-6` exact-origin check rejects the fill.
+
+**Remediation [R]:**
+- Specify in `§6.5` step 5: prefer CDP `Input.insertText` on focused elements (triggers native browser events in all frameworks and Shadow DOM), with native-setter fallback + recursive open-Shadow-DOM traversal.
+- Add to `sign-in` skill: always wait for any redirect to settle on the actual sign-in form URL before calling `RequestBitwardenLogins`.
+
+---
+
+### G-13 (Medium): Brand/Trademark Guidelines & Legal/DPA Disclosure (R-10, D-6, Open Q #7)
+
+**Research Findings [V]:**
+From Bitwarden's official Trademark & Brand Guidelines:
+- **Open-source ≠ trademark license:** Apache-2.0 / AGPLv3 covers copyright only; **third parties may NOT use the Bitwarden logo or shield icon** without explicit written agreement/partnership.
+- **Nominative text use:** Plain-text references (e.g., *"Connect Bitwarden"*, *"Compatible with Bitwarden"*) are permitted as nominative fair use as long as no official endorsement is implied.
+- **Capitalization:** Always **"Bitwarden"** (capital B, lowercase w — never "BitWarden"). Include attribution notice in Settings/About: *"Bitwarden is a trademark of Bitwarden, Inc."*
+- **DPA / Privacy (Open Question #7):** Because ADR-2 F1 transiently handles plaintext credentials in Grok Bot's Fill Executor (unlike 1Password's extension-only fill), SpaceXAI's privacy policy / DPA must disclose ephemeral in-memory processing of third-party credentials (zero retention, zero logging, zero LLM exposure) before GA.
+
+**Remediation [R]:**
+- Do not bundle the Bitwarden shield logo in MVP UI unless D-6 (Bitwarden partner clearance) is signed; use a generic key/vault icon + plain text "Bitwarden" until approved.
+
+---
+
+### G-14 (Medium): Bitwarden Rate Limits & Self-Hosted Relay Throttling (A-10, NFR-6)
+
+**Research Findings [V]:**
+- Bitwarden **does not publish numeric rate-limit ceilings** for its cloud APIs (`api.bitwarden.com` / `api.bitwarden.eu`).
+- Exceeding limits returns **`HTTP 429 Too Many Requests`** with **no standard `X-RateLimit-*` headers**.
+- Self-hosted Bitwarden / Vaultwarden relies on reverse-proxy rate limiting (Nginx/Caddy/Traefik).
+- In Agent Access mode, Grok Bot never hits Bitwarden's cloud API directly (`A-4`), only the **Agent Access relay** — and `ap-relay` currently has **no rate limiting or connection caps** in its demo implementation.
+
+**Remediation [R]:**
+- Close `A-10` as verified ("unpublished; 429 + exponential backoff").
+- Add relay-side rate limiting (per-IP WebSocket connection limit, per-fingerprint message rate limit, max payload size = `MAX_NOISE_MESSAGE_SIZE` 65,535 B) to SpaceXAI's self-hosted `ap-relay` requirements.
+
+---
+
+## 4. Contract, Schema & Internal Spec Inconsistencies
+
+These are exact mismatches found by cross-checking `05-user-stories-acceptance.md`, `06-tool-contracts.md`, and `07-architecture.md`:
+
+### G-15 (High): `next_action` Enum Mismatches
+- **`AC-5.4`** specifies `next_action: "navigate_to_form_or_use_request_box_help"`, which is **not** in the `next_action` enum in `06-tool-contracts.md` §6.0 (`["retry", "retry_after", "re_request_logins", "use_secure_form", "request_connect", "reconnect", "wait_user_client", "navigate_to_form", "request_box_help", "use_vault_save_login", "ask_user", "none"]`).
+  - **Fix [R]:** Change `AC-5.4` to `next_action: "request_box_help"` (matching the §6.0 error table for `UNSUPPORTED_PAGE`).
+- **`§6.0` Error Table** lists `GRANT_PENDING` with `default next_action: wait (no action)`, which is also **not** in the `next_action` enum.
+  - **Fix [R]:** Change `GRANT_PENDING`'s `default next_action` to `"none"` (or add `"wait"` to the `next_action` enum).
+
+### G-16 (Medium): `cancelled` State Missing from Approval Note Schema
+- `§6.8` (companion card Cancel button) and `§7.4.2` (Grant state machine) define transition `pending -> cancelled`.
+- `§6.4` Approval note schema only allows `state: { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "error"] }` — `"cancelled"` is missing!
+  - **Fix [R]:** Add `"cancelled"` to the `results[].state` enum in `§6.4`.
+
+### G-17 (Medium): `provider` Missing from `required` in Approval Note Schema
+- In `§6.4`, the approval note schema defines `"provider": { "const": "bitwarden" }` in `properties`, but `required` is `["type", "request_id", "results"]`.
+  - **Fix [R]:** Add `"provider"` to `required` so consumers can reliably dispatch multi-provider approval notes.
+
+### G-18 (Medium): `FillCredential` `complete` Default vs Partial-Step Ambiguity
+- In `§6.5`, `complete` has `"default": true` with description *"Set false for the first step of a multi-step login"*, while Execution Contract step 6 says *"If `complete` and mode is not a partial step: zeroize and set `consumed`."*
+- This leaves ambiguity if an agent calls `mode: "username_only"` without explicitly setting `complete: false`.
+  - **Fix [R]:** Make step 6 normative and update the property description: *"Defaults to `true` for `auto` and `fill_new_password`, and effectively `false` for `username_only` unless explicitly overridden. Set `complete: true` on the final step (`password_only` or `totp_only`) to zeroize."*
+
+### G-19 (Medium): 30 s Idempotency Window vs `repick: true` / Changed `keywords`
+- `§6.4` states: *"Request sending is idempotent per `(conversation, website, 30 s)` window: a repeat call within the window while pending returns the same `entry_id`."*
+- Unspecified: What if the agent calls again within 30 s with `repick: true` or different `keywords`?
+  - **Fix [R]:** Specify that `repick: true` **bypasses** the idempotency cache (cancels/discards prior grant and creates a new `entry_id`), and include a hash of `keywords` in the idempotency key `(conversation_id, website_origin, keywords_hash)`.
+
+### G-20 (Low): Routine `requires_attendance` Missing from Data Model & Status
+- `AC-12.4` and `§7.3.6` specify that routine definitions store `requires_attendance: true` and `GetCredentialProviderStatus` tells routines whether a human-approval path exists.
+- Neither `§6.1` (`GetCredentialProviderStatus` output schema) nor `§7.2` (data model) includes a `requires_attendance` or `interactive_approval_required` field.
+  - **Fix [R]:** Add `"requires_human_approval": { "type": "boolean" }` per provider in `§6.1` (`true` for Bitwarden MVP).
+
+### G-21 (Low): Mode vs Grant Kind Mismatch in `FillCredential`
+- `§6.5` does not define the error code if `mode: "fill_new_password"` is called on a `kind: "login"` grant (or `mode: "auto"` on a `kind: "new_login"` grant).
+  - **Fix [R]:** Return `INVALID_ARGUMENT` with a clear non-secret message.
+
+---
+
+## 5. Assumptions Register (`A-1..A-10`) & Open Questions (`#1..#8`) — Updated Status
+
+### Assumptions Register
+
+| ID | Original Assumption | Verified Status (2026-12-02) | Evidence / Action |
+|----|---------------------|------------------------------|-------------------|
+| **A-1** | Fill Executor isolated from agent Shell | **PARTIAL / RISK (G-09)** | Process isolation alone is insufficient if box browser CDP is reachable from agent Shell. Must isolate CDP/browser control plane. |
+| **A-2** | Production Agent Access relay available | **FALSE today (G-04)** | Default `wss://ap.lesspassword.dev` is explicitly non-production (`ap-relay/README.md`). SpaceXAI must self-host hardened Apache-2.0 `ap-relay`. |
+| **A-3** | Native desktop/mobile UserClient exists | **FALSE today (G-04)** | Confirmed by open issue #166 (2026-11-30). Only `aac listen` CLI TUI exists. MVP UX is CLI-only. |
+| **A-4** | Grok Bot never contacts Bitwarden vault server | **CONFIRMED [V]** | Verified in `protocol-v0.md` and `bitwarden.rs`: vault server is strictly a UserClient (`bw`) concern. |
+| **A-5** | 1Password uses Agentic Autofill via extension | **CONFIRMED [V]** | Verified via 1Password for Agents docs: 1Password browser extension injects credentials directly; LLM stays blind. |
+| **A-6** | Bitwarden extension has no remote agent-fill API | **CONFIRMED [V]** | Confirmed by open issue #167 (2026-11-30) and Bitwarden native messaging docs (biometrics IPC only). ADR-2 F1 is required for MVP. |
+| **A-7** | Agent Access v0 has no write operations | **CONFIRMED [V]** | `protocol-v0.md` §5.4 lists `credential-create`/`credential-update` as unimplemented open items. |
+| **A-8** | No headless approval without Bitwarden policy engine | **PARTIALLY UPDATED [V]** | `listen.rs` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`), but no headless/CLI/persistent mode yet (issues #147–#149, #156, #163). |
+| **A-9** | Free Bitwarden accounts work with `bw` & Agent Access | **CONFIRMED [V] (incl. TOTP!)** | `bitwarden.rs` uses `bw get item` (not `bw get totp`), so Free accounts work for logins AND raw `login.totp` extraction (G-03). |
+| **A-10** | Bitwarden rate limits unverified | **RESOLVED [V] (G-14)** | Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. Irrelevant to Grok Bot directly (A-4), but SpaceXAI must add rate limits to its relay. |
+
+### Open Questions (`03-prd.md` §3.9)
+
+| # | Question | Research Resolution |
+|---|----------|---------------------|
+| 1 | Native Bitwarden UserClient (desktop/mobile) timeline? | No shipped UI or announced date; open request #166 (2026-11-30). Plan MVP around `aac listen`. |
+| 2 | Production Bitwarden relay with SLA? | None today (`wss://ap.lesspassword.dev` is dev/demo only). Plan for SpaceXAI-hosted Apache-2.0 `ap-relay`. |
+| 3 | Bitwarden browser extension external fill API? | Does not exist; open request #167 (2026-11-30). Keep ADR-2 F1 with F2 slot. |
+| 4 | Approval policy for unattended routines? | In-TUI time-bounded `ApprovalCache` exists in `listen.rs`, but no headless/persistent policy yet (#147–#149, #163). Routines remain attended in MVP. |
+| 5 | Multiple connections per user? | Keep MVP = 1 active, schema ready for N (no external blocker). |
+| 6 | Connection scope (per user vs per bot)? | SpaceXAI product decision; MVP per-user with `agent_id` in audit log remains sound. |
+| 7 | Legal/DPA acceptability of transient plaintext in Fill Executor? | SpaceXAI legal decision; requires explicit privacy/DPA disclosure (G-13) and strict adherence to `INV-1..10` + `G-09`. |
+| 8 | TOTP: code or `otpauth://` URI? | **Resolved [V] (G-03):** `bitwarden.rs` returns raw `login.totp` verbatim (bare Base32 secret, `otpauth://`, or `steam://`), NOT a pre-computed code. Executor must support all formats and fail closed. |
+
+---
+
+## 6. Additional Verified Primary Sources
+
+| Source | URL | Verified Findings |
+|--------|-----|-------------------|
+| Agent Access `protocol-v0.md` | https://github.com/bitwarden/agent-access/blob/main/protocol-v0.md | Exact wire formats, `PskToken` (129 chars), `MAX_MESSAGE_AGE` (24 h), `CLOCK_SKEW_TOLERANCE` (60 s), silent drop on offline peer, multi-device fan-out, optional `credential` fields |
+| Agent Access `bitwarden.rs` | https://github.com/bitwarden/agent-access/blob/main/crates/ap-cli/src/providers/bitwarden.rs | `bw get item` usage, `uris.first()` limitation, raw `login.totp` extraction, `notes: None`, `BW_SESSION` 88-char heuristic |
+| Agent Access `listen.rs` | https://github.com/bitwarden/agent-access/blob/main/crates/ap-cli/src/command/listen.rs | In-memory `ApprovalCache` (`AutoApprove { minutes }`) |
+| Agent Access `command/mod.rs` | https://github.com/bitwarden/agent-access/blob/main/crates/ap-cli/src/command/mod.rs | `DEFAULT_RELAY_URL = "wss://ap.lesspassword.dev"` |
+| Agent Access `ap-relay/README.md` | https://github.com/bitwarden/agent-access/blob/main/crates/ap-relay/README.md | Explicit warning: *"not hardened for production"* |
+| Agent Access `LICENSE.txt` | https://github.com/bitwarden/agent-access/blob/main/LICENSE.txt | Apache License 2.0 |
+| Agent Access Issues & Releases | https://github.com/bitwarden/agent-access/issues | `v0.11.0` (2026-03-21); issues #147–#149, #156, #161–#167 |
+| Bitwarden Integrated Authenticator | https://bitwarden.com/help/integrated-authenticator/ | Free accounts can store TOTP seeds; code generation (`bw get totp`) requires Premium |
+| Bitwarden URI Match Detection | https://bitwarden.com/help/uri-match-detection/ | Base Domain (default), Host, Starts With, Regex, Exact, Never |
+| Bitwarden Trademark & Brand Guidelines | https://bitwarden.com/brand/ | Open-source license ≠ trademark license; no logo without agreement; "Bitwarden" capitalization |
+| 1Password for Agents | https://1password.com/blog/1password-for-ai-agents | Browser extension Agentic Autofill keeps LLM blind |
