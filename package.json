@@ -19,6 +19,8 @@
     "check:licenses": "bun run scripts/check-licenses.ts",
     "check:secrets": "bun run scripts/check-sops-secrets.ts",
     "verify": "bun run format:check && bun run typecheck && bun run test && bun run check:docs && bun run check:licenses && bun run check:secrets",
+    "check:release-policy": "bun scripts/check-release-policy.ts",
+    "qualify:release-please": "bun scripts/qualify-release-please.ts tools/release-please",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "generate:spec": "bun run scripts/generate-spec.ts",

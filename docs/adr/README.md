@@ -95,4 +95,6 @@ ADR-016 on acceptance supersedes only their specifically affected clauses.
 
 The user-requested offline development safeguard is documented in [ADR-019: Gitleaks and TruffleHog in Git hooks](./0019-offline-secret-scanners-in-git-hooks.md) (**Proposed**). It adds local staged/outgoing-history scanning and a narrow external-development-tool license exception without changing production gates.
 
-The receiver/controller key-authority work reserves ADR-020; the first-release candidate policy work reserves ADR-021. Next available ADR number: **ADR-022**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
+The receiver/controller key-authority work reserves ADR-020; the standalone runtime distribution review reserves ADR-022. Next available ADR number: **ADR-023**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
+
+The first-candidate automation refinement is recorded in [ADR-021: proposal-only candidate policy](./0021-proposal-only-release-candidate-policy.md) (**Proposed**). It prepares draft RC proposals without approving publication or changing GitHub permissions.

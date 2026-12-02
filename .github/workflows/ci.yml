@@ -43,6 +43,8 @@ jobs:
               - ".bunfig.toml"
               - "tsconfig*.json"
               - ".mise.toml"
+              - ".release-please-*.json"
+              - "tools/release-please/**"
 
   docs-check:
     name: Docs link & package README integrity
@@ -73,6 +75,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           cache: true
@@ -89,6 +93,14 @@ jobs:
         run: bun run format:check
       - name: TypeScript typecheck (native bun check)
         run: bun run typecheck
+      - name: Validate candidate policy and qualify the locked upstream CLI offline
+        run: |
+          bun run check:release-policy
+          bun install --cwd tools/release-please --frozen-lockfile --ignore-scripts
+          bun run qualify:release-please
+      - name: Audit the isolated external release tool dependency tree
+        working-directory: tools/release-please
+        run: bun audit
       - name: Provision pinned Chrome for Testing for required MV3 integration
         uses: ./.github/actions/setup-cft
       - name: Run unit & security tests with coverage floor

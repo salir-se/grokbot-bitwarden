@@ -470,6 +470,12 @@ Fresh promotion setup SHALL place its fixed Node/Wrangler tool configuration in 
 
 When a developer commits, the repository SHALL run pinned Gitleaks and TruffleHog against the final added/modified staged file blobs after formatter restaging. When a developer pushes, it SHALL scan every outgoing changed blob and commit message, including merge-only changes and all reachable history for new branches. Missing/erroring scanners SHALL block; no provider verification, update check or candidate-bearing output is permitted. Reviewed allowances SHALL match scanner, rule, exact path and candidate digest. This developer safeguard does not approve native activation or change application dependency licensing; the separately installed TruffleHog development executable has the explicitly requested narrow exception described in [the proposed scanner decision](adr/0019-offline-secret-scanners-in-git-hooks.md).
 
+## First-candidate proposal policy
+
+When release automation plans a candidate, it SHALL permit only `0.1.0-rc.N` with a canonical positive integer counter, beginning at `0.1.0-rc.1` from an empty manifest. It SHALL reject stable/different-window versions and human/configuration `Release-As` overrides, including applicable merged-PR override blocks. Only the workflow may freeze the validated next candidate for the pinned proposal CLI. A read-only qualification job SHALL precede a fresh tool-only write job; the token SHALL appear only in its final proposal step, without project execution or lifecycle scripts.
+
+The current workflow SHALL create/update draft proposals only, with GitHub release creation disabled. It SHALL expose failures rather than mask the current repository bot-PR permission restriction. This preparation SHALL NOT publish tags, Releases, binary/extension assets, deploy resources or approve native activation. Artifact publication, version graduation and real-vault use remain separately reviewed gates. See [policy and operator procedure](architecture/release-candidates.md).
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -766,6 +772,18 @@ As a contributor, I want normal commits and pushes to reject accidental credenti
 - Given malformed indexed source or credential-bearing unstaged diagnostics, When a hook check fails, Then both output streams stay private and later checks do not run. Native staged formatting preserves unstaged edits, respects configured ignores and temporary Git indexes, and never follows working-tree symlink targets.
 
 Evidence is the installed-hook and real-scanner outcomes plus failure/allowance tests; see [scanner architecture and limitations](adr/0019-offline-secret-scanners-in-git-hooks.md). These checks do not replace fresh human approval or runtime canary gates.
+
+## Maintainer workflow — first-candidate proposals
+
+As a maintainer, I want a reviewed draft candidate proposal before any public binary or extension publication.
+
+- Given an empty manifest and no recorded release, When the actual pinned upstream strategy runs, Then it proposes `0.1.0-rc.1` as a draft; a recorded RC advances only its canonical positive counter for fixes, features and breaking inputs.
+- Given a stable/different-window manifest, unsupported policy shape, human `Release-As` footer or applicable merged-PR override, When qualification runs, Then it blocks. The actual supported CLI SHALL prove that a workflow-owned frozen RC wins even if mutable metadata supplies a stable override after read-only validation.
+- Given tampered/extra/symlink tool inputs, a stale main SHA, failed tool installation or CLI error, When a proposal is attempted, Then it fails with fixed diagnostics. Source checkout/tests and tool installation SHALL run without write identity; only the final tool-only step receives that identity.
+- Given the current GitHub bot-PR restriction, When the write step reaches PR creation, Then the permission failure remains visible and no setting changes automatically. Given passing local qualification, Then no real GitHub write is inferred from synthetic SCM evidence.
+- Given the proposal-only pipeline, When it succeeds, Then it creates/updates only a draft RC PR and no tag, GitHub Release or public asset. Publishing, stable graduation and native activation require their separate artifact/security approvals; only the qualified proposal command may run.
+
+[The candidate runbook](architecture/release-candidates.md) records the current restriction, exact tool qualification and remaining publication gates.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 
