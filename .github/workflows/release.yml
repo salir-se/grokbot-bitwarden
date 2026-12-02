@@ -146,13 +146,19 @@ jobs:
               sys.exit(1)
           # END_RELEASE_TOOL_CHECK
           PY
+      - name: Write the trusted Bun configuration in the actual tool directory
+        id: toolchain
+        run: |
+          tool_dir="$RUNNER_TEMP/gbb-release-tools"
+          cat > "$tool_dir/mise.toml" <<'MISE'
+          [tools]
+          bun = "1.4.5"
+          MISE
+          printf 'MISE_TRUSTED_CONFIG_PATHS=%s\n' "$tool_dir" >> "$GITHUB_ENV"
       - name: Install only the pinned Bun toolchain in the empty tool directory
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           working_directory: ${{ runner.temp }}/gbb-release-tools
-          mise_toml: |
-            [tools]
-            bun = "1.4.5"
           github_token: ""
           persist_github_token: false
           cache: false
@@ -168,6 +174,7 @@ jobs:
           GH_TOKEN: ""
         run: bun install --frozen-lockfile --production --ignore-scripts
       - name: Propose the frozen candidate with write identity only here
+        working-directory: ${{ runner.temp }}/gbb-release-tools
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ github.sha }}

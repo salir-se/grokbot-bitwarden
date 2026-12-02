@@ -207,10 +207,78 @@ test("write identity is isolated from checkout, project execution and tool insta
   ).toBe(false);
 
   // Then: installation has no lifecycle scripts or cached project state, and the final command is the same qualified proposal-only adapter
-  expect(steps[1].with.cache).toBe(false);
-  expect(steps[1].with.env).toBe(false);
-  expect(steps[1].with.github_token).toBe("");
-  expect(steps[2].run).toContain("--frozen-lockfile --production --ignore-scripts");
+  const action = steps.find((step: any) => step.uses?.startsWith("jdx/mise-action"));
+  const installation = steps.find((step: any) =>
+    step.run?.includes("bun install --frozen-lockfile --production"),
+  );
+  expect(action.with.cache).toBe(false);
+  expect(action.with.env).toBe(false);
+  expect(action.with.github_token).toBe("");
+  expect(action.with.mise_toml).toBeUndefined();
+  expect(installation.run).toContain("--frozen-lockfile --production --ignore-scripts");
   expect(steps.at(-1).run).toBe(policy.steps.at(-1).run);
   expect(steps.at(-1).run).not.toContain('"github-release"');
 });
+
+test("trusted tool setup resolves its pin from the tool directory without changing the caller workspace or environment", async () => {
+  // Given: the checkout-free job has separate workspace and tool directories and no global mise configuration
+  const parsed = Bun.YAML.parse(workflow) as any;
+  const setup = parsed.jobs.proposal.steps.find((step: any) => step.id === "toolchain");
+  expect(typeof setup?.run).toBe("string");
+  const scratch = await mkdtemp(join(tmpdir(), "gbb-release-toolchain-config-"));
+  const workspace = join(scratch, "workspace");
+  const runner = join(scratch, "runner-temp");
+  const toolchain = join(runner, "gbb-release-tools");
+  const githubEnv = join(scratch, "own-github-env");
+  for (const path of [workspace, toolchain]) await mkdir(path, { recursive: true });
+  const global = join(scratch, "global.toml");
+  await Bun.write(global, "");
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => ["HOME", "LANG", "PATH", "TMPDIR"].includes(key)),
+  );
+  Object.assign(env, {
+    RUNNER_TEMP: runner,
+    GITHUB_WORKSPACE: workspace,
+    GITHUB_ENV: githubEnv,
+    MISE_GLOBAL_CONFIG_FILE: global,
+    MISE_SYSTEM_CONFIG_FILE: global,
+    MISE_CONFIG_DIR: join(scratch, "config"),
+    MISE_DATA_DIR: join(scratch, "data"),
+    MISE_CACHE_DIR: join(scratch, "cache"),
+    MISE_STATE_DIR: join(scratch, "state"),
+    MISE_PARANOID: "1",
+    XDG_CONFIG_HOME: join(scratch, "xdg-config"),
+    XDG_CACHE_HOME: join(scratch, "xdg-cache"),
+    XDG_STATE_HOME: join(scratch, "xdg-state"),
+  });
+  async function execute(args: string[], cwd: string) {
+    const child = Bun.spawn(args, { cwd, env, stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+    const [code, out] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).arrayBuffer(),
+    ]);
+    if (code !== 0 || child.signalCode) throw new Error("Isolated setup/configuration failed");
+    return out;
+  }
+  try {
+    // When: the actual trusted workflow setup runs before the action in the separate workspace
+    await execute(["bash", "-e", "-c", setup.run], workspace);
+    expect(await Bun.file(join(workspace, "mise.toml")).exists()).toBe(false);
+    expect(await Bun.file(githubEnv).text()).toBe(`MISE_TRUSTED_CONFIG_PATHS=${toolchain}\n`);
+    env.MISE_TRUSTED_CONFIG_PATHS = toolchain;
+    const consumer = parsed.jobs.proposal.steps.at(-1);
+    const consumerDirectory =
+      consumer["working-directory"]?.replace("${{ runner.temp }}", runner) ?? workspace;
+    const tools = JSON.parse(
+      await execute([Bun.which("mise")!, "ls", "--json"], consumerDirectory),
+    );
+
+    // Then: the real manager discovers the exact Bun pin in the intended directory without a global fallback
+    expect(Object.keys(tools)).toEqual(["bun"]);
+    expect(tools.bun[0].version).toBe("1.4.5");
+    expect(tools.bun[0].source.path).toBe(join(toolchain, "mise.toml"));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 30_000);
