@@ -236,8 +236,15 @@ test("installed hooks keep malformed source private, preserve partial staging an
   })
     .stdout.toString()
     .trim();
+  const pinnedHookVersion = (await Bun.file(join(project, ".mise.toml")).text()).match(
+    /^lefthook = "(\d+\.\d+\.\d+)"$/m,
+  )?.[1];
+  expect(pinnedHookVersion).toBeDefined();
+  expect(Bun.spawnSync([lefthook, "version"]).stdout.toString().trim()).toBe(pinnedHookVersion!);
   const env = {
     ...scannerEnv(),
+    CI: "true",
+    GITHUB_ACTIONS: "true",
     PATH: [dirname(lefthook), ...tools, process.env.PATH].join(":"),
     LEFTHOOK_CONFIG: join(root, ".lefthook.yml"),
   };
