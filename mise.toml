@@ -7,7 +7,13 @@ lefthook = "latest"
 sops = "latest"
 age = "latest"
 
+[settings.sops]
+rops = false
+strict = false
+
 [env]
+APP_ENV = "local"
+CONFIG_PROFILE = "local"
 GROKBOT_ENV = "development"
 # Project-unique age private key (stored in git-ignored `.secrets/age.key`, not user/system profile)
 SOPS_AGE_KEY_FILE = "{{config_root}}/.secrets/age.key"

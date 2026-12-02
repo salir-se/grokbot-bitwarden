@@ -1,0 +1,215 @@
+# Testing Strategy
+
+`grokbot-bitwarden` uses a full, layered test pyramid aligned with
+[`09-test-plan.md`](../spec/09-test-plan.md). Every layer has a specific purpose — do not repeat the
+same assertion at two layers. One test per feature is exempt from that rule and mandatory: its
+[outcome test](#outcome-tests).
+
+All TypeScript/Bun unit, contract, protocol, integration, and security suites run on **Bun test**
+(`bun test`). All browser E2E suites run on **Flashwright** against the local `login-lab` test harness
+(never Vitest or Playwright).
+
+---
+
+## Test Pyramid
+
+Mapped directly to [`09-test-plan.md` §9.1–9.6](../spec/09-test-plan.md):
+
+| Level | Tooling | Scope | Reference |
+| --- | --- | --- | --- |
+| 1. Unit | `bun test` | `packages/common` (`SecretBytes`, `redactLeakedTokens`, ULIDs, `KeychainError`), `arktype` schemas (`'+': 'reject'`), routing algorithm, exhaustive state-machine transition tables, eTLD+1 / host-binding logic, error mapping, TTL/zeroize timers | `09-test-plan.md` §9.1 |
+| 2. Contract | `bun test` + JSON Schema / `arktype` + golden files | Every tool input/output/error against [`06-tool-contracts.md`](../spec/06-tool-contracts.md); approval-note schema; additive-only regression check on `FillCredential` for 1Password (`09-test-plan.md` §9.6) | `09-test-plan.md` §9.1, §9.6 |
+| 3. Protocol / FUC | `bun test` + Fake UserClient (FUC) | `Noise_NNpsk2` PSK handshake, `XChaCha20-Poly1305` request/response, replay/reordering (`T-SEC-04`), 24 h rekey, +90 s clock skew, malformed frames, unknown message types (`NFR-11`), scripted approve/deny/delay/locked/ambiguous (`T-APR-01..08`) | `09-test-plan.md` §9.1–9.4 |
+| 4. Integration / Vaultwarden E2E | `bun test` + local `ap-relay` + `aac listen --provider example` / Vaultwarden container | Real tunnel end-to-end without a production vault (`T-CON-01..07`, `T-REQ-01..06`, `T-REV-01..05`, `T-NET-01..03`, `T-DAT-01..03`, `T-AUD-01..02`); real-client compatibility record for stock `aac` | `09-test-plan.md` §9.1, §9.4 |
+| 5. Browser E2E | **Flashwright** + local HTTPS `login-lab` | Box-browser fill/submit flows across `/simple`, `/two-step`, `/spa`, `/iframe-same`, `/iframe-cross`, `/redirect-offsite`, `/picker`, `/otp`, `/signup`, `/maxlen` (`T-FIL-01..11`), concurrent fill barriers, post-fill masking (`T-SEC-10`, `T-SEC-15`), decoy/GET/off-origin rejection (`T-SEC-16`) | `09-test-plan.md` §9.1–9.4 |
+| 6. Security Canary | `bun test` + FUC + heap/artifact scanner + isolation harness | All release-blocking security gates **`T-SEC-01..19`** (canary leak scan across all artifacts, schema fuzz, token-in-chat redaction, executor & browser CDP isolation `T-SEC-05`/`05b`, host binding, approval policy `T-SEC-17`, local scrubber `T-SEC-18`, denial retry `T-SEC-19`) | `09-test-plan.md` §9.4, [Security Principles](./security-principles.md) |
+| 7. Chaos | `bun test` + fault-injection proxy | Relay kill, peer drop, Fill Executor restart reconciliation (`T-EXP-04`), unreachable executor on disconnect (`T-REV-05`), KMS failure, lost submit ack (`T-FIL-10`) | `09-test-plan.md` §9.1, §9.4 |
+| 8. Load & Soak | `k6` | `NFR-1/2/3/6/7` latency at p95 under 100+ concurrent connections (FUC with 200 ms think time), heartbeat `degraded` (≤100 s) and recovery (≤60 s), 24 h soak across a rekey boundary | `09-test-plan.md` §9.5 |
+
+> **Release gate reminder (`SEC-2`):** Passing Fake UserClient or `--provider example` suites proves
+> Grok Bot's protocol and fill logic, but does **not** satisfy the fresh-approval UserClient gate for
+> real-vault activation (`09-test-plan.md` §9.8).
+
+---
+
+## Outcome Tests
+
+A green pyramid proves what individual functions do. It does not prove the feature works end-to-end.
+Defects hide in the seams: a background alarm that skips every job, a flag default that turns a handler
+into a no-op, a fake that omits a constraint the real DB enforces, or a renamed log line that silently
+blinds an alert.
+
+These **8 Outcome Test Rules** apply to every feature, at every level:
+
+1. **Name the outcome, and test it.** Every feature states the user-visible outcome ("when the user
+   approves in Bitwarden, the Fill Executor types the credentials into `login-lab` and zeroizes them
+   without leaking a single canary byte") and has one **outcome test** that fails unless that outcome
+   occurs. It drives the real entrypoint (tool handler, HTTP/Worker route, Durable Object `fetch()` /
+   `alarm()`, Cron `scheduled()`, CLI command) and asserts the real side effect, using fakes only at
+   external vendors (KMS, Bitwarden UserClient via FUC). Name the file **`*.outcome.test.ts`**, or mark
+   `// Outcome test:` in its header.
+2. **A skip is not an outcome.** A test that asserts a skip, fallback, guard, or no-op (e.g.,
+   `FEATURE_DISABLED`, `APPROVAL_POLICY_UNVERIFIED`, or `RATE_LIMITED`) documents a refusal. It never
+   counts as the feature's outcome test, and a feature whose only tests assert refusals is untested.
+   When a refusal test pins a temporary limitation (such as P2 write protocol `D-3` or `SEC-2` stock
+   `aac` gating), link the tracking issue/decision that removes it.
+3. **Test the flag state the environments have.** Server and executor code is not only tested at coded
+   defaults (`credential_provider_bitwarden = false`), which turn the feature off. Every feature's
+   outcome test runs with **release flags ON** (`credential_provider_bitwarden = true` and any phase
+   flags active in staging/production). If a flag combination turns the feature into a no-op, fix it or
+   document it explicitly. Outcome tests for paths not gated by any flag declare
+   `// outcome-flags: <why no flag gates this path>` in their header.
+4. **Fakes carry a contract.** A fake of another service, storage adapter, KMS wrapper, or the Fake
+   UserClient (FUC) must offer what the real implementation offers and refuse what the real
+   implementation refuses. Either run the fake and the real implementation through the same shared
+   contract test suite, or pair the fake with at least one integration test through the real binding
+   (real `ap-relay`, real `bun:sqlite`/D1 schema, real `aac` compatibility check).
+5. **Background, Durable Object, and Cron handlers are a level.** Cloudflare Durable Object `alarm()`
+   handlers (grant TTL expiry, heartbeat watchdog, denial-pause expiry), Cron `scheduled()` handlers
+   (30-day tombstone and 90-day audit retention purges), and async notification workers have no browser
+   to notice when they silently stop running. Each must have an outcome test that invokes the exported
+   `scheduled()` / `alarm()` / queue handler directly and asserts both the persisted state change and
+   the emitted structured log event.
+6. **Round trip for data tools and migrations.** A database migration is applied to a fresh database
+   and read back (`T-DAT-01`, `T-DAT-02`); a backup containing a subsequently disconnected session is
+   restored and tested against the independent revocation record (`T-DAT-03`); an encrypted `sops`
+   config is decrypted and validated by the startup schema. Asserting the bytes written is not enough.
+7. **Ran once for real.** A feature with no UI (relay presence extension, TTL reaper, audit retention
+   cron, restart reconciler) is done only when it has run once in staging (or local-first full stack
+   for pre-staging milestones) and the PR records the real execution evidence (structured log line,
+   audit row, or command output). Asynchronous handlers also ship with alerts on **silence** (it never
+   ran) and on **skips** (it ran and did nothing).
+8. **An alert is tied to the line it reads.** Any operational monitor or alert matching a structured
+   log message, metric name, or `ErrorCode` (e.g., disconnect cleanup deadline missed `FR-13`, heartbeat
+   loss rate `NFR-9`, canary scrubber hit `SEC-12`, replay drop `T-SEC-04`) must have a unit test that
+   imports or exercises the emitting code and fails if that log key or reason code is renamed or
+   removed.
+
+---
+
+## Tests Are Atomic
+
+A test owns its inputs and passes in any order — alone, in parallel, or after any other test in its
+file. A test that passes only because an earlier test left behind a mock implementation, a module-level
+cache entry, a fake clock, or a DB row is a record of one execution order, not a contract.
+
+- **Reset implementations, not just call counts.** In `bun:test`, always restore spies and reset mock
+  implementations in `afterEach` (`mock.restore()` / explicit factory resets) so a per-test override
+  never leaks into the next test. Give every injected mock a safe default implementation rather than
+  returning `undefined`.
+- **Isolate module-level caches and singletons.** Heartbeat status caches (`NFR-3`), denial-rate sliding
+  windows (`SEC-11`), and Fill Executor in-memory grant maps (`FR-9`) must be instantiated per test or
+  explicitly cleared and zeroized in `afterEach`.
+- **Control time explicitly.** Any test covering grant TTL (300 s / 900 s), approval timeout
+  (30..600 s), heartbeat keepalive (45 s), or denial-pause windows (600 s) must use an injectable clock
+  or fake timers — never real wall-clock `setTimeout` sleeps.
+- **Keep imports static.** Avoid dynamic `await import(...)` inside individual test bodies; module
+  load cost belongs to file startup, not the first test's execution budget.
+- **Prove order independence.** Verify new and modified test files pass both in isolation
+  (`bun test <file>`) and under randomized execution order (`bun test --randomize` across multiple
+  seeds in CI).
+
+---
+
+## Human Readability First
+
+Every unit test divides itself with `Given / When / Then / And` comments that describe each step at a
+high level:
+
+```ts
+// Given: an active Bitwarden grant bound to https://login-lab.test for user A
+// When: user B attempts FillCredential with user A's grant ID
+// Then: FillCredential rejects with GRANT_GONE and emits zero keystrokes
+// And: the original grant remains intact and unexposed to user B
+```
+
+Validation rule: reading only the `Given / When / Then / And` comments must be enough to understand
+**why the test exists, what scenario is tested, how it is exercised, and what outcome is expected**. If
+it is not, improve the comments or split the test.
+
+---
+
+## Rules of Thumb
+
+- **Prove a rule at the cheapest level that can.** Test `SecretBytes` zeroization, eTLD+1 matching,
+  state-machine transitions, and `arktype` schema rejection at Level 1 (Unit), not by spinning up
+  Flashwright. Reserve Flashwright for real browser form, frame, focus, masking, and redirect behavior.
+- **Never wait under a shorter clock than the test's own budget.** When awaiting async events in
+  integration or Flashwright tests, wait on explicit state transitions or DOM/network events — never
+  hard-coded `sleep(500)` delays that flake on loaded CI runners.
+- **Treat structured logs as primary verification, not noise.** Assert the allow-listed structured log
+  fields and absence of canary secrets (`T-SEC-01`) with the same rigor as return values.
+- **Never use real Bitwarden credentials in automated suites.** Every automated test uses synthetic
+  canary credentials (`canary.user@example.test`, per-run `CNRY-<24 chars>`, fixed test TOTP
+  `JBSWY3DPEHPK3PXP` per `09-test-plan.md` §9.2).
+
+---
+
+## Suite Health: Two Non-Negotiable Invariants
+
+These invariants hold for every package at every level. A green `bun test` run that violates either one
+is still a broken run.
+
+### 1. A passing test prints nothing
+
+Console output on a *passing* test is a defect: it buries real failures under noise and trains engineers
+to ignore logs.
+
+- Shared test setup buffers `console.*` and structured logger output per test, discards the buffer on
+  pass, and flushes it to `stderr` only when a test fails — so every failing assertion arrives with the
+  exact log lines that led to it.
+- A test that explicitly spies on a logger or console keeps its spy intact.
+- **Fix the cause, not the symptom.** Unexpected stderr/stdout during a passing test usually signals a
+  real bug (an unhandled promise rejection, a leaked timer firing after teardown, a missing test env
+  binding, or an uncaught warning). Fix the root cause — never delete a production structured log line
+  that observability depends on.
+
+### 2. No unit test takes longer than 300 ms
+
+300 ms is the hard per-test budget for Level 1 (Unit) and Level 2 (Contract) tests. A slow unit test is
+almost always a design signal, not an inherent cost:
+
+| Symptom | Real cause | Fix |
+| --- | --- | --- |
+| 300 ms–1 s per DB test | Replaying all SQL migrations from scratch in `beforeEach` | Clone a pre-migrated in-memory or temporary `bun:sqlite` snapshot per test; clean up in `afterEach` |
+| Seconds on TTL / retry / backoff tests | Real `setTimeout` waiting on wall-clock time | Inject a deterministic clock or use fake timers with zero base delay |
+| Slow crypto / handshake unit tests | Re-running full key-derivation/scrypt or spawning child processes per case | Use fast unit fixtures for non-crypto logic; isolate real KDF/process tests to dedicated protocol/integration suites |
+| Mega-suite over budget | Testing pure validation/routing rules through Flashwright or full HTTP boot | Push pure rules down to Level 1 (`bun test`), keep one Flashwright/integration test for the real wiring |
+
+Raising a test timeout is not a fix — it hides the breach. Legitimately slower tests (integration,
+Flashwright E2E, chaos, k6 soak) live in their dedicated layers/lanes with explicit budgets.
+
+---
+
+## External Calls and SQL Inspection
+
+Every external communication — `fetch`, relay WebSocket frames, KMS encrypt/decrypt calls, and database
+queries (`bun:sqlite` / Cloudflare D1) — is both a correctness and a latency/cost concern.
+
+- **Assert external call count and shape.** Every test that crosses a network or service boundary
+  asserts both *how many* calls were made and their exact payload shape. This catches refactors that
+  double KMS round-trips, violate `NFR-3` (e.g., `GetCredentialProviderStatus` making a network hop to
+  the UserClient when it must read cached state only), or send duplicate `credential-request` frames.
+- **Inspect generated SQL.** Every repository/storage function backed by `bun:sqlite` or Cloudflare D1
+  has at least one test that captures and inspects its executed SQL statements:
+  - Query count (no N+1 loops on batch login requests or audit log queries).
+  - No `SELECT *` (explicit column projection only — prevents accidental secret/key-column fetches).
+  - Parameterized bindings only (no string interpolation).
+  - Index usage verified via `EXPLAIN QUERY PLAN` on hot paths (connections by `user_id`, grants by
+    `entry_id`/`expires_at`, audit log by `user_id` + `created_at`).
+
+---
+
+## Test Infrastructure Notes
+
+- **Runner & browser harness:** All JS/TS tests use **`bun test`**. Browser E2E tests in
+  `packages/e2e-tests` use **Flashwright** against the local `login-lab` HTTPS server.
+- **Workspace quality gate (`bun run check`):** Runs Biome lint/format check, TypeScript typecheck
+  (`tsc --noEmit`), `bun test`, documentation link verification (`scripts/check-docs-links.ts`), and
+  permissive license enforcement (`scripts/check-licenses.ts`).
+- **Artifacts directory (`.output/`):** All generated test artifacts — coverage reports, Flashwright
+  traces/screenshots, canary leak capture dumps, and k6 load/soak summaries — are written strictly to
+  the gitignored `.output/` directory so the repository stays clean.
+- **Coverage and security gates:** Deployable services/workers enforce coverage thresholds in CI while
+  `T-SEC-01..19` and `bun audit --audit-level=critical` act as hard release blockers
+  ([ADR-0012](../adr/0012-github-actions-cicd-and-release-cycle.md)).
