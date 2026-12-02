@@ -9,6 +9,81 @@ import { promotionVerifier } from "./promotion-verifier.ts";
 const sourceSha = "a".repeat(40);
 const digest = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 
+test("fresh promotion setup selects pinned tools from the actual execution directory", async () => {
+  // Given: a fresh runner has separate empty workspace and toolchain directories.
+  const root = await mkdtemp(join(tmpdir(), "gbb-promotion-tools-"));
+  const workspace = join(root, "workspace");
+  await mkdir(workspace);
+  const workflow = Bun.YAML.parse(
+    await readFile(new URL("../../.github/workflows/deploy.yml", import.meta.url), "utf8"),
+  ) as any;
+  try {
+    for (const name of ["dry-run", "promote"]) {
+      const runner = join(root, name);
+      await mkdir(runner);
+      const steps = workflow.jobs[name].steps;
+      const toolchain = join(runner, "gbb-toolchain");
+      const setup = Bun.spawn(["bash", "-e", "-c", steps[0].run], {
+        cwd: workspace,
+        env: { ...process.env, RUNNER_TEMP: runner, GITHUB_ENV: join(runner, "github-env") },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [, , setupExit] = await Promise.all([
+        new Response(setup.stdout).text(),
+        new Response(setup.stderr).text(),
+        setup.exited,
+      ]);
+      expect(setupExit).toBe(0);
+
+      // When: Mise reads the same directory used by installation and final Wrangler execution.
+      expect(await Bun.file(join(toolchain, "mise.toml")).exists()).toBe(true);
+      expect(await readFile(join(runner, "github-env"), "utf8")).toBe(
+        `MISE_TRUSTED_CONFIG_PATHS=${toolchain}\n`,
+      );
+      const globalConfig = join(runner, "empty-global.toml");
+      await writeFile(globalConfig, "");
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => !/^(?:MISE_|GIT_|GH_TOKEN$|GITHUB_TOKEN$|CLOUDFLARE_API_TOKEN$)/.test(key),
+        ),
+      );
+      const selected = Bun.spawn(["mise", "ls", "--json", "--current"], {
+        cwd: toolchain,
+        env: {
+          ...env,
+          MISE_GLOBAL_CONFIG_FILE: globalConfig,
+          MISE_DATA_DIR: join(runner, "data"),
+          MISE_CACHE_DIR: join(runner, "cache"),
+          MISE_STATE_DIR: join(runner, "state"),
+          MISE_TRUSTED_CONFIG_PATHS: toolchain,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, , exit] = await Promise.all([
+        new Response(selected.stdout).text(),
+        new Response(selected.stderr).text(),
+        selected.exited,
+      ]);
+
+      // Then: tools resolve without loading repository configuration or exporting project environment.
+      expect(exit).toBe(0);
+      const tools = JSON.parse(out);
+      expect(tools.node[0].version).toBe("26.14.0");
+      expect(tools["npm:wrangler"][0].version).toBe("4.170.0");
+      const action = steps.find((step: any) => step.uses?.startsWith("jdx/mise-action@"));
+      expect(action.with.mise_toml).toBeUndefined();
+      expect(action.with.env).toBe(false);
+      expect(action.with.working_directory).toBe("${{ runner.temp }}/gbb-toolchain");
+      expect(steps.at(-1)["working-directory"]).toBe(action.with.working_directory);
+    }
+  } finally {
+    // And: isolated configuration, cache and workspace state is removed.
+    await rm(root, { recursive: true, force: true });
+  }
+}, 10000);
+
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "gbb-promotion-"));
   const artifact = join(root, "artifact");
