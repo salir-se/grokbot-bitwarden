@@ -15,6 +15,9 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 | [ADR-007](./0007-self-hosted-hardened-ap-relay-with-presence.md) | Self-Hosted Hardened `ap-relay` with Peer-Presence Extension and Rate Limiting | Proposed | 2026-12-02 | Relay Infrastructure (G-01/G-04/G-14) |
 | [ADR-008](./0008-browser-cdp-control-plane-isolation.md) | Box Browser CDP Control-Plane Isolation from Agent Shell | Proposed | 2026-12-02 | Sandbox Security Gate (G-09) |
 | [ADR-009](./0009-credential-provider-abstraction-and-dispatch.md) | Multi-Provider `CredentialProvider` Abstraction and `entry_id` Prefix Dispatch | Proposed | 2026-12-02 | Tool Service & Extensibility |
+| [ADR-010](./0010-polyglot-monorepo-structure.md) | Polyglot Monorepo Architecture for Core Crates, Test Harnesses, and Companion Plugin | Accepted | 2026-12-02 | Repository & Workspace Structure |
+| [ADR-011](./0011-local-first-single-laptop-runtime.md) | Local-First Single-Laptop Execution Architecture | Accepted | 2026-12-02 | Local Dev & Runtime Parity |
+| [ADR-012](./0012-github-actions-cicd-and-release-cycle.md) | Optimal-Speed GitHub Actions CI/CD and Clean Release Cycle | Accepted | 2026-12-02 | CI/CD, Security Gates & Releases |
 
 ## 2. Technology Radar Summary
 
@@ -29,6 +32,9 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 | ADR-007 | Self-Hosted Hardened `ap-relay` (Apache-2.0) + managed presence profile v1 | **TRIAL** | Baseline MVP relay; adds presence & rate limiting. (Stock `wss://ap.lesspassword.dev` demo relay is **HOLD**.) |
 | ADR-008 | Host-Isolated Browser Namespace + Filtered `computerUse` RPC Broker | **ADOPT** | Mandatory security gate (`T-SEC-05b`) for ADR-002 F1. (Agent-reachable `localhost:9222` CDP is **HOLD**.) |
 | ADR-009 | `CredentialProvider` Registry + `bwg_` `entry_id` Prefix Dispatch | **ADOPT** | Backward-compatible multi-provider boundary mirroring 1Password and supporting future providers (e.g., Dashlane). |
+| ADR-010 | Polyglot Monorepo (Rust Cargo Workspace + pnpm Workspace) | **ADOPT** | Single repo for Rust crates, TS packages, shared JSON Schemas/Protobuf, and docs; unified permissive-license policy (`deny.toml`). |
+| ADR-011 | Local-First Execution (`justfile` + Docker Compose + `KmsProvider`/`RelayBackplane` traits) | **ADOPT** | Full stack runnable on one laptop; `local-dev` mocks excluded at compile time (`--no-default-features`) from prod builds. |
+| ADR-012 | Path-Filtered GitHub Actions + `cargo-nextest`/`rust-cache` + `release-please` | **ADOPT** | `< 30 s` doc PRs, `< 4 min` code PRs, `cargo-deny` GPL/AGPL hard-fail, automated SemVer releases + CycloneDX SBOM + SLSA provenance. |
 
 ## 3. Y-Statement Summaries
 
@@ -41,6 +47,9 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 - **ADR-007**: In the context of routing Agent Access traffic reliably while supporting cached `user_client_online` status and immediate `USER_CLIENT_OFFLINE` errors, facing a non-production default demo relay (`wss://ap.lesspassword.dev`) that lacks rate limiting and silently drops offline-peer frames (G-01/G-04/G-14), we decided for a **SpaceXAI-operated, hardened Apache-2.0 `ap-relay` with backwards-compatible managed presence profile v1 extensions** to achieve production availability, abuse protection, and immediate offline detection without forking `aac listen`, accepting relay operational ownership and an extra `--relay` CLI flag for MVP users.
 - **ADR-008**: In the context of executing CDP-based credential fills from the isolated Fill Executor (ADR-002), facing the critical threat that an agent Shell in the same container could attach to `localhost:9222` and intercept plaintext passwords (G-09), we decided for **strict namespace and host-only Unix socket isolation of the box browser's CDP control plane with a filtered `computerUse` RPC broker** to enforce INV-2 end-to-end and gate release on `T-SEC-05b`, accepting sandbox runtime refactoring and reduced in-container debugging convenience.
 - **ADR-009**: In the context of adding Bitwarden alongside 1Password in `cursor.keychain` without regressing existing tools or skills, facing multi-provider routing ambiguity and future provider extensibility (e.g., Dashlane), we decided for a **`CredentialProvider` registry interface, `bwg_` `entry_id` prefix dispatch in `FillCredential`, and deterministic status routing** to achieve zero-regression 1Password parity and clean extensibility, accepting provider-specific `Request<Provider>*` tool names and strict prefix discipline.
+- **ADR-010**: In the context of coordinating Rust core crates (`ap-relay`, `fill-executor`, `fake-user-client`), TypeScript packages (`login-lab`, `mcp-plugin`, E2E), shared schemas/Protobuf, and specs, facing contract drift and license-governance risk, we decided for a **single polyglot monorepo (Cargo + pnpm workspaces)** to achieve atomic cross-layer PRs and unified permissive-license enforcement, accepting disciplined CI path filtering.
+- **ADR-011**: In the context of developing and testing a cloud-KMS/multi-AZ-relay/browser-CDP security stack, facing high onboarding friction if cloud accounts are required locally, we decided for a **local-first single-laptop architecture using pluggable `KmsProvider`/`RelayBackplane` traits and `justfile` + Docker Compose** to achieve `< 15 s` zero-cloud local E2E execution while compile-time gating (`--no-default-features`) dev mocks out of production binaries.
+- **ADR-012**: In the context of building, testing, and releasing a polyglot security monorepo on GitHub, facing slow Rust rebuilds and strict supply-chain/license requirements, we decided for **tiered path-filtered GitHub Actions (`rust-cache`, `cargo-nextest`, `cargo-deny`) with `release-please` SemVer releases, SBOMs, and SLSA provenance** to achieve sub-5-minute PR feedback and auditable, repeatable releases, accepting Conventional Commit PR discipline.
 
 ## 4. ADR Dependency Graph
 
@@ -83,11 +92,16 @@ ADR-001 (Agent Access Protocol v0 Transport)
      ├── Calls:       ADR-002 (FillBackend via bwg_ prefix)
      ├── Exposes:     ADR-004 & ADR-007 (status, approval notes, presence)
      └── Protected:   ADR-008 (CDP isolation across all providers)
+
+Engineering & Delivery Foundations (Accepted):
+ADR-010 (Polyglot Monorepo: Cargo + pnpm + shared schemas/proto)
+├──→ ADR-011 (Local-First Single-Laptop Execution via traits + justfile + Compose)
+└──→ ADR-012 (Path-Filtered GitHub Actions CI/CD + release-please + SBOM/SLSA)
 ```
 
 ---
 
-*Next available ADR number: **ADR-010**. Follow the [`adr-architect`](../../.agents/skills/adr-architect/SKILL.md) skill conventions when adding or superseding records.*
+*Next available ADR number: **ADR-013**. Follow the [`adr-architect`](../../.agents/skills/adr-architect/SKILL.md) skill conventions when adding or superseding records.*
 
 
 **v3 interpretation:** Technology Radar labels describe proposed technology choices; they do not accept these ADRs or authorize launch. Fresh-human approval, real browser isolation, native platform participation, managed relay compatibility, and backup/restore policy remain the activation gates in the [PRD](../spec/03-prd.md#310-delivery-gates-and-proposed-baseline).

@@ -23,7 +23,8 @@ The v3 pack is a proposed first-party integration, not an implemented connector.
 ## 2. Architecture Decision Records (`docs/adr/`)
 Extracted and structured via the `adr-architect` skill:
 - [ADR Index, Technology Radar & Dependency Graph](adr/README.md)
-- `ADR-001` through `ADR-009` (all 6 explicit ADRs enriched with v2 gap remediations + 3 triggered architectural ADRs for self-hosted `ap-relay`, browser CDP isolation, and `CredentialProvider` abstraction)
+- `ADR-001` through `ADR-009` (Proposed — explicit ADRs + triggered architecture ADRs for self-hosted `ap-relay`, browser CDP isolation, and `CredentialProvider` abstraction)
+- `ADR-010` through `ADR-012` (Accepted — polyglot monorepo structure, local-first single-laptop execution, and path-filtered GitHub Actions CI/CD + release cycle)
 
 ## 3. Requirements & Specification Brainstorming Analysis (`docs/brainstorming/`)
 Generated via the `brainstorming-orchestrator` skill:
