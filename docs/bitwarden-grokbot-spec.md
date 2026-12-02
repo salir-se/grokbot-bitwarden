@@ -498,6 +498,16 @@ For the local qualification, management must create a fresh target and install v
 
 Status: the targeted compiled HTTPS journey passed 96 assertions, with separate actual DOM/Broker outcomes and reciprocal review. Combined latest-main full gates passed; root independent closure and normal hooks remain required before the source commit. The [local fill decision](adr/0023-local-receiver-fill-and-independent-effect-witness.md) and [private profile contract](spec/13-extension-autofill-profile.md#138-local-fill-operation-profile) record the exact scope. Production activation, real UserClient fresh approval, platform registration/isolation and artifact publication retain their separate gates.
 
+## Local managed metadata discovery (PR-10)
+
+The local native profile adds a working two-stage discovery path without changing the existing P2 product classification or the public MCP companion. The owner must explicitly configure the actual paired peer for our `gbb-managed-discovery-v1` profile through independent trusted management. Stock or unconfigured clients remain unavailable and receive no speculative extension frames. An explicitly configured but disabled profile returns `FEATURE_DISABLED` before querying the peer.
+
+Search publishes only at most ten opaque references, sanitized names and registrable hosts. Raw IDs remain volatile in the extension receiver, fully bound to the user/connection/conversation/agent/browser/epoch and an original absolute lifetime of at most 300 seconds. A persistent independent authority enforces at most 30 query attempts per rolling hour across contexts, restarts and re-enrollment; an application flag or restored controller journal cannot authorize or reset it.
+
+Selecting an opaque reference still requires a separate exact-item request and the existing exact-origin fill guards. Our managed release nests the pinned upstream `query:{id}` shape in one correlated custom request/reply; it never substitutes a domain query. The test peer requires an explicit one-shot owner-fixture decision and attests only that scripted protocol event. Every fixture keeps `production:false` and `fresh_approval_verified:false`. Real Bitwarden fresh-human approval and hosted Grok Bot capability remain independent activation gates.
+
+Fresh receiver-signed nonces bind authority checks before and after asynchronous peer work. Permits last at most five seconds and never extend an original operation deadline. Opt-out/revoke invalidate pending work and old mappings on observation; the authority transaction defines the short lease's linearization point, so a change immediately after issuance is not promised to cancel an already issued check instantaneously. Unknown authority or cleanup refuses further disclosure and preserves explicit uncertainty. See [the managed discovery decision](adr/0025-local-managed-discovery-and-targeted-release.md) and [implementation/evidence handoff](plan/pr10-discovery-module-handoff.md).
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -849,6 +859,19 @@ These are PR-09 acceptance obligations; implementation and combined qualificatio
 - AC-21.11 Given a fresh local fenced page, When it tries new dedicated/shared/service workers, popups or hostile submit/formdata/AJAX destinations, Then enforced browser policy blocks the tested escapes before input is permitted. Missing enforcement fails closed. This does not claim arbitrary non-HTTP transport or compromised-host containment.
 - AC-21.12 Given actual compiled authority/controller/Browser Host processes, a real local Worker relay, genuine HTTPS and canary samples, When the complete native/AJAX/multi-step journey and failure cases run, Then ordinary IPC, logs and application files contain no sample credentials, notes, raw item IDs or pairing keys. Local proof does not qualify real Grok Bot registration, browser/Shell isolation, fresh UserClient approval or production activation.
 
+## US-23 Local managed metadata discovery and exact-item selection [P2; RC1 local qualification]
+
+As an owner, I want explicitly opted-in metadata search to select the intended login while keeping raw identifiers and credential values inside my authenticated receiver and peer. These local fixture obligations do not establish stock discovery support or a real Bitwarden human decision.
+
+- AC-23.1 Given an unknown/stock profile or unavailable independent authority, When search is called, Then `FEATURE_UNAVAILABLE` is returned before any managed capability/search frame. Given an explicitly configured disabled profile, Then `FEATURE_DISABLED` is returned. Only private owner management may enable the exact paired profile.
+- AC-23.2 Given an enabled profile and valid canonical query, When search crosses the real encrypted channel, Then the public projection contains at most ten `{item_ref,name,hosts}` records, known raw-ID echoes and all currently held/staged credential values are excluded before every initial/cached metadata disclosure, private paths/queries are removed and existing query/context bounds remain unchanged. The maximum legal public response fits the unchanged private IPC byte limit.
+- AC-23.3 Given independent authority state shared by multiple contexts/processes and reopened or re-enrolled, When searches reserve attempts, Then at most 30 attempts per rolling hour succeed, failed attempts are not refunded and only expired ledger rows are purged. Clock discontinuity retains a refusal fence; first provisioning adds no arbitrary hour-long delay. Discovery rows share the existing total authority capacity: new allocation fails at the limit, exact retries/owner opt-out remain usable and retained evidence is not silently pruned.
+- AC-23.4 Given a volatile reference, When a foreign owner/context/epoch, expiry, cancellation, restart, opt-out or revoke invalidates it, Then no old mapping can authorize a selected release. Fresh signed checks bind operation, revision, full scope, original deadline and a new receiver nonce; a pre-opt-out check cannot satisfy a later challenge.
+- AC-23.5 Given two same-host items and a selected opaque reference, When the real compiled local stack requests it, Then the peer receives the exact nested upstream ID query, requires a correlated one-shot explicit fixture decision and fills only that item's randomized credential on the exact HTTPS destination. Wrong item/origin/nonce, replay, denial and unavailable cleanup never produce a substituted or repeated release.
+- AC-23.6 Given scripted local decisions, When capability or status is reported, Then production and verified-human-approval remain false. Public commands/replies, private host IPC, logs and application files contain no raw item ID, credential value or pairing key; isolated component proofs are recorded separately from the compiled browser journey.
+
+The [test plan](spec/09-test-plan.md#913-pr-10-local-managed-discovery-qualification) and [handoff](plan/pr10-discovery-module-handoff.md) record executable evidence and still-open activation gates. Existing US-16/SEC-2 physical-human approval requirements remain in force for production.
+
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 
 # 6. Tool contracts
@@ -1108,6 +1131,8 @@ Output:
 ```
 
 Rate limit: `<= 30` queries/hour/connection. Errors: `FEATURE_DISABLED` (opt-in off), `FEATURE_UNAVAILABLE` (stock Protocol v0 UserClient lacks `credential-discover`), `INVALID_ARGUMENT`, `NOT_CONNECTED`, `CONNECTION_AMBIGUOUS`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, `RATE_LIMITED`.
+
+Local managed qualification (2026-12-02): the native controller maps this existing tool contract to ordinary `{operation:"search",context_ref,input}`. Trusted owner management must select our explicitly versioned paired-peer profile; no stock discovery API is claimed or probed. The receiver alone retains raw mappings and produces the existing public output. The public MCP companion remains unchanged. A selected request uses `item_ref`; pending-request deduplication includes that opaque selection, so two accounts on the same origin cannot share one pending grant. Unsupported `keywords`/`repick` refuse before pending-intent reuse. See [the private managed contract](spec/07-architecture.md#79-local-managed-discovery-profile) and [US-23](spec/05-user-stories-acceptance.md#us-23-local-managed-metadata-discovery-and-exact-item-selection-p2-rc1-local-qualification). Real human approval remains gated; local fixtures retain unverified-human/production capabilities false.
 
 ## 6.4 RequestBitwardenLogins (NEW)
 
@@ -1531,7 +1556,7 @@ CREATE TABLE credential_grant (
   submission_outcome text NULL,                     -- pending | acknowledged | not_submitted
   website_origin  text NOT NULL,                    -- https://host[:port]
   reason          text NOT NULL,                    -- <=100, plain text
-  query_kind      text NOT NULL,                    -- 'domain'|'search'|'id'
+  query_kind      text NOT NULL,                    -- 'domain'|'search'|'id'|'item_ref'
   state           text NOT NULL,                    -- see 7.4.2
   error_code      text NULL,
   proto_request_id text NOT NULL,                   -- uuid sent as requestId in Agent Access
@@ -1917,6 +1942,20 @@ Verification: fake managed-relay tests cover stale/wrong-session/old-epoch repli
 
 PR-05 evidence: unit tests cover controller signature/runtime-certificate provenance, signed malformed field types, session/epoch/replay/lease/revocation fencing, admission exhaustion and bounded stalled RPCs. Actual local Wrangler/workerd tests exercise canonical presence, tenant rejection and D1/KV Cron outcomes. Their isolated test entry injects synthetic runtime certificate metadata; the production Worker has no such path. Real edge mTLS/Access provisioning, receiver/controller operation, stock-client presence interoperability and capacity remain explicitly unverified. Production native WebSocket upgrades remain disabled.
 
+## 7.9 Local managed discovery profile
+
+`gbb-managed-discovery-v1` is our explicitly versioned local peer extension, not an upstream Agent Access capability. Trusted independent owner management opts in the actual paired fingerprint before any extension traffic. Stock/unconfigured profiles remain unavailable without speculative capability probes. The separate public MCP companion does not acquire vault access.
+
+Custom strict JSON payloads stay inside unchanged authenticated Noise transport and opaque v0 credential request/response envelopes. Their common binding includes profile, request UUID, receiver epoch, full scope digest, policy revision and timestamp. A nonce-correlated capability exchange precedes bounded `credential-discover` traffic. The inner payload limit is 24,000 bytes so tested worst-case Noise/CBOR/base64 expansion fits the unchanged 65,535-byte transport limit. Metadata truncation reports `truncated:true`; it never silently widens the transport budget.
+
+The receiver maps raw IDs to full-scope opaque references in volatile memory only. Names and hosts reject known raw-ID echoes. A receiver-only guard also checks all held grant/staged values before initial publication and every cached poll, without a host/backend dictionary. Arbitrary sensitive hints in item names cannot be generally detected; explicit consent remains necessary. The independent authority stores owner policy and an atomic rolling 30-attempt/hour ledger using additive immutable authority migration `0003`. Reservations survive contexts, reopen and re-enrollment; failed attempts are not refunded. Only expired attempts are purged in bounded batches. Clock discontinuity retains an irreversible refusal fence. This independent ledger is excluded from controller snapshot recovery and does not claim arbitrary coordinated rollback detection.
+
+Ordinary host IPC relays only strict search/selection commands, public projection and receiver-signed authorization challenges. Each fresh challenge binds owner, connection, epoch, enrollment, generation, paired peer, revision, full scope, operation, unpredictable check nonce and original deadline. A signed permit lasts at most five seconds. The authority transaction is its policy linearization point; opt-out immediately afterward does not retroactively revoke a short check already issued. The receiver rechecks after awaited negotiation/search/release, and the controller checks original/permit deadlines after its final await before public publication. Missing evidence refuses disclosure.
+
+A selected release is one correlated `credential-release` request containing exact origin, approval nonce and the pinned upstream `credential_request` with `query:{id}`. The reply must match its full binding and selected-ID digest. Registrable search hosts cannot widen the peer's actual stored exact HTTPS destination. Only the private peer management fixture can supply its explicit one-shot decision; it has no cached or automatic approval path. Scripted success retains `production:false` and `fresh_approval_verified:false`. Unknown cancellation/authority cleanup remains unknown; old references and delayed replies cannot resurrect cancelled work.
+
+The [implementation decision](adr/0025-local-managed-discovery-and-targeted-release.md), [handoff](plan/pr10-discovery-module-handoff.md) and [consent/profile graduation issue](https://github.com/salir-se/grokbot-bitwarden/issues/26) record remaining qualification. Physical-human approval in real Bitwarden, hosted platform support and production activation are separate gates.
+
 <!-- ===== docs/spec/08-adrs.md ===== -->
 
 # 8. Architecture Decision Records
@@ -2196,6 +2235,20 @@ These are executable acceptance obligations. Component/unit outcomes and the fin
 | T-FILL-12 | Given compiled authority/controller/Browser Host binaries without source/system Bun, actual Chromium, Worker/DO and HTTPS, when native/AJAX/multi-step/cancel/recovery cases execute, then ordinary IPC/logs/application files exclude sample username/password/notes/raw item IDs/PSK and all owned processes/profiles/TLS scratch are cleaned. |
 
 Locations: common strict-fill tests, both real repository adapter contracts, authority fill-witness tests, receiver DOM unit/Chromium outcomes and controller/Broker/native-fill integration tests. Deterministic expiry tests do not claim a five-minute live run. Hosted Grok Bot, real-vault fresh approval, general non-HTTP browser containment and normal post-login observation continuity remain unqualified.
+
+## 9.13 PR-10 local managed discovery qualification
+
+| Test | Given / When / Then |
+| --- | --- |
+| T-DISC-01 | Given strict public and private codecs, when unknown fields, getters, invalid Unicode, excessive bounds, wrong scope/epoch/nonce or item digest appear, then fixed failures expose no private values. Actual Noise tests preserve the stock envelope codec and its 65,535-byte transport limit. |
+| T-DISC-02 | Given unknown/stock or disabled policy, when search starts, then no managed frame is sent. Trusted paired-profile opt-in and a signed independent check precede negotiation. |
+| T-DISC-03 | Given shared SQLite authority across handles/reopen/re-enrollment, when concurrent attempts reach the rolling budget, then only 30 reservations succeed; exact retries are idempotent and changed bindings, rollback and lost continuity fail closed. |
+| T-DISC-04 | Given original 300-second references and bounded tasks, when scope cancellation, policy change, revoke, expiry or restart occurs during awaits, then mappings/cached metadata are erased and delayed replies cannot publish a credential. Replay of a prior signed nonce fails. |
+| T-DISC-05 | Given a private managed fixture decision queue, when a selected request is explicitly approved once, then exact item/origin/scope/nonce correlation holds; denial, lock, timeout, malformed/oversized frames and cancellation remain bounded. No automatic/cached approval or physical-human assurance is inferred. |
+| T-DISC-06 | Given actual compiled controller/Browser Host/authority roles with empty PATH, a real Worker relay, encrypted managed peer and SPKI-trusted HTTPS lab, when two same-host items are searched and one is selected, then actual matching POST counters prove the correct sample was filled and ordinary/private host wire, logs and application files exclude canaries. All owned processes and scratch are cleaned. |
+| T-DISC-07 | Given ten maximum-size public items, when the actual private IPC parser receives them, then the response remains below its unchanged 16,384-byte budget. Test cross-item, cross-context, cached and staged held-value echoes with actual encrypted peer responses. Private managed replies use a separately tested 24,000-byte bound before Noise/CBOR/base64 expansion and report truncation rather than increasing global limits. |
+
+Locations: common discovery/managed-peer/authorization tests, receiver module/task/sealed integration tests, independent authority policy/daemon contracts, managed FUC tests and controller/Broker tests. `native-discovery.integration.test.ts` is the complete compiled local journey; the MV3 discovery component fixture alone is not that evidence. Real-vault approval, upstream discovery implementation, hosted installation/isolation and production activation remain unqualified.
 
 <!-- ===== docs/spec/10-interim-and-feature-request.md ===== -->
 
@@ -2922,3 +2975,13 @@ The receiver's nonblocking observer correlates POST metadata by exact tab/frame,
 After possible input, raw DOM/AX/screenshot/Runtime results remain withheld even if a page copies values into text/title/console. A safe username acknowledgment retains that target solely for its chained receiver operation. Final success requires verified target discard. A close acknowledgment can precede actual tab removal. The Broker polls only valid presence metadata for a provisional maximum one-second monotonic confirmation window, bounding each lookup by the remaining window inside the unchanged six-second host request limit. Only verified absence succeeds; failed/malformed lookup, shutdown or persistent presence keeps quarantine. No credential effect is retried. Private `continuation_pending`/`target_destroyed` release metadata adds no model-facing fields and never means normal browsing resumed. Process-wide heap erasure, comprehensive page-memory redaction and ordinary hosted post-login continuity are not claimed.
 
 This profile qualifies only recorded HTTP/browser mechanisms and owned fixtures. General non-HTTP transport containment, real hosted registration/observation/Shell isolation, production authority authentication and fresh real UserClient approval remain separate gates. Missing local enforcement fails before input; it never enables a plaintext or raw-CDP fallback.
+
+## 13.9 Local managed discovery profile
+
+The local native stack now wires receiver-only metadata search and opaque selection through our own `gbb-managed-discovery-v1` profile. This is a deliberate custom peer extension; stock Agent Access v0.11.0 discovery remains unavailable and receives no speculative profile probe. The public companion remains non-secret and unchanged. Historical unavailable statements in earlier proof rows describe their original non-discovery artifacts, not this later selected local profile.
+
+Private owner management configures the actual paired fingerprint in the independent authority. Its default consent is false; ordinary commands, environment booleans and restored application rows cannot enable it. Independent atomic rolling 30-attempt/hour reservations persist across contexts, reopen and re-enrollment. Policy/attempt rows count toward the existing provisional 10,000-row total authority budget alongside connections, enrollments and fill witnesses. New allocation refuses at capacity, while exact retries and in-place owner opt-out remain available; unexpired attempts and irreversible evidence are not silently pruned. Fresh receiver-signed nonces bind short authority checks to full owner/connection/epoch/revision/operation/scope and original deadline. The authority transaction linearizes each check, with at most a five-second lease; opt-out immediately afterward does not promise impossible instantaneous revocation. Missing authority or expiry fails closed before public publication.
+
+The receiver alone maps raw IDs to opaque references, retaining the original absolute lifetime of at most 300 seconds. Search publishes only the existing at-most-ten-item name/registrable-host projection. Known raw-ID echoes are rejected, private paths are removed, and every metadata disclosure/cache poll excludes all currently held or staged credential values inside the receiver, and the unchanged IPC/transport limits remain enforced. Selection nests the pinned upstream ID query in one correlated managed release and verifies exact item digest/origin/decision nonce. Different same-origin item references have different pending intents; exact retries reuse only their own pending handle.
+
+The managed peer's explicit one-shot owner-fixture decision is scripted evidence, not proof of a physical human in Bitwarden. `production` and `fresh_approval_verified` remain false. Actual compiled-browser qualification and final combined gates are tracked in the [PR10 handoff](plan/pr10-discovery-module-handoff.md); component MV3 tests alone do not close them. [US-23](spec/05-user-stories-acceptance.md#us-23-local-managed-metadata-discovery-and-exact-item-selection-p2-rc1-local-qualification), [the local managed decision](adr/0025-local-managed-discovery-and-targeted-release.md) and [issue #26](https://github.com/salir-se/grokbot-bitwarden/issues/26) retain explicit consent and external approval/platform/distribution gates.

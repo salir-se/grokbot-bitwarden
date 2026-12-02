@@ -165,11 +165,12 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 ### Wave 4 — Two-Stage Discovery, Canary E2E & Release Candidate
 
 #### `PR-10` — `feat/pr-10-search-bitwarden-items`
-- **Packages:** receiver/controller, `packages/common`, `docs/spec/`
+- **Packages:** receiver/controller, `packages/common`, independent `packages/key-authority`, managed `packages/fake-user-client` fixture and `docs/spec/`
 - **Deliverables:**
   - Opt-in per-connection (`allow_item_name_discovery`, default `false`) `SearchBitwardenItems` returning ephemeral `bwi_<ULID>` handles (`<= 300 s`, max 10 items, `<= 30` queries/h, control-char sanitized `name`, registrable `hosts[]` only) wired into `RequestBitwardenLogins` (`item_ref`) with `FEATURE_UNAVAILABLE` fallback on stock Protocol v0.
-  - Feature-flag cleanup issue registered for `allow_item_name_discovery`.
-- **Tests:** Full BDD acceptance tests covering `AC-16.1..AC-16.5`.
+  - Feature-flag cleanup/graduation issue for `allow_item_name_discovery`: [#26](https://github.com/salir-se/grokbot-bitwarden/issues/26); consent never becomes automatic.
+  - Local managed implementation uses our versioned profile with independently persisted policy/quota and receiver-only raw IDs. Stock v0 remains unsupported with zero speculative extension traffic; scripted fixture decisions keep verified-human/production capabilities false. See [the evidence handoff](pr10-discovery-module-handoff.md).
+- **Tests:** Full BDD acceptance tests covering `AC-16.1..AC-16.5`, with actual encrypted managed traffic, durable policy/quota and compiled browser/HTTPS selection-to-fill canary outcomes. Local fixture decisions do not close real-human approval gates.
 
 #### `PR-11` — `feat/pr-11-canary-e2e-security-suite`
 - **Packages:** `packages/e2e-tests`

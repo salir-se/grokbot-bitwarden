@@ -9,6 +9,10 @@ import type {
   SignedLiveLease,
   SignedPreparedFill,
 } from "@salir/gbb-common";
+import type {
+  DiscoveryAuthorizationResult,
+  SignedDiscoveryAuthorizationRequest,
+} from "@salir/gbb-common/browser";
 
 import type { KeyAuthorityPort, ReceiverBridgePort } from "./controller.ts";
 
@@ -72,6 +76,18 @@ export function authorityClient(
 ): KeyAuthorityPort {
   return Object.freeze({
     configuration: Object.freeze({ ...configuration }),
+    discoveryRevision: async (user_id: string, connection_id: string) =>
+      (await post(socket, "/discovery/revision", { user_id, connection_id })) as unknown as {
+        revision: number;
+      },
+    authorizeDiscovery: async (
+      enrollment_ref: string,
+      request: SignedDiscoveryAuthorizationRequest,
+    ) =>
+      (await post(socket, "/discovery/authorize", {
+        enrollment_ref,
+        request,
+      })) as unknown as DiscoveryAuthorizationResult,
     issueCapsule: async (enrollment_ref: string) =>
       (await post(socket, "/capsule", { enrollment_ref })) as unknown as SignedBootstrapCapsule,
     issueLease: async (enrollment_ref: string) =>

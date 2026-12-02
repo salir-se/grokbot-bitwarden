@@ -39,6 +39,7 @@ for (const compiled of [false, true])
           "src/assets.d.ts",
           "migrations/0001-independent-ledger.sql",
           "migrations/0002-fill-witness.sql",
+          "migrations/0003-discovery-policy-and-quota.sql",
         ])
           await copyFile(resolve(import.meta.dir, "..", file), join(source, file));
         await symlink(resolve(import.meta.dir, "../node_modules"), join(source, "node_modules"));

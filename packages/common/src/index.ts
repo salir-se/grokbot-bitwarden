@@ -10,3 +10,4 @@ export * from "./noise.ts";
 export * from "./protocol.ts";
 export * from "./bootstrap.ts";
 export * from "./fill.ts";
+export * from "./discovery.ts";

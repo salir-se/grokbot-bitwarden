@@ -30,6 +30,17 @@ import {
   verifyMetadata,
 } from "@salir/gbb-common";
 import type {
+  DiscoveryAuthorizationResult,
+  SignedDiscoveryAuthorizationRequest,
+} from "@salir/gbb-common/browser";
+import {
+  managedScopeDigest,
+  parseDiscoveryAuthorizationEnvelope,
+  parseDiscoveryAuthorizationRequestEnvelope,
+  parseDiscoveryOutput,
+  validateSearchBitwardenItemsInput,
+} from "@salir/gbb-common/browser";
+import type {
   CredentialRepository,
   OwnerContext,
   ReceiverSessionInput,
@@ -49,6 +60,11 @@ export interface KeyAuthorityPort {
   reserveFill(reference: string, prepared: SignedPreparedFill): Promise<SignedFillPermit>;
   finishFill(reference: string, receipt: SignedFillReceipt): Promise<{ recorded: true }>;
   fillWitness(user: string, connection: string, entry: string): Promise<FillWitnessStatus>;
+  discoveryRevision?(user: string, connection: string): Promise<{ revision: number }>;
+  authorizeDiscovery?(
+    reference: string,
+    request: SignedDiscoveryAuthorizationRequest,
+  ): Promise<DiscoveryAuthorizationResult>;
   status(user: string, connection: string): Promise<"active" | "revoked" | "unknown">;
   revoke(
     reference: string,
@@ -68,6 +84,8 @@ export interface ControllerOptions {
 }
 type Reply = { ok: boolean; [key: string]: unknown };
 type Tracked = {
+  managed?: boolean;
+  itemRef?: string;
   owner: OwnerContext;
   contextRef: string;
   origin: string;
@@ -146,6 +164,7 @@ export class OpaqueController {
   #epoch = "";
   #connected = false;
   #fillAvailable = false;
+  #discoveryAvailable = false;
   #fenced = false;
   #closed = false;
   #closing: Promise<void> | undefined;
@@ -263,7 +282,7 @@ export class OpaqueController {
       production: false,
       fresh_approval_verified: false,
       fill: this.#fillAvailable && this.#connected && !this.#fenced && !this.#closed,
-      discovery: false,
+      discovery: this.#discoveryAvailable && this.#connected && !this.#fenced && !this.#closed,
       presence_verified: false,
     };
   }
@@ -308,6 +327,7 @@ export class OpaqueController {
     )
       refuse("FEATURE_UNAVAILABLE");
     this.#fillAvailable = capabilities.fill === true;
+    this.#discoveryAvailable = capabilities.discovery === true;
     if (this.#pendingCheckpoint && this.#capsule) {
       if (capabilities.receiver_epoch !== this.#epoch) refuse("NOT_CONNECTED");
       const lease = await this.#options.authority.issueLease(this.#options.enrollment_ref);
@@ -457,11 +477,91 @@ export class OpaqueController {
   async #checkpoint() {
     if (this.#pendingCheckpoint) await this.#commit(this.#pendingCheckpoint);
     const state = await this.#call({ operation: "getCapabilities" });
+    this.#discoveryAvailable = state.discovery === true;
     if (state.receiver_epoch !== this.#epoch) refuse("GRANT_GONE");
     if (Number(state.checkpoint_seq) > Number(state.checkpoint_acked_seq)) {
       const exported = await this.#call({ operation: "exportCheckpoint" });
       await this.#commit(exported.checkpoint as CheckpointSubmission);
     }
+  }
+  async #discoveryRevision() {
+    if (!this.#options.authority.discoveryRevision || !this.#options.authority.authorizeDiscovery)
+      refuse("FEATURE_UNAVAILABLE");
+    const result = await this.#options.authority.discoveryRevision(
+      this.#options.user_id,
+      this.#options.connection_id,
+    );
+    if (
+      this.#fenced ||
+      this.#closed ||
+      !Number.isSafeInteger(result.revision) ||
+      result.revision < 1
+    )
+      refuse("FEATURE_UNAVAILABLE");
+    return result.revision;
+  }
+  async #discoveryStep(
+    owner: OwnerContext,
+    operation_id: string,
+  ): Promise<{
+    state: Record<string, unknown>;
+    progressed: boolean;
+    authorizationExpiresAt?: number;
+    operationExpiresAt?: number;
+  }> {
+    const context = this.#context(owner);
+    const state = await this.#call({ operation: "pollDiscovery", context, operation_id });
+    if (!state.check || state.state !== "pending") return { state, progressed: false };
+    const request = parseDiscoveryAuthorizationRequestEnvelope(state.check),
+      body = request.body;
+    if (
+      body.authority_id !== this.#options.authority.configuration.authority_id ||
+      body.enrollment_ref !== this.#options.enrollment_ref ||
+      body.user_id !== owner.userId ||
+      body.connection_id !== this.#options.connection_id ||
+      body.receiver_epoch !== this.#epoch ||
+      body.generation !== this.#capsule?.generation ||
+      body.operation_id !== operation_id ||
+      body.scope_digest !== managedScopeDigest(context)
+    )
+      refuse("PROTOCOL_ERROR");
+    await this.#checkpoint();
+    let authorization: DiscoveryAuthorizationResult;
+    try {
+      if (!this.#options.authority.authorizeDiscovery) refuse("FEATURE_UNAVAILABLE");
+      authorization = await this.#options.authority.authorizeDiscovery(
+        this.#options.enrollment_ref,
+        request,
+      );
+    } catch {
+      authorization = { denied: "FEATURE_UNAVAILABLE" };
+    }
+    if (this.#fenced || this.#closed) refuse("NOT_CONNECTED");
+    await this.#call({
+      operation: "answerDiscoveryAuthorization",
+      context,
+      operation_id,
+      authorization,
+    });
+    const expiry =
+      "body" in authorization
+        ? parseDiscoveryAuthorizationEnvelope(authorization).body.expires_at
+        : undefined;
+    return {
+      state: { ok: true, state: "pending" },
+      progressed: true,
+      ...(expiry === undefined
+        ? {}
+        : { authorizationExpiresAt: expiry, operationExpiresAt: body.operation_expires_at }),
+    };
+  }
+  async #advanceManaged(owner: OwnerContext, operation_id: string) {
+    for (let count = 0; count < 24; count++) {
+      const current = await this.#discoveryStep(owner, operation_id);
+      if (!current.progressed) return current.state;
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    refuse("PROTOCOL_ERROR");
   }
   async #renew() {
     if (this.#renewing || this.#fenced || this.#closed || !this.#connected) return;
@@ -523,6 +623,69 @@ export class OpaqueController {
         exact(raw, ["operation"]);
         return this.#connect();
       }
+      if (operation === "search") {
+        const value = exact(raw, ["operation", "context_ref", "input"]),
+          owner = this.#owner(value.context_ref);
+        const input = validateSearchBitwardenItemsInput(value.input);
+        if (!input.ok) refuse(input.code);
+        if (input.value.connection_id && input.value.connection_id !== this.#options.connection_id)
+          refuse("NOT_CONNECTED");
+        await this.#live();
+        const revision = await this.#discoveryRevision(),
+          host_intent_id = crypto.randomUUID();
+        const operation_id = deriveReceiverRequestId(this.#context(owner), host_intent_id);
+        const searchBudgetMs = 5000,
+          pollIntervalMs = 5;
+        const deadline = this.#now() + searchBudgetMs;
+        const monotonicDeadline = performance.now() + searchBudgetMs;
+        const maximumPolls = Math.ceil(searchBudgetMs / pollIntervalMs) + 1;
+        let publicationExpiresAt: number | undefined;
+        const started = await this.#call({
+          operation: "startDiscovery",
+          context: this.#context(owner),
+          input: input.value,
+          host_intent_id,
+          policy_revision: revision,
+        });
+        if (started.operation_id !== operation_id) refuse("PROTOCOL_ERROR");
+        for (
+          let count = 0;
+          count < maximumPolls && this.#now() < deadline && performance.now() < monotonicDeadline;
+          count++
+        ) {
+          const current = await this.#discoveryStep(owner, operation_id);
+          if (
+            current.authorizationExpiresAt !== undefined &&
+            current.operationExpiresAt !== undefined
+          )
+            publicationExpiresAt = Math.min(
+              deadline,
+              current.authorizationExpiresAt,
+              current.operationExpiresAt,
+            );
+          if (current.state.state === "complete") {
+            await this.#live();
+            if (this.#owner(value.context_ref) !== owner) refuse("GRANT_GONE");
+            if (
+              publicationExpiresAt === undefined ||
+              this.#now() >= publicationExpiresAt ||
+              performance.now() >= monotonicDeadline
+            )
+              refuse("FEATURE_UNAVAILABLE");
+            return { ...parseDiscoveryOutput(current.state.result) };
+          }
+          if (current.state.state === "error") {
+            const code = current.state.code;
+            refuse(
+              typeof code === "string" && ERROR_CODES.includes(code as ErrorCode)
+                ? (code as ErrorCode)
+                : "FEATURE_UNAVAILABLE",
+            );
+          }
+          await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        }
+        refuse("USER_CLIENT_OFFLINE");
+      }
       if (operation === "request") {
         const value = exact(raw, ["operation", "context_ref", "input"]);
         const owner = this.#owner(value.context_ref);
@@ -539,10 +702,20 @@ export class OpaqueController {
         for (const login of parsed.value.logins) {
           const normalized = normalizeHttpsOrigin(login.website);
           if (!normalized.ok) refuse(normalized.code);
+          if (login.keywords || login.repick) {
+            grants.push({
+              entry_id: createGrantId(this.#now()),
+              website: normalized.origin,
+              state: "error",
+              error: { code: "FEATURE_UNAVAILABLE" },
+            });
+            continue;
+          }
           const pending = [...this.#tracked.values()].find(
             (item) =>
               item.contextRef === value.context_ref &&
               item.origin === normalized.origin &&
+              item.itemRef === login.item_ref &&
               item.state === "pending",
           );
           if (pending) {
@@ -554,15 +727,6 @@ export class OpaqueController {
             continue;
           }
           const entry_id = createGrantId(this.#now());
-          if (login.item_ref || login.keywords || login.repick) {
-            grants.push({
-              entry_id,
-              website: normalized.origin,
-              state: "error",
-              error: { code: "FEATURE_UNAVAILABLE" },
-            });
-            continue;
-          }
           const host_intent_id = crypto.randomUUID();
           const protocol_request_id = deriveReceiverRequestId(this.#context(owner), host_intent_id);
           const reserved = await this.#journal.repository.createGrant(owner, {
@@ -570,6 +734,7 @@ export class OpaqueController {
             requestId: request_id,
             connectionId: this.#options.connection_id,
             websiteOrigin: normalized.origin,
+            queryKind: login.item_ref ? "item_ref" : "domain",
             reason: login.reason,
             protoRequestId: protocol_request_id,
             now: this.#iso(),
@@ -592,6 +757,7 @@ export class OpaqueController {
             continue;
           }
           const tracked: Tracked = {
+            ...(login.item_ref ? { managed: true, itemRef: login.item_ref } : {}),
             owner,
             contextRef: String(value.context_ref),
             origin: normalized.origin,
@@ -604,20 +770,43 @@ export class OpaqueController {
           try {
             if (this.#fenced) refuse("NOT_CONNECTED");
             await this.#call({
-              operation: "beginRequest",
+              operation: login.item_ref ? "beginManagedRequest" : "beginRequest",
               context: this.#context(owner),
               website: normalized.origin,
               entry_id,
               host_intent_id,
+              ...(login.item_ref
+                ? { item_ref: login.item_ref, policy_revision: await this.#discoveryRevision() }
+                : {}),
             });
+            if (login.item_ref) {
+              const managed = await this.#advanceManaged(owner, protocol_request_id);
+              if (managed.state === "error") {
+                const code = managed.code;
+                refuse(
+                  typeof code === "string" && ERROR_CODES.includes(code as ErrorCode)
+                    ? (code as ErrorCode)
+                    : "FEATURE_UNAVAILABLE",
+                );
+              }
+            }
             grants.push({ entry_id, website: normalized.origin, state: "pending" });
           } catch (error) {
+            const code = error instanceof Refused ? error.code : "FEATURE_UNAVAILABLE";
+            const terminal =
+              login.item_ref && code === "APPROVAL_DENIED"
+                ? "denied"
+                : login.item_ref && code === "APPROVAL_TIMEOUT"
+                  ? "timed_out"
+                  : login.item_ref && code === "CREDENTIAL_NOT_FOUND"
+                    ? "not_found"
+                    : "error";
             await this.#journal.repository.transitionGrant(owner, entry_id, 1, {
-              state: "error",
-              errorCode: error instanceof Refused ? error.code : "FEATURE_UNAVAILABLE",
+              state: terminal,
+              errorCode: code,
               now: this.#iso(),
             });
-            tracked.state = "error";
+            tracked.state = terminal;
             grants.push({
               entry_id,
               website: normalized.origin,
@@ -1017,6 +1206,7 @@ export class OpaqueController {
   }
   async #poll(tracked: Tracked) {
     await this.#live();
+    if (tracked.managed) await this.#advanceManaged(tracked.owner, tracked.protocolRequestId);
     await this.#checkpoint();
     const result = await this.#call({
       operation: "getRequestStatus",
@@ -1068,9 +1258,16 @@ export class OpaqueController {
                 : state === "error" &&
                     result.error &&
                     typeof result.error === "object" &&
-                    ["USER_CLIENT_LOCKED", "PROTOCOL_ERROR"].includes(
-                      String((result.error as Record<string, unknown>).code),
-                    )
+                    [
+                      "USER_CLIENT_LOCKED",
+                      "PROTOCOL_ERROR",
+                      "FEATURE_DISABLED",
+                      "FEATURE_UNAVAILABLE",
+                      "GRANT_GONE",
+                      "HOST_MISMATCH",
+                      "USER_CLIENT_OFFLINE",
+                      "RATE_LIMITED",
+                    ].includes(String((result.error as Record<string, unknown>).code))
                   ? (result.error as { code: ErrorCode }).code
                   : "GRANT_GONE";
     if (

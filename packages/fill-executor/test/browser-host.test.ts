@@ -3,7 +3,15 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createConnectionId, createGrantId, createRecipientKey } from "@salir/gbb-common/browser";
+import {
+  createConnectionId,
+  createGrantId,
+  createItemRef,
+  createRecipientKey,
+  deriveReceiverRequestId,
+  MANAGED_DISCOVERY_PROFILE,
+  managedScopeDigest,
+} from "@salir/gbb-common/browser";
 
 import { buildReceiver } from "../../browser-receiver/build.ts";
 import { LocalKeyAuthority } from "../../key-authority/src/authority.ts";
@@ -488,6 +496,264 @@ test("terminal receiver outcomes preserve only fixed state-correlated error code
       const response = await f.post(command);
       expect(response.status).toBe(403);
       expect((await response.text()).includes(diagnostic)).toBe(false);
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
+function discoveryCommands(f: Awaited<ReturnType<typeof fixture>>) {
+  const host_intent_id = crypto.randomUUID();
+  const operation_id = deriveReceiverRequestId(f.context, host_intent_id);
+  const body = {
+    purpose: "gbb-discovery-check-v1",
+    authority_id: f.options.authorityId,
+    user_id: f.context.user_id,
+    connection_id: f.context.connection_id,
+    receiver_epoch: f.context.receiver_epoch,
+    enrollment_ref: crypto.randomUUID(),
+    generation: 1,
+    peer_fingerprint: "a".repeat(64),
+    profile: MANAGED_DISCOVERY_PROFILE,
+    policy_revision: 1,
+    operation: "search",
+    operation_id,
+    scope_digest: managedScopeDigest(f.context),
+    check_nonce: crypto.randomUUID(),
+    operation_expires_at: Date.now() + 5000,
+  };
+  return {
+    operation_id,
+    check: { body, signature: Buffer.alloc(64).toString("base64") },
+    start: {
+      operation: "startDiscovery",
+      context: f.context,
+      input: { query: "Work", limit: 2 },
+      host_intent_id,
+      policy_revision: 1,
+    },
+    poll: { operation: "pollDiscovery", context: f.context, operation_id },
+    answer: {
+      operation: "answerDiscoveryAuthorization",
+      context: f.context,
+      operation_id,
+      authorization: { denied: "FEATURE_DISABLED" },
+    },
+    release: {
+      operation: "beginManagedRequest",
+      context: f.context,
+      website: "https://example.test",
+      entry_id: createGrantId(),
+      item_ref: createItemRef(),
+      host_intent_id,
+      policy_revision: 1,
+    },
+  };
+}
+
+function discoveryAuthorization(check: ReturnType<typeof discoveryCommands>["check"]) {
+  return {
+    body: {
+      ...check.body,
+      purpose: "gbb-discovery-authorization-v1",
+      issued_at: Date.now(),
+      expires_at: check.body.operation_expires_at,
+    },
+    signature: check.signature,
+  };
+}
+
+test("discovery broker forwards only bounded signed challenges, public item metadata and targeted release receipts", async () => {
+  // Given: an enrolled local receiver and a syntax-only test port, without a claim of human approval.
+  const f = await fixture();
+  try {
+    await f.host.management.prepareEnrollment();
+    const c = discoveryCommands(f);
+    const result = {
+      ok: true,
+      items: [{ item_ref: createItemRef(), name: "Work", hosts: ["example.test"] }],
+      truncated: false,
+    };
+    f.set(() => ({ ok: true, operation_id: c.operation_id }));
+
+    // When: management starts and polls a bound discovery operation through the actual private socket.
+    expect(await (await f.post(c.start)).json()).toEqual({
+      ok: true,
+      operation_id: c.operation_id,
+    });
+    f.set(() => ({ ok: true, state: "pending", check: c.check }));
+    expect(await (await f.post(c.poll)).json()).toEqual({
+      ok: true,
+      state: "pending",
+      check: c.check,
+    });
+    f.set(() => ({ ok: true }));
+    expect(await (await f.post(c.answer)).json()).toEqual({ ok: true });
+    expect(
+      await (await f.post({ ...c.answer, authorization: discoveryAuthorization(c.check) })).json(),
+    ).toEqual({ ok: true });
+    f.set(() => ({ ok: true, state: "complete", result, peer_cleanup: "not_requested" }));
+
+    // Then: public results remain strict and a targeted request exposes only opaque receipt metadata.
+    expect(await (await f.post(c.poll)).json()).toEqual({
+      ok: true,
+      state: "complete",
+      result,
+      peer_cleanup: "not_requested",
+    });
+    for (const reply of [
+      { ok: true, state: "pending" },
+      { ok: true, state: "complete", peer_cleanup: "unknown" },
+      { ok: true, state: "error", code: "RATE_LIMITED", peer_cleanup: "unknown" },
+    ]) {
+      f.set(() => reply);
+      expect(await (await f.post(c.poll)).json()).toEqual(reply);
+    }
+    f.set(() => ({
+      ok: true,
+      entry_id: c.release.entry_id,
+      state: "pending",
+      receiver_epoch: f.context.receiver_epoch,
+      protocol_request_id: c.operation_id,
+      password: "PRIVATE_BROKER_DIAGNOSTIC",
+    }));
+    expect(await (await f.post(c.release)).json()).toEqual({
+      ok: true,
+      entry_id: c.release.entry_id,
+      state: "pending",
+      receiver_epoch: f.context.receiver_epoch,
+      protocol_request_id: c.operation_id,
+    });
+    f.set(() => ({ ...f.capabilities, discovery: true }));
+    expect(await (await f.post({ operation: "getCapabilities" })).json()).toMatchObject({
+      discovery: true,
+      fresh_approval_verified: false,
+      production: false,
+    });
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("malformed discovery commands never reach the receiver or open a generic control path", async () => {
+  // Given: only the fixed enrolled discovery messages are admitted by the private Broker.
+  const f = await fixture();
+  try {
+    await f.host.management.prepareEnrollment();
+    const c = discoveryCommands(f);
+    const before = f.calls.length;
+    const authorization = discoveryAuthorization(c.check);
+
+    // When: callers add raw fields, forge contexts, override operation IDs or use unsupported syntax.
+    for (const command of [
+      ...[c.start, c.poll, c.answer, c.release].map((value) => ({
+        ...value,
+        raw_id: "private-id",
+      })),
+      { ...c.start, input: { query: "*" } },
+      { ...c.start, input: { query: "Work", password: "private-value" } },
+      { ...c.start, input: { query: "Work", connection_id: createConnectionId() } },
+      { ...c.start, policy_revision: 0 },
+      { ...c.start, host_intent_id: "invalid" },
+      { ...c.poll, operation_id: "invalid" },
+      { ...c.poll, context: { ...f.context, receiver_epoch: crypto.randomUUID() } },
+      { ...c.answer, authorization: { denied: "INTERNAL" } },
+      { ...c.answer, authorization: { denied: "FEATURE_DISABLED", raw_id: "private-id" } },
+      ...[
+        { authority_id: crypto.randomUUID() },
+        { user_id: "foreign-owner" },
+        { connection_id: createConnectionId() },
+        { receiver_epoch: crypto.randomUUID() },
+        { operation_id: crypto.randomUUID() },
+        { scope_digest: "b".repeat(64) },
+        { raw_id: "private-id" },
+      ].map((patch) => ({
+        ...c.answer,
+        authorization: { ...authorization, body: { ...authorization.body, ...patch } },
+      })),
+      { ...c.release, item_ref: "private-id" },
+      { ...c.release, website: "https://example.test/path?private=value" },
+      { ...c.release, policy_revision: 1.5 },
+      { operation: "Runtime.evaluate", expression: "private-value" },
+    ]) {
+      const response = await f.post(command);
+
+      // Then: a fixed refusal contains no caller values and causes no receiver dispatch.
+      expect(response.status).toBe(403);
+      expect(await response.text()).not.toContain("private-");
+    }
+    expect(f.calls.length).toBe(before);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("foreign challenges and malformed discovery replies fail before crossing the controller boundary", async () => {
+  // Given: discovery metadata is bound to the exact operation, authority and full owner context.
+  const f = await fixture();
+  try {
+    await f.host.management.prepareEnrollment();
+    const c = discoveryCommands(f);
+    const diagnostic = "PRIVATE_BROKER_DIAGNOSTIC";
+
+    // When: the port returns a foreign challenge, raw metadata or an invalid fixed outcome.
+    for (const reply of [
+      ...[
+        { operation_id: crypto.randomUUID() },
+        { authority_id: crypto.randomUUID() },
+        { scope_digest: "b".repeat(64) },
+        { receiver_epoch: crypto.randomUUID() },
+        { raw_id: diagnostic },
+      ].map((patch) => ({
+        ok: true,
+        state: "pending",
+        check: { ...c.check, body: { ...c.check.body, ...patch } },
+      })),
+      { ok: true, state: "pending", check: { ...c.check, signature: diagnostic } },
+      { ok: true, state: "complete", peer_cleanup: "erased" },
+      { ok: true, state: "error", code: diagnostic, peer_cleanup: "unknown" },
+      {
+        ok: true,
+        state: "complete",
+        peer_cleanup: "unknown",
+        result: {
+          ok: true,
+          items: [
+            {
+              item_ref: createItemRef(),
+              name: "Work",
+              hosts: ["example.test"],
+              raw_id: diagnostic,
+            },
+          ],
+          truncated: false,
+        },
+      },
+    ]) {
+      f.set(() => reply);
+      const response = await f.post(c.poll);
+
+      // Then: neither a substituted operation nor credential-shaped extras become ordinary output.
+      expect(response.status).toBe(403);
+      expect(await response.text()).not.toContain(diagnostic);
+    }
+    f.set(() => ({ ok: true, operation_id: crypto.randomUUID() }));
+    expect((await f.post(c.start)).status).toBe(403);
+    for (const patch of [
+      { protocol_request_id: crypto.randomUUID() },
+      { receiver_epoch: crypto.randomUUID() },
+      { entry_id: createGrantId() },
+      { state: "granted" },
+    ]) {
+      f.set(() => ({
+        ok: true,
+        entry_id: c.release.entry_id,
+        state: "pending",
+        receiver_epoch: f.context.receiver_epoch,
+        protocol_request_id: c.operation_id,
+        ...patch,
+      }));
+      expect((await f.post(c.release)).status).toBe(403);
     }
   } finally {
     await f.cleanup();

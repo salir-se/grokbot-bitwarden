@@ -7,13 +7,17 @@ import { join, resolve } from "node:path";
 import {
   type AuthorityPublicConfiguration,
   type CheckpointSubmission,
+  type DiscoveryAuthorizationResult,
   fillIntentDigest,
   type FillWitnessStatus,
   isCanonicalUuid as uuid,
   isValidPrefixedId,
+  MANAGED_DISCOVERY_PROFILE,
+  MAX_DISCOVERY_AUTHORIZATION_MS,
   metadataBytes,
   NoiseTransport,
   openRecipient,
+  parseDiscoveryAuthorizationRequest,
   parseFillPermit,
   parseFillReceipt,
   parsePreparedFill,
@@ -23,6 +27,8 @@ import {
   SecretBytes,
   type SignedBootstrapCapsule,
   type SignedCheckpointAck,
+  type SignedDiscoveryAuthorization,
+  type SignedDiscoveryAuthorizationRequest,
   type SignedFillPermit,
   type SignedFillReceipt,
   type SignedLiveLease,
@@ -33,6 +39,7 @@ import {
 
 import requireMigration from "../migrations/0001-independent-ledger.sql" with { type: "text" };
 import fillWitnessMigration from "../migrations/0002-fill-witness.sql" with { type: "text" };
+import discoveryMigration from "../migrations/0003-discovery-policy-and-quota.sql" with { type: "text" };
 
 function fail(): never {
   throw new Error("AUTHORITY_DENIED");
@@ -211,7 +218,9 @@ export class LocalKeyAuthority {
       if (fresh) db.transaction(() => db!.exec(requireMigration))();
       if ((db.query("PRAGMA user_version").get() as { user_version: number }).user_version === 1)
         db.transaction(() => db!.exec(fillWitnessMigration))();
-      if ((db.query("PRAGMA user_version").get() as { user_version: number }).user_version !== 2)
+      if ((db.query("PRAGMA user_version").get() as { user_version: number }).user_version === 2)
+        db.transaction(() => db!.exec(discoveryMigration))();
+      if ((db.query("PRAGMA user_version").get() as { user_version: number }).user_version !== 3)
         fail();
       const get = (name: string) =>
         (
@@ -351,6 +360,213 @@ export class LocalKeyAuthority {
     if (c.status !== "active" || c.current_ref !== ref || c.generation !== e.generation) fail();
     return { c, e, offer: JSON.parse(e.offer) };
   }
+  #discoveryClock() {
+    const fenced = this.#db
+      .query("SELECT value FROM metadata WHERE name='discovery-clock-fenced'")
+      .get() as { value: Uint8Array } | null;
+    if (!fenced || new TextDecoder().decode(fenced.value) !== "0") fail();
+    const now = (this.options.now ?? Date.now)();
+    const row = this.#db.query("SELECT value FROM metadata WHERE name='clock'").get() as {
+      value: Uint8Array;
+    } | null;
+    const encoded = row ? new TextDecoder().decode(row.value) : "";
+    const last = Number(encoded);
+    if (
+      !/^(?:0|[1-9][0-9]*)$/.test(encoded) ||
+      !Number.isSafeInteger(last) ||
+      !Number.isSafeInteger(now) ||
+      now < last ||
+      now < 0
+    ) {
+      // Outside the issuance transaction: a later rollback must not erase this observed fence.
+      this.#db.query("UPDATE metadata SET value=X'31' WHERE name='discovery-clock-fenced'").run();
+      fail();
+    }
+    return now;
+  }
+  /** Private owner management only. Never expose this setter on the controller socket. */
+  setDiscoveryPolicy(value: {
+    user_id: string;
+    connection_id: string;
+    profile: typeof MANAGED_DISCOVERY_PROFILE;
+    enabled: boolean;
+    expected_revision: number;
+  }): Promise<{ revision: number }> {
+    return this.#run(() => {
+      exact(value, ["user_id", "connection_id", "profile", "enabled", "expected_revision"]);
+      owner(value.user_id, value.connection_id);
+      if (
+        value.profile !== MANAGED_DISCOVERY_PROFILE ||
+        typeof value.enabled !== "boolean" ||
+        !Number.isSafeInteger(value.expected_revision) ||
+        value.expected_revision < 0
+      )
+        fail();
+      this.#discoveryClock();
+      return this.#db
+        .transaction(() => {
+          this.#clock();
+          const c = this.#connection(value.connection_id);
+          if (c.user_id !== value.user_id || c.status !== "active") fail();
+          const previous = this.#db
+            .query("SELECT revision FROM discovery_policy WHERE connection_id=?")
+            .get(c.connection_id) as { revision: number } | null;
+          if ((previous?.revision ?? 0) !== value.expected_revision) fail();
+          const revision = value.expected_revision + 1;
+          if (!Number.isSafeInteger(revision)) fail();
+          if (!previous) this.#capacity();
+          this.#db
+            .query(
+              "INSERT INTO discovery_policy(connection_id,user_id,enabled,profile,peer_fingerprint,revision) VALUES(?,?,?,?,?,?) ON CONFLICT(connection_id) DO UPDATE SET enabled=excluded.enabled,profile=excluded.profile,peer_fingerprint=excluded.peer_fingerprint,revision=excluded.revision",
+            )
+            .run(
+              c.connection_id,
+              c.user_id,
+              Number(value.enabled),
+              value.profile,
+              c.peer_fingerprint,
+              revision,
+            );
+          return { revision };
+        })
+        .immediate();
+    });
+  }
+  /** An untrusted revision hint is not permission: every use still needs a freshly signed check. */
+  discoveryRevision(user: string, connection: string): Promise<{ revision: number }> {
+    return this.#run(() => {
+      owner(user, connection);
+      const c = this.#connection(connection);
+      if (c.user_id !== user || c.status !== "active") fail();
+      const row = this.#db
+        .query("SELECT revision FROM discovery_policy WHERE connection_id=?")
+        .get(connection) as { revision: number } | null;
+      return { revision: row?.revision ?? 1 };
+    });
+  }
+  authorizeDiscovery(
+    ref: string,
+    raw: SignedDiscoveryAuthorizationRequest,
+  ): Promise<DiscoveryAuthorizationResult> {
+    return this.#run(async () => {
+      this.#discoveryClock();
+      const { c } = this.#active(ref);
+      const identity = await decrypt(
+        this.#root,
+        c.identity ?? fail(),
+        c.connection_id + ":identity",
+      );
+      let request: ReturnType<typeof parseDiscoveryAuthorizationRequest>;
+      try {
+        request = parseDiscoveryAuthorizationRequest(raw, publicSigningKey(identity));
+      } finally {
+        identity.zeroize();
+      }
+      this.#discoveryClock();
+      try {
+        return this.#db
+          .transaction((): DiscoveryAuthorizationResult => {
+            const current = this.#active(ref),
+              time = this.#clock();
+            if (
+              current.c.generation !== c.generation ||
+              request.authority_id !== this.configuration.authority_id ||
+              request.user_id !== current.c.user_id ||
+              request.connection_id !== current.c.connection_id ||
+              request.receiver_epoch !== current.offer.receiver_epoch ||
+              request.enrollment_ref !== ref ||
+              request.generation !== current.c.generation ||
+              request.peer_fingerprint !== current.c.peer_fingerprint ||
+              current.c.lease_until <= time ||
+              request.operation_expires_at <= time ||
+              request.operation_expires_at >
+                time + (request.operation === "release" ? 180000 : 5000)
+            )
+              fail();
+            const policy = this.#db
+              .query(
+                "SELECT user_id,enabled,profile,peer_fingerprint,revision FROM discovery_policy WHERE connection_id=?",
+              )
+              .get(c.connection_id) as {
+              user_id: string;
+              enabled: number;
+              profile: string;
+              peer_fingerprint: string;
+              revision: number;
+            } | null;
+            if (
+              !policy ||
+              policy.profile !== MANAGED_DISCOVERY_PROFILE ||
+              policy.peer_fingerprint !== current.c.peer_fingerprint
+            )
+              return { denied: "FEATURE_UNAVAILABLE" };
+            if (!policy.enabled) return { denied: "FEATURE_DISABLED" };
+            if (policy.user_id !== request.user_id || policy.revision !== request.policy_revision)
+              fail();
+            if (request.operation === "search") {
+              this.#db
+                .query(
+                  "DELETE FROM discovery_attempt WHERE operation_id IN (SELECT operation_id FROM discovery_attempt WHERE reserved_at<=? LIMIT 100)",
+                )
+                .run(time - 3600000);
+              const previous = this.#db
+                .query("SELECT * FROM discovery_attempt WHERE operation_id=?")
+                .get(request.operation_id) as Record<string, unknown> | null;
+              if (previous) {
+                for (const field of [
+                  "connection_id",
+                  "user_id",
+                  "receiver_epoch",
+                  "generation",
+                  "policy_revision",
+                  "scope_digest",
+                  "operation_expires_at",
+                ] as const)
+                  if (previous[field] !== request[field]) fail();
+              } else {
+                const count = this.#db
+                  .query(
+                    "SELECT count(*) AS count FROM discovery_attempt WHERE connection_id=? AND reserved_at>?",
+                  )
+                  .get(c.connection_id, time - 3600000) as { count: number };
+                if (count.count >= 30) return { denied: "RATE_LIMITED" };
+                this.#capacity();
+                this.#db
+                  .query(
+                    "INSERT INTO discovery_attempt(operation_id,connection_id,user_id,receiver_epoch,generation,policy_revision,scope_digest,operation_expires_at,reserved_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                  )
+                  .run(
+                    request.operation_id,
+                    c.connection_id,
+                    c.user_id,
+                    request.receiver_epoch,
+                    c.generation,
+                    request.policy_revision,
+                    request.scope_digest,
+                    request.operation_expires_at,
+                    time,
+                  );
+              }
+            }
+            const body: SignedDiscoveryAuthorization["body"] = {
+              ...request,
+              purpose: "gbb-discovery-authorization-v1",
+              issued_at: time,
+              expires_at: Math.min(
+                time + MAX_DISCOVERY_AUTHORIZATION_MS,
+                request.operation_expires_at,
+                current.c.lease_until,
+              ),
+            };
+            return { body, signature: signMetadata(this.#signer, body) };
+          })
+          .immediate();
+      } catch {
+        this.#discoveryClock();
+        return fail();
+      }
+    });
+  }
   provision(value: {
     user_id: string;
     connection_id: string;
@@ -403,6 +619,7 @@ export class LocalKeyAuthority {
             (!old || current.generation !== old.generation || current.status !== "revoked")
           )
             fail();
+          if (!current) this.#capacity();
           this.#db
             .query(
               "INSERT INTO connections(connection_id,user_id,pairing_ref,relay_url,peer_fingerprint,status,generation,psk,identity) VALUES(?,?,?,?,?,'active',?,?,?) ON CONFLICT(connection_id) DO UPDATE SET pairing_ref=excluded.pairing_ref,relay_url=excluded.relay_url,peer_fingerprint=excluded.peer_fingerprint,status='active',generation=excluded.generation,psk=excluded.psk,identity=excluded.identity,noise=NULL,current_ref=NULL,state_seq=0",
@@ -430,7 +647,7 @@ export class LocalKeyAuthority {
   #capacity() {
     const row = this.#db
       .query(
-        "SELECT (SELECT count(*) FROM connections)+(SELECT count(*) FROM enrollments)+(SELECT count(*) FROM fill_witness) AS count",
+        "SELECT (SELECT count(*) FROM connections)+(SELECT count(*) FROM enrollments)+(SELECT count(*) FROM fill_witness)+(SELECT count(*) FROM discovery_policy)+(SELECT count(*) FROM discovery_attempt) AS count",
       )
       .get() as { count: number };
     if (row.count >= 10000) fail(); // Provisional local cap: retain tombstones and refuse new work.
@@ -945,6 +1162,9 @@ export class LocalKeyAuthority {
           .query(
             "UPDATE connections SET status='revoked',generation=generation+1,psk=NULL,identity=NULL,noise=NULL WHERE connection_id=?",
           )
+          .run(c.connection_id);
+        this.#db
+          .query("UPDATE discovery_policy SET enabled=0,revision=revision+1 WHERE connection_id=?")
           .run(c.connection_id);
         this.#db
           .query(

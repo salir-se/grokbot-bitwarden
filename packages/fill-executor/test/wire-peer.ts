@@ -9,8 +9,14 @@ import {
   verifyRelayAuthResponse,
 } from "@salir/gbb-common/browser";
 
+import type { FakeVaultItemInput } from "../../fake-user-client/src/index.ts";
+import { ManagedFixturePeer } from "../../fake-user-client/src/managed-peer.ts";
+
 /** Local test supervisor only; never imported by a controller, browser artifact or release entrypoint. */
-export async function startWirePeer(url: string) {
+export async function startWirePeer(
+  url: string,
+  options: { managedItems?: readonly FakeVaultItemInput[] } = {},
+) {
   const identity = SecretBytes.fromBytes(crypto.getRandomValues(new Uint8Array(32)));
   const marker = crypto.randomUUID();
   const credential = {
@@ -24,6 +30,8 @@ export async function startWirePeer(url: string) {
   const socket = new WebSocket(url);
   let fingerprint = "";
   let transport: NoiseTransport | undefined;
+  let managed: ManagedFixturePeer | undefined;
+  let pairedSource: number[] | undefined;
   let pairing: SecretBytes | undefined;
   let pairingId = "";
   let source: number[] | undefined;
@@ -65,6 +73,7 @@ export async function startWirePeer(url: string) {
     stopped = true;
     socket.close();
     transport?.zeroize();
+    managed?.close();
     pairing?.zeroize();
     identity.zeroize();
   };
@@ -84,6 +93,8 @@ export async function startWirePeer(url: string) {
         ready();
         return;
       }
+      if (pairedSource && JSON.stringify(frame.Send.source) !== JSON.stringify(pairedSource))
+        throw new Error("SAMPLE_PEER_UNAVAILABLE");
       source = frame.Send.source;
       const application = decodeProtocolMessage(Uint8Array.from(frame.Send.payload));
       if (application.type === "handshake-init") {
@@ -96,6 +107,13 @@ export async function startWirePeer(url: string) {
           handshake.readMessage(Uint8Array.from(Buffer.from(application.data, "base64")));
           const response = handshake.writeMessage();
           transport = handshake.finish();
+          pairedSource = [...source!];
+          if (options.managedItems)
+            managed = new ManagedFixturePeer({
+              transport,
+              items: options.managedItems,
+              send: (payload) => send(payload, pairedSource),
+            });
           send(
             encodeProtocolMessage({
               type: "handshake-response",
@@ -110,6 +128,10 @@ export async function startWirePeer(url: string) {
       }
       if (application.type !== "credential-request" || !transport)
         throw new Error("SAMPLE_PEER_UNAVAILABLE");
+      if (managed) {
+        managed.receive(Uint8Array.from(frame.Send.payload));
+        return;
+      }
       const plaintext = transport.decrypt(
         Uint8Array.from(Buffer.from(application.encrypted, "base64")),
       );
@@ -150,6 +172,9 @@ export async function startWirePeer(url: string) {
     clearTimeout(timeout);
   }
   return {
+    get managed() {
+      return managed;
+    },
     fingerprint,
     requests,
     credential,

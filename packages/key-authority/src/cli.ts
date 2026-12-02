@@ -87,6 +87,8 @@ export async function serveAuthority(authority: LocalKeyAuthority, socket: strin
           "/fill/reserve",
           "/fill/finish",
           "/fill/status",
+          "/discovery/revision",
+          "/discovery/authorize",
         ].includes(route)
       )
         return error(404);
@@ -94,6 +96,21 @@ export async function serveAuthority(authority: LocalKeyAuthority, socket: strin
       pending++;
       try {
         const value = await body(request);
+        if (route === "/discovery/revision") {
+          exact(value, ["user_id", "connection_id"]);
+          if (typeof value.user_id !== "string" || typeof value.connection_id !== "string")
+            return error(400);
+          return Response.json(
+            await authority.discoveryRevision(value.user_id, value.connection_id),
+          );
+        }
+        if (route === "/discovery/authorize") {
+          exact(value, ["enrollment_ref", "request"]);
+          if (typeof value.enrollment_ref !== "string") return error(400);
+          return Response.json(
+            await authority.authorizeDiscovery(value.enrollment_ref, value.request as never),
+          );
+        }
         if (route === "/fill/reserve" || route === "/fill/finish") {
           exact(value, ["enrollment_ref", route === "/fill/reserve" ? "prepared" : "receipt"]);
           if (typeof value.enrollment_ref !== "string") return error(400);
@@ -232,6 +249,8 @@ export async function runAuthorityCli(args: string[]) {
               }
             } else if (operation === "enroll")
               reply = { id, ok: true, ...(await authority.enroll(value)) };
+            else if (operation === "setDiscoveryPolicy")
+              reply = { id, ok: true, ...(await authority.setDiscoveryPolicy(value as never)) };
             else if (operation === "revoke") {
               exact(value, ["enrollment_ref", "expected_generation"]);
               if (

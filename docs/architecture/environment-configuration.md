@@ -394,3 +394,9 @@ Before merging a configuration change, verify:
 - [ ] runtime dependencies are declared in health checks and reflected in CI preflight
 - [ ] secret rotation is compatible with old and new deployed versions
 - [ ] tests cannot touch shared or production Cloudflare/KMS resources by accident
+
+## Local discovery opt-in registration
+
+The existing `allow_item_name_discovery` consent defaults to false. In the local managed profile its authoritative realization is independent key-authority owner management: `setDiscoveryPolicy` takes the exact owner/connection, `profile:"gbb-managed-discovery-v1"`, `enabled` and `expected_revision`. There is no ordinary HTTP policy setter, environment boolean or model command that grants consent. A D1/application copy is metadata only and cannot authorize peer traffic or reset quota. Enabling binds the actual paired fingerprint; a different peer needs explicit trusted reconfiguration.
+
+The custom profile, signed five-second checks and persistent 30-attempt/hour ledger require qualification before graduation. [Issue #26](https://github.com/salir-se/grokbot-bitwarden/issues/26) tracks removal/graduation and permanent explicit consent, not automatic activation. Real-vault approval, hosted compatibility and production remain off. Unknown/stock profiles fail unavailable without speculative probes; explicitly disabled configured profiles fail disabled.
