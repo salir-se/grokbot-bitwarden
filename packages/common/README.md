@@ -8,7 +8,10 @@ Shared, zero-dependency domain primitives and vetted security controls for every
 2. **Canonical Error & Action Contracts (`src/errors.ts`)**: Single source of truth for `ERROR_CODES`, `NEXT_ACTIONS`, and `KeychainError` (`06-tool-contracts.md` §6.0).
 3. **Non-Serializable Secret Buffers (`src/secret.ts`)**: `SecretBytes` wraps `Uint8Array` with `[REDACTED]` `toString()`/`toJSON()` and explicit `.zeroize()` wiping (`INV-3`, `ADR-010`).
 4. **Leaked-Token Redaction (`src/redaction.ts`)**: Deterministic detectors for 129-char `PskToken`, 11-char `RendezvousCode` (when connect card is active), and 88-char `BW_SESSION` Base64 keys (`SEC-5`, `G-07`, `T-SEC-03`).
-5. **Planned Additions**: Protocol v0 `Noise_NNpsk2` + `XChaCha20-Poly1305` + CBOR (`@noble/*`), RFC 6238 TOTP classifier (`G-03`), eTLD+1 matcher (`SEC-7`), and `SEC-1`-safe `@opentelemetry/api` telemetry helpers.
+5. **HTTPS Origin & eTLD+1 Guard (`src/origin.ts`)**: Normalizes strict `https://` origins, rejects non-HTTPS schemes, embedded userinfo, IPv4/IPv6 literals, localhost, and malformed URLs (`SEC-6`, `E-18`), and matches eTLD+1 registrable domains including multi-part public suffixes (`SEC-7`).
+6. **RFC 6238 TOTP Engine (`src/totp.ts`)**: Classifies raw Base32 seeds and `otpauth://totp/...` URIs into `SecretBytes` without leaking seeds in errors/logs, and generates 6- or 8-digit TOTP codes using built-in Web Crypto HMAC-SHA1/256/512 (`G-03`, `SEC-1`).
+7. **Tool Input Validators & Discovery Sanitizer (`src/validators.ts`)**: Zero-dependency runtime validators synced to [`schemas/*.schema.json`](../../schemas/README.md) (`SearchBitwardenItems`, `RequestBitwardenLogins`, `FillCredential`) plus `sanitizeDiscoveryItemName` (`NV-03`, `ADR-014`, `SEC-20`).
+8. **Planned Additions**: Protocol v0 `Noise_NNpsk2` + `XChaCha20-Poly1305` + CBOR (`@noble/*`), D1/SQLite repository abstraction, and `SEC-1`-safe `@opentelemetry/api` telemetry helpers.
 
 ## Architecture Overview (C4 Component View)
 
@@ -23,6 +26,9 @@ flowchart TB
     ERR["[Component] errors.ts\nERROR_CODES, NEXT_ACTIONS, KeychainError"]:::comp
     SEC["[Component] secret.ts\nSecretBytes (Uint8Array + .zeroize())"]:::comp
     RED["[Component] redaction.ts\nSEC-5 PSK / Rendezvous / BW_SESSION scrubber"]:::comp
+    ORG["[Component] origin.ts\nHTTPS Origin Normalizer & eTLD+1 Matcher"]:::comp
+    TOTP["[Component] totp.ts\nRFC 6238 TOTP Parser & Web Crypto HMAC"]:::comp
+    VAL["[Component] validators.ts\nTool Schema Validators & Name Sanitizer"]:::comp
   end
 
   RELAY["[Container] packages/ap-relay\nCloudflare Worker + Durable Objects"]:::consumer
@@ -36,11 +42,17 @@ flowchart TB
   FE --> ERR
   FE --> SEC
   FE --> RED
+  FE --> ORG
+  FE --> TOTP
+  FE --> VAL
   MCP --> ERR
   MCP --> RED
+  MCP --> VAL
   E2E --> IDS
   E2E --> SEC
   E2E --> RED
+  E2E --> ORG
+  E2E --> TOTP
 ```
 
 ## How We Test It
@@ -51,12 +63,14 @@ Tests follow [`docs/architecture/testing-strategy.md`](../../docs/architecture/t
 # Run only this package's unit & security tests
 bun test packages/common
 
-# Run native Bun typecheck + format check + tests across the monorepo
-mise run check
+# Run native Bun format check, typecheck, coverage tests, docs/Mermaid, licenses & secrets
+bun run verify
 ```
 
-### Current Test Coverage (`test/common.test.ts`)
+### Current Test Coverage
 
-- Prefixed ULID generation and strict Crockford Base32 validation (`§6.9`).
-- `SecretBytes` redaction under `toString()` / `JSON.stringify()`, byte zeroization on `.zeroize()`, and throw-after-wipe guard (`INV-3`, `SEC-1`).
-- `redactLeakedTokens` detection for 129-char `PskToken`, context-gated `RendezvousCode`, and 88-char `BW_SESSION` keys (`SEC-5`, `T-SEC-03`).
+- **`test/common.test.ts`**: Prefixed ULID generation/validation (`§6.9`), `SecretBytes` redaction/zeroization (`INV-3`, `SEC-1`), and `redactLeakedTokens` (`SEC-5`, `T-SEC-03`).
+- **`test/schemas.test.ts`**: Contract sync between `ERROR_CODES`, `NEXT_ACTIONS`, prefixed ULIDs, and `schemas/*.schema.json`.
+- **`test/origin.test.ts`**: Strict HTTPS origin normalization, non-HTTPS/userinfo/IP/localhost/malformed rejection (`SEC-6`, `E-18`, `T-SEC-02`), eTLD+1 multi-part suffix extraction, and domain/origin matchers (`SEC-7`).
+- **`test/totp.test.ts`**: Raw Base32 and `otpauth://totp` parsing into `SecretBytes`, no-leak negative cases, and full RFC 6238 Appendix B test vectors for SHA-1, SHA-256, and SHA-512 (`G-03`, `SEC-1`).
+- **`test/validators.test.ts`**: Strict schema validation for `SearchBitwardenItems`, `RequestBitwardenLogins`, and `FillCredential`, plus `sanitizeDiscoveryItemName` control-char/newline stripping and 120-char truncation (`NV-03`, `ADR-014`, `SEC-20`).
