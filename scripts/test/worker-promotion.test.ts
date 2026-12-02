@@ -218,6 +218,32 @@ test("keeps default verification outside protected environments and gives only p
   expect(publish.env!.CF_PRESENCE_CONTROLLERS).toBe("${{ vars.PRESENCE_CONTROLLERS }}");
 });
 
+test("prepares required Chromium through the shared action only in the credentialless build", async () => {
+  // Given: browser-receiver integration requires the shared pinned Chrome fixture
+  const text = await readFile(
+    new URL("../../.github/workflows/deploy.yml", import.meta.url),
+    "utf8",
+  );
+  const workflow = Bun.YAML.parse(text) as {
+    jobs: Record<string, { steps: Array<{ uses?: string; run?: string; if?: string }> }>;
+  };
+  const steps = workflow.jobs.build!.steps;
+
+  // When: the full verification job prepares browser tests and eventually exits
+  const setup = steps.findIndex((step) => step.uses === "./.github/actions/setup-cft");
+  const verify = steps.findIndex((step) => step.run?.includes("bun run verify"));
+  const cleanup = steps.findIndex(
+    (step) => step.if === "always()" && step.run?.includes('rm -rf -- "$CHROMIUM_FIXTURE_DIR"'),
+  );
+
+  // Then: setup precedes verification, cleanup is unconditional and promotion never runs the browser
+  expect(setup).toBeGreaterThan(-1);
+  expect(verify).toBeGreaterThan(setup);
+  expect(cleanup).toBeGreaterThan(verify);
+  expect(text).not.toContain("chrome-for-testing-public/");
+  expect(JSON.stringify(workflow.jobs.promote)).not.toContain("setup-cft");
+});
+
 for (const mode of [
   "selected",
   "dry",

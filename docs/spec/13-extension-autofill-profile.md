@@ -101,3 +101,21 @@ The existing 300 s default / 900 s maximum credential lifetime, 180 s approval t
 The [revised PR train](../plan/pr-train-roadmap.md) puts a bounded capability/protocol proof before implementing the receiver and extension fill. Keep completed/open core PRs; their primitives remain useful. Build sample fixtures and contract tests now. A supported upstream API and a reviewed project-owned receiver are alternatives; lack of an upstream delivery date must not cause undocumented fallback or prevent sample-only development.
 
 Gate A needs real hosted-browser installation, coexistence with required agent extensions, private worker control, update/restart behavior and platform-owned integration access. Gate B needs fresh approval enforcement, artifact/channel identity, canary and race/observation tests. Gate C needs external key authority, revocation/recovery, region and privacy/retention evidence. None is closed by binary inspection, Bell's tests, an extension upload ID, a local synthetic extension or the current MCP companion.
+
+
+## 13.6 PR-08a capability evidence and unavailable production surfaces
+
+The [local MV3 proof](../../packages/browser-receiver/README.md) supplies a browser-safe shared-codec subpath and a buildable synthetic-only receiver. Its private operations are proof-scoped implementations of request/status/revoke, not stock Bitwarden extension APIs or model-facing schema additions. One user/connection owns the transport epoch; per-request conversation/agent/browser contexts are independent. Terminal receipt history is bounded and reclaimed without consuming live grants; unknown or evicted handles expose no metadata.
+
+| Capability | Local proof evidence | Still unavailable / required |
+| --- | --- | --- |
+| Browser runtime | Real Chromium service worker runs pinned Noise/CBOR without Bun, Buffer or process. | Managed Grok Bot runtime/install/update/coexistence and complete browser engine compatibility. |
+| Opaque request/status | Real relay Worker/DO plus synthetic UserClient exchange encrypted sample items; controller receives handles/state/expiry only. | Fresh human approval in a real UserClient, production request policies, full provider orchestration and revision/outbox integration. |
+| Ownership and lifetime | User/connection transport, independent conversation/agent/browser grants, absolute TTL, replay/late-response and stale-epoch guards. | Production lease/partition and subcontext recovery integrated with host metadata authority. |
+| Worker replacement | Actual ServiceWorker stop/start invalidates old handles/epoch, followed by a fresh encrypted request. | Natural idle suspension, managed update/recovery and deployed runtime assurance. |
+| Tab identity | Owned extension page's numeric Chrome tab ID is observed through Chrome APIs and differs from its CDP target ID. | Real form document/frame binding and browser observation exclusion. |
+| Key/bootstrap profile | Published synthetic keys are created inside receiver/fake UserClient, never accepted as controller command arguments. Production profile always refused. | Reviewed external-authority key-delivery protocol, secure real PSK ingress and receiver-bound custody. Public fixtures are not secrets or authority. |
+| Channel/artifact | Local build receipt and private inherited DevTools pipe with a fixed JSON command facade. | Signed/managed artifact attestation and host/agent namespace isolation. Trusted host DevTools power remains; this is not cryptographic confidentiality from that host. |
+| Fill and discovery | Both explicitly unavailable. | PR-09 input/cleanup/observation proof; P2 discovery/create/TOTP capabilities remain in their original phases. |
+
+No existing activation gate is closed solely by this proof. Real credentials cannot be supplied through the proof command contract, and no raw host typing/full-vault fallback is enabled. The next protocol qualification is a reviewed external-authority receiver bootstrap in PR-08, followed by observation-safe input in PR-09; [ADR-017](../adr/0017-local-mv3-receiver-capability-proof.md) records the bounded choice.

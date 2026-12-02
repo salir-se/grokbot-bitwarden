@@ -20,6 +20,13 @@
         "drizzle-orm": "^0.45.4",
       },
     },
+    "packages/browser-receiver": {
+      "name": "@salir/gbb-browser-receiver",
+      "version": "0.1.0",
+      "dependencies": {
+        "@salir/gbb-common": "workspace:*",
+      },
+    },
     "packages/common": {
       "name": "@salir/gbb-common",
       "version": "0.1.0",
@@ -136,6 +143,8 @@
     "@noble/hashes": ["@noble/hashes@2.4.0", "", {}, "sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA=="],
 
     "@salir/gbb-ap-relay": ["@salir/gbb-ap-relay@workspace:packages/ap-relay"],
+
+    "@salir/gbb-browser-receiver": ["@salir/gbb-browser-receiver@workspace:packages/browser-receiver"],
 
     "@salir/gbb-common": ["@salir/gbb-common@workspace:packages/common"],
 

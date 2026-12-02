@@ -45,6 +45,8 @@ jobs:
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           cache: false
+      - name: Provision required browser through the shared pinned fixture
+        uses: ./.github/actions/setup-cft
       - name: Install and verify without deployment identity
         run: |
           bun install --frozen-lockfile
@@ -62,6 +64,12 @@ jobs:
           path: ${{ runner.temp }}/worker-artifact/*
           if-no-files-found: error
           retention-days: 7
+      - name: Clean up owned Chromium fixture
+        if: always()
+        run: |
+          if [ -n "${CHROMIUM_FIXTURE_DIR:-}" ]; then
+            rm -rf -- "$CHROMIUM_FIXTURE_DIR"
+          fi
 
   dry-run:
     name: Credentialless artifact verification (no deployment environment)
