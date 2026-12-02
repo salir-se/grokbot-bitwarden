@@ -306,6 +306,10 @@ export class CredentialRepository {
       rows.push(
         sql`INSERT INTO ${keyMaterial} (connection_id, kms_key_id, dek_enc, remote_identity_enc, psk_enc, noise_state_enc, updated_at) SELECT ${connectionId}, ${keys.kmsKeyId}, ${keys.dekEnc}, ${keys.remoteIdentityEnc}, ${["connected", "degraded"].includes(change.state) ? null : (keys.pskEnc ?? null)}, ${keys.noiseStateEnc ?? null}, ${change.now} FROM ${connections} WHERE ${connectionScope(userId, connectionId)} AND write_token = ${token} ON CONFLICT(connection_id) DO UPDATE SET kms_key_id = excluded.kms_key_id, dek_enc = excluded.dek_enc, remote_identity_enc = excluded.remote_identity_enc, psk_enc = excluded.psk_enc, noise_state_enc = excluded.noise_state_enc, updated_at = excluded.updated_at`,
       );
+    else if (["connected", "degraded"].includes(change.state))
+      rows.push(
+        sql`UPDATE ${keyMaterial} SET psk_enc = NULL WHERE connection_id IN (SELECT connection_id FROM ${connections} WHERE ${connectionScope(userId, connectionId)} AND write_token = ${token})`,
+      );
     if (change.state === "unconnected")
       rows.push(
         sql`DELETE FROM ${keyMaterial} WHERE connection_id IN (SELECT connection_id FROM ${connections} WHERE ${connectionScope(userId, connectionId)} AND write_token = ${token})`,

@@ -208,6 +208,51 @@ export function repositoryContract(name: string, factory: Factory) {
       expect(material?.pskEnc).toBeNull();
     });
 
+    test("erases the pairing PSK when verification completes without replacement keys", async () => {
+      // Given: a verified handshake has persisted its Noise state while awaiting activation.
+      const { repository } = await factory();
+      const connectionId = createConnectionId();
+      await repository.createConnection(owner.userId, {
+        connectionId,
+        label: "Personal",
+        relayUrl: "wss://relay.example.test",
+        now,
+      });
+      await repository.updateConnection(
+        owner.userId,
+        connectionId,
+        1,
+        {
+          state: "awaiting_verification",
+          peerFingerprint: "a".repeat(64),
+          now,
+        },
+        { ...keys, pskEnc: new Uint8Array([9]) },
+      );
+
+      // When: a stale activation loses its version race before final verification succeeds.
+      expect(
+        await repository.updateConnection(owner.userId, connectionId, 1, {
+          state: "connected",
+          now,
+        }),
+      ).toBe(false);
+      expect((await repository.readKeyMaterial(owner.userId, connectionId))?.pskEnc).toEqual(
+        new Uint8Array([9]),
+      );
+      expect(
+        await repository.updateConnection(owner.userId, connectionId, 2, {
+          state: "connected",
+          now,
+        }),
+      ).toBe(true);
+
+      // Then: only the established session keys remain available to the owner.
+      const material = await repository.readKeyMaterial(owner.userId, connectionId);
+      expect(material?.noiseStateEnc).toEqual(keys.noiseStateEnc);
+      expect(material?.pskEnc).toBeNull();
+    });
+
     test("keeps terminal grant decisions immutable and isolates every authenticated scope field", async () => {
       // Given: an approved request has a single authenticated conversation and agent.
       const { repository, count } = await factory();
