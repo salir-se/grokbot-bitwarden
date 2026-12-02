@@ -35,13 +35,13 @@ Adopted from `salir-se/salir` and tailored to `grokbot-bitwarden` (Bun + `mise` 
 - [13 — Extension-Backed Approved-Item Autofill](spec/13-extension-autofill-profile.md) — receiver secret ownership, opaque host operations, capability proof and acceptance mapping
 - [Single-File Full Specification (generated mirror)](bitwarden-grokbot-spec.md)
 
-The v4 target is a proposed first-party integration, not an implemented native connector. The restricted receiver is the Agent Access decryptor and transient secret owner; the Bun host controller keeps opaque grants/receipts only. Current runtime stubs still require migration. Private CDP can control the extension worker but never carries credential values or types passwords. No automatic F1 fallback exists. Read the [authority and delivery boundary](spec/README.md#authority-and-delivery-boundary) and [remaining activation gates](spec/12-requirements-resolution.md#essential-decision-bundles) before treating a recommendation as an approved commitment.
+The v4 target remains a proposed first-party integration. The functional local profile now implements receiver bootstrap/protocol/grants with a compiled opaque controller and independently managed authority/Browser Host. Form input and browser observation exclusion are PR-09; opt-in discovery is PR-10. The restricted receiver owns approved items; private CDP controls only the extension worker and trusted metadata. No automatic host-plaintext fallback exists. Read the [authority and delivery boundary](spec/README.md#authority-and-delivery-boundary) and [remaining activation gates](spec/12-requirements-resolution.md#essential-decision-bundles) before treating local evidence as production qualification.
 
 ## 2. Architecture Decision Records (`docs/adr/`)
 Extracted and structured via the `adr-architect` skill:
 - [ADR Index, Technology Radar & Dependency Graph](adr/README.md)
 - `ADR-001` through `ADR-009` (Proposed — explicit ADRs + triggered architecture ADRs for self-hosted `ap-relay`, browser CDP isolation, and `CredentialProvider` abstraction)
-- ADR-015 is reserved by the [open relay PR #11](https://github.com/salir-se/grokbot-bitwarden/pull/11); do not infer a local file before integration.
+- The [proposed connection-gateway decision](adr/0015-authenticated-relay-connection-gateways.md) was delivered by [merged relay PR #11](https://github.com/salir-se/grokbot-bitwarden/pull/11); its acceptance status remains Proposed.
 - [ADR-016 — Extension-backed approved-item target](adr/0016-extension-backed-approved-item-autofill.md) is Proposed: user-requested direction, unapproved production activation. On acceptance it supersedes only affected clauses in immutable Accepted ADRs.
 - `ADR-010` through `ADR-014` (Accepted — Bun + TypeScript monorepo via `mise`, local-first single-laptop execution, GitHub Actions CI/CD + `lefthook`, Cloudflare-first production infrastructure, and two-stage metadata discovery vs. permission-gated secret release)
 
@@ -57,6 +57,7 @@ Generated via the `brainstorming-orchestrator` skill:
 
 - [Extension Autofill Reference Analysis](analysis/extension-autofill-reference-analysis.md) — bounded static 1Password artifact and pinned Bell evidence, with explicit execution/production limits.
 - [Standalone Runtime Distribution Evidence](analysis/standalone-bun-runtime-distribution.md) — pinned Bun/runtime inventory, owner-selected narrow exception and unfinished publication qualification.
+- [Bun 1.4.5 Native Inventory Evidence](analysis/bun-1.4.5-runtime-inventory-evidence.md) — inspected source and license inputs, GNU runtime exception evidence, separate ICU roles and unresolved artifact gates; includes a candidate/input manifest.
 
 ## 5. Well-Architected Framework Review (`docs/well-architected/`)
 Generated via the `well-architected` skill across all 6 cloud-agnostic pillars (43 gaps identified: 23 High, 18 Medium, 2 Low):
