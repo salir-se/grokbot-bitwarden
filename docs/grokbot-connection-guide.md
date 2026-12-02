@@ -14,6 +14,14 @@ The current companion uses **remote HTTPS tool calls**, not a CLI process or bro
 
 The proposed native flow is different: the agent requests an operation using opaque handles, while a privileged host-side Fill Executor receives an approved credential and fills the page. The agent must not receive the password and type it through an ordinary tool call. That native executor is not installed or authorized by connecting the public companion.
 
+### Following the 1Password Reference Implementation
+
+The reference is the integrated **1Password for Agents** flow. Its [security documentation](https://support.1password.com/1password-for-agents-security/) describes approval in the user's app, decryption inside a confidential-computing enclave, and encrypted delivery of approved items to the 1Password extension in the agent's hosted browser. The browser extension performs the fill. The platform developer remains responsible for keeping filled credentials out of model-visible browser observations.
+
+This makes an extension-backed Bitwarden integration a valid direction. The currently missing supported bridge is tracked by [Bitwarden browser-fill request #167](https://github.com/bitwarden/agent-access/issues/167), which remains open; the pinned Agent Access client returns approved credentials to its calling process. Our [FillBackend design](adr/0002-fill-executor-and-backend-abstraction.md) therefore reserves an extension backend (F2), while the planned initial backend (F1) uses an isolated host executor. Installing a normal unlocked extension alone does not implement that bridge.
+
+The approval policies also differ: [1Password's Grok Bot instructions](https://support.1password.com/1password-grok-bot/) allow an approved login to be reused for up to 30 days. This project's [current approval requirement](spec/04-requirements.md) requires a fresh human decision per credential release. Following the architecture does not silently change that requirement.
+
 ### Could the Bot Use the Standard Bitwarden Extension Instead?
 
 Bitwarden's normal [browser extension can autofill](https://bitwarden.com/help/auto-fill-browser/) matching login fields once unlocked. It could simplify filling **if** Grok Bot's managed browser permits installation and operation; that support has not been verified. This is an alternative to investigate, not an implemented mode of this project.
