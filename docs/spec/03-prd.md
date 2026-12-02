@@ -2,6 +2,8 @@
 
 Status: **DRAFT v3 proposal**. No ADR acceptance, product approval, platform commitment, or production activation is implied. The baseline below preserves TOTP in P2 and the existing 10k-connections-per-region NFR; brainstorming alternatives remain unapproved.
 
+Relay reliability correction: the local relay enforces its original five-second authentication deadline through admission, proof verification and registration; a disconnected session cannot be revived by a late completion. Coordinator outages fail the upgrade safely, and at most 16 pending client messages are retained per connection before a fixed policy close. This resource bound is provisional; native production activation remains gated.
+
 ## 3.1 Problem
 Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them without either pasting passwords (unsafe), re-entering them in a Secure Form (friction), or duplicating them in the Grok Bot Vault. 1Password users already have a native, approve-per-login flow. Bitwarden's open-source user base (including this owner, whose bot already has a Bitwarden org) has none. Bitwarden's own MCP server returns secrets to the model, which is not acceptable.
 

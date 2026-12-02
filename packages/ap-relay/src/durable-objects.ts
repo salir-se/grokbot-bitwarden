@@ -4,11 +4,12 @@ import type {
   WebSocket as RelaySocket,
 } from "@cloudflare/workers-types";
 
-import { parseClientMessage, verifyIdentity } from "./core/protocol.ts";
+import { MAX_RELAY_ENVELOPE_BYTES, parseClientMessage, verifyIdentity } from "./core/protocol.ts";
 
 export const MAX_CONNECTIONS_PER_FINGERPRINT = 5;
 export const MAX_CONNECTIONS_PER_IP = 20;
 export const AUTH_TIMEOUT_MS = 5_000;
+export const MAX_PENDING_MESSAGES_PER_CONNECTION = 16;
 // Provisional abuse defaults; application credential-request limits remain enforced by the provider.
 export const MAX_CONNECTS_PER_MINUTE = 60;
 export const MAX_MESSAGES_PER_IP_MINUTE = 600;
@@ -51,17 +52,24 @@ interface Attachment {
   challenge: number[];
   deadline: number;
   fingerprint: string | null;
+  authenticated: boolean;
   closed: boolean;
 }
 
 /** One hibernatable socket per connection; the verified fingerprint selects its coordinator after auth. */
 export class ConnectionGatewayDurableObject {
   private processing: Promise<void> = Promise.resolve();
+  private pendingMessages = 0;
   constructor(
     private readonly ctx: DurableObjectState,
     private readonly env: RelayEnv,
     private readonly now = Date.now,
   ) {}
+
+  private liveAttachment(ws: RelaySocket): Attachment | null {
+    const attachment = ws.deserializeAttachment() as Attachment;
+    return ws.readyState === 1 && !attachment.closed ? attachment : null;
+  }
 
   private socket(): RelaySocket | undefined {
     return this.ctx
@@ -121,38 +129,60 @@ export class ConnectionGatewayDurableObject {
       challenge,
       deadline: this.now() + AUTH_TIMEOUT_MS,
       fingerprint: null,
+      authenticated: false,
       closed: false,
     } satisfies Attachment);
-    const admitted = await peer(this.env, `ip:${ip}`).fetch(
-      request("/admit", { gateway: this.ctx.id.toString() }),
-    );
-    if (!admitted.ok) {
-      await this.close(pair[1], 1008);
-      return new Response(null, { status: 429 });
+    try {
+      // Arm the absolute deadline before awaiting admission: that dependency may stall or fail.
+      await this.ctx.storage.setAlarm(this.now() + AUTH_TIMEOUT_MS);
+      const admitted = await peer(this.env, `ip:${ip}`).fetch(
+        request("/admit", { gateway: this.ctx.id.toString() }),
+      );
+      if (!admitted.ok) {
+        await this.close(pair[1], 1008);
+        return new Response(null, { status: 429 });
+      }
+      const current = this.liveAttachment(pair[1]);
+      if (!current || this.now() >= current.deadline) {
+        await this.close(pair[1], 1008); // Also release admission that completed after a close.
+        return new Response(null, { status: 503 });
+      }
+      pair[1].send(JSON.stringify({ AuthChallenge: challenge }));
+      const init = { status: 101, webSocket: pair[0] };
+      return new Response(null, init);
+    } catch {
+      await this.close(pair[1], 1011);
+      return new Response(null, { status: 503 });
     }
-    await this.ctx.storage.setAlarm(this.now() + AUTH_TIMEOUT_MS);
-    pair[1].send(JSON.stringify({ AuthChallenge: challenge }));
-    const init = { status: 101, webSocket: pair[0] };
-    return new Response(null, init);
   }
 
   webSocketMessage(ws: RelaySocket, message: string | ArrayBuffer): Promise<void> {
+    if (!this.liveAttachment(ws)) return Promise.resolve();
+    // Reject oversized frames and queue overflow before retaining them behind a slow routing RPC.
+    if (typeof message !== "string") return this.close(ws, 1003);
+    if (
+      message.length > MAX_RELAY_ENVELOPE_BYTES ||
+      new TextEncoder().encode(message).byteLength > MAX_RELAY_ENVELOPE_BYTES ||
+      this.pendingMessages >= MAX_PENDING_MESSAGES_PER_CONNECTION
+    )
+      return this.close(ws, 1008);
+    this.pendingMessages++;
     // Queue only client messages: internal deliveries must stay reentrant to avoid cross-peer deadlock.
-    const current = this.processing.then(() => this.handleMessage(ws, message));
+    const current = this.processing
+      .then(() => this.handleMessage(ws, message))
+      .finally(() => {
+        this.pendingMessages--;
+      });
     this.processing = current.catch(() => {});
     return current;
   }
 
-  private async handleMessage(ws: RelaySocket, message: string | ArrayBuffer): Promise<void> {
+  private async handleMessage(ws: RelaySocket, message: string): Promise<void> {
     try {
       const attachment = ws.deserializeAttachment() as Attachment;
-      if (attachment.closed) return;
-      if (typeof message !== "string") {
-        await this.close(ws, 1003);
-        return;
-      }
+      if (attachment.closed || ws.readyState !== 1) return;
       const frame = parseClientMessage(message);
-      if (!attachment.fingerprint) {
+      if (!attachment.authenticated || !attachment.fingerprint) {
         if (this.now() >= attachment.deadline || !("AuthResponse" in frame)) {
           await this.close(ws, 1008);
           return;
@@ -165,16 +195,25 @@ export class ConnectionGatewayDurableObject {
           await this.close(ws, 1008);
           return;
         }
-        attachment.fingerprint = fingerprint;
-        attachment.challenge = [];
-        ws.serializeAttachment(attachment);
-        const registered = await peer(this.env, fingerprint).fetch(
-          request("/register", { gateway: this.ctx.id.toString(), fingerprint }),
-        );
-        if (!registered.ok) {
+        const verified = this.liveAttachment(ws);
+        if (!verified) return;
+        if (this.now() >= verified.deadline) {
           await this.close(ws, 1008);
           return;
         }
+        verified.fingerprint = fingerprint;
+        verified.challenge = [];
+        ws.serializeAttachment(verified);
+        const registered = await peer(this.env, fingerprint).fetch(
+          request("/register", { gateway: this.ctx.id.toString(), fingerprint }),
+        );
+        const current = this.liveAttachment(ws);
+        if (!registered.ok || !current || this.now() >= current.deadline) {
+          await this.close(ws, 1008); // Registration can finish after independent close cleanup.
+          return;
+        }
+        current.authenticated = true;
+        ws.serializeAttachment(current);
         await this.ctx.storage.deleteAlarm();
         return;
       }
@@ -189,6 +228,7 @@ export class ConnectionGatewayDurableObject {
         await this.close(ws, 1008);
         return;
       }
+      if (!this.liveAttachment(ws)) return;
       const forwarded = await peer(this.env, attachment.fingerprint).fetch(
         request("/forward", {
           gateway: this.ctx.id.toString(),
@@ -207,9 +247,10 @@ export class ConnectionGatewayDurableObject {
 
   private async close(ws: RelaySocket, code?: number): Promise<void> {
     const attachment = ws.deserializeAttachment() as Attachment;
+    const wasClosed = attachment.closed;
     attachment.closed = true;
     ws.serializeAttachment(attachment);
-    if (ws.readyState === 1 || ws.readyState === 2) ws.close(code);
+    if (!wasClosed && (ws.readyState === 1 || ws.readyState === 2)) ws.close(code);
     const releases = [
       peer(this.env, `ip:${attachment.ip}`).fetch(
         request("/release", { gateway: this.ctx.id.toString() }),
@@ -239,7 +280,8 @@ export class ConnectionGatewayDurableObject {
     const ws = this.socket();
     if (ws) {
       const attachment = ws.deserializeAttachment() as Attachment;
-      if (!attachment.fingerprint && this.now() >= attachment.deadline) await this.close(ws, 1008);
+      if (!attachment.authenticated && this.now() >= attachment.deadline)
+        await this.close(ws, 1008);
     }
     console.info(
       JSON.stringify({

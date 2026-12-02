@@ -4,6 +4,12 @@ Format: Given / When / Then. IDs `US-n` and `AC-n.m`. Phase in brackets. "Fixtur
 
 Decision status: **DRAFT v3 — proposed acceptance specification.** These scenarios describe tests to implement; none are claimed executed. Production scenarios assume the SEC-2 approval-profile gate has been satisfied; stock `aac` tests use sample credentials and establish compatibility limitations only.
 
+### Relay lifecycle regression acceptance
+
+- Given verification or registration is pending, When the socket closes or its original authentication deadline expires, Then late completions cannot reopen it or retain a fingerprint reservation.
+- Given IP admission fails after a socket is accepted, When the upgrade finishes, Then the socket is closed and the caller receives a fixed unavailable response.
+- Given a coordinator call is stalled, When more than 16 client messages are pending on one connection, Then the relay closes that connection before retaining another frame; internal delivery remains reentrant.
+
 ## US-1 Connect Bitwarden [M]
 As an owner, I want to connect Bitwarden once so agents can sign in with my approval.
 - AC-1.1 Given Bitwarden is not connected and the user said they use Bitwarden, When the agent calls `RequestBitwardenConnect`, Then a Connect card is shown, the tool returns `{ok:true,status:"card_shown"}` and the turn is NOT ended.

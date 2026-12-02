@@ -219,3 +219,27 @@ test("rejects an oversized decoded payload at the actual WebSocket boundary", as
   // Then: the relay closes with a fixed policy code rather than forwarding or reflecting the message
   expect(await closed).toBe(1008);
 }, 10_000);
+
+test("keeps simultaneous bidirectional routing reentrant through real gateways", async () => {
+  // Given: two authenticated peers waiting to receive from each other
+  const first = await openPeer();
+  const second = await openPeer();
+  const firstIncoming = nextMessage(first.socket);
+  const secondIncoming = nextMessage(second.socket);
+  try {
+    // When: both client handlers await cross-fingerprint forwarding at the same time
+    send(first, second.fingerprint, [1]);
+    send(second, first.fingerprint, [2]);
+
+    // Then: internal deliveries bypass the client queue and both messages arrive without deadlock
+    expect(await firstIncoming).toEqual({
+      Send: { source: second.fingerprint, destination: first.fingerprint, payload: [2] },
+    });
+    expect(await secondIncoming).toEqual({
+      Send: { source: first.fingerprint, destination: second.fingerprint, payload: [1] },
+    });
+  } finally {
+    first.socket.close();
+    second.socket.close();
+  }
+}, 10_000);

@@ -496,3 +496,284 @@ test("releases fingerprint membership even if independent IP cleanup is temporar
   expect(client.socket.closed).toEqual([1000]);
   expect(fixture.peers.get(client.fingerprint)!.context.values.get("members")).toEqual([]);
 });
+
+test("does not resurrect a session closed while its authentication proof is being verified", async () => {
+  // Given: a valid proof whose verification is delayed while the peer disconnects
+  const fixture = relayFixture();
+  const client = await fixture.connect();
+  const challenge = Uint8Array.from(JSON.parse(client.socket.sent[0]!).AuthChallenge);
+  const identity = await identityResponse(challenge);
+  const verify = crypto.subtle.verify.bind(crypto.subtle);
+  let release!: () => void;
+  let entered!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const delayed = spyOn(crypto.subtle, "verify").mockImplementation(async (...args) => {
+    entered();
+    await waiting;
+    return await verify(...args);
+  });
+  try {
+    const authentication = client.instance.webSocketMessage(
+      asSocket(client.socket),
+      JSON.stringify(identity.response),
+    );
+    await started;
+
+    // When: the socket closes before the already-valid verification finishes
+    await client.instance.webSocketClose(asSocket(client.socket), 1000);
+    release();
+    await authentication;
+
+    // Then: the terminal attachment stays closed and no fingerprint slot is registered afterward
+    expect(client.socket.deserializeAttachment()).toMatchObject({
+      closed: true,
+      fingerprint: null,
+    });
+    expect(fixture.peers.has(identity.fingerprint)).toBe(false);
+  } finally {
+    release();
+    delayed.mockRestore();
+  }
+});
+
+test("enforces the authentication deadline again after asynchronous verification", async () => {
+  // Given: a valid proof that starts before the authentication deadline
+  const fixture = relayFixture();
+  const client = await fixture.connect();
+  const challenge = Uint8Array.from(JSON.parse(client.socket.sent[0]!).AuthChallenge);
+  const identity = await identityResponse(challenge);
+  const verify = crypto.subtle.verify.bind(crypto.subtle);
+  const delayed = spyOn(crypto.subtle, "verify").mockImplementation(async (...args) => {
+    fixture.advance(5_000);
+    return await verify(...args);
+  });
+  try {
+    // When: verification completes after the absolute deadline, before the alarm is delivered
+    await client.instance.webSocketMessage(
+      asSocket(client.socket),
+      JSON.stringify(identity.response),
+    );
+
+    // Then: a late proof cannot cancel the deadline and create an authenticated connection
+    expect(client.socket.closed).toEqual([1008]);
+    expect(fixture.peers.has(identity.fingerprint)).toBe(false);
+  } finally {
+    delayed.mockRestore();
+  }
+});
+
+test("cleans an accepted socket when IP admission fails before returning an upgrade", async () => {
+  // Given: the IP admission dependency is temporarily unavailable
+  const fixture = relayFixture();
+  const get = fixture.env.PEER_RELAY_DO.get;
+  fixture.env.PEER_RELAY_DO.get = (id) =>
+    id.toString().startsWith("ip:")
+      ? {
+          fetch: async (incoming) => {
+            if (
+              new URL(typeof incoming === "string" ? incoming : incoming.url).pathname === "/admit"
+            )
+              throw new Error("Synthetic admission outage");
+            return await get(id).fetch(incoming);
+          },
+        }
+      : get(id);
+
+  // When: an upgrade is attempted during that outage
+  const response = await fixture.connect();
+
+  // Then: it fails explicitly without leaving an accepted unauthenticated socket behind
+  expect(response.response.status).toBe(503);
+  expect(response.socket.closed).toEqual([1011]);
+  expect(response.socket.deserializeAttachment()).toMatchObject({ closed: true });
+});
+
+test("releases a fingerprint registration that finishes after the session closed", async () => {
+  // Given: a verified proof waiting for its fingerprint coordinator to finish registration
+  const fixture = relayFixture();
+  const client = await fixture.connect();
+  const identity = await identityResponse(
+    Uint8Array.from(JSON.parse(client.socket.sent[0]!).AuthChallenge),
+  );
+  const get = fixture.env.PEER_RELAY_DO.get;
+  let release!: () => void;
+  let entered!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  fixture.env.PEER_RELAY_DO.get = (id) => ({
+    fetch: async (incoming) => {
+      if (
+        new URL(typeof incoming === "string" ? incoming : incoming.url).pathname === "/register"
+      ) {
+        entered();
+        await waiting;
+      }
+      return await get(id).fetch(incoming);
+    },
+  });
+  const authentication = client.instance.webSocketMessage(
+    asSocket(client.socket),
+    JSON.stringify(identity.response),
+  );
+  await started;
+
+  // When: close cleanup completes before the coordinator commits the pending registration
+  await client.instance.webSocketClose(asSocket(client.socket), 1000);
+  release();
+  await authentication;
+
+  // Then: the late registration is released and the closed connection keeps no slot
+  expect(client.socket.deserializeAttachment()).toMatchObject({ closed: true });
+  expect(fixture.peers.get(identity.fingerprint)!.context.values.get("members")).toEqual([]);
+});
+
+test("bounds pending client messages while a downstream coordinator is stalled", async () => {
+  // Given: one authenticated sender blocked on an IP message-budget call
+  const fixture = relayFixture();
+  const client = await authenticated(fixture);
+  const get = fixture.env.PEER_RELAY_DO.get;
+  let release!: () => void;
+  let entered!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  fixture.env.PEER_RELAY_DO.get = (id) => ({
+    fetch: async (incoming) => {
+      if (
+        id.toString().startsWith("ip:") &&
+        new URL(typeof incoming === "string" ? incoming : incoming.url).pathname === "/message"
+      ) {
+        entered();
+        await waiting;
+      }
+      return await get(id).fetch(incoming);
+    },
+  });
+  const messages = [
+    client.instance.webSocketMessage(asSocket(client.socket), send(client.fingerprint)),
+  ];
+  await started;
+  try {
+    // When: the same connection bursts more messages before any rate decision can complete
+    for (let index = 0; index < 15; index++)
+      messages.push(
+        client.instance.webSocketMessage(asSocket(client.socket), send(client.fingerprint)),
+      );
+    expect(client.socket.closed).toEqual([]);
+    messages.push(
+      client.instance.webSocketMessage(asSocket(client.socket), send(client.fingerprint)),
+    );
+    await Promise.resolve();
+
+    // Then: overflow closes the connection immediately rather than retaining an unbounded promise queue
+    expect(client.socket.closed).toEqual([1008]);
+  } finally {
+    release();
+    await Promise.all(messages);
+  }
+  // And: no queued frame is forwarded after the overflow closes the session
+  expect(client.socket.sent).toHaveLength(1);
+});
+
+test("keeps the absolute authentication alarm active while registration is pending", async () => {
+  // Given: a verified proof blocked on its fingerprint registration
+  const fixture = relayFixture();
+  const client = await fixture.connect();
+  const identity = await identityResponse(
+    Uint8Array.from(JSON.parse(client.socket.sent[0]!).AuthChallenge),
+  );
+  const get = fixture.env.PEER_RELAY_DO.get;
+  let release!: () => void;
+  let entered!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  fixture.env.PEER_RELAY_DO.get = (id) => ({
+    fetch: async (incoming) => {
+      if (
+        new URL(typeof incoming === "string" ? incoming : incoming.url).pathname === "/register"
+      ) {
+        entered();
+        await waiting;
+      }
+      return await get(id).fetch(incoming);
+    },
+  });
+  const authentication = client.instance.webSocketMessage(
+    asSocket(client.socket),
+    JSON.stringify(identity.response),
+  );
+  await started;
+  const log = spyOn(console, "info").mockImplementation(() => {});
+  try {
+    // When: the deadline alarm fires before registration completes
+    fixture.advance(5_000);
+    await client.instance.alarm();
+
+    // Then: verification alone does not remove the deadline or leave the session open
+    expect(client.socket.closed).toEqual([1008]);
+  } finally {
+    release();
+    await authentication;
+    log.mockRestore();
+  }
+  // And: a registration finishing after the deadline keeps no reservation
+  expect(fixture.peers.get(identity.fingerprint)!.context.values.get("members")).toEqual([]);
+});
+
+test("releases IP admission that completes after its absolute deadline", async () => {
+  // Given: admission takes the entire authentication deadline to finish
+  const fixture = relayFixture();
+  const get = fixture.env.PEER_RELAY_DO.get;
+  fixture.env.PEER_RELAY_DO.get = (id) => ({
+    fetch: async (incoming) => {
+      const response = await get(id).fetch(incoming);
+      if (new URL(typeof incoming === "string" ? incoming : incoming.url).pathname === "/admit")
+        fixture.advance(5_000);
+      return response;
+    },
+  });
+
+  // When: the delayed admission result arrives
+  const client = await fixture.connect();
+
+  // Then: no late challenge is issued and both the socket and its IP reservation are released
+  expect(client.response.status).toBe(503);
+  expect(client.socket.closed).toEqual([1008]);
+  expect(client.socket.sent).toEqual([]);
+  expect(fixture.peers.get(`ip:${"a".repeat(64)}`)!.context.values.get("members")).toEqual([]);
+});
+
+test("does not treat a restored incomplete registration as an authenticated session", async () => {
+  // Given: routing state survived a restart before the authentication completion marker was committed
+  const fixture = relayFixture();
+  const client = await authenticated(fixture);
+  client.socket.serializeAttachment({
+    ...(client.socket.deserializeAttachment() as object),
+    authenticated: false,
+  });
+  const restored = fixture.restoreGateway(client.identity);
+
+  // When: the old socket tries to forward using its partially stored fingerprint
+  await restored.webSocketMessage(asSocket(client.socket), send(client.fingerprint));
+
+  // Then: incomplete authentication fails closed even when coordinator membership survived
+  expect(client.socket.closed).toEqual([1008]);
+  expect(client.socket.sent).toHaveLength(1);
+  expect(fixture.peers.get(client.fingerprint)!.context.values.get("members")).toEqual([]);
+});
