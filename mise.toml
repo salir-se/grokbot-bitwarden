@@ -4,6 +4,8 @@
 [tools]
 bun = "1.4.5"
 lefthook = "latest"
+sops = "latest"
+age = "latest"
 
 [env]
 GROKBOT_ENV = "development"
@@ -49,8 +51,8 @@ description = "Verify zero GPL/AGPL/LGPL dependencies (permissive licenses only)
 run = "bun run scripts/check-licenses.ts"
 
 [tasks.check]
-description = "Run full PR quality gate locally (lint, fmt:check, typecheck, test, check:docs, check:licenses)"
-depends = ["lint", "fmt:check", "typecheck", "test", "check:docs", "check:licenses"]
+description = "Run full PR quality gate locally (lint, fmt:check, typecheck, test, check:docs, check:licenses, secrets:check)"
+depends = ["lint", "fmt:check", "typecheck", "test", "check:docs", "check:licenses", "secrets:check"]
 
 [tasks."dev:e2e"]
 description = "Start optional local self-hosted Bitwarden-compatible Vaultwarden server (127.0.0.1:8088) for real-vault E2E"
@@ -59,3 +61,11 @@ run = "docker compose -f infra/compose.local.yaml up -d"
 [tasks."dev:down"]
 description = "Stop local Vaultwarden E2E container"
 run = "docker compose -f infra/compose.local.yaml down"
+
+[tasks."secrets:keygen"]
+description = "Generate a personal age keypair at ~/.config/sops/age/keys.txt (never committed)"
+run = "mkdir -p ~/.config/sops/age && test -f ~/.config/sops/age/keys.txt && echo 'Key already exists at ~/.config/sops/age/keys.txt' || age-keygen -o ~/.config/sops/age/keys.txt && chmod 600 ~/.config/sops/age/keys.txt && age-keygen -y ~/.config/sops/age/keys.txt"
+
+[tasks."secrets:check"]
+description = "Verify all secret files under secrets/ are SOPS-encrypted"
+run = "bun run scripts/check-sops-secrets.ts"

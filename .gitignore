@@ -8,11 +8,16 @@ coverage/
 .wrangler/
 *.tsbuildinfo
 
-# Local dev secrets & ephemeral state
+# Local dev secrets & ephemeral state (NEVER commit plaintext keys)
 .env
 .env.local
 .env.*.local
 .mise.local.toml
+*.age
+age-key*.txt
+secrets/*.plain.*
+secrets/*.decrypted.*
+secrets/.env
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

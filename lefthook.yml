@@ -18,6 +18,9 @@ pre-commit:
     docs-links:
       glob: "docs/**/*.md"
       run: bun run check:docs
+    sops-guard:
+      glob: "secrets/**/*"
+      run: bun run scripts/check-sops-secrets.ts
 
 pre-push:
   parallel: true
@@ -32,3 +35,5 @@ pre-push:
       run: bun run check:docs
     licenses:
       run: bun run check:licenses
+    sops-guard:
+      run: bun run scripts/check-sops-secrets.ts
