@@ -27,7 +27,7 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 - F3: Give the credential to the computerUse subagent (LLM) to type. Rejected: leaks to model.
 - F4: Environment injection (`aac run`) into a process on the box for CLI/API logins. Useful only for CLI sign-ins, not web forms (kept as adjunct for ADR-6).
 
-**Decision.** Implement F1 behind an interface `FillBackend` with a second implementation slot for F2. Disclose plainly in the Connect card and docs that Grok Bot's fill component briefly handles the credential (differs from 1Password). Ship F1 only if A-1 is validated (executor unreadable by the agent).
+**Decision.** Implement F1 behind an interface `FillBackend` with a second implementation slot for F2 (tracking `bitwarden/agent-access#167`). Disclose plainly in the Connect card and docs that Grok Bot's fill component briefly handles the credential (differs from 1Password). Ship F1 only if A-1 is validated — including isolating the box browser's CDP control plane from the agent Shell (G-09).
 
 **Consequences.** (+) Works with today's Agent Access. (+) Clean upgrade path to F2. (-) Larger trust surface than 1Password; needs security review, isolation, masking (SEC-3/8, INV-2/9). (-) Fill heuristics (forms, SPA, multi-step) are Grok Bot's to maintain.
 

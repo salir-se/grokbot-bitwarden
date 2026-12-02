@@ -19,7 +19,7 @@
 >
 > Why now: Bitwarden published the open Agent Access protocol and CLI in March 2026 (https://github.com/bitwarden/agent-access, https://bitwarden.com/blog/introducing-agent-access-sdk/). It provides just-in-time, end-to-end encrypted, human-approved credential release without exposing the vault, which fits Grok Bot's model. 1Password's agent integration (https://1password.com/blog/1password-for-ai-agents) already lists Grok Bot.
 >
-> What I'm asking for (full spec attached: spec pack at `/workspace/specs/bitwarden-grokbot-spec.md`):
+> What I'm asking for (full spec attached: spec pack at `bitwarden-grokbot-spec.md`, including gap analysis in section 11):
 > 1. New provider `bitwarden` in `cursor.keychain`: `RequestBitwardenConnect`, `RequestBitwardenLogins`, `SetBitwardenPreference`, and Bitwarden support in `GetCredentialProviderStatus` and `FillCredential` (additive, backward-compatible).
 > 2. A Grok Bot-side fill component (Agent Access RemoteClient) that is isolated from the agent, keeps credentials in memory only, binds fills to the exact https origin, and never returns secrets to the model.
 > 3. Settings > Connect apps > Bitwarden with connection state, audit log, and Disconnect.

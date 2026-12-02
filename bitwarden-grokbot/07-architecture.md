@@ -276,7 +276,7 @@ stateDiagram-v2
   pairing --> unconnected: token invalid/expired/timeout (10 min)
   connected --> degraded: 2 missed heartbeats / relay down / peer offline
   degraded --> connected: peer back, heartbeat ok
-  connected --> revoked: 3 consecutive auth failures / peer says forbidden
+  connected --> revoked: 3 consecutive auth failures / peer says forbidden / Noise Desynchronized
   degraded --> revoked: same
   connected --> disconnected: user Disconnect
   degraded --> disconnected: user Disconnect
@@ -284,7 +284,7 @@ stateDiagram-v2
   revoked --> pairing: user re-pairs
   disconnected --> [*]
 ```
-Rules: only `connected` accepts new credential requests; `degraded` returns `USER_CLIENT_OFFLINE`/`RELAY_UNAVAILABLE`; entering `revoked`/`disconnected` zeroizes grants. Transition table is exhaustive; any other transition is a bug and MUST raise an alert.
+Rules: only `connected` accepts new credential requests; `degraded` returns `USER_CLIENT_OFFLINE`/`RELAY_UNAVAILABLE`; entering `revoked`/`disconnected` zeroizes grants; internal state `revoked` (including `noise_desync`) is surfaced as `state: "reconnect_required"` in `GetCredentialProviderStatus` (G-11). On transient KMS failure: live connections continue using cached in-memory Noise state; cold-start KMS failure returns `INTERNAL` (`retryable: true`) without transitioning to `revoked` (G-11). Transition table is exhaustive; any other transition is a bug and MUST raise an alert.
 
 ### 7.4.2 Grant
 
@@ -311,14 +311,14 @@ stateDiagram-v2
   expired --> [*]
   revoked --> [*]
 ```
-Terminal states are immutable. `granted --> granted` is allowed while `complete:false` fills (multi-step), TTL not extended. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
+Terminal states are immutable. **First-terminal-response-wins (G-05):** because the relay fans out `Send` to all connected devices sharing a UserClient fingerprint (`protocol-v0.md` §3.3), once a grant leaves `pending`, `Fill Executor` removes `proto_request_id` from its active map and silently drops (and zeroizes) any subsequent `credential-response` for that `proto_request_id`. `granted --> granted` is allowed while `complete:false` fills (multi-step), TTL not extended. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
 
 ## 7.5 Security invariants (testable)
 
 | ID | Invariant |
 |----|-----------|
 | INV-1 | `credential_grant`, `credential_audit`, logs, metrics and all tool results never contain a credential field value, UserClient item id, item title, or URI path/query. |
-| INV-2 | The Fill Executor process is not readable by the agent's tools (separate uid/namespace; no shared FS; no ptrace; no env sharing). |
+| INV-2 | The Fill Executor process AND the box browser's CDP control plane are not readable/reachable by the agent's tools (separate uid/namespace; no shared FS; no ptrace; no env sharing; CDP isolated on host-only socket/namespace, G-09). |
 | INV-3 | Credential memory lifetime <= TTL (<= 900 s) and <= conversation lifetime; zeroized on every terminal grant state. |
 | INV-4 | A fill only happens when active-tab origin == `website_origin` of the grant (scheme, host, port) and scheme is https. |
 | INV-5 | One approval releases exactly one credential for one request; the executor never re-sends a request without a new `proto_request_id` and new approval. |
@@ -335,7 +335,7 @@ Terminal states are immutable. `granted --> granted` is allowed while `complete:
 
 | # | Case | Required behaviour |
 |---|------|--------------------|
-| E-1 | Login page on `accounts.example.com`, item saved under `example.com` | Query `domain` = `accounts.example.com`; UserClient responder normalizes (eTLD+1) per vendor policy [V]; executor check SEC-7 uses registrable domain |
+| E-1 | Login page on `accounts.example.com`, item saved under `example.com` | Query `domain` = `accounts.example.com`; UserClient responder normalizes (eTLD+1) per vendor policy [V]; executor check SEC-7 uses registrable domain (note G-02: `aac` v0.11.0 `bitwarden.rs` returns only `uris[0]`, so multi-URI items across different registrable domains fail SEC-7 until upstream returns the matched URI) |
 | E-2 | Two-step (identifier-first) login | Use `mode:"username_only"` with `complete:false`, then `password_only` |
 | E-3 | Page loads form late/SPAs | Wait up to 5 s for form via MutationObserver; else `NO_LOGIN_FORM` |
 | E-4 | Page redirects to another origin between grant and fill | `HOST_MISMATCH`, grant stays until TTL |
@@ -344,8 +344,8 @@ Terminal states are immutable. `granted --> granted` is allowed while `complete:
 | E-7 | Password field with `maxlength` smaller than password | Fill fails -> `FILL_FAILED`; agent advises user (cannot be fixed by agent) |
 | E-8 | TOTP window about to roll | Wait for next window (AC-9.3) |
 | E-9 | UserClient replies after TTL/abandon | Drop (unknown/abandoned `requestId`), count metric |
-| E-10 | Replay or out-of-window message | Dropped by Noise replay window (60 s skew [V]) and counted |
-| E-11 | 24 h rekey boundary | Automatic rekey chain [V]; if gap > 1024 messages (`MAX_REKEY_GAP`) -> `degraded` and re-handshake with stored PSK not available -> `reconnect_required` |
+| E-10 | Replay or out-of-window message | Dropped by Noise replay window (`MAX_MESSAGE_AGE` = 86,400 s / 24 h past; `CLOCK_SKEW_TOLERANCE` = 60 s future [V]) and counted. Because `seen_nonces` is in-memory only and cleared on restart, Fill Executor also rejects any `credential-response` whose `requestId` is not in its active pending map (G-06). |
+| E-11 | 24 h rekey boundary | Automatic rekey chain [V]; if gap > 1024 intervals (`MAX_REKEY_GAP`) or `c < recv_rekey_counter` -> `Desynchronized` -> transition to `revoked` (`revoke_reason: "noise_desync"`, surfaced as `reconnect_required` since PSK is deleted after pairing, G-11) |
 | E-12 | Executor crash/restart | In-memory grants lost -> `GRANT_GONE`; connection state recovered from `noise_state_enc` |
 | E-13 | Two agents request same site concurrently | Separate grants, separate approvals; not merged |
 | E-14 | User approves after the conversation ended | Credential dropped immediately; audit `request_failed` |
