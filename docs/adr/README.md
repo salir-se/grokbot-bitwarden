@@ -20,6 +20,7 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 | [ADR-012](./0012-github-actions-cicd-and-release-cycle.md) | Optimal-Speed GitHub Actions CI/CD and Clean Release Cycle | Accepted | 2026-12-02 | CI/CD, Security Gates & Releases |
 | [ADR-013](./0013-cloudflare-first-production-infrastructure.md) | Cloudflare-First Production Infrastructure (Workers, Durable Objects WebSocket Hibernation, D1, KV) | Accepted | 2026-12-02 | Primary Cloud Infrastructure |
 | [ADR-014](./0014-metadata-discovery-vs-permission-gated-secret-release.md) | Two-Stage Metadata Discovery (`SearchBitwardenItems`) vs. Permission-Gated Secret Release (`SEC-2` / `US-16`) | Accepted | 2026-12-02 | Discovery & Permission Boundary |
+| [ADR-015](./0015-authenticated-relay-connection-gateways.md) | Hibernating Connection Gateways Before Fingerprint Routing | Proposed | 2026-12-02 | Relay protocol compatibility and socket ownership |
 
 ## 2. Technology Radar Summary
 
@@ -39,6 +40,7 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 | ADR-012 | Path-Filtered GitHub Actions + `jdx/mise-action` + Bun + `release-please` | **ADOPT** | `< 20 s` doc PRs, `< 60 s` code PRs, permissive-license hard-fail, automated SemVer releases + compiled binaries + SBOM/SLSA provenance. |
 | ADR-013 | Cloudflare Workers + Durable Objects (WebSocket Hibernation) + D1 + KV | **ADOPT** | Primary cloud infra for `ap-relay`, metadata/audit (D1 = SQLite parity with `bun:sqlite`), and Track 2 MCP plugin; eliminates Valkey HA and idle keepalive cost. Fill Executor stays host-side (`ADR-008`). |
 | ADR-014 | Two-Stage Opt-In Metadata Discovery (`SearchBitwardenItems` + `bwi_` `item_ref`) | **TRIAL** | Separates opt-in item-name/host lookup (Stage 1) from `SEC-2` explicit human approval + single-use Grant fill (Stage 2). Requires managed `credential-discover` extension; returns `FEATURE_UNAVAILABLE` on stock Protocol v0. |
+| ADR-015 | Per-connection hibernating gateway + per-fingerprint coordinator | **TRIAL** | Preserves shared upstream URL; local-only; actor/hop cost and deployed eviction require validation. |
 
 ## 3. Y-Statement Summaries
 
@@ -56,6 +58,8 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 - **ADR-012**: In the context of building, testing, and releasing a polyglot security monorepo on GitHub, facing slow Rust rebuilds and strict supply-chain/license requirements, we decided for **tiered path-filtered GitHub Actions (`rust-cache`, `cargo-nextest`, `cargo-deny`) with `release-please` SemVer releases, SBOMs, and SLSA provenance** to achieve sub-5-minute PR feedback and auditable, repeatable releases, accepting Conventional Commit PR discipline.
 - **ADR-013**: In the context of operating `ap-relay`, metadata/audit storage, and the Track 2 MCP plugin in production, facing multi-AZ Valkey complexity, idle WebSocket keepalive waste (`WA-SUS-01`), and cost ceilings (`WA-COST-01`), we decided for **Cloudflare Workers + Durable Objects (WebSocket Hibernation) + D1 + KV as primary infrastructure** to eliminate Valkey/LB overhead and achieve SQLite local-to-prod parity at ~$15–$50/mo, accepting a thin Cloudflare adapter layer and keeping the Track 1 Fill Executor on the Firecracker host (`ADR-008`).
 - **ADR-014**: In the context of letting a Grok Bot user ask the agent to find a Bitwarden login by name and use it on a specific web page (`US-16`), facing both `SEC-1` (zero secret exposure) and `SEC-2` (mandatory human approval before secret release), we decided for **two-stage metadata-only discovery (`SearchBitwardenItems`, opt-in per connection, returning only `{ item_ref: "bwi_<ULID>", name, hosts[] }`) decoupled from permission-gated `RequestBitwardenLogins` + `FillCredential`** to support natural name-based lookup without ever exposing secrets or raw `credentialId`s, accepting a `FEATURE_UNAVAILABLE` fallback on stock Protocol v0 `aac listen` until the managed `credential-discover` extension is present.
+
+- **ADR-015**: In the context of authenticating standard relay URLs before a fingerprint is known, we propose hibernating connection gateways plus fingerprint coordinators to preserve released-client compatibility, accepting additional actors and forwarding hops. ADR-015 refines ADR-013 and depends on ADR-007 transport hardening.
 
 ## 4. ADR Dependency Graph
 
@@ -109,11 +113,15 @@ Discovery & Permission Boundary (Accepted):
 ADR-014 (Two-Stage Metadata Discovery vs. Permission-Gated Secret Release)
 ├── Preserves: ADR-001 (Protocol v0 + managed credential-discover extension), ADR-004 (SEC-2 human approval)
 └── Feeds:     ADR-009 (SearchBitwardenItems + optional item_ref in RequestBitwardenLogins)
+
+Relay URL compatibility (Proposed):
+ADR-015 (Hibernating Connection Gateways) -> ADR-013 (Fingerprint Coordinators)
+└── Preserves: ADR-007 (Authenticated opaque forwarding and fan-out bounds)
 ```
 
 ---
 
-*Next available ADR number: **ADR-015**. Follow the [`adr-architect`](../../.agents/skills/adr-architect/SKILL.md) skill conventions when adding or superseding records.*
+*Next available ADR number: **ADR-016**. Follow the [`adr-architect`](../../.agents/skills/adr-architect/SKILL.md) skill conventions when adding or superseding records.*
 
 
 **v3 interpretation:** Technology Radar labels describe proposed technology choices; they do not accept these ADRs or authorize launch. Fresh-human approval, real browser isolation, native platform participation, managed relay compatibility, and backup/restore policy remain the activation gates in the [PRD](../spec/03-prd.md#310-delivery-gates-and-proposed-baseline).
