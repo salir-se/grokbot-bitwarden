@@ -16,11 +16,11 @@
 
 ## 1. Executive Summary
 
-| Classification | Count | Summary |
-|---|---:|---|
-| **`confirmed` (Medium)** | 3 | `SecretBytes` leaks raw bytes via `Bun.inspect`/`console.log`; `BW_SESSION` keys starting with `+`/`/` and lowercase rendezvous codes bypass `SEC-5` redaction; `check-sops-secrets.ts` allows partial plaintext JSON inside `*.enc.json`, basename-matched skips in subdirs, and hidden dotfiles under `secrets/`. |
-| **`confirmed` (Low)** | 1 | Mutable major action tags in `.github/workflows/{ci,e2e,release}.yml` (including `contents: write` release workflow) and mutable Docker tag `vaultwarden/server:alpine` in `infra/compose.local.yaml`. |
-| **`needs_validation`** *(no severity)* | 4 | Protocol v0 `SEC-2` fresh-human approval attestation (`RES-01`); Cloudflare Worker `PeerStatus` Fill Executor authentication & tenant scoping; org-vault indirect prompt injection hardening in `SearchBitwardenItems` `name` field (`ADR-014`); D1 Time Travel restore vs. KMS key-destruction propagation SLA. |
+| Classification | Count | Status | Summary |
+|---|---:|---|---|
+| **`confirmed` (Medium)** | 3 | **All Remediated** | `FIND-01` (`SecretBytes` ES `#buffer` + `[Symbol.for("nodejs.util.inspect.custom")]`); `FIND-02` (`BW_SESSION` `+`/`/` lookaround + case-insensitive rendezvous redaction); `FIND-03` (`check-sops-secrets.ts` recursive leaf-value validation, root-relative allowlist, `dot: true`). |
+| **`confirmed` (Low)** | 1 | **Remediated** | `FIND-04` (all GitHub Actions pinned to 40-char commit SHAs; `vaultwarden/server:alpine` pinned to immutable `@sha256:` digest; Dependabot enabled). |
+| **`needs_validation`** *(no severity)* | 4 | **Open Gates** | Protocol v0 `SEC-2` fresh-human approval attestation (`RES-01`); Cloudflare Worker `PeerStatus` Fill Executor authentication & tenant scoping; org-vault indirect prompt injection hardening in `SearchBitwardenItems` `name` field (`ADR-014`); D1 Time Travel restore vs. KMS key-destruction propagation SLA. |
 
 ---
 

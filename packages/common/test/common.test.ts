@@ -34,6 +34,8 @@ describe("SecretBytes (ADR-010, INV-3, SEC-1)", () => {
 
     expect(secret.toString()).toBe("[REDACTED]");
     expect(JSON.stringify({ secret })).toBe('{"secret":"[REDACTED]"}');
+    expect(Bun.inspect(secret)).toBe("[REDACTED]");
+    expect(Bun.inspect(secret)).not.toContain("67, 78");
 
     let capturedRef: Uint8Array | undefined;
     secret.expose((bytes) => {
@@ -68,11 +70,28 @@ describe("redactLeakedTokens (SEC-5, G-07, T-SEC-03)", () => {
     expect(active.redacted).toBe("Code [REDACTED_RENDEZVOUS_CODE]");
   });
 
-  test("redacts 88-char BW_SESSION Base64 keys", () => {
+  test("redacts 88-char BW_SESSION Base64 keys including + or / prefixes", () => {
     const bwSession = `${"A".repeat(86)}==`;
     const result = redactLeakedTokens(`BW_SESSION=${bwSession}`);
     expect(result.matched).toBe(true);
     expect(result.matchedKinds).toEqual(["bw_session"]);
     expect(result.redacted).not.toContain(bwSession);
+
+    const plusPrefixed = `+${"B".repeat(85)}==`;
+    const plusResult = redactLeakedTokens(`BW_SESSION=${plusPrefixed}`);
+    expect(plusResult.matched).toBe(true);
+    expect(plusResult.redacted).toBe("BW_SESSION=[REDACTED_BW_SESSION]");
+
+    const slashPrefixed = `/${"C".repeat(85)}==`;
+    const slashResult = redactLeakedTokens(`key ${slashPrefixed}`);
+    expect(slashResult.matched).toBe(true);
+    expect(slashResult.redacted).toBe("key [REDACTED_BW_SESSION]");
+  });
+
+  test("redacts lowercase rendezvous codes when connect card is active", () => {
+    const result = redactLeakedTokens("code abc-123-xyz", { connectCardActive: true });
+    expect(result.matched).toBe(true);
+    expect(result.matchedKinds).toEqual(["rendezvous_code"]);
+    expect(result.redacted).toBe("code [REDACTED_RENDEZVOUS_CODE]");
   });
 });
