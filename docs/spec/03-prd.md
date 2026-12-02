@@ -86,6 +86,10 @@ Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them wi
 
 This pack specifies **Track 1, a native first-party/partner proposal**. Public MCP/plugin packaging does not grant access to native credential-provider registration or the isolated browser control plane. A non-secret Track 2 companion is optional and is not an alternate implementation of the native fill promise. The platform analysis is a source-backed design input, not a platform commitment or an independently validated runtime contract.
 
+**Companion discovery clarification (2026-12-02):** The implemented Track 2 endpoint is configured by HTTPS `/mcp` URL in Grok Bot's custom connector dialog. Developers can expose a local Worker through a tunnel; marketplace publication is a separate reviewed distribution path. The current service supplies guidance and redaction, with no authentication, live vault lookup, plugin archive, or secure pairing UI. Its Cloudflare runtime entry must load successfully without exposing library constants as service entrypoints. See the [connection guide](../grokbot-connection-guide.md) for executable local checks and explicit platform gates.
+
+The public companion limits each request to 65,536 actual UTF-8 bytes, including its JSON envelope, before parsing or scanning it. Oversized streamed uploads are cancelled with a fixed, non-reflecting HTTP 413 response; unreadable or invalid UTF-8 bodies receive HTTP 400. Content-Length is not trusted as the input-size authority.
+
 | Gate | Recommended resolution / evidence | Work permitted now | Owner and trigger |
 |------|-----------------------------------|--------------------|-------------------|
 | Fresh approval and isolation | Retain SEC-2; reject timed-cache releases. Existing draft constraints (C) and the documented upstream policy/cache path (B) show the gap; no reviewed enforcement arrangement exists in this repository. | Sample-vault mocks, contract tests, isolation prototype. No production credential releases. | Security lead + Bitwarden/client maintainer; before any real-vault pilot. |
