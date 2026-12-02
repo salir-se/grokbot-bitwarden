@@ -63,10 +63,10 @@ Three ICU roles must remain separate:
 | Context | Version evidence | Meaning |
 | --- | --- | --- |
 | Official prebuilt runtime | ICU 78.3 from the pinned WebKit recipe | Source selection is verified; binding the exact shipped prebuilt bytes and sources remains open. |
-| Ongoing local JSC rebuild | Ubuntu 24 system ICU 74.2, observed by the build investigator | Bun's local-JSC mode links system ICU. Exact package identity and actual link evidence are pending. It is not automatically equivalent to the official prebuilt. |
+| Completed local JSC rebuild | Ubuntu 24 system ICU 74.2, package `74.2-1ubuntu3.2` | The [source/replacement proof](bun-1.4.5-runtime-relink-evidence.md) records package, loader and link evidence. This local profile is not automatically equivalent to the official prebuilt. |
 | LLVM loader | ICU 70, separately provided for LLVM's own executable loader | This is a build-tool dependency, not evidence that ICU 70 enters the application runtime. |
 
-The ongoing x64 fixture also reports system glibc 2.39 and builds the Rust standard library from source through the Bun graph. Those are reported build-context identities, not a finished link map. Do not substitute an assumed prebuilt Rust standard-library inventory. No arm64 rebuild or target-linked closure has been demonstrated by this inventory pass.
+The completed x64 fixture also uses system glibc 2.39 and builds the Rust standard library from source through the Bun graph. Its retained link maps and member inventories now support further attribution work; they do not establish complete shipped-code or official-runtime closure. Do not substitute an assumed prebuilt Rust standard-library inventory. No arm64 rebuild or target-linked closure has been demonstrated by this inventory pass.
 
 ## Outstanding qualification
 
@@ -76,6 +76,6 @@ Publication remains blocked until the following are bound to each actual artifac
 2. Applicable corresponding source and modifications for the selected LGPL components, and exact source provenance plus qualified license/exception routes for the other linked components, including Ubuntu GCC and the selected WebKit/ICU prebuilt inputs.
 3. The target-selected Rust, native, in-tree and embedded-code graph, with complete file-level copyright and notice mapping. Neither `Cargo.lock` nor the root license inventory closes this work.
 4. An artifact-specific notice package and SPDX/CycloneDX inventory, including complete applicable texts, selected alternatives and exceptions. Bun's own attribution packaging also needs review; its root inventory alone is not every component's full legal text.
-5. The separately investigated replacement-runtime/rebuild/relink procedure, source/material availability and retention, and provenance/signature evidence.
+5. Delivery and retention of the necessary source/materials and a usable modification procedure, plus provenance/signature evidence. The [local x64 replacement/repack procedure](bun-1.4.5-runtime-relink-evidence.md) is demonstrated; official-runtime correspondence and public material delivery remain open.
 
 The owner-selected exception remains limited to the named pinned runtime scope. This evidence does not exempt application or receiver dependencies, approve an unreviewed Bun upgrade, waive marketplace terms, or activate production credential release.

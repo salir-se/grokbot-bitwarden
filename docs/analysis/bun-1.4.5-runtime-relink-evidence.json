@@ -1,0 +1,397 @@
+{
+  "status": "local_x64_rebuild_replacement_and_repack_proved",
+  "completed_utc": "2026-12-02T20:15:52.262080+00:00",
+  "elapsed_minutes": 44.35,
+  "source": {
+    "Bun": "a7733435cf40429e3b35c36072769df2052b80f1",
+    "WebKit": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+    "TinyCC": "05f0fafaa3be31e31d7b4b5c17dc60f62c991171",
+    "application": "13ce53794eafc7d76dcb773adf6b811433b774d4"
+  },
+  "runtime_config": {
+    "profile": "release-local",
+    "canary": false,
+    "target": "linux-x64-gnu",
+    "cpu": "nehalem",
+    "LTO": false,
+    "JSC": "source built",
+    "ICU": "system74.2",
+    "glibc": "2.39",
+    "CMAKE_BUILD_PARALLEL_LEVEL": 12
+  },
+  "tool_pins": {
+    "Bun_bootstrap": "1.4.5",
+    "LLVM": "23.1.1",
+    "Rustup": "1.28.2",
+    "Rust": "nightly-2026-09-15",
+    "rustc_commit": "574ff7d98bd6d037e5236a8453029173b32631fd",
+    "CMake": "3.30.5",
+    "bun_ninja": "bun-ninja-5ecd8831"
+  },
+  "selected_os_packages": {
+    "g++-13": [
+      "13.3.0-6ubuntu2~24.04.1",
+      "amd64"
+    ],
+    "gcc-13": [
+      "13.3.0-6ubuntu2~24.04.1",
+      "amd64"
+    ],
+    "golang-1.22-go": [
+      "1.22.2-2ubuntu0.5",
+      "amd64"
+    ],
+    "libc6": [
+      "2.39-0ubuntu8.12",
+      "amd64"
+    ],
+    "libicu74": [
+      "74.2-1ubuntu3.2",
+      "amd64"
+    ],
+    "libstdc++-13-dev": [
+      "13.3.0-6ubuntu2~24.04.1",
+      "amd64"
+    ],
+    "ruby3.2": [
+      "3.2.3-1ubuntu0.24.04.9",
+      "amd64"
+    ]
+  },
+  "base_image": "ubuntu@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486",
+  "prerequisite_image": "sha256:32109153f36835ecc754a1fcf95e778354dd0c1982cec8c5ff2b688bba5c88d3",
+  "limits": {
+    "cpu": 12,
+    "memory_bytes": 51539607552
+  },
+  "tests": {
+    "application_subset": {
+      "pass": 17,
+      "fail": 0,
+      "assertions": 153
+    },
+    "baseline_runtime": {
+      "version": "1.4.5",
+      "revision": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "arch": "x64",
+      "sqlite": true,
+      "crypto": true,
+      "unix_socket": true,
+      "tinycc": 42,
+      "relink_macro": 0
+    },
+    "modified_runtime": {
+      "version": "1.4.5",
+      "revision": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "arch": "x64",
+      "sqlite": true,
+      "crypto": true,
+      "unix_socket": true,
+      "tinycc": 42,
+      "relink_macro": 9180
+    },
+    "baseline_standalone": {
+      "version": "1.4.5",
+      "revision": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "arch": "x64",
+      "sqlite": true,
+      "crypto": true,
+      "unix_socket": true,
+      "tinycc": 42,
+      "relink_macro": 0
+    },
+    "modified_standalone": {
+      "version": "1.4.5",
+      "revision": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "arch": "x64",
+      "sqlite": true,
+      "crypto": true,
+      "unix_socket": true,
+      "tinycc": 42,
+      "relink_macro": 9180
+    },
+    "baseline_application": {
+      "source_commit": "13ce53794eafc7d76dcb773adf6b811433b774d4",
+      "no_source_at_original_location": true,
+      "child_path_empty": true,
+      "authority_random_provision": true,
+      "controller_embedded_sqlite_status": true,
+      "separate_compiled_status_and_shutdown": true,
+      "metadata_only_logs": true,
+      "production": false
+    },
+    "modified_application": {
+      "source_commit": "13ce53794eafc7d76dcb773adf6b811433b774d4",
+      "no_source_at_original_location": true,
+      "child_path_empty": true,
+      "authority_random_provision": true,
+      "controller_embedded_sqlite_status": true,
+      "separate_compiled_status_and_shutdown": true,
+      "metadata_only_logs": true,
+      "production": false
+    },
+    "cross_negative": {
+      "baseline_expected_modified_exit": 1,
+      "modified_expected_baseline_exit": 1
+    }
+  },
+  "fixture_sha256": "437d8ba2c1f063eed55614ac3bf8f68f75e45009679cbfb3a1105c255d25d884",
+  "artifacts": [
+    {
+      "path": "results/development-default-runtime/bun",
+      "size": 87885496,
+      "sha256": "ff8aa879aea914c319c82ea1e87f658e3b00b95d1104d1e6cb73f04cbb8e602e",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/development-default-runtime/bun-profile",
+      "size": 341618304,
+      "sha256": "d1418284ad7c5684c850773d26d270d1cb69c91aba292a4a2f38d1631baca9aa",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/development-default-runtime/bun-profile.linker-map",
+      "size": 80737622,
+      "sha256": "c395bd96dfc16aa34772d79bdef29d2afaf2f1cfbc1cc9307158adad80cf6e3d",
+      "mode": "0o444",
+      "independent_inode": true
+    },
+    {
+      "path": "results/baseline-runtime/bun",
+      "size": 87582392,
+      "sha256": "8dd21794115a4f97be55612099496cf381b83fe3309e218d7ff03af49d71554d",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/baseline-runtime/bun-profile",
+      "size": 340615984,
+      "sha256": "8b9e148bb2aaa20edb1ca0df315aa5ac11bdc4884ad6de3206db20f4ea2a2189",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/baseline-runtime/bun-profile.linker-map",
+      "size": 80055954,
+      "sha256": "b75167ce0a680d2a0b9afa4f70fb52feaada5d92eb2cf1d45e1909586e228ba8",
+      "mode": "0o444",
+      "independent_inode": true
+    },
+    {
+      "path": "results/baseline-standalone/probe",
+      "size": 89384816,
+      "sha256": "0e3639dce43d89d6c2d925bc096235a87bb28416499b0bda822012500605ac0e",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/application/authority",
+      "size": 89556848,
+      "sha256": "a39182a15da12d414b6df304c6a544d41191e334647b320ffdcef6755b4549a2",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/application/controller",
+      "size": 89757552,
+      "sha256": "d77eb75fb2b22d51a2ef760c1e2781104269e2327185e1fc626cd2feebfc3025",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/modified-runtime/bun",
+      "size": 87582392,
+      "sha256": "3224f907728f904d4a656c20f0ca577e630dc0f640eb5381927e5d87b080fe26",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/modified-runtime/bun-profile",
+      "size": 340611944,
+      "sha256": "8fd4895c57046fa3c4f4f02698e1cfdb1b8ebfd51c41f3e2c11dbe84eb6742d5",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/modified-runtime/bun-profile.linker-map",
+      "size": 80055954,
+      "sha256": "d438138f343346eafa86d7c93683cabb2eb24a499b43390b5f6feb8e88dffc84",
+      "mode": "0o444",
+      "independent_inode": true
+    },
+    {
+      "path": "results/modified-standalone/probe",
+      "size": 89384816,
+      "sha256": "ea28d95040105a9788b54e25f72ebc152e2bc2c9d912b4d091c28bcd465bb106",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/modified-application/authority",
+      "size": 89556848,
+      "sha256": "7fc1ba4d347e9c6345a79110c0eca05dad8cb0c8c675ff6eeeaaf23a76de50d0",
+      "mode": "0o555",
+      "independent_inode": true
+    },
+    {
+      "path": "results/modified-application/controller",
+      "size": 89757552,
+      "sha256": "96cdbd200f6ddb7d8dfc0de4dc2520f5ad8a9d59acba1cb8e7e1e6a01ce2d9e8",
+      "mode": "0o555",
+      "independent_inode": true
+    }
+  ],
+  "limitations": [
+    "Official runtime byte correspondence/reproduction NOT established; release input unchanged",
+    "Local sourceJSC uses systemICU74.2/glibc2.39 while officialprebuiltICU78.3/older sysroot differs",
+    "No arm64 build or execution",
+    "No fresh full Chromium/workerd journey with custom runtime; final shipping-input qualification still required",
+    "Complete official-runtime notices/source/SBOM/distribution compliance remains a separate gate",
+    "No production activation or publication"
+  ],
+  "setup_corrections": [
+    "Setup handoff needed CAP_SETPCAP before dropping all capabilities",
+    "Rustup self-update was captured and restored to pinned1.28.2 before source compilation; corrected --no-self-update recipe retained",
+    "Nested CMake needed explicit CMAKE_BUILD_PARALLEL_LEVEL=12; interrupted original build reused objects",
+    "Upstream local default canary=true; successful default retained separately; final baseline and modified use --canary=off"
+  ],
+  "publication_qualified": false,
+  "complete_SBOM": false,
+  "official_runtime_correspondence_established": false,
+  "retained_bundle": "gbb-bun145-qualification-9hj0lo03 (local qualification; public delivery/retention not established)",
+  "evidence_inputs": [
+    {
+      "path": "README.md",
+      "size": 9657,
+      "sha256": "77734f2baaee0a3014f4c21e36fc003701f7d94b514dd59f695a1a2179c9e286"
+    },
+    {
+      "path": "qualification-result.json",
+      "size": 8335,
+      "sha256": "8b2e5e64ab98d53fb18b86aad6d34c0616daa0aba2090d10c3eee04c10212b05"
+    },
+    {
+      "path": "functional-probe.ts",
+      "size": 2500,
+      "sha256": "437d8ba2c1f063eed55614ac3bf8f68f75e45009679cbfb3a1105c255d25d884"
+    },
+    {
+      "path": "evidence/application-source.json",
+      "size": 239,
+      "sha256": "80b7d273876d4e68a4f6e764ddef26db0d3fea361fa6adb03bca3fb01125e4ef"
+    },
+    {
+      "path": "evidence/tinycc-qualification-only.patch",
+      "size": 263,
+      "sha256": "c7e06fcd1b77906af832a045f383651fd65954c5bc64762d9a649579c52240c8"
+    },
+    {
+      "path": "evidence/tinycc-required-bun.patch",
+      "size": 252,
+      "sha256": "ddb22945e2341882b45e793a866cb2dfb9c300aad93632919e236f7c5c88bf35"
+    },
+    {
+      "path": "evidence/downloaded-input-files.json",
+      "size": 83665,
+      "sha256": "49ce12134329cb7b3b6e204774fd6918c8bee55359700f0478ab87ff956b851a"
+    },
+    {
+      "path": "evidence/installed-packages.tsv",
+      "size": 7736,
+      "sha256": "4a6da32ce5f04051749716d57f647326d93b7c2cd1b2883f8b2236d62fdc6b74"
+    },
+    {
+      "path": "evidence/apt-deb-sha256.txt",
+      "size": 17456,
+      "sha256": "596a50e166cff6d287266b6b9f1be223c660d3fbb188e8a380efede053c11eb5"
+    },
+    {
+      "path": "evidence/tool-versions.txt",
+      "size": 902,
+      "sha256": "5f34c6ffec66b83abd14b20db3d4b8259634e753364e056a85153b4a4a5608e9"
+    },
+    {
+      "path": "evidence/baseline-linked-archive-members.json",
+      "size": 39184,
+      "sha256": "f6b6926ed324dde05f1af76a6bfa1d8c219d6e807d4880e06ea535b1b96f6a20"
+    },
+    {
+      "path": "evidence/modified-linked-archive-members.json",
+      "size": 39184,
+      "sha256": "f6b6926ed324dde05f1af76a6bfa1d8c219d6e807d4880e06ea535b1b96f6a20"
+    },
+    {
+      "path": "evidence/baseline-runtime-dynamic-libraries.txt",
+      "size": 613,
+      "sha256": "51458cc942c1811a1466b62d908bf8ce65cfc76ce8fe1ac43c15a93bba993569"
+    },
+    {
+      "path": "evidence/modified-runtime-dynamic-libraries.txt",
+      "size": 613,
+      "sha256": "4396792f22dbdfbd40860c4ec83e3b0375ceeccb26d540724817a989e9e9314f"
+    },
+    {
+      "path": "evidence/application-functional-tests.log",
+      "size": 2097,
+      "sha256": "9db55dce2ebf2092bc0ebf78c6b4f44163fc9446faf23f142884c0579ec72555"
+    },
+    {
+      "path": "evidence/application-retained-binaries-proof.json",
+      "size": 288,
+      "sha256": "abd2b7e4a316763054fac0878a1972ee68141a3427c9b491b593bae01e957f88"
+    },
+    {
+      "path": "evidence/modified-application-binaries-proof.json",
+      "size": 288,
+      "sha256": "abd2b7e4a316763054fac0878a1972ee68141a3427c9b491b593bae01e957f88"
+    },
+    {
+      "path": "evidence/cross-negative-results.json",
+      "size": 74,
+      "sha256": "ed380b6d5adf7e46e61e569986ace6b832d348fe86d640d2bba2ac63630a271a"
+    },
+    {
+      "path": "evidence/execution-cleanup.json",
+      "size": 501,
+      "sha256": "eeb56b70879371e6ff91d4a61873853651f725ff8be687ddfeb36a5ae5437c91"
+    },
+    {
+      "path": "evidence/build-process-privileges.json",
+      "size": 339,
+      "sha256": "d2e7848679c3539154b2c252059d4ce614986d6a1efe093014d804521b0f9d0c"
+    },
+    {
+      "path": "evidence/final-container-inspects.json",
+      "size": 63290,
+      "sha256": "4897f2f62e1e71704f10710d3a64973a1af5e8f41ff79758a441464083ff18c1"
+    }
+  ],
+  "baseline_build_objects": {
+    "path": "results/baseline-build-objects.tar",
+    "size": 4067973120,
+    "sha256": "e3df33342105771a30f093d681e7171748b15cf2c8ca0c47eced7d22029c94c7"
+  },
+  "integrator_verification": {
+    "date": "2026-12-02",
+    "artifact_digests_checked": 15,
+    "fixture_digest_checked": true,
+    "baseline_object_archive_digest_checked": true,
+    "fresh_execution": {
+      "network": "none",
+      "root_filesystem": "read_only",
+      "mount": "one standalone output directory, read_only",
+      "user": "1000:1000",
+      "capabilities": "none",
+      "no_new_privileges": true,
+      "PATH": "empty",
+      "source_or_toolchain_mounts": false,
+      "baseline_relink_macro": 0,
+      "modified_relink_macro": 9180,
+      "SQLite_P256_UDS_TinyCC": "passed_both"
+    },
+    "source_rebuild_repeated": false,
+    "application_test_suite_repeated": false
+  }
+}

@@ -58,6 +58,7 @@ Generated via the `brainstorming-orchestrator` skill:
 - [Extension Autofill Reference Analysis](analysis/extension-autofill-reference-analysis.md) — bounded static 1Password artifact and pinned Bell evidence, with explicit execution/production limits.
 - [Standalone Runtime Distribution Evidence](analysis/standalone-bun-runtime-distribution.md) — pinned Bun/runtime inventory, owner-selected narrow exception and unfinished publication qualification.
 - [Bun 1.4.5 Native Inventory Evidence](analysis/bun-1.4.5-runtime-inventory-evidence.md) — inspected source and license inputs, GNU runtime exception evidence, separate ICU roles and unresolved artifact gates; includes a candidate/input manifest.
+- [Bun 1.4.5 Source and Replacement Proof](analysis/bun-1.4.5-runtime-relink-evidence.md) — actual x64 source rebuild, native TinyCC replacement and standalone application outcomes, with hashes and remaining publication gates.
 
 ## 5. Well-Architected Framework Review (`docs/well-architected/`)
 Generated via the `well-architected` skill across all 6 cloud-agnostic pillars (43 gaps identified: 23 High, 18 Medium, 2 Low):
