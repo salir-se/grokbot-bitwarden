@@ -14,38 +14,52 @@ pre-commit:
       run: bun --config=.bunfig.toml fmt --no-script --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
     typecheck:
+      priority: 3
       glob: "*.{ts,tsx}"
       run: bun run typecheck
     test:
+      priority: 4
       glob: "*.{ts,tsx}"
       run: bun run test
     docs-links:
+      priority: 5
       glob: "*.md"
       run: bun run check:docs
     sops-guard:
+      priority: 6
       glob: "secrets/**/*"
       run: bun run check:secrets
     actionlint:
+      priority: 7
       glob: ".github/workflows/*.{yml,yaml}"
       run: actionlint {staged_files}
 
 pre-push:
-  parallel: true
+  # Reject outgoing credentials before application checks can print candidate-bearing failures.
+  parallel: false
   commands:
     secret-scanners:
+      priority: 1
       run: bun run scripts/scan-secrets.ts pre-push
       use_stdin: true
     fmt-check:
+      priority: 2
       run: bun run format:check
     typecheck:
+      priority: 3
       run: bun run typecheck
     test:
+      priority: 4
       run: bun run test
     docs-links:
+      priority: 5
       run: bun run check:docs
     licenses:
+      priority: 6
       run: bun run check:licenses
     sops-guard:
+      priority: 7
       run: bun run check:secrets
     actionlint:
+      priority: 8
       run: actionlint
