@@ -57,6 +57,7 @@ type Tracked = {
   contextRef: string;
   origin: string;
   requestId: string;
+  protocolRequestId: string;
   entryId: string;
   state: string;
   expiresAt?: string;
@@ -557,6 +558,7 @@ export class OpaqueController {
             contextRef: String(value.context_ref),
             origin: normalized.origin,
             requestId: request_id,
+            protocolRequestId: protocol_request_id,
             entryId: entry_id,
             state: "pending",
           };
@@ -819,13 +821,8 @@ export class OpaqueController {
     let row = await this.#journal.repository.getGrant(tracked.owner, tracked.entryId);
     if (!row) refuse("GRANT_GONE");
     if (row.state === "granted") {
-      if (row.expiresAt && Date.parse(row.expiresAt) <= this.#now())
-        await this.#journal.repository.transitionGrant(
-          tracked.owner,
-          tracked.entryId,
-          row.revision,
-          { state: "expired", errorCode: "GRANT_EXPIRED", now: this.#iso() },
-        );
+      if (tracked.expiresAt && Date.parse(tracked.expiresAt) <= this.#now())
+        return this.#expireSnapshot(tracked, row);
       else {
         await this.#live();
         const cap = await this.#call({ operation: "getCapabilities" });
@@ -840,8 +837,46 @@ export class OpaqueController {
       }
       row = (await this.#journal.repository.getGrant(tracked.owner, tracked.entryId))!;
     }
-    if (row.state === "granted" && (this.#fenced || this.#closed)) refuse("NOT_CONNECTED");
+    if (row.state === "granted") {
+      if (this.#fenced || this.#closed) refuse("NOT_CONNECTED");
+      if (
+        tracked.state !== "granted" ||
+        !tracked.expiresAt ||
+        row.expiresAt !== tracked.expiresAt ||
+        row.entryId !== tracked.entryId ||
+        row.requestId !== tracked.requestId ||
+        row.protoRequestId !== tracked.protocolRequestId ||
+        row.connectionId !== this.#options.connection_id ||
+        row.websiteOrigin !== tracked.origin
+      ) {
+        const fenced = await this.#recoverNotification(tracked.owner, tracked.entryId);
+        if (!fenced) refuse("GRANT_GONE");
+        tracked.state = String(fenced.state);
+        return { ...fenced, entry_id: tracked.entryId, request_id: tracked.requestId };
+      }
+      if (Date.parse(tracked.expiresAt) <= this.#now()) return this.#expireSnapshot(tracked, row);
+    }
     return grantMetadata(row);
+  }
+  async #expireSnapshot(tracked: Tracked, row: StoredGrant): Promise<Reply> {
+    const uncertain =
+      row.submissionIntentAt !== null &&
+      (!row.submissionOutcome || row.submissionOutcome === "pending");
+    await this.#journal.repository.transitionGrant(tracked.owner, tracked.entryId, row.revision, {
+      state: uncertain ? "consumed" : "expired",
+      errorCode: uncertain ? "SUBMISSION_UNKNOWN" : "GRANT_EXPIRED",
+      now: this.#iso(),
+    });
+    const terminal = await this.#journal.repository.getGrant(tracked.owner, tracked.entryId);
+    if (!terminal || ["pending", "pending_creation", "granted"].includes(terminal.state))
+      refuse("GRANT_EXPIRED");
+    tracked.state = terminal.state;
+    return {
+      ...grantMetadata(terminal),
+      entry_id: tracked.entryId,
+      request_id: tracked.requestId,
+      expires_at: tracked.expiresAt,
+    };
   }
   async #recoverNotification(owner: OwnerContext, entryId: string): Promise<Reply | null> {
     let row = await this.#journal.repository.getGrant(owner, entryId);
