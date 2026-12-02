@@ -92,6 +92,11 @@ interface Operation {
   destination?: string;
   submission?: Submission;
 }
+class DomOperationDeadline extends Error {
+  constructor() {
+    super("FILL_FAILED");
+  }
+}
 function fail(code = "FILL_FAILED"): never {
   throw new Error(code);
 }
@@ -203,78 +208,95 @@ export class ChromeReceiverDomAdapter implements ReceiverDomPort {
     if (!this.api.webNavigation.getAllFrames) fail("FEATURE_UNAVAILABLE");
     const deadline = Date.now() + 1500;
     const signal = new AbortController().signal;
-    for (;;) {
-      const frames = await this.#bounded(this.api.webNavigation.getAllFrames({ tabId }), deadline);
-      if (
-        !frames ||
-        !frames.length ||
-        frames.length > 32 ||
-        new Set(frames.map((frame) => frame.frameId)).size !== frames.length
-      )
-        fail("UNSUPPORTED_PAGE");
-      const byId = new Map(frames.map((frame) => [frame.frameId, frame]));
-      const top = byId.get(0);
-      if (!top || top.parentFrameId !== -1) fail("UNSUPPORTED_PAGE");
-      const topTarget = checkedTarget({
-        tab_id: tabId,
-        frame_id: 0,
-        document_id: top.documentId,
-        origin,
-      });
-      await this.#check({ target: topTarget, expires_at_ms: deadline }, signal);
-      await this.#verifyFence(topTarget);
-      const eligible = frames.filter((frame) => {
-        const seen = new Set<number>();
-        for (
-          let current: typeof frame | undefined = frame;
-          current;
-          current = byId.get(current.parentFrameId)
-        ) {
-          if (seen.has(current.frameId) || seen.size >= 32) return false;
-          seen.add(current.frameId);
-          try {
-            if (new URL(current.url).origin !== origin) return false;
-          } catch {
-            return false;
+    let noCandidateDocuments: string | undefined;
+    try {
+      for (;;) {
+        const frames = await this.#bounded(
+          this.api.webNavigation.getAllFrames({ tabId }),
+          deadline,
+        );
+        if (
+          !frames ||
+          !frames.length ||
+          frames.length > 32 ||
+          new Set(frames.map((frame) => frame.frameId)).size !== frames.length
+        )
+          fail("UNSUPPORTED_PAGE");
+        const documents = JSON.stringify(
+          [...frames]
+            .sort((a, b) => a.frameId - b.frameId)
+            .map((frame) => [frame.frameId, frame.parentFrameId, frame.documentId, frame.url]),
+        );
+        if (documents !== noCandidateDocuments) noCandidateDocuments = undefined;
+        const byId = new Map(frames.map((frame) => [frame.frameId, frame]));
+        const top = byId.get(0);
+        if (!top || top.parentFrameId !== -1) fail("UNSUPPORTED_PAGE");
+        const topTarget = checkedTarget({
+          tab_id: tabId,
+          frame_id: 0,
+          document_id: top.documentId,
+          origin,
+        });
+        await this.#check({ target: topTarget, expires_at_ms: deadline }, signal);
+        await this.#verifyFence(topTarget);
+        const eligible = frames.filter((frame) => {
+          const seen = new Set<number>();
+          for (
+            let current: typeof frame | undefined = frame;
+            current;
+            current = byId.get(current.parentFrameId)
+          ) {
+            if (seen.has(current.frameId) || seen.size >= 32) return false;
+            seen.add(current.frameId);
+            try {
+              if (new URL(current.url).origin !== origin) return false;
+            } catch {
+              return false;
+            }
+            if (current.frameId === 0) return true;
+            if (!byId.has(current.parentFrameId)) return false;
           }
-          if (current.frameId === 0) return true;
-          if (!byId.has(current.parentFrameId)) return false;
+          return false;
+        });
+        const inspected = await Promise.all(
+          eligible.map(async (frame) => {
+            const target = checkedTarget({
+              tab_id: tabId,
+              frame_id: frame.frameId,
+              document_id: frame.documentId,
+              origin,
+            });
+            const response = await this.#bounded(
+              this.api.tabs.sendMessage(
+                tabId,
+                { channel: "gbb-dom-select-v1", kind: "classify", origin },
+                { frameId: frame.frameId, documentId: target.document_id },
+              ),
+              deadline,
+            );
+            if (response?.ok !== true || !["candidate", "none", "unsafe"].includes(response.status))
+              fail("UNSUPPORTED_PAGE");
+            const actual = checkedTarget(response.target);
+            if (JSON.stringify(actual) !== JSON.stringify(target)) fail("UNSUPPORTED_PAGE");
+            return { target, status: response.status };
+          }),
+        );
+        if (inspected.some((candidate) => candidate.status === "unsafe")) fail("UNSUPPORTED_PAGE");
+        const candidates = inspected.filter((candidate) => candidate.status === "candidate");
+        if (candidates.length > 1) fail("UNSUPPORTED_PAGE");
+        if (candidates.length === 1) {
+          const target = candidates[0]!.target;
+          await this.#check({ target, expires_at_ms: deadline }, signal);
+          return target;
         }
-        return false;
-      });
-      const inspected = await Promise.all(
-        eligible.map(async (frame) => {
-          const target = checkedTarget({
-            tab_id: tabId,
-            frame_id: frame.frameId,
-            document_id: frame.documentId,
-            origin,
-          });
-          const response = await this.#bounded(
-            this.api.tabs.sendMessage(
-              tabId,
-              { channel: "gbb-dom-select-v1", kind: "classify", origin },
-              { frameId: frame.frameId, documentId: target.document_id },
-            ),
-            deadline,
-          );
-          if (response?.ok !== true || !["candidate", "none", "unsafe"].includes(response.status))
-            fail("UNSUPPORTED_PAGE");
-          const actual = checkedTarget(response.target);
-          if (JSON.stringify(actual) !== JSON.stringify(target)) fail("UNSUPPORTED_PAGE");
-          return { target, status: response.status };
-        }),
-      );
-      if (inspected.some((candidate) => candidate.status === "unsafe")) fail("UNSUPPORTED_PAGE");
-      const candidates = inspected.filter((candidate) => candidate.status === "candidate");
-      if (candidates.length > 1) fail("UNSUPPORTED_PAGE");
-      if (candidates.length === 1) {
-        const target = candidates[0]!.target;
-        await this.#check({ target, expires_at_ms: deadline }, signal);
-        return target;
+        noCandidateDocuments = documents;
+        if (Date.now() >= deadline - 25) fail("NO_LOGIN_FORM");
+        await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      if (Date.now() >= deadline - 25) fail("NO_LOGIN_FORM");
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    } catch (error) {
+      if (error instanceof DomOperationDeadline && noCandidateDocuments && Date.now() >= deadline)
+        fail("NO_LOGIN_FORM");
+      throw error;
     }
   }
   async #policy(deadline: number) {
@@ -514,10 +536,14 @@ export class ChromeReceiverDomAdapter implements ReceiverDomPort {
           cancel = () => reject(new Error("FILL_FAILED"));
           signal?.addEventListener("abort", cancel, { once: true });
           if (signal?.aborted) cancel();
-          timer = setTimeout(cancel, Math.max(0, Math.min(5000, deadline - Date.now())));
+          timer = setTimeout(
+            () => reject(new DomOperationDeadline()),
+            Math.max(0, Math.min(5000, deadline - Date.now())),
+          );
         }),
       ]);
-    } catch {
+    } catch (error) {
+      if (error instanceof DomOperationDeadline) throw error;
       return fail();
     } finally {
       clearTimeout(timer);

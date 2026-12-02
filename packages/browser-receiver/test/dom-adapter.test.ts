@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 
 import { fillIntentDigest, type PreparedFillBody, SecretBytes } from "@salir/gbb-common/browser";
 
@@ -740,5 +740,99 @@ test("multiple candidates, forged identities and replaced documents fail before 
 
     // Then: every delivered command was merely classification, with no credential argument.
     expect(f.messages.length).toBe(2);
+  }
+});
+
+test("a completed no-candidate classification remains a no-form refusal when the final selection probe reaches its original deadline", async () => {
+  // Given: the exact current document has already completed a read-only classification with no candidate.
+  const frames = [topFrame()];
+  const f = await selectionFixture(frames, []);
+  const started = Date.now();
+  let now = started,
+    reads = 0;
+  const timers: Array<ReturnType<typeof setTimeout>> = [];
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  f.api.webNavigation.getAllFrames = async () => {
+    if (++reads === 1) return frames;
+    now = started + 1490;
+    return new Promise((resolve) => {
+      timers.push(
+        setTimeout(() => {
+          now = started + 1500;
+        }, 5),
+      );
+      timers.push(setTimeout(() => resolve(frames), 30));
+    });
+  };
+  try {
+    // When: the final browser probe is deferred past the existing 1.5-second selection deadline.
+    await expect(f.adapter.selectTarget(1, f.binding.target.origin)).rejects.toThrow(
+      "NO_LOGIN_FORM",
+    );
+
+    // Then: no input or submission command was sent and the completed classification is retained as a refusal.
+    expect(f.messages).toEqual([0]);
+    expect(f.state.calls).toBe(0);
+  } finally {
+    clock.mockRestore();
+    timers.forEach(clearTimeout);
+  }
+});
+
+test("selection control failures are not mislabeled as a completed no-form classification", async () => {
+  // Given: either no classification completed or a later browser probe fails before the selection deadline.
+  for (const mode of ["no-classification", "control-failure", "changed-document"] as const) {
+    const frames = [topFrame()];
+    const f = await selectionFixture(frames, []);
+    const started = Date.now();
+    let now = started,
+      reads = 0;
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    const clock = spyOn(Date, "now").mockImplementation(() => now);
+    const classify = f.api.tabs.sendMessage.bind(f.api.tabs);
+    f.api.tabs.sendMessage = async (...args) => {
+      if (mode === "changed-document" && reads > 1) {
+        now = started + 1490;
+        return new Promise((resolve) => {
+          timers.push(
+            setTimeout(() => {
+              now = started + 1500;
+            }, 5),
+          );
+          timers.push(setTimeout(() => resolve({ ok: false }), 30));
+        });
+      }
+      return classify(...args);
+    };
+    f.api.webNavigation.getAllFrames = async () => {
+      if (++reads === 1 && mode !== "no-classification") return frames;
+      if (mode === "changed-document") {
+        frames[0]!.documentId = "replacement-document";
+        return frames;
+      }
+      if (mode === "control-failure") throw new Error("PRIVATE_BROWSER_FAILURE");
+      now = started + 1490;
+      return new Promise((resolve) => {
+        timers.push(
+          setTimeout(() => {
+            now = started + 1500;
+          }, 5),
+        );
+        timers.push(setTimeout(() => resolve(frames), 30));
+      });
+    };
+    try {
+      // When: unavailable control ends selection without sufficient completed evidence.
+      await expect(f.adapter.selectTarget(1, f.binding.target.origin)).rejects.toThrow(
+        "FILL_FAILED",
+      );
+
+      // Then: the fixed control failure is preserved and no input or submission command occurs.
+      expect(f.messages.length).toBe(mode === "no-classification" ? 0 : 1);
+      expect(f.state.calls).toBe(0);
+    } finally {
+      clock.mockRestore();
+      timers.forEach(clearTimeout);
+    }
   }
 });

@@ -303,7 +303,23 @@ test("real HTTPS receiver-only input rejects unsafe forms and confirms owned DOM
       "/override",
     ]) {
       const outcome = await run(path, { submit: true });
-      expect(["UNSUPPORTED_PAGE", "NO_LOGIN_FORM", "HOST_MISMATCH"]).toContain(outcome.error);
+      const refusal = {
+        scenario: path,
+        phase: ["select", "prepare", "execute"].includes(outcome.phase) ? outcome.phase : "OTHER",
+        error: [
+          "UNSUPPORTED_PAGE",
+          "NO_LOGIN_FORM",
+          "HOST_MISMATCH",
+          "FILL_FAILED",
+          "PAGE_NOT_ACTIVE",
+          "GRANT_EXPIRED",
+        ].includes(outcome.error)
+          ? outcome.error
+          : "OTHER",
+      };
+      expect(refusal).toMatchObject({
+        error: expect.stringMatching(/^(UNSUPPORTED_PAGE|NO_LOGIN_FORM|HOST_MISMATCH)$/),
+      });
     }
     expect(lab.counters).toEqual(before);
 
