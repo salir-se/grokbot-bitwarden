@@ -1,6 +1,6 @@
 # `@salir/gbb-common`
 
-Shared, zero-dependency domain primitives and vetted security controls for every package in the `grokbot-bitwarden` monorepo ([Security Principle #1](../../docs/architecture/security-principles.md)).
+Shared domain primitives, typed metadata storage, and vetted security controls for every package in the `grokbot-bitwarden` monorepo ([Security Principle #1](../../docs/architecture/security-principles.md)).
 
 ## Responsibilities
 
@@ -11,7 +11,8 @@ Shared, zero-dependency domain primitives and vetted security controls for every
 5. **HTTPS Origin & eTLD+1 Guard (`src/origin.ts`)**: Normalizes strict `https://` origins, rejects non-HTTPS schemes, embedded userinfo, IPv4/IPv6 literals, localhost, and malformed URLs (`SEC-6`, `E-18`), and matches eTLD+1 registrable domains including multi-part public suffixes (`SEC-7`).
 6. **RFC 6238 TOTP Engine (`src/totp.ts`)**: Classifies raw Base32 seeds and `otpauth://totp/...` URIs into `SecretBytes` without leaking seeds in errors/logs, and generates 6- or 8-digit TOTP codes using built-in Web Crypto HMAC-SHA1/256/512 (`G-03`, `SEC-1`).
 7. **Tool Input Validators & Discovery Sanitizer (`src/validators.ts`)**: Zero-dependency runtime validators synced to [`schemas/*.schema.json`](../../schemas/README.md) (`SearchBitwardenItems`, `RequestBitwardenLogins`, `FillCredential`) plus `sanitizeDiscoveryItemName` (`NV-03`, `ADR-014`, `SEC-20`).
-8. **Planned Additions**: Protocol v0 `Noise_NNpsk2` + `XChaCha20-Poly1305` + CBOR (`@noble/*`), D1/SQLite repository abstraction, and `SEC-1`-safe `@opentelemetry/api` telemetry helpers.
+8. **SQLite / Cloudflare D1 Repository**: The [repository module](src/repository/README.md) provides the canonical Drizzle schema, owner-bound metadata reads, CAS key/state writes, atomic outbox/revocation changes, independent restore fencing and bounded retention. Bun-only adapters are separate package subpaths; root helper imports do not load Drizzle or `bun:sqlite`.
+9. **Planned Additions**: Protocol v0 `Noise_NNpsk2` + `XChaCha20-Poly1305` + CBOR (`@noble/*`), and `SEC-1`-safe `@opentelemetry/api` telemetry helpers.
 
 ## Architecture Overview (C4 Component View)
 
@@ -74,3 +75,21 @@ bun run verify
 - **`test/origin.test.ts`**: Strict HTTPS origin normalization, non-HTTPS/userinfo/IP/localhost/malformed rejection (`SEC-6`, `E-18`, `T-SEC-02`), eTLD+1 multi-part suffix extraction, and domain/origin matchers (`SEC-7`).
 - **`test/totp.test.ts`**: Raw Base32 and `otpauth://totp` parsing into `SecretBytes`, no-leak negative cases, and full RFC 6238 Appendix B test vectors for SHA-1, SHA-256, and SHA-512 (`G-03`, `SEC-1`).
 - **`test/validators.test.ts`**: Strict schema validation for `SearchBitwardenItems`, `RequestBitwardenLogins`, and `FillCredential`, plus `sanitizeDiscoveryItemName` control-char/newline stripping and 120-char truncation (`NV-03`, `ADR-014`, `SEC-20`).
+
+## Storage component boundary
+
+```mermaid
+flowchart LR
+  CALLER["Authenticated backend / executor"] --> REPO["CredentialRepository
+Owner + version checks"]
+  REPO --> SQLITE["Bun SQLite adapter
+Drizzle transaction"]
+  REPO --> D1["Cloudflare D1 adapter
+Native atomic batch"]
+  REPO --> AUTH["Independent revocation authority
+Missing evidence fails closed"]
+  SQLITE --> DB["Metadata + encrypted key rows"]
+  D1 --> DB
+```
+
+Storage integration tests live in `test/repository/`. They run one contract against SQLite and real local Wrangler/workerd D1 bindings, exercise real snapshot restoration, and verify immutable migrations, indexes and retention. These tests use synthetic encrypted bytes only; no live vault or Cloudflare account is required.

@@ -1,0 +1,566 @@
+import { getTableColumns, type SQL, sql } from "drizzle-orm";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
+
+import { ERROR_CODES, type ErrorCode } from "../errors.ts";
+import { createAuditEventRef, isValidPrefixedId } from "../ids.ts";
+import { normalizeHttpsOrigin } from "../origin.ts";
+import {
+  audit,
+  connections,
+  grants,
+  keyMaterial,
+  notifications,
+  preferences,
+  revocations,
+} from "./schema.ts";
+
+export interface RepositoryExecutor {
+  all<T>(statement: SQL): Promise<T[]>;
+  batch(statements: readonly [SQL, ...SQL[]]): Promise<unknown[][]>;
+}
+export interface OwnerContext {
+  userId: string;
+  conversationId: string;
+  agentId: string;
+  browserId: string;
+}
+export interface RepositoryOptions {
+  /** Must be authoritative outside the database being restored; missing/failed evidence fences live use. */
+  revocations?: {
+    status(userId: string, connectionId: string): Promise<"active" | "revoked" | "unknown">;
+  };
+}
+export interface EncryptedKeys {
+  kmsKeyId: string;
+  dekEnc: Uint8Array;
+  remoteIdentityEnc: Uint8Array;
+  pskEnc?: Uint8Array | null;
+  noiseStateEnc?: Uint8Array | null;
+}
+type Connection = typeof connections.$inferSelect;
+type Grant = typeof grants.$inferSelect;
+export type GrantState =
+  | "pending"
+  | "pending_creation"
+  | "granted"
+  | "denied"
+  | "timed_out"
+  | "not_found"
+  | "ambiguous"
+  | "cancelled"
+  | "error"
+  | "expired"
+  | "revoked"
+  | "consumed";
+export interface ConnectionInput {
+  connectionId: string;
+  label: string;
+  relayUrl: string;
+  now: string;
+}
+export interface ConnectionChange {
+  state: "pairing" | "awaiting_verification" | "connected" | "degraded" | "unconnected";
+  peerFingerprint?: string;
+  now: string;
+}
+export interface GrantInput {
+  entryId: string;
+  requestId: string;
+  connectionId: string;
+  websiteOrigin: string;
+  reason: string;
+  protoRequestId: string;
+  now: string;
+  kind?: "login" | "new_login";
+  queryKind?: "domain" | "search" | "id" | "item_ref";
+}
+export interface GrantChange {
+  state: Exclude<GrantState, "pending" | "pending_creation">;
+  now: string;
+  expiresAt?: string;
+  errorCode?: ErrorCode;
+  submissionOutcome?: "pending" | "acknowledged" | "not_submitted";
+}
+export interface AuditInput {
+  eventRef: string;
+  at: string;
+  type: string;
+  outcome: "ok" | "error";
+  connectionId?: string;
+  entryId?: string;
+  errorCode?: ErrorCode;
+}
+export class RepositoryError extends Error {
+  constructor(readonly code: "INVALID_INPUT" | "STORAGE_ERROR") {
+    super(code);
+    this.name = "RepositoryError";
+  }
+}
+
+const terminal = [
+  "denied",
+  "timed_out",
+  "not_found",
+  "ambiguous",
+  "cancelled",
+  "error",
+  "expired",
+  "revoked",
+  "consumed",
+];
+const connectionFrom: Record<ConnectionChange["state"], readonly string[]> = {
+  pairing: ["pairing", "unconnected"],
+  awaiting_verification: ["pairing", "awaiting_verification"],
+  connected: ["pairing", "awaiting_verification", "connected", "degraded"],
+  degraded: ["connected", "degraded"],
+  unconnected: ["pairing", "awaiting_verification"],
+};
+const transitionFrom: Record<GrantChange["state"], readonly string[]> = {
+  granted: ["pending", "pending_creation", "granted"],
+  denied: ["pending", "pending_creation"],
+  timed_out: ["pending", "pending_creation"],
+  not_found: ["pending"],
+  ambiguous: ["pending"],
+  cancelled: ["pending", "pending_creation"],
+  error: ["pending", "pending_creation"],
+  expired: ["granted"],
+  revoked: ["granted"],
+  consumed: ["granted"],
+};
+function validate(
+  value: unknown,
+  allowed: readonly string[],
+  required: readonly string[],
+  strings: readonly string[] = allowed,
+) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new RepositoryError("INVALID_INPUT");
+  const object = value as Record<string, unknown>;
+  if (
+    Object.keys(object).some((key) => !allowed.includes(key)) ||
+    strings.some((key) => object[key] !== undefined && typeof object[key] !== "string") ||
+    required.some((key) => typeof object[key] !== "string" || !(object[key] as string).length)
+  )
+    throw new RepositoryError("INVALID_INPUT");
+}
+function timestamp(value: string) {
+  if (!Number.isFinite(Date.parse(value)) || new Date(value).toISOString() !== value)
+    throw new RepositoryError("INVALID_INPUT");
+}
+function positive(value: number, max = Number.MAX_SAFE_INTEGER) {
+  if (!Number.isSafeInteger(value) || value < 1 || value > max)
+    throw new RepositoryError("INVALID_INPUT");
+}
+function context(owner: OwnerContext) {
+  validate(
+    owner,
+    ["userId", "conversationId", "agentId", "browserId"],
+    ["userId", "conversationId", "agentId", "browserId"],
+  );
+}
+function projection(table: SQLiteTable) {
+  return sql.join(
+    Object.entries(getTableColumns(table)).map(
+      ([key, column]) => sql`${column} as ${sql.identifier(key)}`,
+    ),
+    sql`, `,
+  );
+}
+function connectionScope(userId: string, connectionId: string) {
+  if (
+    typeof userId !== "string" ||
+    !userId ||
+    typeof connectionId !== "string" ||
+    !isValidPrefixedId("connection", connectionId)
+  )
+    throw new RepositoryError("INVALID_INPUT");
+  return sql`${connections.userId} = ${userId} AND ${connections.connectionId} = ${connectionId}`;
+}
+function grantScope(owner: OwnerContext) {
+  return sql`${grants.userId} = ${owner.userId} AND ${grants.conversationId} = ${owner.conversationId} AND ${grants.agentId} = ${owner.agentId} AND ${grants.browserId} = ${owner.browserId}`;
+}
+function unrevoked() {
+  return sql`${connections.disconnectRequestedAt} IS NULL AND NOT EXISTS (SELECT ${revocations.connectionId} FROM ${revocations} WHERE ${revocations.connectionId} = ${connections.connectionId})`;
+}
+
+export class CredentialRepository {
+  constructor(
+    private readonly executor: RepositoryExecutor,
+    private readonly options: RepositoryOptions = {},
+  ) {}
+
+  private async all<T>(statement: SQL): Promise<T[]> {
+    try {
+      return await this.executor.all<T>(statement);
+    } catch {
+      throw new RepositoryError("STORAGE_ERROR");
+    }
+  }
+  private async batch(statements: readonly [SQL, ...SQL[]]): Promise<unknown[][]> {
+    try {
+      return await this.executor.batch(statements);
+    } catch {
+      throw new RepositoryError("STORAGE_ERROR");
+    }
+  }
+  private async authoritative(userId: string, connectionId: string) {
+    try {
+      return (await this.options.revocations?.status(userId, connectionId)) === "active";
+    } catch {
+      return false;
+    }
+  }
+
+  async createConnection(userId: string, input: ConnectionInput): Promise<boolean> {
+    validate(
+      input,
+      ["connectionId", "label", "relayUrl", "now"],
+      ["connectionId", "label", "relayUrl", "now"],
+    );
+    timestamp(input.now);
+    connectionScope(userId, input.connectionId);
+    let relay: URL;
+    try {
+      relay = new URL(input.relayUrl);
+    } catch {
+      throw new RepositoryError("INVALID_INPUT");
+    }
+    if (
+      !userId ||
+      relay.protocol !== "wss:" ||
+      relay.username ||
+      relay.password ||
+      input.label.length > 40
+    )
+      throw new RepositoryError("INVALID_INPUT");
+    const result = await this.batch([
+      sql`DELETE FROM ${connections} WHERE ${connections.userId} = ${userId} AND label = ${input.label} AND provider = 'bitwarden' AND state IN ('revoked', 'disconnected') AND disconnect_requested_at IS NOT NULL AND NOT EXISTS (SELECT connection_id FROM ${keyMaterial} WHERE ${keyMaterial.connectionId} = ${connections.connectionId}) AND EXISTS (SELECT connection_id FROM ${revocations} WHERE ${revocations.connectionId} = ${connections.connectionId} AND ${revocations.userId} = ${userId}) AND NOT EXISTS (SELECT connection_id FROM ${revocations} WHERE connection_id = ${input.connectionId}) RETURNING connection_id`,
+      sql`INSERT INTO ${connections} (connection_id, user_id, label, state, relay_url, created_at, updated_at) SELECT ${input.connectionId}, ${userId}, ${input.label}, 'pairing', ${input.relayUrl}, ${input.now}, ${input.now} WHERE NOT EXISTS (SELECT connection_id FROM ${revocations} WHERE connection_id = ${input.connectionId}) RETURNING connection_id`,
+    ]);
+    return result[1]!.length === 1;
+  }
+  async getConnection(userId: string, connectionId: string): Promise<Connection | null> {
+    return (
+      (
+        await this.all<Connection>(
+          sql`SELECT ${projection(connections)} FROM ${connections} WHERE ${connectionScope(userId, connectionId)}`,
+        )
+      )[0] ?? null
+    );
+  }
+  async listConnections(userId: string, limit = 50): Promise<Connection[]> {
+    positive(limit, 100);
+    return this.all(
+      sql`SELECT ${projection(connections)} FROM ${connections} WHERE ${connections.userId} = ${userId} ORDER BY ${connections.createdAt}, ${connections.connectionId} LIMIT ${limit}`,
+    );
+  }
+  async updateConnection(
+    userId: string,
+    connectionId: string,
+    expectedVersion: number,
+    change: ConnectionChange,
+    keys?: EncryptedKeys,
+  ): Promise<boolean> {
+    validate(change, ["state", "peerFingerprint", "now"], ["state", "now"]);
+    positive(expectedVersion);
+    timestamp(change.now);
+    if (
+      !["pairing", "awaiting_verification", "connected", "degraded", "unconnected"].includes(
+        change.state,
+      ) ||
+      (change.peerFingerprint !== undefined && !/^[a-f0-9]{64}$/i.test(change.peerFingerprint))
+    )
+      throw new RepositoryError("INVALID_INPUT");
+    if (keys) {
+      validate(
+        keys,
+        ["kmsKeyId", "dekEnc", "remoteIdentityEnc", "pskEnc", "noiseStateEnc"],
+        ["kmsKeyId"],
+        ["kmsKeyId"],
+      );
+      if (
+        ![keys.dekEnc, keys.remoteIdentityEnc].every(
+          (value) => value instanceof Uint8Array && value.length > 0,
+        ) ||
+        [keys.pskEnc, keys.noiseStateEnc].some(
+          (value) =>
+            value !== undefined &&
+            value !== null &&
+            (!(value instanceof Uint8Array) || !value.length),
+        )
+      )
+        throw new RepositoryError("INVALID_INPUT");
+    }
+    if (!(await this.authoritative(userId, connectionId))) return false;
+    const token = crypto.randomUUID();
+    const completeKeys = keys
+      ? sql`${keys.noiseStateEnc ? 1 : 0}`
+      : sql`EXISTS (SELECT connection_id FROM ${keyMaterial} WHERE connection_id = ${connectionId} AND noise_state_enc IS NOT NULL)`;
+    const rows: [SQL, ...SQL[]] = [
+      sql`UPDATE ${connections} SET state = ${change.state}, state_version = state_version + 1, write_token = ${token}, peer_fingerprint = coalesce(${change.peerFingerprint ?? null}, peer_fingerprint), updated_at = ${change.now} WHERE ${connectionScope(userId, connectionId)} AND state_version = ${expectedVersion} AND state IN (${sql.join(
+        connectionFrom[change.state].map((state) => sql`${state}`),
+        sql`, `,
+      )}) AND ${unrevoked()} AND (${change.state} NOT IN ('connected', 'degraded') OR (${completeKeys} AND coalesce(${change.peerFingerprint ?? null}, peer_fingerprint) IS NOT NULL)) RETURNING state_version`,
+    ];
+    if (keys)
+      rows.push(
+        sql`INSERT INTO ${keyMaterial} (connection_id, kms_key_id, dek_enc, remote_identity_enc, psk_enc, noise_state_enc, updated_at) SELECT ${connectionId}, ${keys.kmsKeyId}, ${keys.dekEnc}, ${keys.remoteIdentityEnc}, ${["connected", "degraded"].includes(change.state) ? null : (keys.pskEnc ?? null)}, ${keys.noiseStateEnc ?? null}, ${change.now} FROM ${connections} WHERE ${connectionScope(userId, connectionId)} AND write_token = ${token} ON CONFLICT(connection_id) DO UPDATE SET kms_key_id = excluded.kms_key_id, dek_enc = excluded.dek_enc, remote_identity_enc = excluded.remote_identity_enc, psk_enc = excluded.psk_enc, noise_state_enc = excluded.noise_state_enc, updated_at = excluded.updated_at`,
+      );
+    if (change.state === "unconnected")
+      rows.push(
+        sql`DELETE FROM ${keyMaterial} WHERE connection_id IN (SELECT connection_id FROM ${connections} WHERE ${connectionScope(userId, connectionId)} AND write_token = ${token})`,
+      );
+    return (await this.batch(rows))[0]!.length === 1;
+  }
+  async readKeyMaterial(userId: string, connectionId: string): Promise<EncryptedKeys | null> {
+    connectionScope(userId, connectionId);
+    if (!(await this.authoritative(userId, connectionId))) return null;
+    const row = (
+      await this.all<Record<string, unknown>>(
+        sql`SELECT ${projection(keyMaterial)} FROM ${keyMaterial} JOIN ${connections} ON ${connections.connectionId} = ${keyMaterial.connectionId} WHERE ${connectionScope(userId, connectionId)} AND ${connections.state} IN ('pairing', 'awaiting_verification', 'connected', 'degraded') AND ${unrevoked()}`,
+      )
+    )[0];
+    if (!row) return null;
+    return {
+      kmsKeyId: row.kmsKeyId as string,
+      dekEnc: new Uint8Array(row.dekEnc as ArrayBuffer),
+      remoteIdentityEnc: new Uint8Array(row.remoteIdentityEnc as ArrayBuffer),
+      pskEnc: row.pskEnc === null ? null : new Uint8Array(row.pskEnc as ArrayBuffer),
+      noiseStateEnc:
+        row.noiseStateEnc === null ? null : new Uint8Array(row.noiseStateEnc as ArrayBuffer),
+    };
+  }
+  async createGrant(owner: OwnerContext, input: GrantInput): Promise<boolean> {
+    context(owner);
+    validate(
+      input,
+      [
+        "entryId",
+        "requestId",
+        "connectionId",
+        "websiteOrigin",
+        "reason",
+        "protoRequestId",
+        "now",
+        "kind",
+        "queryKind",
+      ],
+      ["entryId", "requestId", "connectionId", "websiteOrigin", "reason", "protoRequestId", "now"],
+    );
+    timestamp(input.now);
+    const normalized = normalizeHttpsOrigin(input.websiteOrigin);
+    if (
+      !normalized.ok ||
+      normalized.origin !== input.websiteOrigin ||
+      input.reason.length > 100 ||
+      !["login", "new_login"].includes(input.kind ?? "login") ||
+      !["domain", "search", "id", "item_ref"].includes(input.queryKind ?? "domain")
+    )
+      throw new RepositoryError("INVALID_INPUT");
+    if (!(await this.authoritative(owner.userId, input.connectionId))) return false;
+    return (
+      (
+        await this.all(
+          sql`INSERT INTO ${grants} (entry_id, request_id, connection_id, user_id, conversation_id, agent_id, browser_id, website_origin, reason, query_kind, state, proto_request_id, requested_at, kind) SELECT ${input.entryId}, ${input.requestId}, ${input.connectionId}, ${owner.userId}, ${owner.conversationId}, ${owner.agentId}, ${owner.browserId}, ${input.websiteOrigin}, ${input.reason}, ${input.queryKind ?? "domain"}, ${input.kind === "new_login" ? "pending_creation" : "pending"}, ${input.protoRequestId}, ${input.now}, ${input.kind ?? "login"} FROM ${connections} WHERE ${connectionScope(owner.userId, input.connectionId)} AND ${connections.state} = 'connected' AND ${unrevoked()} RETURNING entry_id`,
+        )
+      ).length === 1
+    );
+  }
+  /** Diagnostic metadata only: stored granted state is not proof of current recovery authorization. */
+  async getGrant(owner: OwnerContext, entryId: string): Promise<Grant | null> {
+    context(owner);
+    return (
+      (
+        await this.all<Grant>(
+          sql`SELECT ${projection(grants)} FROM ${grants} WHERE ${grants.entryId} = ${entryId} AND ${grantScope(owner)}`,
+        )
+      )[0] ?? null
+    );
+  }
+  async transitionGrant(
+    owner: OwnerContext,
+    entryId: string,
+    expectedRevision: number,
+    change: GrantChange,
+  ): Promise<boolean> {
+    context(owner);
+    validate(
+      change,
+      ["state", "now", "expiresAt", "errorCode", "submissionOutcome"],
+      ["state", "now"],
+    );
+    positive(expectedRevision);
+    timestamp(change.now);
+    if (
+      !Object.hasOwn(transitionFrom, change.state) ||
+      (change.errorCode !== undefined && !ERROR_CODES.includes(change.errorCode)) ||
+      (change.submissionOutcome !== undefined &&
+        !["pending", "acknowledged", "not_submitted"].includes(change.submissionOutcome))
+    )
+      throw new RepositoryError("INVALID_INPUT");
+    if (change.expiresAt !== undefined) timestamp(change.expiresAt);
+    if (
+      change.expiresAt !== undefined &&
+      (Date.parse(change.expiresAt) <= Date.parse(change.now) ||
+        Date.parse(change.expiresAt) - Date.parse(change.now) > 900_000)
+    )
+      return false;
+    if (change.state === "granted") {
+      const metadata = await this.getGrant(owner, entryId);
+      if (
+        !metadata?.connectionId ||
+        !(await this.authoritative(owner.userId, metadata.connectionId))
+      )
+        return false;
+    }
+    const token = crypto.randomUUID();
+    const from = sql.join(
+      transitionFrom[change.state].map((state) => sql`${state}`),
+      sql`, `,
+    );
+    const batch = await this.batch([
+      sql`UPDATE ${grants} SET state = ${change.state}, revision = revision + 1, write_token = ${token}, error_code = ${change.errorCode ?? null}, expires_at = coalesce(${change.expiresAt ?? null}, expires_at), decided_at = coalesce(decided_at, ${change.now}), consumed_at = CASE WHEN ${change.state} = 'consumed' THEN ${change.now} ELSE consumed_at END, submission_intent_at = CASE WHEN ${change.submissionOutcome ?? null} = 'pending' THEN coalesce(submission_intent_at, ${change.now}) ELSE submission_intent_at END, submission_outcome = coalesce(${change.submissionOutcome ?? null}, submission_outcome) WHERE ${grants.entryId} = ${entryId} AND ${grantScope(owner)} AND revision = ${expectedRevision} AND state IN (${from}) AND (${change.expiresAt ?? null} IS NULL OR expires_at IS NULL OR expires_at = ${change.expiresAt ?? null}) AND (${change.state} <> 'granted' OR coalesce(expires_at, ${change.expiresAt ?? null}) IS NOT NULL) AND (state <> 'granted' OR ${change.state} <> 'granted' OR expires_at > ${change.now}) AND (${change.submissionOutcome ?? null} IS NULL OR ${change.submissionOutcome ?? null} = 'pending' OR submission_intent_at IS NOT NULL) AND (state <> 'granted' OR ${change.state} <> 'granted' OR ${change.submissionOutcome ?? null} IS NOT NULL) AND (${change.state} <> 'granted' OR EXISTS (SELECT connection_id FROM ${connections} WHERE ${connections.connectionId} = ${grants.connectionId} AND ${connections.userId} = ${owner.userId} AND ${unrevoked()})) RETURNING entry_id`,
+      sql`INSERT INTO ${notifications} (event_id, entry_id, revision) SELECT ${token}, entry_id, revision FROM ${grants} WHERE ${grants.entryId} = ${entryId} AND ${grantScope(owner)} AND write_token = ${token}`,
+    ]);
+    return batch[0]!.length === 1;
+  }
+  /** Outbox metadata only; dispatch must revalidate approval policy, recovery authority and absolute expiry. */
+  async pendingNotifications(
+    owner: OwnerContext,
+    limit = 50,
+  ): Promise<
+    Array<{
+      eventId: string;
+      entryId: string;
+      revision: number;
+      state: string;
+      expiresAt: string | null;
+    }>
+  > {
+    context(owner);
+    positive(limit, 100);
+    return this.all(
+      sql`SELECT ${notifications.eventId} AS eventId, ${grants.entryId} AS entryId, ${grants.revision} AS revision, ${grants.state} AS state, ${grants.expiresAt} AS expiresAt FROM ${notifications} JOIN ${grants} ON ${grants.entryId} = ${notifications.entryId} WHERE ${grantScope(owner)} AND ${notifications.deliveredAt} IS NULL ORDER BY ${notifications.eventId} LIMIT ${limit}`,
+    );
+  }
+  async acknowledgeNotification(
+    owner: OwnerContext,
+    eventId: string,
+    now: string,
+  ): Promise<boolean> {
+    context(owner);
+    timestamp(now);
+    return (
+      (
+        await this.all(
+          sql`UPDATE ${notifications} SET delivered_at = ${now} WHERE event_id = ${eventId} AND delivered_at IS NULL AND entry_id IN (SELECT entry_id FROM ${grants} WHERE ${grantScope(owner)}) RETURNING event_id`,
+        )
+      ).length === 1
+    );
+  }
+  async revokeConnection(
+    userId: string,
+    connectionId: string,
+    expectedVersion: number,
+    reason: "user_disconnect" | "auth_failure" | "noise_desync",
+    now: string,
+  ): Promise<boolean> {
+    positive(expectedVersion);
+    timestamp(now);
+    if (!["user_disconnect", "auth_failure", "noise_desync"].includes(reason))
+      throw new RepositoryError("INVALID_INPUT");
+    const token = crypto.randomUUID();
+    const changed = sql`EXISTS (SELECT connection_id FROM ${connections} WHERE ${connectionScope(userId, connectionId)} AND write_token = ${token})`;
+    const results = await this.batch([
+      sql`UPDATE ${connections} SET state = 'revoked', state_version = state_version + 1, write_token = ${token}, disconnect_requested_at = ${now}, updated_at = ${now} WHERE ${connectionScope(userId, connectionId)} AND state_version = ${expectedVersion} AND state NOT IN ('revoked', 'disconnected') RETURNING connection_id`,
+      sql`INSERT INTO ${revocations} (connection_id, user_id, revoked_at, reason) SELECT connection_id, user_id, ${now}, ${reason} FROM ${connections} WHERE ${connectionScope(userId, connectionId)} AND write_token = ${token} ON CONFLICT(connection_id) DO NOTHING`,
+      sql`DELETE FROM ${keyMaterial} WHERE connection_id = ${connectionId} AND ${changed}`,
+      sql`UPDATE ${grants} SET state = CASE WHEN submission_intent_at IS NOT NULL AND (submission_outcome IS NULL OR submission_outcome = 'pending') THEN 'consumed' WHEN state IN ('pending', 'pending_creation') THEN 'cancelled' ELSE 'revoked' END, error_code = CASE WHEN submission_intent_at IS NOT NULL AND (submission_outcome IS NULL OR submission_outcome = 'pending') THEN 'SUBMISSION_UNKNOWN' ELSE 'GRANT_GONE' END, revision = revision + 1, write_token = ${token} WHERE connection_id = ${connectionId} AND user_id = ${userId} AND state IN ('pending', 'pending_creation', 'granted') AND ${changed}`,
+      sql`INSERT INTO ${notifications} (event_id, entry_id, revision) SELECT ${token} || ':' || entry_id, entry_id, revision FROM ${grants} WHERE connection_id = ${connectionId} AND user_id = ${userId} AND write_token = ${token}`,
+      sql`INSERT INTO ${audit} (event_ref, at, user_id, connection_id, type, outcome) SELECT ${createAuditEventRef()}, ${now}, ${userId}, ${connectionId}, 'revoked', 'ok' WHERE ${changed}`,
+    ]);
+    return results[0]!.length === 1;
+  }
+  async setPreference(
+    userId: string,
+    provider: "onepassword" | "bitwarden",
+    input: { preferred: boolean; declined: boolean; usesProvider: boolean; now: string },
+  ): Promise<void> {
+    validate(input, ["preferred", "declined", "usesProvider", "now"], ["now"], ["now"]);
+    timestamp(input.now);
+    if (
+      !["onepassword", "bitwarden"].includes(provider) ||
+      !userId ||
+      [input.preferred, input.declined, input.usesProvider].some(
+        (value) => typeof value !== "boolean",
+      )
+    )
+      throw new RepositoryError("INVALID_INPUT");
+    await this.batch([
+      sql`UPDATE ${preferences} SET preferred = 0 WHERE user_id = ${userId} AND ${input.preferred}`,
+      sql`INSERT INTO ${preferences} (user_id, provider, preferred, declined, uses_provider, updated_at) VALUES (${userId}, ${provider}, ${Number(input.preferred)}, ${Number(input.declined)}, ${Number(input.usesProvider)}, ${input.now}) ON CONFLICT(user_id, provider) DO UPDATE SET preferred = excluded.preferred, declined = excluded.declined, uses_provider = excluded.uses_provider, updated_at = excluded.updated_at`,
+    ]);
+  }
+  async getPreferences(userId: string): Promise<Array<typeof preferences.$inferSelect>> {
+    return this.all(
+      sql`SELECT ${projection(preferences)} FROM ${preferences} WHERE user_id = ${userId} ORDER BY provider`,
+    );
+  }
+  async appendAudit(userId: string, input: AuditInput): Promise<void> {
+    validate(
+      input,
+      ["eventRef", "at", "type", "outcome", "connectionId", "entryId", "errorCode"],
+      ["eventRef", "at", "type", "outcome"],
+    );
+    timestamp(input.at);
+    if (
+      !["ok", "error"].includes(input.outcome) ||
+      (input.errorCode !== undefined && !ERROR_CODES.includes(input.errorCode))
+    )
+      throw new RepositoryError("INVALID_INPUT");
+    if (input.connectionId && !(await this.getConnection(userId, input.connectionId)))
+      throw new RepositoryError("INVALID_INPUT");
+    if (
+      input.entryId &&
+      !(
+        await this.all(
+          sql`SELECT ${grants.entryId} FROM ${grants} WHERE ${grants.entryId} = ${input.entryId} AND ${grants.userId} = ${userId}`,
+        )
+      ).length
+    )
+      throw new RepositoryError("INVALID_INPUT");
+    await this.all(
+      sql`INSERT INTO ${audit} (event_ref, at, user_id, connection_id, entry_id, type, outcome, error_code) VALUES (${input.eventRef}, ${input.at}, ${userId}, ${input.connectionId ?? null}, ${input.entryId ?? null}, ${input.type}, ${input.outcome}, ${input.errorCode ?? null})`,
+    );
+  }
+  async listAudit(userId: string, limit = 50): Promise<Array<typeof audit.$inferSelect>> {
+    positive(limit, 100);
+    return this.all(
+      sql`SELECT ${projection(audit)} FROM ${audit} WHERE user_id = ${userId} ORDER BY at DESC, event_id DESC LIMIT ${limit}`,
+    );
+  }
+  async purgeRetained(
+    now: string,
+    batchSize = 50,
+  ): Promise<{ audit: number; grants: number; connections: number }> {
+    timestamp(now);
+    positive(batchSize, 100);
+    const date = Date.parse(now);
+    const auditBefore = new Date(date - 90 * 86_400_000).toISOString();
+    const grantsBefore = new Date(date - 30 * 86_400_000).toISOString();
+    const connectionBefore = new Date(date - 86_400_000).toISOString();
+    const results = await this.batch([
+      sql`DELETE FROM ${audit} WHERE event_id IN (SELECT event_id FROM ${audit} WHERE at < ${auditBefore} ORDER BY at, event_id LIMIT ${batchSize}) RETURNING event_id`,
+      sql`DELETE FROM ${grants} WHERE entry_id IN (SELECT entry_id FROM ${grants} WHERE requested_at < ${grantsBefore} AND state IN (${sql.join(
+        terminal.map((state) => sql`${state}`),
+        sql`, `,
+      )}) ORDER BY requested_at, entry_id LIMIT ${batchSize}) RETURNING entry_id`,
+      sql`DELETE FROM ${connections} WHERE connection_id IN (SELECT connection_id FROM ${connections} WHERE state IN ('revoked', 'disconnected') AND disconnect_requested_at < ${connectionBefore} AND NOT EXISTS (SELECT connection_id FROM ${keyMaterial} WHERE ${keyMaterial.connectionId} = ${connections.connectionId}) ORDER BY disconnect_requested_at, connection_id LIMIT ${batchSize}) RETURNING connection_id`,
+    ]);
+    return {
+      audit: results[0]!.length,
+      grants: results[1]!.length,
+      connections: results[2]!.length,
+    };
+  }
+}

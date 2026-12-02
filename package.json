@@ -18,10 +18,13 @@
     "check:docs": "bun run scripts/check-docs-links.ts",
     "check:licenses": "bun run scripts/check-licenses.ts",
     "check:secrets": "bun run scripts/check-sops-secrets.ts",
-    "verify": "bun run format:check && bun run typecheck && bun run test && bun run check:docs && bun run check:licenses && bun run check:secrets"
+    "verify": "bun run format:check && bun run typecheck && bun run test && bun run check:docs && bun run check:licenses && bun run check:secrets",
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check"
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "drizzle-kit": "^0.31.11",
     "pele": "^1.13.0"
   }
 }

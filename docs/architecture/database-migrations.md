@@ -81,7 +81,7 @@ Only after every deployed Worker and Fill Executor instance reads the new shape 
 - Cloudflare D1 provides **Time Travel** (point-in-time recovery via bookmarks). Always record the current D1 Time Travel bookmark before applying any Contract or destructive migration.
 - **Disconnect vs. PITR Resurrection Guard (`RES-05`, `WA-SEC-05`):** Deleting `connection_key_material` on Disconnect satisfies the `<= 5 s` live erasure requirement, but restoring an earlier D1 Time Travel snapshot could reintroduce deleted encrypted key rows. Therefore:
   1. Maintain a separate append-only `revoked_connection_ids` ledger (outside routine table purges).
-  2. On every Fill Executor cold start or post-restore reconciliation, verify `connection_id` against `revoked_connection_ids` and fail closed (`revoked` / `reconnect_required`) if present.
+  2. On every Fill Executor cold start or post-restore reconciliation, check the local ledger AND an independently authoritative revocation record outside the restored snapshot. An empty restored `revoked_connection_ids` table is not evidence that a session remains active; missing or unavailable independent evidence must fence live session-key reads and writes until re-pairing/reconciliation establishes safety.
   3. Never claim that deleting a live encrypted row destroys historical backup/Time Travel snapshots (see [`12-requirements-resolution.md`](../spec/12-requirements-resolution.md) Gate C).
 
 ### 4.2 Optimistic Concurrency on `provider_connection` (`WA-REL-03`)
@@ -103,3 +103,8 @@ Before merging any PR touching `migrations/` or DB schemas:
 - [ ] Backfill scripts (if any) are dry-run by default, batched, resumable, and log zero secrets (`SEC-1`).
 - [ ] Preserves `connection_key_material` separation (`RES-05`) and `revoked_connection_ids` restore safety (`WA-SEC-05`).
 - [ ] D1 Time Travel bookmark procedure documented for staging/production apply.
+
+
+## PR-03 implementation boundary
+
+The [typed repository](../../packages/common/src/repository/README.md) implements SQLite/D1 owner isolation, compare-and-swap writes with dependent-write tokens, atomic outbox/revocation batches, restore-authority refusal and bounded retention primitives. The [migration guide](../../migrations/README.md) describes the immutable legacy baseline and duplicate-active-connection preflight. The Cron scheduler and deployed independent authority remain later integration work; these primitives do not activate real-vault production behavior.

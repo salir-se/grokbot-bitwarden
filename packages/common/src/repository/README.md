@@ -1,0 +1,35 @@
+# Credential metadata repository
+
+This internal module stores only connection/grant/audit metadata and encrypted session material. It does not activate a provider, decrypt keys, release credentials, or implement a browser fill. Production approval, platform isolation and backup policy gates remain separate.
+
+## Driver boundaries
+
+- Import `@salir/gbb-common/repository/sqlite` and `.../sqlite-migrations` only on Bun hosts. Initialize `drizzle(client)` from `drizzle-orm/bun-sqlite`, run `migrateSqlite(db, migrationsFolder)`, then construct the repository.
+- Workers import `@salir/gbb-common/repository/d1` and initialize `drizzle(env.DB)` from `drizzle-orm/d1`. The D1 adapter compiles the shared parameterized SQL with Drizzle's SQLite dialect and submits multi-statement changes through one native D1 `batch`, which rolls back on statement failure. Separate awaited statements are not treated as a transaction.
+- The root `@salir/gbb-common` export deliberately does not import these adapters or Drizzle. Browser-independent helpers retain their existing dependency boundary.
+
+## Repository contract
+
+Connection writes compare `state_version`; grant writes compare `revision`. A fresh internal `write_token` ties dependent key/outbox SQL to the winning write, so a stale CAS cannot attach its payload to another writer's version. Those tokens are concurrency metadata, not authorization. Grant access checks the complete authenticated user/conversation/agent/browser tuple. Connections, preferences and audit queries are owner-scoped.
+
+Approval requires an absolute expiry after approval time and no more than 900 seconds later. Later steps preserve that original expiry. Terminal grant states cannot reopen. Pending/acknowledged submit metadata remains distinguishable during revocation, so known outcomes are not relabeled uncertain.
+
+Key writes accept encrypted non-empty byte arrays, never plaintext strings. Metadata input rejects unknown properties and wrong runtime types. Database exceptions are replaced with fixed `STORAGE_ERROR` messages without SQL/bindings or provider text. The caller must continue to keep credential values out of the allowed descriptive metadata fields; the repository never receives a credential dictionary and cannot recognize an arbitrary secret disguised as a reason.
+
+`revocations.status(userId, connectionId)` must consult an independently authoritative record outside the database being restored. Only `active` permits session-key reads and live connection/grant creation writes. Missing, unknown, revoked or failed evidence fences use. The local append-only tombstone is an additional check; an old snapshot's empty ledger is never proof of an active session. Metadata reads (including `getGrant` and pending outbox snapshots) remain available for recovery diagnosis; stored `state:granted` is never proof of live usability. The notification dispatcher must recheck recovery authority, approval policy and absolute expiry before announcing a usable grant. Every live grant/submit-step transition independently revalidates the authority; terminal cleanup remains available during an authority outage. This port does not assert that a production authority is already provisioned.
+
+Revocation atomically records the local tombstone, removes live key rows, invalidates active grants, writes their outbox changes, and audits the revocation. Same-label reconnect uses a new connection ID: its creation may remove only the owner's key-free, fenced terminal metadata whose revocation is already recorded, preserving retained grants via `ON DELETE SET NULL`, audit references and the append-only ledger. This cleanup is within the existing 24-hour metadata-removal bound, not a bypass of revocation.
+
+`purgeRetained(now, batchSize)` removes at most `batchSize` rows per table (default 50, accepted range 1–100): audit older than 90 days; terminal grants/outbox older than 30 days; fenced, key-free terminal connection metadata older than 24 hours. Active grants are excluded even when old. Revocation evidence is never purged here. Calling this primitive does not authorize or implement a production retention Cron; that belongs to the later relay scheduling work.
+
+## Verification
+
+The shared contract runs against real in-memory SQLite and local workerd D1 bindings through the approved Wrangler CLI. Its localhost-only test fixture forwards parameterized statements and complete batches to an actual Worker D1 binding; it is never a deployment entrypoint. This avoids adding a test runtime dependency tree with non-permitted native/error-renderer licenses. It checks CAS/key ownership, full grant ownership, transaction rollback on outbox failure, immutable terminal decisions, TTL limits, notifications, owner preferences/audit, bounded retention and reconnect safety. A serialized SQLite backup test proves that externally revoked keys stay fenced even when the restored ledger predates their disconnect. Migration tests pin the initial SQL hash, replay the full chain twice, compare canonical columns and inspect hot-path query plans.
+
+```bash
+bun test packages/common/test/repository
+bun run db:check
+bun run format
+bun run verify
+bun run audit
+```

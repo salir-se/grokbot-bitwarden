@@ -5,6 +5,14 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./repository": "./src/repository/repository.ts",
+    "./repository/schema": "./src/repository/schema.ts",
+    "./repository/sqlite": "./src/repository/sqlite.ts",
+    "./repository/sqlite-migrations": "./src/repository/sqlite-migrations.ts",
+    "./repository/d1": "./src/repository/d1.ts"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.4"
   }
 }
