@@ -61,3 +61,54 @@ test("license gate rejects forbidden and missing licenses in nested runtime depe
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("license gate accepts only well-formed SPDX combinations of already permitted licenses", async () => {
+  // Given: an installed package uses the same dual-license expression as Cloudflare's worker types.
+  const directory = await mkdtemp(join(tmpdir(), "gbb-licenses-"));
+  const root = join(directory, "node_modules");
+  const permitted = [
+    "MIT OR Apache-2.0",
+    "(MIT OR Apache-2.0) AND BSD-3-Clause",
+    "MIT AND ISC",
+    "((MIT))",
+    "MIT OR (Apache-2.0 AND BSD-2-Clause)",
+    " \tMIT\nOR ISC ",
+  ];
+  const denied = [
+    "MIT OR LGPL-3.0",
+    "(MIT OR Apache-2.0) AND GPL-3.0",
+    "MIT WITH Classpath-exception-2.0",
+    "CC0-1.0",
+    "MITORApache-2.0",
+    "MIT OR",
+    "AND MIT",
+    "MIT ISC",
+    "MIT (ISC)",
+    "()",
+    "(MIT",
+    "MIT)",
+    "MIT OR OR ISC",
+    "MIT + ISC",
+    "",
+  ];
+  try {
+    for (const [index, license] of permitted.entries()) {
+      await installManifest(join(root, `permitted-${index}`), `permitted-${index}`, license);
+    }
+    for (const [index, license] of denied.entries()) {
+      await installManifest(join(root, `denied-${index}`), `denied-${index}`, license);
+    }
+
+    // When: the real installed-dependency scan evaluates each expression.
+    const result = await scanInstalledLicenses(root);
+
+    // Then: operator syntax does not widen the existing six-license permission set.
+    expect(result.packages).toHaveLength(permitted.length + denied.length);
+    expect(result.violations.map((item) => item.name).sort()).toEqual(
+      denied.map((_, index) => `denied-${index}`).sort(),
+    );
+  } finally {
+    // And: no temporary package manifests remain.
+    await rm(directory, { recursive: true, force: true });
+  }
+});

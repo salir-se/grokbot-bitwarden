@@ -9,6 +9,29 @@ const ALLOWED_LICENSES = new Set([
   "BSD-4-Clause",
   "ISC",
 ]);
+/** Conservative SPDX subset: every AND/OR term must itself be permitted; WITH is unsupported. */
+function isPermittedExpression(expression: string): boolean {
+  const tokens = expression.match(/\(|\)|[^\s()]+/g) ?? [];
+  let depth = 0;
+  let expectsLicense = true;
+  for (const token of tokens) {
+    if (token === "(") {
+      if (!expectsLicense) return false;
+      depth++;
+    } else if (token === ")") {
+      if (expectsLicense || depth === 0) return false;
+      depth--;
+    } else if (token === "AND" || token === "OR") {
+      if (expectsLicense) return false;
+      expectsLicense = true;
+    } else {
+      if (!expectsLicense || !ALLOWED_LICENSES.has(token)) return false;
+      expectsLicense = false;
+    }
+  }
+  return !expectsLicense && depth === 0;
+}
+
 interface PackageLicense {
   name: string;
   license: string;
@@ -33,10 +56,9 @@ export async function scanInstalledLicenses(nodeModules: string) {
     if (visitedPackages.has(resolved)) return;
     visitedPackages.add(resolved);
     const manifest = await Bun.file(join(resolved, "package.json")).json();
-    const license =
-      typeof manifest.license === "string"
-        ? manifest.license
-        : (manifest.license?.type ?? "UNKNOWN");
+    const declared =
+      typeof manifest.license === "string" ? manifest.license : manifest.license?.type;
+    const license = typeof declared === "string" ? declared : "UNKNOWN";
     packages.push({ name: typeof manifest.name === "string" ? manifest.name : "UNKNOWN", license });
     roots.push(join(resolved, "node_modules"));
   };
@@ -61,7 +83,7 @@ export async function scanInstalledLicenses(nodeModules: string) {
     }
   }
   packages.sort((a, b) => a.name.localeCompare(b.name));
-  return { packages, violations: packages.filter((pkg) => !ALLOWED_LICENSES.has(pkg.license)) };
+  return { packages, violations: packages.filter((pkg) => !isPermittedExpression(pkg.license)) };
 }
 
 if (import.meta.main) {
