@@ -69,12 +69,12 @@ Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them wi
 | D-5 | Card/UI framework for Connect card with secure field and Settings page | SpaceXAI | Exists for 1Password [D] |
 | D-6 | Brand/partner approval from Bitwarden to be listed as integration | SpaceXAI/Bitwarden | Open |
 
-## 3.9 Open questions
-1. Will Bitwarden provide an officially supported UserClient (desktop/mobile) for Agent Access, and when? (D-2)
-2. Will Bitwarden host a production relay with an SLA, and is it free? (D-1)
-3. Can the Bitwarden browser extension be driven by an external agent to fill without plaintext leaving it? (A-6) If yes, adopt F2 and drop executor plaintext.
-4. Can the UserClient support an approval **policy** (e.g. auto-approve item X for N hours) to enable unattended routines? (A-8)
-5. Should Grok Bot allow more than one Bitwarden connection per user (personal + org)? MVP says 1 active, schema supports many.
-6. Should the connection be shared across all of the user's bots, or per bot? MVP: per user, all bots, with audit showing which agent requested (ask SpaceXAI).
-7. Legal: is it acceptable for Grok Bot infra to touch plaintext transiently (data-processing disclosure)?
-8. TOTP: UserClient returns current code or otpauth URI (vendor choice, [V]); which does Bitwarden return?
+## 3.9 Open questions (updated 2026-12-02; see `11-gap-analysis-and-research.md`)
+1. **Native UserClient (D-2):** No desktop/mobile approval UI has shipped yet (open request `bitwarden/agent-access#166`, 2026-11-30). MVP targets technical users on `aac listen`; ask Bitwarden for a roadmap date.
+2. **Production relay (D-1):** Bitwarden's default relay (`wss://ap.lesspassword.dev`) is explicitly *"not hardened for production"* (`ap-relay/README.md`). Baseline MVP on a **SpaceXAI-operated, hardened fork/build of Apache-2.0 `ap-relay`** with peer-presence & rate limiting (G-01, G-04, G-14).
+3. **Browser extension fill API (A-6):** Does not exist yet (open request `bitwarden/agent-access#167`, 2026-11-30). Keep ADR-2 F1 with F2 slot.
+4. **Approval policy for routines (A-8):** `aac listen` already has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`), but no headless/persistent policy yet (#147–#149, #156, #163). Routines remain attended in MVP.
+5. **Multiple connections per user:** MVP = 1 active, schema supports N (no external blocker).
+6. **Connection scope (per user vs per bot):** MVP = per user, all bots, with `agent_id` in audit log (confirm with SpaceXAI).
+7. **Legal/DPA (G-13):** Confirm SpaceXAI privacy/DPA disclosure for ephemeral in-memory plaintext handling in the Fill Executor (zero retention, zero logging, zero LLM exposure).
+8. **TOTP format (Resolved [V], G-03):** `bitwarden.rs` returns raw `login.totp` verbatim (bare Base32 secret, `otpauth://`, or `steam://`) via `bw get item` — **works on Free Bitwarden accounts**. Executor MUST classify and compute codes for all formats and fail closed on unrecognized values.

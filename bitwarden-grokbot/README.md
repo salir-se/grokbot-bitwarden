@@ -1,6 +1,6 @@
 # Bitwarden native credential-provider integration for Grok Bot: spec pack
 
-Status: DRAFT v1 for implementation hand-off. Date: 2026-12-02. Owner: Oleksandr Kucherenko.
+Status: DRAFT v2 (gap-remediated) for implementation hand-off. Date: 2026-12-02. Owner: Oleksandr Kucherenko.
 Scope: specification only. Nothing in this pack has been implemented, installed, or connected.
 
 ## Files (read in this order)
@@ -18,8 +18,9 @@ Scope: specification only. Nothing in this pack has been implemented, installed,
 | 8 | 08-adrs.md | ADR-1..ADR-6 |
 | 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
 | 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
+| 11 | 11-gap-analysis-and-research.md | Full gap analysis (G-01..G-21) and primary-source verification |
 
-The single-file concatenation of all of these is `/workspace/specs/bitwarden-grokbot-spec.md`.
+The single-file concatenation of all of these is `bitwarden-grokbot-spec.md`.
 
 ---
 
@@ -71,19 +72,20 @@ Evidence tags used throughout:
 
 Keywords MUST / SHOULD / MAY follow RFC 2119.
 
-### Assumptions register (validate first)
+### Assumptions register (validated 2026-12-02; see `11-gap-analysis-and-research.md`)
 
-| ID | Assumption | If false |
-|----|------------|----------|
-| A-1 | Grok Bot backend can run a privileged, non-LLM **Fill Executor** that controls the box browser (CDP/extension) and is not readable by the agent's Shell tool (separate process/user/namespace or host-side). | Plaintext could be read by the agent. Stop: ADR-2 option F2 (Bitwarden extension fill) becomes mandatory, or the feature cannot ship. |
-| A-2 | The Agent Access **relay** is available for production use (hosted by Bitwarden or self-hostable by SpaceXAI). The repo documents a relay only "for demo/development purposes" [V]. | Need Bitwarden commitment or SpaceXAI-operated relay; see PRD dependency D-1. |
-| A-3 | A Bitwarden client able to act as Agent Access **UserClient** with a native approval prompt exists or will exist for desktop/mobile. Today only the `aac listen` CLI (wrapping `bw`) is documented [V]. | MVP UX is CLI-only; limit to technical users. |
-| A-4 | In Agent Access mode Grok Bot never contacts the vault server; server environment (US/EU/self-hosted) is a UserClient concern. | Add server-URL config to connection model (field already reserved: `server_env`). |
-| A-5 | 1Password's integration is built on 1Password's own agent protocol with its browser extension filling (Agentic Autofill); Grok Bot wraps it. [D for tool behaviour, A for internals.] | None for this spec; it only shapes the mirroring. |
-| A-6 | Bitwarden's browser extension has **no public API** for "fill item X into this tab on behalf of a remote agent". | If it exists/ships, adopt it as ADR-2 option F2 and delete executor plaintext handling. |
-| A-7 | Agent Access v0 has no write operations (credential-create/update) [V: "Open items"]. | P2 save-generated-password becomes available sooner; contracts already defined. |
-| A-8 | The UserClient can be left running (e.g. desktop app/`aac listen` session) when the user wants unattended approval. Headless approval with no human is not possible without a Bitwarden-side policy engine. | Routine/headless stories degrade to `USER_CLIENT_OFFLINE`/`APPROVAL_TIMEOUT` (specified). |
-| A-9 | Free Bitwarden accounts work with `bw` and thus with Agent Access. | Document paid requirement. |
+| ID | Assumption | Status / If false |
+|----|------------|-------------------|
+| A-1 | Grok Bot backend can run a privileged, non-LLM **Fill Executor** that controls the box browser (CDP/extension) and is not readable by the agent's Shell tool (separate process/user/namespace or host-side), **including isolating the browser CDP control plane from the agent Shell** (G-09). | **Must validate.** If false, plaintext could be read by the agent via memory or CDP attach; ADR-2 option F2 becomes mandatory, or the feature cannot ship. |
+| A-2 | The Agent Access **relay** is available for production use (hosted by Bitwarden or self-hostable by SpaceXAI). | **Resolved [V] (G-04):** Default relay `wss://ap.lesspassword.dev` is explicitly *"not hardened for production"*. `ap-relay` is Apache-2.0, so **SpaceXAI-hosted hardened relay** is the MVP baseline (D-1). |
+| A-3 | A Bitwarden client able to act as Agent Access **UserClient** with a native approval prompt exists or will exist for desktop/mobile. | **False today [V] (G-04):** Confirmed by open issue #166 (2026-11-30). Only `aac listen` CLI TUI exists (no Linux ARM64 binary, #165). MVP targets technical users running `aac listen`. |
+| A-4 | In Agent Access mode Grok Bot never contacts the vault server; server environment (US/EU/self-hosted) is a UserClient concern. | **Confirmed [V].** Field `server_env` kept NULL/reserved. |
+| A-5 | 1Password's integration is built on 1Password for Agents with its browser extension filling (Agentic Autofill); Grok Bot wraps it. | **Confirmed [V].** |
+| A-6 | Bitwarden's browser extension has **no public API** for "fill item X into this tab on behalf of a remote agent". | **Confirmed [V] (G-04):** Open issue #167 (2026-11-30). ADR-2 F1 required for MVP; F2 slot retained. |
+| A-7 | Agent Access v0 has no write operations (credential-create/update). | **Confirmed [V]:** Listed under `protocol-v0.md` §5.4 Open items. |
+| A-8 | Headless approval with no human is not possible without a Bitwarden-side policy engine. | **Partially updated [V] (G-04):** `aac listen` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`) in TUI, but no headless/persistent mode yet (#147–#149, #156, #163). Routines remain attended in MVP. |
+| A-9 | Free Bitwarden accounts work with `bw` and thus with Agent Access. | **Confirmed [V] (G-03):** Works for logins AND raw `login.totp` extraction (`bitwarden.rs` uses `bw get item`, not Premium-only `bw get totp`). |
+| A-10 | Bitwarden cloud rate limits are unverified. | **Resolved [V] (G-14):** Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. SpaceXAI must add rate limits to its self-hosted `ap-relay`. |
 
 ### Glossary
 - **Provider**: a password manager integration (`onepassword`, `bitwarden`).

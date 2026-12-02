@@ -11,6 +11,11 @@ All links were fetched with HTTP clients on 2026-12-02. Status 200 unless noted.
 | Agent Access SECURITY.md | https://github.com/bitwarden/agent-access/blob/main/SECURITY.md | Disclosure channel (HackerOne) |
 | Agent Access CONTRIBUTING / crate structure | https://github.com/bitwarden/agent-access/blob/main/CONTRIBUTING.md | Dev setup, crates, relay |
 | Agent Access examples | https://github.com/bitwarden/agent-access/tree/main/examples | Python UniFFI, JS/WASM, Rust remote, OpenClaw skill |
+| Agent Access `bitwarden.rs` provider | https://github.com/bitwarden/agent-access/blob/main/crates/ap-cli/src/providers/bitwarden.rs | Uses `bw get item` (raw `login.totp`, `uris.first()`, `notes: None`, 88-char `BW_SESSION` heuristic) |
+| Agent Access `listen.rs` | https://github.com/bitwarden/agent-access/blob/main/crates/ap-cli/src/command/listen.rs | Interactive TUI `ApprovalCache` (`AutoApprove { minutes }`) |
+| Agent Access `ap-relay` README | https://github.com/bitwarden/agent-access/blob/main/crates/ap-relay/README.md | Explicitly *"not hardened for production"*; default relay `wss://ap.lesspassword.dev` |
+| Agent Access LICENSE | https://github.com/bitwarden/agent-access/blob/main/LICENSE.txt | Apache License 2.0 |
+| Agent Access issues & releases | https://github.com/bitwarden/agent-access/issues | `v0.11.0` (2026-03-21); open issues #147–#149, #156, #161–#167 |
 | Announcement blog (24 Mar 2026) | https://bitwarden.com/blog/introducing-agent-access-sdk/ | JIT, E2E, human-in-the-loop, alpha status |
 | Bitwarden 2026 roadmap | https://bitwarden.com/blog/bitwarden-2026-product-roundup/ | Agent Access listed as March alpha |
 
@@ -69,6 +74,7 @@ All links were fetched with HTTP clients on 2026-12-02. Status 200 unless noted.
 | Clients source (browser ext, desktop, CLI) | https://github.com/bitwarden/clients |
 | Server source | https://github.com/bitwarden/server |
 | Pricing | https://bitwarden.com/pricing/ |
+| Brand & Trademark Guidelines | https://bitwarden.com/brand/ | Open-source license ≠ trademark license; no logo without written agreement; "Bitwarden" capitalization |
 
 ## 1.6 1Password (for contrast / mirroring)
 
