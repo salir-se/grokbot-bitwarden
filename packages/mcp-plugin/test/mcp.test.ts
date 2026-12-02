@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 
 import mcpWorker, {
   buildMcpHealthResponse,
+  executeToolCall,
+  isValidJsonRpcId,
   MCP_PROTOCOL_VERSION,
   MCP_SERVER_NAME,
+  scanArgumentsForLeakedTokens,
 } from "../src/index.ts";
 
 const MCP_ENDPOINT = "https://mcp.example.com/mcp";
@@ -582,6 +585,244 @@ describe("@salir/gbb-mcp-plugin", () => {
       expect(res.status).toBe(200);
       expect(body.error.code).toBe(-32601);
       expect(rawBody).not.toContain(SAMPLE_PSK_TOKEN);
+    });
+  });
+
+  describe("bug-hunter regression tests", () => {
+    test("rejects leaked token smuggled inside an object key", async () => {
+      // Given a tools/call request placing a PSK token in an object property key
+      const rpcRequest = {
+        jsonrpc: "2.0",
+        id: 50,
+        method: "tools/call",
+        params: {
+          name: "bitwarden_pairing_guide",
+          arguments: {
+            [SAMPLE_PSK_TOKEN]: true,
+          },
+        },
+      };
+
+      // When posted to /mcp
+      const res = await postMcp(rpcRequest);
+      const rawBody = await res.text();
+      const body = JSON.parse(rawBody) as {
+        error: { code: number; data: { code: string; matchedKinds: string[] } };
+      };
+
+      // Then it rejects with LEAKED_TOKEN_REJECTED and never echoes the raw key
+      expect(res.status).toBe(200);
+      expect(body.error.code).toBe(-32602);
+      expect(body.error.data.code).toBe("LEAKED_TOKEN_REJECTED");
+      expect(body.error.data.matchedKinds).toEqual(["psk_token"]);
+      expect(rawBody).not.toContain(SAMPLE_PSK_TOKEN);
+    });
+
+    test("handles deeply nested arrays and circular objects without stack overflow", () => {
+      // Given a 25,000-level nested array and a circular object graph
+      let deep: unknown = "leaf";
+      for (let i = 0; i < 25_000; i += 1) {
+        deep = [deep];
+      }
+
+      const circular: Record<string, unknown> = { ok: true };
+      circular.self = circular;
+
+      // When scanned directly and executed through tools
+      const deepKinds = scanArgumentsForLeakedTokens({ deep }, false);
+      const circularKinds = scanArgumentsForLeakedTokens(circular, false);
+      const deepToolOutcome = executeToolCall("bitwarden_pairing_guide", { deep });
+      const deepScrubOutcome = executeToolCall("bitwarden_scrub_text", {
+        text: "clean",
+        deep,
+      });
+
+      // Then neither throws RangeError and over-complex arguments are rejected safely
+      expect(deepKinds).toEqual([]);
+      expect(circularKinds).toEqual([]);
+      expect(deepToolOutcome.ok).toBe(false);
+      if (!deepToolOutcome.ok) {
+        expect(deepToolOutcome.code).toBe("INVALID_PARAMS");
+      }
+      expect(deepScrubOutcome.ok).toBe(false);
+      if (!deepScrubOutcome.ok) {
+        expect(deepScrubOutcome.code).toBe("INVALID_PARAMS");
+      }
+    });
+
+    test("rejects non-boolean connectCardActive instead of silently coercing to false", async () => {
+      // Given a request passing string "true" for connectCardActive alongside a rendezvous code
+      const rpcRequest = {
+        jsonrpc: "2.0",
+        id: 51,
+        method: "tools/call",
+        params: {
+          name: "bitwarden_scrub_text",
+          arguments: {
+            text: `code=${SAMPLE_RENDEZVOUS_CODE}`,
+            connectCardActive: "true",
+          },
+        },
+      };
+
+      // When posted to /mcp and also called directly via executeToolCall
+      const res = await postMcp(rpcRequest);
+      const rawBody = await res.text();
+      const body = JSON.parse(rawBody) as { error: { code: number; message: string } };
+      const directOutcome = executeToolCall("bitwarden_scrub_text", {
+        text: "clean",
+        connectCardActive: "true",
+      });
+
+      // Then both reject with INVALID_PARAMS and never echo the rendezvous code
+      expect(res.status).toBe(200);
+      expect(body.error.code).toBe(-32602);
+      expect(body.error.message).toContain("connectCardActive");
+      expect(rawBody).not.toContain(SAMPLE_RENDEZVOUS_CODE);
+      expect(directOutcome.ok).toBe(false);
+      if (!directOutcome.ok) {
+        expect(directOutcome.code).toBe("INVALID_PARAMS");
+      }
+    });
+
+    test("distinguishes JSON-RPC notifications (202) from requests with explicit id: null (200)", async () => {
+      // Given a notification without id and a request with explicit id: null
+      const notificationReq = {
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId: 99 },
+      };
+      const nullIdReq = {
+        jsonrpc: "2.0",
+        id: null,
+        method: "ping",
+      };
+
+      // When both are posted to /mcp
+      const notifRes = await postMcp(notificationReq);
+      const nullIdRes = await postMcp(nullIdReq);
+      const nullIdBody = (await nullIdRes.json()) as {
+        jsonrpc: string;
+        id: null;
+        result: Record<string, never>;
+      };
+
+      // Then the notification returns 202 with empty body and id: null returns 200 with id: null
+      expect(notifRes.status).toBe(202);
+      expect(await notifRes.text()).toBe("");
+      expect(nullIdRes.status).toBe(200);
+      expect(nullIdBody.jsonrpc).toBe("2.0");
+      expect(nullIdBody.id).toBeNull();
+      expect(nullIdBody.result).toEqual({});
+    });
+
+    test("redacts unknown tool names inside executeToolCall so raw tokens are never echoed", () => {
+      // Given an unknown tool name containing a leaked PSK token and rendezvous code
+      const maliciousName = `tool/${SAMPLE_PSK_TOKEN}/${SAMPLE_RENDEZVOUS_CODE}`;
+
+      // When executeToolCall is invoked directly
+      const outcome = executeToolCall(maliciousName, {});
+
+      // Then the error message redacts both tokens
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) {
+        expect(outcome.code).toBe("INVALID_PARAMS");
+        expect(outcome.message).not.toContain(SAMPLE_PSK_TOKEN);
+        expect(outcome.message).not.toContain(SAMPLE_RENDEZVOUS_CODE);
+        expect(outcome.message).toContain("[REDACTED_PSK_TOKEN]");
+        expect(outcome.message).toContain("[REDACTED_RENDEZVOUS_CODE]");
+      }
+    });
+
+    test("rejects leaked tokens in extra arguments to bitwarden_scrub_text", async () => {
+      // Given a bitwarden_scrub_text call smuggling a leaked token in an extra argument value and key
+      const extraValueRes = await postMcp({
+        jsonrpc: "2.0",
+        id: 52,
+        method: "tools/call",
+        params: {
+          name: "bitwarden_scrub_text",
+          arguments: {
+            text: "benign log",
+            smuggled: SAMPLE_BW_SESSION,
+          },
+        },
+      });
+      const extraKeyRes = await postMcp({
+        jsonrpc: "2.0",
+        id: 53,
+        method: "tools/call",
+        params: {
+          name: "bitwarden_scrub_text",
+          arguments: {
+            text: "benign log",
+            [SAMPLE_PSK_TOKEN]: "1",
+          },
+        },
+      });
+
+      // When the responses are inspected
+      const extraValueRaw = await extraValueRes.text();
+      const extraValueBody = JSON.parse(extraValueRaw) as {
+        error: { code: number; data: { code: string; matchedKinds: string[] } };
+      };
+      const extraKeyRaw = await extraKeyRes.text();
+      const extraKeyBody = JSON.parse(extraKeyRaw) as {
+        error: { code: number; data: { code: string; matchedKinds: string[] } };
+      };
+
+      // Then both are rejected with LEAKED_TOKEN_REJECTED and never echo the raw token
+      expect(extraValueRes.status).toBe(200);
+      expect(extraValueBody.error.code).toBe(-32602);
+      expect(extraValueBody.error.data.code).toBe("LEAKED_TOKEN_REJECTED");
+      expect(extraValueBody.error.data.matchedKinds).toEqual(["bw_session"]);
+      expect(extraValueRaw).not.toContain(SAMPLE_BW_SESSION);
+
+      expect(extraKeyRes.status).toBe(200);
+      expect(extraKeyBody.error.code).toBe(-32602);
+      expect(extraKeyBody.error.data.code).toBe("LEAKED_TOKEN_REJECTED");
+      expect(extraKeyBody.error.data.matchedKinds).toEqual(["psk_token"]);
+      expect(extraKeyRaw).not.toContain(SAMPLE_PSK_TOKEN);
+    });
+
+    test("returns 415 Unsupported Media Type for non-JSON Content-Type and rejects non-finite numeric IDs", async () => {
+      // Given POST /mcp requests with text/plain and missing Content-Type headers
+      const textPlainRes = await mcpWorker.fetch(
+        new Request(MCP_ENDPOINT, {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+        }),
+      );
+      const missingHeaderRes = await mcpWorker.fetch(
+        new Request(MCP_ENDPOINT, {
+          method: "POST",
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+        }),
+      );
+      const charsetJsonRes = await mcpWorker.fetch(
+        new Request(MCP_ENDPOINT, {
+          method: "POST",
+          headers: { "content-type": "application/json; charset=utf-8" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 54, method: "ping" }),
+        }),
+      );
+
+      // When validating HTTP status codes and JSON-RPC id finiteness
+      const textPlainBody = (await textPlainRes.json()) as { error: { code: number } };
+
+      // Then non-JSON Content-Types return 415, charset JSON succeeds, and non-finite IDs are rejected
+      expect(textPlainRes.status).toBe(415);
+      expect(textPlainBody.error.code).toBe(-32600);
+      expect(missingHeaderRes.status).toBe(415);
+      expect(charsetJsonRes.status).toBe(200);
+
+      expect(isValidJsonRpcId(1)).toBe(true);
+      expect(isValidJsonRpcId("abc")).toBe(true);
+      expect(isValidJsonRpcId(null)).toBe(true);
+      expect(isValidJsonRpcId(Number.NaN)).toBe(false);
+      expect(isValidJsonRpcId(Number.POSITIVE_INFINITY)).toBe(false);
+      expect(isValidJsonRpcId(Number.NEGATIVE_INFINITY)).toBe(false);
     });
   });
 });

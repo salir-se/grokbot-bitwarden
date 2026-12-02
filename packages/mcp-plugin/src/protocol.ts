@@ -30,8 +30,18 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function isValidJsonRpcId(value: unknown): value is JsonRpcId {
-  return value === null || typeof value === "string" || typeof value === "number";
+export function isValidJsonRpcId(value: unknown): value is JsonRpcId {
+  return (
+    value === null ||
+    typeof value === "string" ||
+    (typeof value === "number" && Number.isFinite(value))
+  );
+}
+
+function hasJsonContentType(request: Request): boolean {
+  const rawContentType = request.headers.get("content-type")?.trim().toLowerCase() ?? "";
+
+  return rawContentType === "application/json" || rawContentType.startsWith("application/json;");
 }
 
 function buildSafeJsonResponse(
@@ -102,7 +112,7 @@ function handleToolsCall(id: JsonRpcId, params: unknown): Response {
         message: "tools/call requires a params object with a non-empty string `name`.",
       },
       200,
-      false,
+      true,
     );
   }
 
@@ -116,7 +126,19 @@ function handleToolsCall(id: JsonRpcId, params: unknown): Response {
         message: "tools/call `arguments` must be a JSON object when provided.",
       },
       200,
-      false,
+      true,
+    );
+  }
+
+  if (rawArgs.connectCardActive !== undefined && typeof rawArgs.connectCardActive !== "boolean") {
+    return buildErrorResponse(
+      id,
+      {
+        code: JSON_RPC_INVALID_PARAMS,
+        message: "`connectCardActive` must be a boolean when provided.",
+      },
+      200,
+      true,
     );
   }
 
@@ -139,13 +161,25 @@ function handleToolsCall(id: JsonRpcId, params: unknown): Response {
             message: outcome.message,
           };
 
-    return buildErrorResponse(id, errorBody, 200, connectCardActive);
+    return buildErrorResponse(id, errorBody, 200, true);
   }
 
   return buildResultResponse(id, outcome.result, connectCardActive);
 }
 
 export async function handleMcpPostRequest(request: Request): Promise<Response> {
+  if (!hasJsonContentType(request)) {
+    return buildErrorResponse(
+      null,
+      {
+        code: JSON_RPC_INVALID_REQUEST,
+        message: "Unsupported Media Type: Content-Type must be application/json.",
+      },
+      415,
+      true,
+    );
+  }
+
   const rawText = await request.text();
   let parsed: unknown;
 
@@ -174,11 +208,11 @@ export async function handleMcpPostRequest(request: Request): Promise<Response> 
     );
   }
 
-  if (rpcRequest.method === "notifications/initialized") {
+  if (rpcRequest.id === undefined) {
     return new Response(null, { status: 202 });
   }
 
-  const id: JsonRpcId = rpcRequest.id ?? null;
+  const id: JsonRpcId = rpcRequest.id;
 
   switch (rpcRequest.method) {
     case "initialize":

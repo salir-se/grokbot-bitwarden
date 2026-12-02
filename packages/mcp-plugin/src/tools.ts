@@ -3,6 +3,8 @@ import type { RedactionResult } from "@salir/gbb-common";
 
 export const MCP_PLUGIN_TRACK = "track2_public_mcp_companion" as const;
 
+export const MAX_SCAN_NODES = 10_000 as const;
+
 export type LeakedTokenKind = RedactionResult["matchedKinds"][number];
 
 export type PairingClientType = "cli" | "desktop";
@@ -110,43 +112,78 @@ const VALID_CONNECTION_STATES = new Set<string>([
   "noise_desync",
 ]);
 
-function collectLeakedKinds(
-  value: unknown,
-  connectCardActive: boolean,
-  found: Set<LeakedTokenKind>,
-): void {
-  if (typeof value === "string") {
-    const check = redactLeakedTokens(value, { connectCardActive });
+interface ScanOutcome {
+  readonly leakedKinds: ReadonlyArray<LeakedTokenKind>;
+  readonly truncated: boolean;
+}
 
-    for (const kind of check.matchedKinds) {
-      found.add(kind);
+function scanValueForLeakedTokens(root: unknown, connectCardActive: boolean): ScanOutcome {
+  const found = new Set<LeakedTokenKind>();
+  const visited = new WeakSet<object>();
+  const stack: unknown[] = [root];
+  let visitedNodes = 0;
+
+  while (stack.length > 0) {
+    if (visitedNodes >= MAX_SCAN_NODES) {
+      return { leakedKinds: Array.from(found), truncated: true };
     }
 
-    return;
-  }
+    const current = stack.pop();
+    visitedNodes += 1;
 
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      collectLeakedKinds(item, connectCardActive, found);
+    if (typeof current === "string") {
+      const check = redactLeakedTokens(current, { connectCardActive });
+
+      for (const kind of check.matchedKinds) {
+        found.add(kind);
+      }
+
+      continue;
     }
 
-    return;
-  }
+    if (current === null || typeof current !== "object") {
+      continue;
+    }
 
-  if (value !== null && typeof value === "object") {
-    for (const entry of Object.values(value as Record<string, unknown>)) {
-      collectLeakedKinds(entry, connectCardActive, found);
+    if (visited.has(current)) {
+      continue;
+    }
+
+    visited.add(current);
+
+    if (Array.isArray(current)) {
+      for (const item of current) {
+        stack.push(item);
+      }
+
+      continue;
+    }
+
+    for (const [key, entry] of Object.entries(current as Record<string, unknown>)) {
+      stack.push(key);
+      stack.push(entry);
     }
   }
+
+  return { leakedKinds: Array.from(found), truncated: false };
 }
 
 export function scanArgumentsForLeakedTokens(
   args: Readonly<Record<string, unknown>>,
   connectCardActive: boolean,
 ): ReadonlyArray<LeakedTokenKind> {
-  const found = new Set<LeakedTokenKind>();
-  collectLeakedKinds(args, connectCardActive, found);
-  return Array.from(found);
+  return scanValueForLeakedTokens(args, connectCardActive).leakedKinds;
+}
+
+function buildLeakedTokenRejection(
+  leakedKinds: ReadonlyArray<LeakedTokenKind>,
+): ToolExecutionOutcome {
+  return {
+    ok: false,
+    code: "LEAKED_TOKEN_REJECTED",
+    message: `Request rejected: sensitive token detected (${leakedKinds.join(", ")}). Never paste Bitwarden pairing tokens, active rendezvous codes, or BW_SESSION keys into chat or MCP tools.`,
+    matchedKinds: leakedKinds,
+  };
 }
 
 function buildPairingGuide(clientType: PairingClientType): McpToolCallResult {
@@ -257,9 +294,39 @@ export function executeToolCall(
   name: string,
   args: Readonly<Record<string, unknown>>,
 ): ToolExecutionOutcome {
+  if (args.connectCardActive !== undefined && typeof args.connectCardActive !== "boolean") {
+    return {
+      ok: false,
+      code: "INVALID_PARAMS",
+      message: "`connectCardActive` must be a boolean when provided.",
+    };
+  }
+
   const connectCardActive = args.connectCardActive === true;
 
   if (name === "bitwarden_scrub_text") {
+    const extraArgs: Record<string, unknown> = {};
+
+    for (const [key, value] of Object.entries(args)) {
+      if (key !== "text") {
+        extraArgs[key] = value;
+      }
+    }
+
+    const extraScan = scanValueForLeakedTokens(extraArgs, connectCardActive);
+
+    if (extraScan.leakedKinds.length > 0) {
+      return buildLeakedTokenRejection(extraScan.leakedKinds);
+    }
+
+    if (extraScan.truncated) {
+      return {
+        ok: false,
+        code: "INVALID_PARAMS",
+        message: "Tool arguments exceed maximum supported complexity.",
+      };
+    }
+
     if (typeof args.text !== "string") {
       return {
         ok: false,
@@ -274,14 +341,17 @@ export function executeToolCall(
     };
   }
 
-  const leakedKinds = scanArgumentsForLeakedTokens(args, connectCardActive);
+  const scan = scanValueForLeakedTokens(args, connectCardActive);
 
-  if (leakedKinds.length > 0) {
+  if (scan.leakedKinds.length > 0) {
+    return buildLeakedTokenRejection(scan.leakedKinds);
+  }
+
+  if (scan.truncated) {
     return {
       ok: false,
-      code: "LEAKED_TOKEN_REJECTED",
-      message: `Request rejected: sensitive token detected (${leakedKinds.join(", ")}). Never paste Bitwarden pairing tokens, active rendezvous codes, or BW_SESSION keys into chat or MCP tools.`,
-      matchedKinds: leakedKinds,
+      code: "INVALID_PARAMS",
+      message: "Tool arguments exceed maximum supported complexity.",
     };
   }
 
@@ -320,9 +390,11 @@ export function executeToolCall(
     };
   }
 
+  const safeName = redactLeakedTokens(name, { connectCardActive: true }).redacted;
+
   return {
     ok: false,
     code: "INVALID_PARAMS",
-    message: `Unknown MCP tool: ${name}`,
+    message: `Unknown MCP tool: ${safeName}`,
   };
 }

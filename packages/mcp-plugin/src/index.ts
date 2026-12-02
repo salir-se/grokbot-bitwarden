@@ -10,6 +10,7 @@ import { MCP_PLUGIN_TRACK } from "./tools.ts";
 
 export {
   handleMcpPostRequest,
+  isValidJsonRpcId,
   JSON_RPC_INVALID_PARAMS,
   JSON_RPC_INVALID_REQUEST,
   JSON_RPC_METHOD_NOT_FOUND,
@@ -21,6 +22,7 @@ export {
 export type { JsonRpcId } from "./protocol.ts";
 export {
   executeToolCall,
+  MAX_SCAN_NODES,
   MCP_PLUGIN_TRACK,
   MCP_TOOLS,
   scanArgumentsForLeakedTokens,
