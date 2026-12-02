@@ -116,3 +116,10 @@ Local limits distinguish the 65,535-byte decoded Noise payload from its JSON env
 ## 3.12 Extension-backed delivery direction
 
 The requested target follows 1Password/Bell orchestration while keeping Bitwarden PSK/Noise and fresh user approval: request → approval → opaque grant → restricted extension fill → bounded receipt → separate website verification. The host `fill-executor` package becomes an opaque Fill Controller; approved payloads and raw item mappings belong in the receiver. [Profile 13](13-extension-autofill-profile.md) and [ADR-016](../adr/0016-extension-backed-approved-item-autofill.md) define the target, failure cases and capability gate. Existing plaintext-argument stubs and raw-CDP plans are implementation debt, not a permitted fallback or evidence of completion.
+
+
+## 3.13 PR-08a local receiver capability proof
+
+A project-owned synthetic-only MV3 artifact now runs the pinned Agent Access codec in Chromium without Bun/Node globals, authenticates to the local Worker/DO relay and retains approved sample items in receiver memory behind opaque status handles. One user/connection owns one transport epoch; conversation/agent/browser contexts have independent grants. The proof checks strict commands, shared origin policy, ingress/receipt bounds, expiry, context isolation and forced worker stop/start. Its private host supervisor uses an inherited DevTools pipe and never sends credential values through its command facade.
+
+This is local capability evidence, not production key custody or native autofill. Published fixture keys are receiver-internal test inputs; real PSK ingress/external-authority delivery, artifact/channel attestation, fresh UserClient human approval, Grok Bot installation/coexistence, browser observation isolation and form input remain unavailable/gated. `fillGrantedLogin` and production bootstrap fail closed. See [the proof package](../../packages/browser-receiver/README.md) and [ADR-017](../adr/0017-local-mv3-receiver-capability-proof.md).

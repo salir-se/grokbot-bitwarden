@@ -125,7 +125,8 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 - **Tests:** Fixture smoke tests verifying every `login-lab` trap route and `FUC` response mode.
 
 #### `PR-08a` — Capability, browser protocol and key-bootstrap proof (new bounded prerequisite)
-- **Status:** Proposed implementation slice for the user-requested target, before PR-08/09 production estimates. Preserve existing PR-08/09 IDs; this adds a qualification step.
+- **Status:** Local synthetic capability implementation prepared for review; before PR-08/09 production estimates. Preserve existing PR-08/09 IDs; this adds a qualification step.
+- **Delivered boundary:** buildable `@salir/gbb-browser-receiver`, browser-safe codec, actual Chromium/workerd encrypted sample flow, numeric tab identity and forced MV3 stop/start. All production bootstrap and fill remain refused. [Capability matrix](../spec/13-extension-autofill-profile.md#136-pr-08a-capability-evidence-and-unavailable-production-surfaces) records remaining gates; this is not completed hosted/Grok qualification.
 - **Packages:** browser-safe `packages/common` imports, `packages/fill-executor` controller adapter and a proposed managed MV3 receiver artifact; any new package must have a C4 README.
 - **Deliverables:**
   - Prove hosted-browser extension install/update/coexistence, private worker control, actual Chrome tab IDs vs CDP target IDs, receiver artifact/session identity and restart behavior using disposable sample items.

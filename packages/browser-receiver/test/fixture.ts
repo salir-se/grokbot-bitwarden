@@ -1,0 +1,157 @@
+import {
+  createRelayAuthResponse,
+  decodeProtocolMessage,
+  encodeProtocolMessage,
+  NoiseHandshake,
+  type NoiseTransport,
+  SecretBytes,
+  V0_CIPHERSUITE,
+  verifyRelayAuthResponse,
+} from "@salir/gbb-common/browser";
+
+import { Receiver } from "../src/receiver.ts";
+
+export function receiverFixture(
+  mode: "approve" | "deny" | "delay" | "wrong-origin" | "full" = "approve",
+) {
+  const challenge = new Uint8Array(32).fill(1);
+  const identity = SecretBytes.fromBytes(new Uint8Array(32).fill(0x55));
+  const proof = createRelayAuthResponse(identity, challenge);
+  const peer = verifyRelayAuthResponse(proof, challenge)!;
+  identity.zeroize();
+  let transport: NoiseTransport | undefined;
+  let self: number[];
+  let lastRequest: { requestId: string; query: { domain: string } };
+  let now = 1760000000000;
+  const requests: string[] = [];
+  const credential = {
+    username: "fixture.canary@example.test",
+    password: "LOCAL_CANARY_UNIT_ONLY",
+    uri: mode === "wrong-origin" ? "https://other.test" : "https://example.test/login",
+    ...(mode === "full"
+      ? {
+          domain: "example.test",
+          credentialId: "fixture-item-id",
+          notes: "fixture-note",
+          totp: "123456",
+        }
+      : {}),
+  };
+  class Socket extends EventTarget {
+    readyState = 1;
+    incoming(value: unknown) {
+      this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) }));
+    }
+    close() {
+      this.readyState = 3;
+      this.dispatchEvent(new Event("close"));
+      transport?.zeroize();
+    }
+    send(text: string) {
+      const frame = JSON.parse(text);
+      if (frame.AuthResponse) {
+        self = [...verifyRelayAuthResponse(frame, challenge)!];
+        return;
+      }
+      const application = decodeProtocolMessage(Uint8Array.from(frame.Send.payload));
+      if (application.type === "handshake-init") {
+        const psk = SecretBytes.fromBytes(Uint8Array.from({ length: 32 }, (_, index) => index));
+        const handshake = new NoiseHandshake("responder", psk, {
+          now: () => Math.floor(now / 1000),
+        });
+        psk.zeroize();
+        handshake.readMessage(
+          Uint8Array.from(atob(application.data), (char) => char.charCodeAt(0)),
+        );
+        const finish = handshake.writeMessage();
+        transport = handshake.finish();
+        queueMicrotask(() =>
+          this.application({
+            type: "handshake-response",
+            ciphersuite: V0_CIPHERSUITE,
+            data: btoa(Array.from(finish, (byte) => String.fromCharCode(byte)).join("")),
+          }),
+        );
+        return;
+      }
+      if (application.type !== "credential-request") throw new Error("Unexpected fixture frame");
+      const plaintext = transport!.decrypt(
+        Uint8Array.from(atob(application.encrypted), (char) => char.charCodeAt(0)),
+      );
+      try {
+        lastRequest = plaintext.expose((bytes) => JSON.parse(new TextDecoder().decode(bytes)));
+      } finally {
+        plaintext.zeroize();
+      }
+      requests.push(lastRequest.query.domain);
+      if (mode !== "delay") queueMicrotask(() => this.answer());
+    }
+    application(application: Parameters<typeof encodeProtocolMessage>[0]) {
+      this.incoming({
+        Send: {
+          source: [...peer],
+          destination: self,
+          payload: [...encodeProtocolMessage(application)],
+        },
+      });
+    }
+    answer(requestId = lastRequest.requestId, responseFields: object = {}) {
+      const plaintext = SecretBytes.fromUtf8(
+        JSON.stringify(
+          mode === "deny"
+            ? { requestId, error: "denied" }
+            : { requestId, credential, ...responseFields },
+        ),
+      );
+      try {
+        this.application({
+          type: "credential-response",
+          encrypted: btoa(
+            Array.from(transport!.encrypt(plaintext), (byte) => String.fromCharCode(byte)).join(""),
+          ),
+        });
+      } finally {
+        plaintext.zeroize();
+      }
+    }
+  }
+  let socket: Socket;
+  const receiver = new Receiver(
+    () => {
+      socket = new Socket();
+      queueMicrotask(() => socket.incoming({ AuthChallenge: [...challenge] }));
+      return socket as unknown as WebSocket;
+    },
+    () => now,
+  );
+  const bootstrap = {
+    operation: "bootstrapSynthetic",
+    profile: "local-synthetic-v1",
+    user_id: "owner-a",
+    connection_id: "connection-a",
+    relay_url: "ws://127.0.0.1:12345/ws",
+    peer_fingerprint: Buffer.from(peer).toString("hex"),
+  };
+  const context = (epoch: unknown) => ({
+    user_id: "owner-a",
+    connection_id: "connection-a",
+    conversation_id: "conversation-a",
+    agent_id: "agent-a",
+    browser_id: "browser-a",
+    receiver_epoch: epoch,
+  });
+  return {
+    receiver,
+    bootstrap,
+    context,
+    requests,
+    credential,
+    advance: (milliseconds: number) => {
+      now += milliseconds;
+    },
+    get socket() {
+      return socket!;
+    },
+    stop: () => socket?.close(),
+  };
+}

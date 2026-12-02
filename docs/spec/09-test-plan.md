@@ -136,3 +136,8 @@ Run the pinned stock `aac` with synthetic fixtures for multiple matches and a ca
 
 ## 9.9 Rollout and rollback
 Stage 0 internal (owner's account only, sample vault). Stage 1 opt-in beta for users who said they use Bitwarden. Kill switch fences new requests/operations, invalidates receiver grants and discards or quarantines affected browser contexts; connections remain paired unless the user disconnects. Rollback = flag off with cleanup/revocation reconciliation; it never enables raw-CDP password typing or a full-vault extension fallback. Implementation PRs must supply any additive metadata/interface migration and recovery path before rollout.
+
+
+## 9.10 PR-08a executable qualification
+
+`packages/common/test/browser.test.ts` builds the browser subpath and checks independent pinned vectors with only Web globals. `packages/browser-receiver/test/receiver.test.ts` checks command/profile/context refusals, shared origin classification, bounded terminal receipts and ingress, duplicate/late IDs, expiry and receiver teardown. `browser.integration.test.ts` is a required local integration lane with an explicit 45 s budget: build/load the actual MV3 artifact, run the real local Worker/DO relay, exchange encrypted synthetic items, map numeric Chrome tab identity, terminate/start the actual worker and perform another encrypted request under a new epoch. Missing Chromium fails; it is not an implicit skip. These checks cover only the local evidence listed in 13.6, not all T-EXT obligations or real-vault approval/fill. A DevTools attachment may alter natural idle lifetime; forced stop/start is reported separately.

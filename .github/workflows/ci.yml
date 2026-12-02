@@ -88,6 +88,16 @@ jobs:
         run: bun run format:check
       - name: TypeScript typecheck (native bun check)
         run: bun run typecheck
+      - name: Provision pinned Chrome for Testing for required MV3 integration
+        run: |
+          fixture_dir="$(mktemp -d -t gbb-chromium.XXXXXX)"
+          echo "CHROMIUM_FIXTURE_DIR=$fixture_dir" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 --max-time 180 \
+            --output "$fixture_dir/chrome.zip" \
+            https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-linux64.zip
+          echo "370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596  $fixture_dir/chrome.zip" | sha256sum --check --status
+          unzip -q "$fixture_dir/chrome.zip" -d "$fixture_dir"
+          echo "CHROMIUM_BIN=$fixture_dir/chrome-linux64/chrome" >> "$GITHUB_ENV"
       - name: Run unit & security tests with coverage floor
         run: bun run test
       - name: Verify the released Agent Access v0.11.0 peer
@@ -108,3 +118,9 @@ jobs:
         run: bun run check:secrets
       - name: Lint GitHub Actions workflows (actionlint)
         run: actionlint
+      - name: Clean up owned Chromium fixture
+        if: always()
+        run: |
+          if [ -n "${CHROMIUM_FIXTURE_DIR:-}" ]; then
+            rm -rf -- "$CHROMIUM_FIXTURE_DIR"
+          fi

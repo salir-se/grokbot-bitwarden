@@ -2,6 +2,7 @@ import { chacha20poly1305, xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { x25519 } from "@noble/curves/ed25519.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 
 import {
   cborBytes,
@@ -184,7 +185,7 @@ export class NoiseHandshake {
     if (this.#step !== 2) protocolFailure("INVALID_STATE");
     const [i2r, r2i] = noiseHkdf(this.#chainingKey, new Uint8Array(0), 2);
     const fingerprintInput = concat(r2i!, i2r!);
-    this.#fingerprint = Buffer.from(sha256(fingerprintInput).subarray(0, 3)).toString("hex");
+    this.#fingerprint = bytesToHex(sha256(fingerprintInput).subarray(0, 3));
     fingerprintInput.fill(0);
     const send = SecretBytes.fromBytes(this.role === "initiator" ? i2r! : r2i!);
     const receive = SecretBytes.fromBytes(this.role === "initiator" ? r2i! : i2r!);
@@ -320,7 +321,7 @@ export class NoiseTransport {
       protocolFailure("NOISE_DESYNCHRONIZED");
     for (const [seen, time] of this.#seen)
       if (time < now - MAX_MESSAGE_AGE_SECONDS) this.#seen.delete(seen);
-    const nonceId = Buffer.from(nonce).toString("hex");
+    const nonceId = bytesToHex(nonce);
     if (this.#seen.has(nonceId)) protocolFailure("REPLAY_DETECTED");
     let candidate: Uint8Array = this.#receive.expose((key) => key.slice());
     let retained = candidate;
