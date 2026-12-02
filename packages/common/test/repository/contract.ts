@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  fillIntentDigest,
+  type SignedFillReceipt,
+  type SignedPreparedFill,
+} from "../../src/fill.ts";
+import {
   createAuditEventRef,
   createConnectionId,
   createGrantId,
@@ -72,6 +77,235 @@ export async function grant(
 
 export function repositoryContract(name: string, factory: Factory) {
   describe(name, () => {
+    test("releases abandoned operation locks when an independently authorized epoch rotates or the connection revokes", async () => {
+      // Given: an actual storage adapter has a live receiver and a durably claimed operation without a receipt.
+      for (const action of ["rotate", "revoke"]) {
+        const { repository } = await factory({
+          revocations: {
+            async status() {
+              return "active";
+            },
+          },
+          receiverSessions: {
+            async authorize() {
+              return "active";
+            },
+          },
+        });
+        const connectionId = createConnectionId();
+        await repository.createConnection(owner.userId, {
+          connectionId,
+          label: "Receiver",
+          relayUrl: "wss://relay.example.test",
+          now,
+        });
+        const session = {
+          receiverEpoch: crypto.randomUUID(),
+          enrollmentRef: crypto.randomUUID(),
+          authorityId: crypto.randomUUID(),
+          authorityGeneration: 1,
+          artifactSha256: "b".repeat(64),
+          receiverFingerprint: "c".repeat(64),
+          peerFingerprint: "f".repeat(64),
+          relaySession: "d".repeat(64),
+          checkpointSeq: 1,
+          checkpointDigest: "e".repeat(64),
+          now,
+        };
+        await repository.activateReceiverSession(owner.userId, connectionId, 1, session);
+        const entryId = await grant(repository, connectionId);
+        const expiresAt = new Date(Date.parse(now) + 300000).toISOString();
+        await repository.transitionGrant(owner, entryId, 1, { state: "granted", expiresAt, now });
+        const row = (await repository.getGrant(owner, entryId))!;
+        const prepared: SignedPreparedFill = {
+          body: {
+            version: 1,
+            purpose: "fill_intent",
+            operation_id: crypto.randomUUID(),
+            previous_operation_id: null,
+            context: {
+              user_id: owner.userId,
+              connection_id: connectionId,
+              conversation_id: owner.conversationId,
+              agent_id: owner.agentId,
+              browser_id: owner.browserId,
+              receiver_epoch: session.receiverEpoch,
+            },
+            entry_id: entryId,
+            protocol_request_id: row.protoRequestId,
+            expires_at_ms: Date.parse(expiresAt),
+            target: {
+              tab_id: 1,
+              frame_id: 0,
+              document_id: crypto.randomUUID(),
+              origin: "https://example.test",
+            },
+            submit: true,
+            stage: "login",
+            fields: 3,
+          },
+          signature: btoa(String.fromCharCode(...new Uint8Array(64))),
+        };
+        expect(await repository.reserveFillOperation(owner, row.revision, prepared, now)).toBe(
+          true,
+        );
+        const connection = (await repository.getConnection(owner.userId, connectionId))!;
+
+        // When: revocation or a fresh independently authorized receiver epoch fences the old operation.
+        if (action === "revoke")
+          expect(
+            await repository.revokeConnection(
+              owner.userId,
+              connectionId,
+              connection.stateVersion,
+              "user_disconnect",
+              now,
+            ),
+          ).toBe(true);
+        else
+          expect(
+            await repository.activateReceiverSession(
+              owner.userId,
+              connectionId,
+              connection.stateVersion,
+              {
+                ...session,
+                receiverEpoch: crypto.randomUUID(),
+                enrollmentRef: crypto.randomUUID(),
+                authorityGeneration: 2,
+                relaySession: "9".repeat(64),
+                checkpointSeq: 2,
+                checkpointDigest: "8".repeat(64),
+              },
+            ),
+          ).toBe(true);
+
+        // Then: possible submission stays terminal while the obsolete intent cannot permanently lock a future browser context.
+        expect((await repository.getGrant(owner, entryId))?.errorCode).toBe("SUBMISSION_UNKNOWN");
+        expect((await repository.getFillOperation(owner, prepared.body.operation_id))?.state).toBe(
+          "uncertain",
+        );
+      }
+    });
+    test("claims one browser fill before effects and atomically records its bounded terminal receipt", async () => {
+      // Given: actual storage holds an independently authorized receiver and owner-bound approved grant.
+      const { repository, count } = await factory({
+        revocations: {
+          async status() {
+            return "active";
+          },
+        },
+        receiverSessions: {
+          async authorize() {
+            return "active";
+          },
+        },
+      });
+      const connectionId = createConnectionId();
+      await repository.createConnection(owner.userId, {
+        connectionId,
+        label: "Receiver",
+        relayUrl: "wss://relay.example.test",
+        now,
+      });
+      const receiverEpoch = crypto.randomUUID();
+      await repository.activateReceiverSession(owner.userId, connectionId, 1, {
+        receiverEpoch,
+        enrollmentRef: crypto.randomUUID(),
+        authorityId: crypto.randomUUID(),
+        authorityGeneration: 1,
+        artifactSha256: "b".repeat(64),
+        receiverFingerprint: "c".repeat(64),
+        peerFingerprint: "f".repeat(64),
+        relaySession: "d".repeat(64),
+        checkpointSeq: 1,
+        checkpointDigest: "e".repeat(64),
+        now,
+      });
+      const entryId = await grant(repository, connectionId);
+      const expiresAt = new Date(Date.parse(now) + 300000).toISOString();
+      expect(
+        await repository.transitionGrant(owner, entryId, 1, { state: "granted", expiresAt, now }),
+      ).toBe(true);
+      const row = (await repository.getGrant(owner, entryId))!;
+      const prepared: SignedPreparedFill = {
+        body: {
+          version: 1,
+          purpose: "fill_intent",
+          operation_id: crypto.randomUUID(),
+          previous_operation_id: null,
+          context: {
+            user_id: owner.userId,
+            connection_id: connectionId,
+            conversation_id: owner.conversationId,
+            agent_id: owner.agentId,
+            browser_id: owner.browserId,
+            receiver_epoch: receiverEpoch,
+          },
+          entry_id: entryId,
+          protocol_request_id: row.protoRequestId,
+          expires_at_ms: Date.parse(expiresAt),
+          target: {
+            tab_id: 1,
+            frame_id: 0,
+            document_id: crypto.randomUUID(),
+            origin: "https://example.test",
+          },
+          submit: true,
+          stage: "login",
+          fields: 3,
+        },
+        signature: btoa(String.fromCharCode(...new Uint8Array(64))),
+      };
+
+      // When: two operation IDs race for the same last-observed grant revision and browser.
+      const competing = {
+        ...prepared,
+        body: { ...prepared.body, operation_id: crypto.randomUUID() },
+      };
+      const attempts = await Promise.all([
+        repository.reserveFillOperation(owner, row.revision, prepared, now),
+        repository.reserveFillOperation(owner, row.revision, competing, now),
+      ]);
+      const winner = attempts[0] ? prepared : competing;
+
+      // Then: one complete durable intent wins and records possible submission before dispatch.
+      expect(attempts.filter(Boolean)).toHaveLength(1);
+      expect(await count("credential_fill_operation")).toBe(1);
+      expect((await repository.getGrant(owner, entryId))?.submissionOutcome).toBe("pending");
+      const operation = await repository.getFillOperation(owner, winner.body.operation_id);
+      expect(operation?.state).toBe("intent");
+      expect(
+        await repository.getFillOperation(
+          { ...owner, agentId: "foreign" },
+          winner.body.operation_id,
+        ),
+      ).toBeNull();
+      const receipt: SignedFillReceipt = {
+        body: {
+          version: 1,
+          purpose: "fill_receipt",
+          operation_id: winner.body.operation_id,
+          intent_sha256: fillIntentDigest(winner.body),
+          effect: "input",
+          fields: 3,
+          submission: "acknowledged",
+          cleanup: "cleared",
+          continuation: "none",
+          error_code: null,
+        },
+        signature: prepared.signature,
+      };
+
+      // And: a bounded receipt consumes exactly once and joins the same transaction as its outbox update.
+      expect(await repository.finishFillOperation(owner, receipt, now)).toBe(true);
+      expect(await repository.finishFillOperation(owner, receipt, now)).toBe(false);
+      expect((await repository.getGrant(owner, entryId))?.state).toBe("consumed");
+      expect((await repository.getFillOperation(owner, winner.body.operation_id))?.state).toBe(
+        "finished",
+      );
+      expect((await repository.pendingNotifications(owner)).at(-1)?.state).toBe("consumed");
+    });
     test("activates receiver metadata atomically without fabricating encrypted host keys", async () => {
       // Given: independently authorized receiver metadata and two concurrent connection writers.
       let authorized = true;

@@ -130,7 +130,7 @@ test("compiled local processes exchange only opaque metadata through approval, d
         configuration: {
           extension,
           profileDirectory,
-          expectedArtifactSha256: receipt.worker_sha256,
+          expectedArtifactSha256: receipt.artifact_sha256,
           authorityId: roots.authority_id,
           user_id,
           connection_id,
@@ -149,7 +149,7 @@ test("compiled local processes exchange only opaque metadata through approval, d
           authority.command("enroll", {
             pairing_ref: provision.pairing_ref,
             offer: prepared.offer,
-            artifact_sha256: receipt.worker_sha256,
+            artifact_sha256: receipt.artifact_sha256,
             controller_id: "compiled-controller",
           }),
         (value) => value.ok === true,
@@ -174,7 +174,7 @@ test("compiled local processes exchange only opaque metadata through approval, d
         user_id,
         connection_id,
         enrollment_ref: enrollment.enrollment_ref,
-        artifact_sha256: receipt.worker_sha256,
+        artifact_sha256: receipt.artifact_sha256,
         authority: { socket: authoritySocket, configuration: roots },
         broker: configured.connection,
       };
@@ -285,7 +285,11 @@ test("compiled local processes exchange only opaque metadata through approval, d
     peer.answer(newRequestId);
     expect(await status(recoveredContext, recovered, "granted")).toMatchObject({ ok: true });
     expect(
-      await command({ operation: "fill", context_ref: recoveredContext, entry_id: recovered }),
+      await command({
+        operation: "fill",
+        context_ref: recoveredContext,
+        input: { entry_id: recovered, site: "https://example.test/login" },
+      }),
     ).toMatchObject({ ok: false, error: { code: "FEATURE_UNAVAILABLE" } });
 
     const snapshotReader = new Database(join(journalDirectory, "metadata.sqlite"), {

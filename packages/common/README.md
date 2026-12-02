@@ -13,7 +13,8 @@ Shared domain primitives, typed metadata storage, and vetted security controls f
 7. **Tool Input Validators & Discovery Sanitizer (`src/validators.ts`)**: Zero-dependency runtime validators synced to [`schemas/*.schema.json`](../../schemas/README.md) (`SearchBitwardenItems`, `RequestBitwardenLogins`, `FillCredential`) plus `sanitizeDiscoveryItemName` (`NV-03`, `ADR-014`, `SEC-20`).
 8. **SQLite / Cloudflare D1 Repository**: The [repository module](src/repository/README.md) provides the canonical Drizzle schema, owner-bound metadata reads, CAS key/state writes, atomic outbox/revocation changes, independent restore fencing and bounded retention. Bun-only adapters are separate package subpaths; root helper imports do not load Drizzle or `bun:sqlite`.
 9. **Pinned Protocol v0 Codec (`src/cbor.ts`, `src/noise.ts`, `src/protocol.ts`)**: Classical `Noise_NNpsk2_25519_ChaChaPoly_SHA256` handshake, custom XChaCha20-Poly1305 transport, bounded deterministic CBOR, Ed25519 relay authentication and encrypted application JSON envelopes. Uses exact MIT-licensed `@noble/*` dependencies. See [wire details and verification limits](../../docs/architecture/protocol-v0-codec.md), including source pin, COSE quirks and owned-secret lifecycle.
-10. **Planned Additions**: `SEC-1`-safe `@opentelemetry/api` telemetry helpers.
+10. **Private fill metadata (`src/fill.ts`)**: Strict prepared-operation, independent permit and cleanup/receipt shapes, canonical intent digests and exact public success projection. Parse helpers do not verify signatures or authorize input; authority/receiver/Broker perform those checks. No credential values or DOM selectors belong to this contract.
+11. **Planned Additions**: `SEC-1`-safe `@opentelemetry/api` telemetry helpers.
 
 ## Architecture Overview (C4 Component View)
 

@@ -1,6 +1,8 @@
 # `@salir/gbb-login-lab`
 
-Zero-dependency local Bun HTTP server (`startLoginLabServer`) serving realistic HTML sign-in flows and adversarial security trap fixtures for `fill-executor` and `e2e-tests` ([`docs/spec/09-test-plan.md`](../../docs/spec/09-test-plan.md)).
+Zero-dependency local Bun HTTP server (`startLoginLabServer`) serving realistic HTML sign-in flows and adversarial security trap fixtures for `fill-executor` and `e2e-tests` ([`docs/spec/09-test-plan.md`](../../docs/spec/09-test-plan.md)). The separately imported `src/https-fixture.ts` provides isolated HTTPS fixtures for the Extension Credential Receiver DOM component tests.
+
+The HTTPS component fixture also includes `/same-frame-listener-delay`, whose child `/frame-listener-delay` is used with a test-only delayed content entry. It proves page completion and a ready top document do not establish that every eligible child listener is ready. The harness must observe the actual fixed extension document identity before selection; no production readiness or safety guard is relaxed.
 
 ## Responsibilities
 
@@ -29,13 +31,15 @@ flowchart TB
     TRAPS["[Component] Security Trap Fixtures\n/trap/cross-origin-iframe, /trap/get-method,\n/trap/text-password, /trap/prompt-injection"]:::comp
   end
 
-  FE["[Container] packages/fill-executor\nRaw CDP FillBackend Integration Tests"]:::consumer
+  FE["[Container] packages/fill-executor\nController and historical backend tests"]:::consumer
+  RECEIVER["[Container] packages/browser-receiver\nReceiver-only DOM component tests"]:::consumer
   E2E["[Container] packages/e2e-tests\nFlashwright Canary & Trap E2E Suite"]:::consumer
 
   SRV --> HAPPY
   SRV --> TRAPS
   FE --> SRV
   E2E --> SRV
+  RECEIVER --> SRV
 ```
 
 ## How We Test It
@@ -55,3 +59,19 @@ bun run verify
 - Delayed SPA fixture rendering with configurable `spaDelayMs`.
 - TOTP login `GET`/`POST`, 6-digit code validation, and non-echoing secret response.
 - All four security trap routes plus `404` / `405` error handling.
+
+### HTTPS receiver component fixtures
+
+`startHttpsLoginLab()` generates a temporary one-day certificate for `login.example.test` and `other.example.test` with OpenSSL. Its Bun server listens only on `127.0.0.1` at an ephemeral port. The browser test maps those hostnames locally and trusts only that fixture certificate's SPKI in an isolated Chromium process/profile; it never disables TLS validation globally or weakens the canonical HTTPS origin checks. `stop()` closes the server and removes its owned certificate/key directory under the caller's `TMPDIR`.
+
+Each fixture instance generates randomized synthetic username/password samples. A test-only credential endpoint transfers them directly to the fixture extension worker; host/CDP commands carry only origins and scenario names. Server counters report actual input events, POST requests and sample matches without retaining or returning request bodies. These routes must never be exposed as an application endpoint.
+
+The receiver component suite at `packages/browser-receiver/test/dom.browser.integration.test.ts` checks real DOM input, replay rejection, original deadlines, per-effect cancellation/revocation, document replacement, cleanup of inserted values and copied `value` attributes, username/password stages, delayed SPA rendering, native and same-origin AJAX POST counters, and hostile or unsupported forms. `GET /username` posts to `/password`, which returns a password-only form without echoing the username; `usernamePosts` and `passwordPosts` count the two steps independently. The test-only `sample()` getter lets the strict synthetic wire peer use the same randomized sample without placing it in host commands or diagnostics.
+
+Before first navigation, the fixture installs and verifies tab-scoped session rules that block requests except to the exact approved HTTPS origin, including its port. A separate appended response policy restricts new workers, connections and form destinations and sandboxes popups. Actual first-script Worker, SharedWorker, service-worker registration and popup attempts must fail, with zero corresponding server requests. Rules remain until the real tab closes; clearing fields does not remove them. Previously loaded arbitrary documents or existing foreign channels do not satisfy this fresh-context prerequisite. This is not a blanket claim about every browser communication API.
+
+Submission receipts require a receiver-internal read-only network witness for a POST to the private pinned form destination; constructing `FormData` alone is not proof. Tests distinguish a real AJAX POST from a cancelled or serialization-only submission. Request bodies, headers and private paths never cross into the host result. A cleanup racing a delayed authorization response must prevent the next input, not merely clear the previous one.
+
+These are isolated component proofs, not a complete native journey, production activation, real Bitwarden approval proof or process-wide heap-erasure claim. The ordinary HTTP fixtures remain available for historical backend tests.
+
+Website compatibility fixtures also include `/same-frame` (an actual same-origin child document), open and nested Shadow DOM forms, shadow forms inside frames, and frames inside open roots. These represent target websites, not this project's own UI. The receiver classifies candidates without input, requires a unique safe document, and retains its real Chrome frame/document identity. Trusted management activates a fixed extension focus hook before input and detaches observation afterward. Every input rechecks the full ancestor focus, visibility and hit-test chain; hidden, offscreen, covered, foreign-origin and ambiguous cases must receive no input. Traversal is bounded to 32 roots/forms and 4,096 elements per document. Closed roots and transformed frames remain unsupported. The visible cross-origin overlay fixture uses a sandboxed opaque-origin `srcdoc` frame, since Chrome may collapse a network-blocked external frame instead of displaying an overlay.

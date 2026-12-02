@@ -4,6 +4,24 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
+export interface ChromiumEvent {
+  method: string;
+  sessionId?: string;
+  params?: Record<string, any>;
+}
+export interface ChromiumTransport {
+  call(method: string, params?: object, sessionId?: string, timeoutMs?: number): Promise<any>;
+  worker(except?: string): Promise<{ targetId: string; url: string; sessionId: string }>;
+  dispatch(sessionId: string, command: unknown): Promise<any>;
+  stop(): Promise<void>;
+  /** Private supervisor metadata/events only; never expose this subscription to the controller. */
+  onEvent?(listener: (event: ChromiumEvent) => void): () => void;
+}
+export interface LocalChromiumNetwork {
+  hosts: readonly string[];
+  spki: string;
+}
+
 async function executable(explicit?: string) {
   const selected = explicit ?? process.env.CHROMIUM_BIN;
   if (selected) {
@@ -28,7 +46,21 @@ async function executable(explicit?: string) {
 }
 
 /** Privileged host transport: inherited CDP pipes only; never expose this object to the controller. */
-export async function launchChromium(extension: string, profile: string, chromiumBin?: string) {
+export async function launchChromium(
+  extension: string,
+  profile: string,
+  chromiumBin?: string,
+  network?: LocalChromiumNetwork,
+): Promise<ChromiumTransport> {
+  if (
+    network &&
+    (!network.hosts.length ||
+      network.hosts.length > 5 ||
+      network.hosts.some((host) => !/^[a-z0-9][a-z0-9.-]*\.test$/.test(host)) ||
+      !/^[A-Za-z0-9+/]{43}=$/.test(network.spki) ||
+      Buffer.from(network.spki, "base64").length !== 32)
+  )
+    throw new Error("Chromium unavailable");
   const child = spawn(
     await executable(chromiumBin),
     [
@@ -43,6 +75,13 @@ export async function launchChromium(extension: string, profile: string, chromiu
       `--disable-extensions-except=${extension}`,
       `--load-extension=${extension}`,
       "--remote-debugging-pipe",
+      ...(network
+        ? [
+            `--host-resolver-rules=${network.hosts.map((host) => `MAP ${host} 127.0.0.1`).join(", ")}`,
+            `--ignore-certificate-errors-spki-list=${network.spki}`,
+            "--no-proxy-server",
+          ]
+        : []),
       "about:blank",
     ],
     { detached: true, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] },
@@ -62,6 +101,7 @@ export async function launchChromium(extension: string, profile: string, chromiu
   let stopped = false;
   let unhealthy = false;
   const sessions = new Map<string, { targetId: string; url: string; sessionId: string }>();
+  const listeners = new Set<(event: ChromiumEvent) => void>();
   child.stderr!.setEncoding("utf8");
   child.stderr!.on("data", () => {
     /* Discard private browser diagnostics. */
@@ -97,7 +137,19 @@ export async function launchChromium(extension: string, profile: string, chromiu
           for (const [id, session] of sessions)
             if (session.sessionId === message.params?.sessionId) sessions.delete(id);
         }
-        if (message.method === "Runtime.exceptionThrown") unhealthy = true;
+        if (
+          message.method === "Runtime.exceptionThrown" &&
+          [...sessions.values()].some((session) => session.sessionId === message.sessionId)
+        )
+          unhealthy = true;
+        if (typeof message.method === "string")
+          for (const listener of listeners) {
+            try {
+              listener(message);
+            } catch {
+              /* The owning metadata operation will fail closed. */
+            }
+          }
         continue;
       }
       const waiter = pending.get(message.id);
@@ -127,14 +179,22 @@ export async function launchChromium(extension: string, profile: string, chromiu
       }, timeoutMs);
       pending.set(id, { resolve, reject, timer });
       input.write(
-        JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + "\0",
+        JSON.stringify({
+          id,
+          method,
+          params,
+          ...(sessionId ? { sessionId } : {}),
+        }) + "\0",
       );
     });
   const worker = async (except?: string) => {
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
       if (stopped || unhealthy) throw new Error("Chromium unavailable");
-      const { targetInfos } = await call("Target.getTargets");
+      // Never retrieve other pages' URLs/titles: a target can contain reflected credentials.
+      const { targetInfos } = await call("Target.getTargets", {
+        filter: [{ type: "service_worker" }, { exclude: true }],
+      });
       const found = targetInfos.find(
         (target: any) =>
           target.type === "service_worker" &&
@@ -245,10 +305,22 @@ export async function launchChromium(extension: string, profile: string, chromiu
       waiter.reject(new Error("Chromium stopped"));
     }
     pending.clear();
+    listeners.clear();
     await new Promise<void>((resolve) => {
       if (child.exitCode !== null || child.signalCode !== null) resolve();
       else child.once("exit", () => resolve());
     });
   };
-  return { call, worker, dispatch, stop };
+  return {
+    call,
+    worker,
+    dispatch,
+    stop,
+    onEvent(listener: (event: ChromiumEvent) => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
 }

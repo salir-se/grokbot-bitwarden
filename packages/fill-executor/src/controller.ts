@@ -7,13 +7,25 @@ import {
   deriveReceiverRequestId,
   ERROR_CODES,
   type ErrorCode,
+  type FillBinding,
+  fillIntentDigest,
+  type FillWitnessStatus,
   isCanonicalUuid,
   isValidPrefixedId,
   normalizeHttpsOrigin,
+  parseFillBinding,
+  parseFillPermit,
+  parseFillReceipt,
+  parsePreparedFill,
+  publicFillResult,
   redactLeakedTokens,
   type SignedBootstrapCapsule,
   type SignedCheckpointAck,
+  type SignedFillPermit,
+  type SignedFillReceipt,
   type SignedLiveLease,
+  type SignedPreparedFill,
+  validateFillCredentialInput,
   validateRequestBitwardenLoginsInput,
   verifyMetadata,
 } from "@salir/gbb-common";
@@ -34,6 +46,9 @@ export interface KeyAuthorityPort {
   issueCapsule(reference: string): Promise<SignedBootstrapCapsule>;
   issueLease(reference: string): Promise<SignedLiveLease>;
   checkpoint(submission: CheckpointSubmission): Promise<SignedCheckpointAck>;
+  reserveFill(reference: string, prepared: SignedPreparedFill): Promise<SignedFillPermit>;
+  finishFill(reference: string, receipt: SignedFillReceipt): Promise<{ recorded: true }>;
+  fillWitness(user: string, connection: string, entry: string): Promise<FillWitnessStatus>;
   status(user: string, connection: string): Promise<"active" | "revoked" | "unknown">;
   revoke(
     reference: string,
@@ -108,21 +123,29 @@ const text = (value: unknown) => {
 };
 const failure = (error: unknown): Reply => ({
   ok: false,
-  error: { code: error instanceof Refused ? error.code : "FEATURE_UNAVAILABLE" },
+  error: {
+    code: error instanceof Refused ? error.code : "FEATURE_UNAVAILABLE",
+    ...(error instanceof Refused && error.code === "SUBMISSION_UNKNOWN"
+      ? { next_action: "ask_user" }
+      : {}),
+  },
 });
 
-/** Local production-shaped orchestration. This class has no credential/key unwrap or form-input API. */
+/** Local production-shaped opaque orchestration. This class has no credential/key unwrap or raw typing API. */
 export class OpaqueController {
   readonly #options: ControllerOptions;
   readonly #journal: { repository: CredentialRepository; close(): void };
   readonly #contexts = new Map<string, OwnerContext>();
   readonly #tracked = new Map<string, Tracked>();
   readonly #retryAuthorizations = new Map<string, number>();
+  readonly #fillBrowsers = new Set<string>();
+  readonly #fillTasks = new Set<Promise<Reply>>();
   #evidence: ReceiverSessionInput | undefined;
   #capsule: BootstrapCapsuleBody | undefined;
   #pendingCheckpoint: CheckpointSubmission | undefined;
   #epoch = "";
   #connected = false;
+  #fillAvailable = false;
   #fenced = false;
   #closed = false;
   #closing: Promise<void> | undefined;
@@ -239,7 +262,7 @@ export class OpaqueController {
       ready: this.#connected && !this.#fenced && !this.#closed,
       production: false,
       fresh_approval_verified: false,
-      fill: false,
+      fill: this.#fillAvailable && this.#connected && !this.#fenced && !this.#closed,
       discovery: false,
       presence_verified: false,
     };
@@ -284,6 +307,7 @@ export class OpaqueController {
       capabilities.production !== false
     )
       refuse("FEATURE_UNAVAILABLE");
+    this.#fillAvailable = capabilities.fill === true;
     if (this.#pendingCheckpoint && this.#capsule) {
       if (capabilities.receiver_epoch !== this.#epoch) refuse("NOT_CONNECTED");
       const lease = await this.#options.authority.issueLease(this.#options.enrollment_ref);
@@ -471,6 +495,20 @@ export class OpaqueController {
     };
   }
   async dispatch(raw: unknown): Promise<Reply> {
+    if (
+      raw &&
+      typeof raw === "object" &&
+      !Array.isArray(raw) &&
+      (raw as Record<string, unknown>).operation === "fill"
+    ) {
+      const task = this.#fill(raw).catch(failure);
+      this.#fillTasks.add(task);
+      try {
+        return await task;
+      } finally {
+        this.#fillTasks.delete(task);
+      }
+    }
     return this.#serial(async () => {
       const json = JSON.stringify(raw);
       if (!json || new TextEncoder().encode(json).length > 8192 || redactLeakedTokens(json).matched)
@@ -613,7 +651,12 @@ export class OpaqueController {
             error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
           };
         const tracked = this.#tracked.get(value.entry_id);
-        if (!tracked || tracked.contextRef !== value.context_ref) refuse("GRANT_GONE");
+        if (!tracked || tracked.contextRef !== value.context_ref) {
+          const recovered = await this.#recoverNotification(owner, value.entry_id);
+          if ((recovered?.error as { code?: string } | undefined)?.code === "SUBMISSION_UNKNOWN")
+            return recovered!;
+          refuse("GRANT_GONE");
+        }
         if (tracked.state === "pending") await this.#poll(tracked);
         return this.#snapshot(tracked);
       }
@@ -691,18 +734,6 @@ export class OpaqueController {
         return { ok: true, cancelled: true, cleanup_pending };
       }
 
-      if (operation === "fill") {
-        const value = exact(raw, ["operation", "context_ref", "entry_id"]);
-        const owner = this.#owner(value.context_ref);
-        const row =
-          typeof value.entry_id === "string"
-            ? await this.#journal.repository.getGrant(owner, value.entry_id)
-            : null;
-        if (!row) refuse("GRANT_GONE");
-        if (row.errorCode === "SUBMISSION_UNKNOWN")
-          return { ok: false, error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" } };
-        refuse("FEATURE_UNAVAILABLE");
-      }
       if (operation === "disconnect") {
         exact(raw, ["operation"]);
         this.#fenced = true;
@@ -737,6 +768,243 @@ export class OpaqueController {
       refuse();
     });
   }
+  async #fill(raw: unknown): Promise<Reply> {
+    const encoded = JSON.stringify(raw);
+    if (
+      !encoded ||
+      new TextEncoder().encode(encoded).length > 8192 ||
+      redactLeakedTokens(encoded).matched
+    )
+      refuse();
+    const value = exact(raw, ["operation", "context_ref", "input"]);
+    const owner = this.#owner(value.context_ref),
+      contextRef = String(value.context_ref);
+    const parsed = validateFillCredentialInput(value.input);
+    if (!parsed.ok) refuse(parsed.code);
+    const input = parsed.value;
+    let row = await this.#journal.repository.getGrant(owner, input.entry_id);
+    if (!row) refuse("GRANT_GONE");
+    if (row.errorCode === "SUBMISSION_UNKNOWN") refuse("SUBMISSION_UNKNOWN");
+    const witness = await this.#options.authority.fillWitness(
+      owner.userId,
+      this.#options.connection_id,
+      input.entry_id,
+    );
+    let previous: string | null = null;
+    if (witness.state !== "none") {
+      const prior = parsePreparedFill(witness.prepared);
+      if (
+        prior.body.entry_id !== input.entry_id ||
+        prior.body.context.user_id !== owner.userId ||
+        prior.body.context.connection_id !== this.#options.connection_id ||
+        prior.body.context.conversation_id !== owner.conversationId ||
+        prior.body.context.agent_id !== owner.agentId ||
+        prior.body.context.browser_id !== owner.browserId
+      )
+        refuse("GRANT_GONE");
+      const receipt = witness.receipt ? parseFillReceipt(witness.receipt) : null;
+      if (witness.state === "pending" || !receipt || receipt.body.submission === "unknown") {
+        const code = prior.body.submit ? "SUBMISSION_UNKNOWN" : "FILL_FAILED";
+        await this.#journal.repository.fenceFillGrant(owner, input.entry_id, code, this.#iso());
+        refuse(code);
+      }
+      if (
+        witness.state !== "finished" ||
+        (receipt.body.effect !== "none" && receipt.body.continuation !== "password")
+      )
+        refuse("GRANT_GONE");
+      previous = prior.body.operation_id;
+    }
+    if (input.mode !== "login") refuse("FEATURE_UNAVAILABLE");
+    if (row.state === "pending" || row.state === "pending_creation") refuse("GRANT_PENDING");
+    if (row.state === "expired") refuse("GRANT_EXPIRED");
+    if (row.state !== "granted") refuse("GRANT_GONE");
+    const tracked = this.#tracked.get(input.entry_id);
+    if (!tracked || tracked.contextRef !== contextRef) refuse("GRANT_GONE");
+    const normalized = normalizeHttpsOrigin(input.site);
+    if (!normalized.ok) refuse(normalized.code);
+    if (normalized.origin !== tracked.origin) refuse("HOST_MISMATCH");
+    const epoch = this.#epoch;
+    const ensureLive = () => {
+      if (
+        this.#closed ||
+        this.#fenced ||
+        !this.#connected ||
+        this.#epoch !== epoch ||
+        this.#contexts.get(contextRef) !== owner
+      )
+        refuse("GRANT_GONE");
+      if (!tracked.expiresAt || Date.parse(tracked.expiresAt) <= this.#now())
+        refuse("GRANT_EXPIRED");
+    };
+    const key = JSON.stringify([owner.userId, owner.browserId]);
+    if (this.#fillBrowsers.has(key)) refuse("FILL_IN_PROGRESS");
+    this.#fillBrowsers.add(key);
+    const operationId = crypto.randomUUID();
+    const context = this.#context(owner);
+    let acquired = false,
+      reserved = false,
+      dispatched = false,
+      finished = false;
+    let prepared: SignedPreparedFill | undefined;
+    let result: Reply | undefined;
+    let error: unknown;
+    let cleanup = "unconfirmed";
+    try {
+      const snapshot = await this.#snapshot(tracked);
+      if (snapshot.state !== "granted")
+        refuse(snapshot.state === "expired" ? "GRANT_EXPIRED" : "GRANT_GONE");
+      ensureLive();
+      const capabilities = await this.#call({ operation: "getCapabilities" });
+      ensureLive();
+      if (capabilities.fill !== true) refuse("FEATURE_UNAVAILABLE");
+      const locked = await this.#call({
+        operation: "acquireFill",
+        context,
+        operation_id: operationId,
+        site: normalized.origin,
+      });
+      acquired = true;
+      ensureLive();
+      const binding: FillBinding = parseFillBinding({
+        version: 1,
+        purpose: "fill_intent",
+        operation_id: operationId,
+        previous_operation_id: previous,
+        context,
+        entry_id: tracked.entryId,
+        protocol_request_id: tracked.protocolRequestId,
+        expires_at_ms: Date.parse(tracked.expiresAt!),
+        target: locked.target,
+        submit: input.submit,
+      });
+      if (binding.target.origin !== tracked.origin) refuse("HOST_MISMATCH");
+      const response = await this.#call({ operation: "prepareFill", binding });
+      prepared = parsePreparedFill(response.prepared);
+      if (
+        fillIntentDigest(prepared.body) !==
+        fillIntentDigest({ ...binding, stage: prepared.body.stage, fields: prepared.body.fields })
+      )
+        refuse("PROTOCOL_ERROR");
+      ensureLive();
+      row = (await this.#journal.repository.getGrant(owner, tracked.entryId))!;
+      if (!row || row.state !== "granted" || row.expiresAt !== tracked.expiresAt)
+        refuse("GRANT_GONE");
+      if (
+        !(await this.#journal.repository.reserveFillOperation(
+          owner,
+          row.revision,
+          prepared,
+          this.#iso(),
+        ))
+      )
+        refuse("FILL_IN_PROGRESS");
+      reserved = true;
+      ensureLive();
+      const permit = parseFillPermit(
+        await this.#options.authority.reserveFill(this.#options.enrollment_ref, prepared),
+      );
+      if (
+        !verifyMetadata(
+          this.#options.authority.configuration.signing_public_key,
+          permit.body,
+          permit.signature,
+        ) ||
+        permit.body.operation_id !== operationId ||
+        permit.body.intent_sha256 !== fillIntentDigest(prepared.body) ||
+        permit.body.enrollment_ref !== this.#options.enrollment_ref ||
+        permit.body.generation !== this.#capsule?.generation ||
+        permit.body.authority_id !== this.#options.authority.configuration.authority_id ||
+        permit.body.expires_at_ms <= this.#now()
+      )
+        refuse("PROTOCOL_ERROR");
+      ensureLive();
+      dispatched = true;
+      const responseFill = await this.#call({ operation: "fillGrantedLogin", prepared, permit });
+      const receipt = parseFillReceipt(responseFill.receipt);
+      if (
+        receipt.body.operation_id !== operationId ||
+        receipt.body.intent_sha256 !== fillIntentDigest(prepared.body)
+      )
+        refuse("PROTOCOL_ERROR");
+      const recorded = await this.#options.authority.finishFill(
+        this.#options.enrollment_ref,
+        receipt,
+      );
+      if (recorded.recorded !== true) refuse("PROTOCOL_ERROR");
+      if (!(await this.#journal.repository.finishFillOperation(owner, receipt, this.#iso())))
+        refuse("FILL_FAILED");
+      finished = true;
+      cleanup = receipt.body.cleanup;
+      const current = await this.#journal.repository.getGrant(owner, tracked.entryId);
+      if (current) tracked.state = current.state;
+      if (current?.errorCode === "SUBMISSION_UNKNOWN") refuse("SUBMISSION_UNKNOWN");
+      ensureLive();
+      if (receipt.body.error_code) refuse(receipt.body.error_code);
+      if (receipt.body.cleanup === "unconfirmed") refuse("FILL_FAILED");
+      result = { ...publicFillResult(receipt.body) };
+    } catch (caught) {
+      error = caught;
+      if (dispatched && !finished) {
+        const code = input.submit ? "SUBMISSION_UNKNOWN" : "FILL_FAILED";
+        await this.#journal.repository
+          .fenceFillGrant(owner, input.entry_id, code, this.#iso())
+          .catch(() => {});
+        tracked.state = "consumed";
+        error = new Refused(code);
+      }
+      if (acquired && prepared && !finished) {
+        try {
+          const cleaned = await this.#call({
+            operation: "cleanupFill",
+            context,
+            operation_id: operationId,
+          });
+          cleanup = String(cleaned.cleanup);
+          if (cleaned.receipt) {
+            const receipt = parseFillReceipt(cleaned.receipt);
+            if (
+              receipt.body.operation_id !== operationId ||
+              receipt.body.intent_sha256 !== fillIntentDigest(prepared.body)
+            )
+              refuse("PROTOCOL_ERROR");
+            await this.#options.authority.finishFill(this.#options.enrollment_ref, receipt);
+            await this.#journal.repository.finishFillOperation(owner, receipt, this.#iso());
+          }
+        } catch {
+          /* Missing proof preserves the independent witness and requires quarantine. */
+        }
+      }
+    } finally {
+      if (reserved && !finished)
+        await this.#journal.repository
+          .abandonFillOperation(owner, operationId, this.#iso())
+          .catch(() => {});
+      if (acquired) {
+        try {
+          const released = await this.#call({
+            operation: "releaseFill",
+            context,
+            operation_id: operationId,
+            cleanup,
+          });
+          if (released.control_safe !== true || released.quarantined === true) {
+            result = undefined;
+            error ??= new Refused("FILL_FAILED");
+          }
+        } catch {
+          result = undefined;
+          error ??= new Refused("FILL_FAILED");
+        }
+      }
+      this.#fillBrowsers.delete(key);
+    }
+    if (error) throw error;
+    ensureLive();
+    if (!result) refuse("FILL_FAILED");
+    return result;
+  }
+
   async #pollAll() {
     for (const tracked of this.#tracked.values())
       if (tracked.state === "pending") {
@@ -881,6 +1149,35 @@ export class OpaqueController {
   async #recoverNotification(owner: OwnerContext, entryId: string): Promise<Reply | null> {
     let row = await this.#journal.repository.getGrant(owner, entryId);
     if (!row) return null;
+    if (row.state === "granted" && row.connectionId === this.#options.connection_id) {
+      const witness = await this.#options.authority.fillWitness(
+        owner.userId,
+        this.#options.connection_id,
+        entryId,
+      );
+      if (witness.state !== "none") {
+        const prepared = parsePreparedFill(witness.prepared).body;
+        if (
+          prepared.entry_id !== entryId ||
+          prepared.context.user_id !== owner.userId ||
+          prepared.context.connection_id !== this.#options.connection_id ||
+          prepared.context.conversation_id !== owner.conversationId ||
+          prepared.context.agent_id !== owner.agentId ||
+          prepared.context.browser_id !== owner.browserId
+        )
+          refuse("GRANT_GONE");
+        const receipt = witness.receipt ? parseFillReceipt(witness.receipt) : null;
+        if (witness.state === "pending" || receipt?.body.submission === "unknown") {
+          await this.#journal.repository.fenceFillGrant(
+            owner,
+            entryId,
+            prepared.submit ? "SUBMISSION_UNKNOWN" : "FILL_FAILED",
+            this.#iso(),
+          );
+          row = (await this.#journal.repository.getGrant(owner, entryId))!;
+        }
+      }
+    }
     if (["pending", "pending_creation", "granted"].includes(row.state)) {
       const uncertain =
         row.submissionIntentAt !== null &&
@@ -919,6 +1216,7 @@ export class OpaqueController {
       await this.#queue;
       clearInterval(this.#timer);
       await this.#revokeReceiver();
+      await Promise.allSettled([...this.#fillTasks]);
       this.#contexts.clear();
       this.#tracked.clear();
       this.#journal.close();

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,11 +10,14 @@ import { LocalKeyAuthority } from "../../key-authority/src/authority.ts";
 import { startBrowserHost } from "../src/browser-host.ts";
 import type { launchChromium } from "../src/chromium-pipe.ts";
 
-async function fixture() {
+async function fixture(fillOrigins?: readonly string[]) {
   const root = await mkdtemp(join(tmpdir(), "gbb-browser-host-contract-"));
-  const authority = await LocalKeyAuthority.open({ directory: join(root, "authority") });
+  const authority = await LocalKeyAuthority.open({
+    directory: join(root, "authority"),
+  });
   const extension = await buildReceiver(join(root, "extension"), {
     authority: authority.configuration,
+    fillOrigins,
   });
   const receipt = JSON.parse(await readFile(join(extension, "build-receipt.json"), "utf8"));
   const profileDirectory = join(root, "profile");
@@ -71,20 +74,30 @@ async function fixture() {
   const options = {
     extension,
     profileDirectory,
-    expectedArtifactSha256: receipt.worker_sha256,
+    expectedArtifactSha256: receipt.artifact_sha256,
     authorityId: authority.configuration.authority_id,
     user_id,
     connection_id,
     socket: join(root, "host.sock"),
     browserFactory: factory,
   };
-  const host = await startBrowserHost(options);
+  let host: Awaited<ReturnType<typeof startBrowserHost>>;
+  try {
+    host = await startBrowserHost(options);
+  } catch (error) {
+    authority.close();
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
   const post = (command: unknown, origin = "host") =>
     fetch("http://" + origin + "/command", {
       unix: host.connection.socket,
       method: "POST",
       headers: { authorization: "Bearer " + host.connection.token },
-      body: JSON.stringify({ host_instance_id: host.connection.host_instance_id, command }),
+      body: JSON.stringify({
+        host_instance_id: host.connection.host_instance_id,
+        command,
+      }),
     });
   const context = {
     user_id,
@@ -112,6 +125,122 @@ async function fixture() {
     },
   };
 }
+
+test("the pinned artifact covers every packaged resource and rejects extra files before Chrome starts", async () => {
+  // Given: an independently pinned complete receiver artifact can start the private host.
+  const f = await fixture();
+  let launches = 0;
+  const factory = f.options.browserFactory;
+  const options = {
+    ...f.options,
+    browserFactory: async () => {
+      launches++;
+      return factory(f.options.extension, f.options.profileDirectory);
+    },
+  };
+  try {
+    await f.host.management.stop();
+    const probe = join(options.extension, "probe.html");
+    const original = await readFile(probe, "utf8");
+
+    // When: a non-worker asset changes or an unapproved executable resource is added.
+    await writeFile(probe, original + "<script>unapproved()</script>");
+    await expect(startBrowserHost(options)).rejects.toThrow("BROWSER_HOST_UNAVAILABLE");
+    await writeFile(probe, original);
+    await writeFile(join(options.extension, "unapproved.js"), "throw new Error('unapproved');");
+    await expect(startBrowserHost(options)).rejects.toThrow("BROWSER_HOST_UNAVAILABLE");
+
+    // Then: the caller's complete artifact pin protects every resource before any new Chrome process.
+    expect(launches).toBe(0);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("fill-enabled hosts refuse a reused browser profile before any website can resume old channels", async () => {
+  // Given: a verified local fill artifact owns a new disposable browser profile.
+  const f = await fixture(["https://login.example.test:8443"]);
+  let unexpected: Awaited<ReturnType<typeof startBrowserHost>> | undefined;
+  let launches = 0;
+  try {
+    await f.host.management.stop();
+    await writeFile(
+      join(f.options.profileDirectory, "existing-browser-state"),
+      "previous browsing",
+    );
+    const factory = f.options.browserFactory;
+
+    // When: management attempts to reuse that profile with the fill-enabled artifact.
+    await expect(
+      startBrowserHost({
+        ...f.options,
+        browserFactory: async (...args) => {
+          launches++;
+          return factory(...args);
+        },
+      }).then((host) => {
+        unexpected = host;
+        return host;
+      }),
+    ).rejects.toThrow("BROWSER_HOST_UNAVAILABLE");
+
+    // Then: no old page, worker or connection is resumed before the pre-navigation fence exists.
+    expect(launches).toBe(0);
+  } finally {
+    await unexpected?.management.stop();
+    await f.cleanup();
+  }
+});
+
+test("pending management target creation reserves its exact context and bounded capacity before Chrome responds", async () => {
+  // Given: Chrome has not yet acknowledged any newly requested private target.
+  const f = await fixture(["https://login.example.test:8443"]);
+  let host: Awaited<ReturnType<typeof startBrowserHost>> | undefined;
+  const pending: Array<() => void> = [];
+  const operations: Promise<unknown>[] = [];
+  let creates = 0;
+  try {
+    await f.host.management.stop();
+    const base = await f.options.browserFactory(f.options.extension, f.options.profileDirectory);
+    host = await startBrowserHost({
+      ...f.options,
+      browserFactory: async () => ({
+        ...base,
+        onEvent: () => () => {},
+        call: async (method) => {
+          if (method !== "Target.createTarget") return {};
+          creates++;
+          return new Promise((_resolve, reject) =>
+            pending.push(() => reject(new Error("Owned test gate closed"))),
+          );
+        },
+      }),
+    });
+    await host.management.prepareEnrollment();
+    const create = (browser_id: string) =>
+      host!.management
+        .createFillTarget({
+          context: { ...f.context, browser_id },
+          url: "https://login.example.test:8443/standard",
+        })
+        .catch(() => undefined);
+
+    // When: the same context races itself, followed by more distinct pending contexts than the host permits.
+    operations.push(create("same-context"), create("same-context"));
+    await Bun.sleep(10);
+    expect(creates).toBe(1);
+    for (let index = 0; index < 129; index++) operations.push(create("pending-" + index));
+    await Bun.sleep(10);
+
+    // Then: each pending context owns one reservation and rejected requests create no untracked Chrome target.
+    expect(creates).toBe(128);
+  } finally {
+    for (const reject of pending) reject();
+    await Promise.allSettled(operations);
+    await host?.management.stop();
+    await f.cleanup();
+  }
+});
 
 test("bounded host receipts exclude unexpected secret fields and raw receiver diagnostics", async () => {
   // Given: the host authenticates the controller while its independently tested receiver port provides replies
@@ -144,9 +273,15 @@ test("bounded host receipts exclude unexpected secret fields and raw receiver di
         capsule: { body: binding, signature: "test-port-only" },
         lease: { body: binding, signature: "test-port-only" },
       },
-      { operation: "renewLease", lease: { body: binding, signature: "test-port-only" } },
+      {
+        operation: "renewLease",
+        lease: { body: binding, signature: "test-port-only" },
+      },
       { operation: "exportCheckpoint" },
-      { operation: "ackCheckpoint", ack: { body: binding, signature: "test-port-only" } },
+      {
+        operation: "ackCheckpoint",
+        ack: { body: binding, signature: "test-port-only" },
+      },
       {
         operation: "beginRequest",
         context: f.context,
@@ -234,7 +369,13 @@ test("host ownership is immutable and revocation fences subsequent old-epoch com
     ])
       expect((await f.post({ ...request, ...fields })).status).toBe(403);
     expect(
-      (await f.post({ operation: "getRequestStatus", context: f.context, entry_id })).status,
+      (
+        await f.post({
+          operation: "getRequestStatus",
+          context: f.context,
+          entry_id,
+        })
+      ).status,
     ).toBe(200);
     f.set(() => ({ ok: true, revoked: true }));
     expect(
@@ -251,7 +392,13 @@ test("host ownership is immutable and revocation fences subsequent old-epoch com
 
     // Then: only the original owner reaches the receiver and revoked epochs cannot forward new commands
     expect(
-      (await f.post({ operation: "getRequestStatus", context: f.context, entry_id })).status,
+      (
+        await f.post({
+          operation: "getRequestStatus",
+          context: f.context,
+          entry_id,
+        })
+      ).status,
     ).toBe(403);
     expect(f.calls.length).toBe(count);
   } finally {
@@ -293,7 +440,11 @@ test("terminal receiver outcomes preserve only fixed state-correlated error code
   try {
     await f.host.management.prepareEnrollment();
     const entry_id = createGrantId();
-    const command = { operation: "getRequestStatus", context: f.context, entry_id };
+    const command = {
+      operation: "getRequestStatus",
+      context: f.context,
+      entry_id,
+    };
     const cases = [
       ["error", "USER_CLIENT_LOCKED"],
       ["error", "PROTOCOL_ERROR"],
@@ -316,7 +467,12 @@ test("terminal receiver outcomes preserve only fixed state-correlated error code
 
       // Then: each fixed outcome reaches the controller without arbitrary messages or credential fields
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ ok: true, entry_id, state, error: { code } });
+      expect(await response.json()).toEqual({
+        ok: true,
+        entry_id,
+        state,
+        error: { code },
+      });
     }
 
     // And: malformed or substituted classifications fail privately rather than changing the grant's meaning

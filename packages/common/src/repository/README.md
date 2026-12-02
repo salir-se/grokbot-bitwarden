@@ -1,6 +1,6 @@
 # Credential metadata repository
 
-This internal module stores only connection/grant/audit metadata and encrypted session material. It does not activate a provider, decrypt keys, release credentials, or implement a browser fill. Production approval, platform isolation and backup policy gates remain separate.
+This module stores connection/grant/audit/operation metadata and legacy encrypted session material. It does not decrypt keys or credentials, release items or type into browsers. The additive local fill journal records owner-bound intents/receipts transactionally; independent authority witnesses outside application snapshots remain required. Production approval, platform isolation and backup policy gates stay separate.
 
 ## Driver boundaries
 
@@ -24,7 +24,7 @@ Revocation atomically records the local tombstone, removes live key rows, invali
 
 ## Verification
 
-The shared contract runs against real in-memory SQLite and local workerd D1 bindings through the approved Wrangler CLI. Its localhost-only test fixture forwards parameterized statements and complete batches to an actual Worker D1 binding; it is never a deployment entrypoint. This avoids adding a test runtime dependency tree with non-permitted native/error-renderer licenses. It checks CAS/key ownership, full grant ownership, transaction rollback on outbox failure, immutable terminal decisions, TTL limits, notifications, owner preferences/audit, bounded retention and reconnect safety. A serialized SQLite backup test proves that externally revoked keys stay fenced even when the restored ledger predates their disconnect. Migration tests pin the initial SQL hash, replay the full chain twice, compare canonical columns and inspect hot-path query plans.
+The shared contract runs against actual in-memory SQLite and local workerd D1 through the approved Wrangler CLI; its forwarding fixture is never a deployment entrypoint. It checks owner/CAS/transaction/outbox rules, TTL, preferences/audit/retention/reconnect and fill claims/receipts. Concurrent grant/browser fill claims admit one winner; receipt/state/outbox updates are atomic. Epoch rotation/revoke preserves possible submission while releasing obsolete local intent locks. Snapshot tests demonstrate independent revocation/effect authority rather than treating restored metadata as permission. Migration tests preserve the initial SQL hash, replay the additive chain, compare schema columns and inspect query plans.
 
 ```bash
 bun test packages/common/test/repository
