@@ -1,0 +1,49 @@
+# Verified Worker promotion and migration prerequisites
+
+This workflow prepares Cloudflare Worker artifacts. It does not complete the standalone binary/extension release or authorize native credential access. Native activation remains OFF (`APP_ENV=production` in the current relay). No account, secret, resource or deployment is created by local tests.
+
+## Local verification
+
+Use the pinned toolchain and exact repository checkout:
+
+```bash
+bun install --frozen-lockfile
+bun run format
+bun run verify
+bun audit
+actionlint
+```
+
+The integration test builds both real Workers with Wrangler `4.170.0`, feeds their fixed-file manifest through the exact Python verifier embedded in the deployment workflow, and dry-runs its generated configs using `--no-bundle`. Adversarial verifier tests cover substitution, SHA/digest mismatch, extra files/build hooks, symlinks, path escape, duplicate entries, length mismatches and unsafe environment identifiers. No application code is executed by the promotion job; it reads and uploads reviewed bundles through trusted Wrangler.
+
+## Dry-run artifact review
+
+Dispatch **Verify and promote Cloudflare Workers** at the intended source revision with `dry_run=true` (default), choosing `staging` or `production`. This is a separate authorized GitHub action; local tests do not dispatch it. The build job checks out the exact workflow SHA, performs full verification and an unfiltered audit without deployment identity, and uploads a same-run artifact. A separate unprotected dry-run job validates it, writes fixed configs and performs credentialless dry-runs. It never attaches a GitHub deployment environment or reads its resource variables/secrets, so default verification needs no deployment approval. Dry-runs have independent run locks, so a publication waiting for review does not queue verification behind it. Synthetic IDs validate bundle/config shape only; this does not verify real target provisioning. Real publication uses a different fresh job with the chosen protected environment.
+
+Record the full source SHA, manifest SHA-256, environment, tool version and dry-run results from the summary. Review the source and artifact identities; a checksum does not certify malicious code as safe. The artifacts contain only two standalone `.mjs` files and `manifest.json`; no configurations, package manifests or build hooks are consumed. Identical reviewed sources must produce the same manifest digest before publication; differences require investigation and a new review, not a bypass.
+
+## Real publication prerequisites
+
+An owner must provision the target GitHub Environment and Cloudflare resources deliberately. This runbook does not configure them:
+
+- The selected environment has required reviewers and prevents self-review. The workflow rechecks that rule before publishing; account administrators remain trusted and must control bypass policy.
+- Environment variables `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID` and `CLOUDFLARE_STATUS_KV_ID` identify the reviewed account and resources. Missing, malformed and all-zero IDs fail real publication.
+- Environment secret `CLOUDFLARE_API_TOKEN` is scoped to the required Worker publication permissions. It is not available during build, artifact verification or dry-run.
+- Worker names are `grokbot-bitwarden-ap-relay-<environment>` and `grokbot-bitwarden-mcp-plugin-<environment>`; the D1 config name is `grokbot-bitwarden-db-<environment>`. Verify existing resource ownership and routing explicitly. This naming change never implicitly renames a live Worker/database, copies existing data or changes customer traffic.
+- Any required SQL migration has completed the independently reviewed procedure below. Native browser, fresh approval, key authority, privacy and residency gates remain open unless separately closed with evidence.
+
+Only after that review, dispatch at **main** with `dry_run=false`, exact `source_sha` and the previously reviewed `manifest_sha256`. The job rejects a different branch, missing/mismatched review inputs, unprotected environment or altered artifact. A fresh runner installs pinned Wrangler from an empty directory, with no repository checkout/config/install/test/cache. Workflow-generated configs contain no build hooks and `--no-bundle` uses the verified bytes. A partially successful two-Worker publication is possible: inspect deployment results before retrying and keep native access disabled. There is no cross-Worker atomic deployment or automatic rollback claim.
+
+## Separate SQL migration procedure
+
+Worker publication never runs `wrangler d1 migrations apply`. Before a schema-dependent release, an operator must:
+
+1. Review the exact immutable additive SQL, canonical Drizzle schema diff, duplicate-data preflight and migration replay tests. Never rewrite applied `0001` or other migration history.
+2. Verify account, environment and D1 identity; record the current recovery/Time Travel bookmark and independently authoritative revocation fence. A restored local tombstone table alone cannot establish that a pairing is active.
+3. Test the migration and compatible old/new application behavior locally and in the reviewed staging environment. Confirm retention does not delete active grants or revocation evidence.
+4. Execute the reviewed migration as a separate explicitly authorized operation with narrowly scoped identity, capture success/failure evidence, and verify resulting schema/metadata before promoting code. Publication approval does not implicitly authorize this operation.
+5. On failure, fence use and follow the reviewed recovery procedure. Never restore an old snapshot into active credential use without independent revocation reconciliation.
+
+## Capability/template updates
+
+The fixed promotion config currently covers the merged relay's two Durable Object classes, D1 and KV. PR-05 introduces presence binding/trust and a real Cron handler; its integration must update this reviewed template and tests rather than silently drop those bindings or load an artifact-supplied config. Until a Cron handler exists the template schedules no missing handler. Review all future binding/migration/compatibility-date changes with the deployment template in the same PR.

@@ -25,6 +25,8 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | [ADR-015](./0015-authenticated-relay-connection-gateways.md) | Hibernating Connection Gateways Before Fingerprint Routing | Proposed | 2026-12-02 | Relay protocol compatibility and socket ownership |
 | [ADR-016](0016-extension-backed-approved-item-autofill.md) | Extension-backed approved-item autofill with an opaque host controller | Proposed, requested direction | 2026-12-02 | Receiver secret ownership and delivery revision |
 
+| [ADR-018](0018-verified-worker-artifact-promotion.md) | Verified Worker artifact promotion | Proposed | 2026-12-02 | Credentialless build and isolated publication |
+
 ## 2. Technology Radar Summary
 
 | ADR | Pattern / ring | Current interpretation |
@@ -45,6 +47,8 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | 014 | Opt-in metadata before approval / TRIAL | Preserve bounded disclosure; v4 target keeps raw mappings in receiver. |
 | 015 | Hibernating gateway/coordinator topology / TRIAL | Proposed record delivered in PR #11; independent of extension secret placement. |
 | 016 | Extension-backed approved-item target / TRIAL | Capability, fresh approval, key custody and observation evidence required before activation. |
+
+| 018 | Verified immutable Worker artifacts / TRIAL | Fresh promotion runner, exact SHA/digest, workflow-owned configs and separate SQL migration. |
 
 ## 3. Y-Statement Summaries
 
@@ -67,6 +71,8 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 
 - **ADR-015**: In the context of authenticating standard relay URLs before a fingerprint is known, we propose hibernating connection gateways plus fingerprint coordinators to preserve released-client compatibility, accepting additional actors and forwarding hops. ADR-015 refines ADR-013 and depends on ADR-007 transport hardening.
 
+- **ADR-018:** To keep deployment identity away from repository dependencies/tests, build without credentials and promote verified bundles on a fresh runner, accepting artifact review, protected-environment and scoped-token requirements.
+
 ## 4. ADR Dependency Graph
 
 ```text
@@ -83,4 +89,6 @@ ADR-012 CI/hooks, ADR-013 Cloudflare, ADR-014 metadata permission boundary.
 ADR-016 on acceptance supersedes only their specifically affected clauses.
 ```
 
-Next available ADR number: **ADR-017**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
+ADR-017 is reserved for the receiver capability proof. [ADR-018](0018-verified-worker-artifact-promotion.md) proposes verified Worker artifact promotion and a fresh credentialed runner; no production deployment is authorized by its status.
+
+Next available ADR number: **ADR-019**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.

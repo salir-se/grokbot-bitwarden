@@ -446,6 +446,10 @@ Local limits distinguish the 65,535-byte decoded Noise payload from its JSON env
 
 The requested target follows 1Password/Bell orchestration while keeping Bitwarden PSK/Noise and fresh user approval: request → approval → opaque grant → restricted extension fill → bounded receipt → separate website verification. The host `fill-executor` package becomes an opaque Fill Controller; approved payloads and raw item mappings belong in the receiver. [Profile 13](spec/13-extension-autofill-profile.md) and [ADR-016](adr/0016-extension-backed-approved-item-autofill.md) define the target, failure cases and capability gate. Existing plaintext-argument stubs and raw-CDP plans are implementation debt, not a permitted fallback or evidence of completion.
 
+### Verified Worker promotion boundary
+
+Operator deployment now builds and verifies the real Worker artifacts without Cloudflare credentials, then validates the fixed files/source/digests in a fresh environment-selected job. Real publication requires reviewed main SHA and manifest digest, safe resource IDs and a required-reviewer rule preventing self-review. Configurations are workflow-owned, Wrangler is pinned and runs `--no-bundle`, and only the final publication step receives the token. Default dry-run is credentialless and runs without a protected deployment environment or its variables; it validates synthetic IDs, not real provisioning. Only publication attaches the chosen protected environment. Remote SQL migration is a separate reviewed operation. This prepares infrastructure promotion, not native activation or a standalone binary release. See the [runbook](runbooks/verified-worker-promotion.md) and [Proposed ADR-018](adr/0018-verified-worker-artifact-promotion.md).
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -703,6 +707,14 @@ These scenarios implement [the proposed extension profile](spec/13-extension-aut
 - AC-18.10 Given two live receiver subcontexts, When one completes, expires, is cancelled, ends its conversation or loses only its operation context/browser, Then only its items/references/request IDs are invalidated and the other subcontext's grants, transport ownership and observation fences remain independent. When whole-connection disconnect/revoke or authoritative receiver transport/controller restart occurs, Then every subcontext in that epoch is fenced before further work. No plaintext is restored from storage; remote cleanup uncertainty retains only minimal encrypted recovery material and never reports verified erasure.
 - AC-18.11 Given a receiver receipt reporting submission, When the Tool Service returns the result, Then only allow-listed outcomes are returned and neither receipt nor `submitted:true` claims sign-in; a subsequent site-specific check verifies authentication after cleanup.
 - AC-18.12 Given metadata discovery enabled under its existing P2 capability, When an item is found/selected, Then raw mappings remain receiver-only, existing opt-in/10-item/30-query-hour/300-second ownership rules apply, and selection bypasses neither fresh approval nor origin checks.
+
+## Operator acceptance: verified Worker promotion
+
+- Given the default dry-run, When verification executes, Then no deployment environment, reviewer approval, environment resource variables or Cloudflare token is needed; synthetic IDs do not claim real provisioning.
+- Given reviewed Worker sources, When a dry-run build completes, Then a manifest binds the exact source SHA, two fixed standalone bundles, sizes and SHA-256 digests without deployment credentials.
+- Given tampered, foreign-SHA, extra-file, symlink, escaped-path, duplicate or wrong-size artifacts, When the actual workflow verifier runs, Then it rejects before generating usable promotion configs or receiving a deployment token.
+- Given a real publication request, When main/caller SHA/digest, environment IDs or required-reviewer/self-review protection do not match, Then publication fails closed.
+- Given a verified artifact, When the fresh job publishes, Then it runs no repository install/test/build or artifact-supplied hook, uses pinned Wrangler with workflow-owned configs and `--no-bundle`, retains native activation OFF and performs no implicit remote SQL migration.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 

@@ -1,0 +1,202 @@
+import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { promotionVerifier } from "./promotion-verifier.ts";
+
+const sourceSha = "a".repeat(40);
+const digest = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
+
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "gbb-promotion-"));
+  const artifact = join(root, "artifact");
+  const output = join(root, "config");
+  await mkdir(artifact);
+  await mkdir(output);
+  const files = [];
+  for (const name of ["ap-relay.mjs", "mcp-plugin.mjs"]) {
+    const code = "export default { fetch() { return new Response('fixture'); } };\n";
+    await writeFile(join(artifact, name), code);
+    files.push({ name, size: Buffer.byteLength(code), sha256: digest(code) });
+  }
+  const manifest =
+    JSON.stringify({ version: 1, sourceSha, wranglerVersion: "4.170.0", files }) + "\n";
+  await writeFile(join(artifact, "manifest.json"), manifest);
+  const env = {
+    ...process.env,
+    ARTIFACT_DIR: artifact,
+    CONFIG_DIR: output,
+    SOURCE_SHA: sourceSha,
+    EXPECTED_MANIFEST_SHA256: digest(manifest),
+    CALLER_SHA: sourceSha,
+    CALLER_MANIFEST_SHA256: digest(manifest),
+    DRY_RUN: "true",
+    TARGET_ENV: "staging",
+    SOURCE_REF: "refs/heads/main",
+    CF_ACCOUNT_ID: "",
+    CF_D1_ID: "",
+    CF_KV_ID: "",
+  };
+  return { root, artifact, output, env };
+}
+
+for (const mode of [
+  "good",
+  "tampered",
+  "wrong-sha",
+  "extra-file",
+  "symlink",
+  "unsafe-id",
+  "unsafe-env",
+  "bad-digest",
+  "unreviewed-publish",
+  "unsafe-ref",
+  "publish",
+  "unprotected",
+  "wrong-caller",
+  "unsafe-account",
+  "unsafe-kv",
+  "escaped-entry",
+  "duplicate-entry",
+  "size-mismatch",
+] as const) {
+  test(`workflow-owned promotion verifier ${mode === "good" || mode === "publish" ? "accepts" : "rejects"} ${mode} artifacts`, async () => {
+    // Given: fixed Worker files and a manifest bound to one exact source revision
+    const f = await fixture();
+    try {
+      if (mode === "publish" || mode === "unprotected" || mode === "wrong-caller") {
+        f.env.DRY_RUN = "false";
+        f.env.CF_ACCOUNT_ID = "1".repeat(32);
+        f.env.CF_D1_ID = "11111111-1111-1111-1111-111111111111";
+        f.env.CF_KV_ID = "2".repeat(32);
+        await writeFile(
+          join(f.output, "protection.json"),
+          JSON.stringify({
+            protection_rules:
+              mode === "unprotected"
+                ? []
+                : [
+                    {
+                      type: "required_reviewers",
+                      prevent_self_review: true,
+                      reviewers: [{ id: 1 }],
+                    },
+                  ],
+          }),
+        );
+      }
+      if (mode === "wrong-caller") f.env.CALLER_SHA = "b".repeat(40);
+      if (mode === "unsafe-account") f.env.CF_ACCOUNT_ID = "00000000000000000000000000000000";
+      if (mode === "unsafe-kv") f.env.CF_KV_ID = "bad\nvalue";
+      if (mode === "escaped-entry" || mode === "duplicate-entry" || mode === "size-mismatch") {
+        const manifest = JSON.parse(await readFile(join(f.artifact, "manifest.json"), "utf8"));
+        if (mode === "escaped-entry") manifest.files[0].name = "../ap-relay.mjs";
+        if (mode === "duplicate-entry") manifest.files[1] = manifest.files[0];
+        if (mode === "size-mismatch") manifest.files[0].size++;
+        const changed = JSON.stringify(manifest) + "\n";
+        await writeFile(join(f.artifact, "manifest.json"), changed);
+        f.env.EXPECTED_MANIFEST_SHA256 = digest(changed);
+        f.env.CALLER_MANIFEST_SHA256 = digest(changed);
+      }
+      if (mode === "tampered") await writeFile(join(f.artifact, "ap-relay.mjs"), "tampered");
+      if (mode === "wrong-sha") f.env.SOURCE_SHA = "b".repeat(40);
+      if (mode === "extra-file")
+        await writeFile(join(f.artifact, "package.json"), '{"scripts":{"deploy":"malicious"}}');
+      if (mode === "symlink") {
+        await rm(join(f.artifact, "ap-relay.mjs"));
+        await symlink("/etc/hosts", join(f.artifact, "ap-relay.mjs"));
+      }
+      if (mode === "unsafe-id") f.env.CF_D1_ID = '../escape"';
+      if (mode === "unsafe-env") f.env.TARGET_ENV = "preview";
+      if (mode === "bad-digest") f.env.EXPECTED_MANIFEST_SHA256 = "f".repeat(64);
+      if (mode === "unreviewed-publish") {
+        f.env.DRY_RUN = "false";
+        f.env.CALLER_MANIFEST_SHA256 = "";
+      }
+      if (mode === "unsafe-ref") {
+        f.env.DRY_RUN = "false";
+        f.env.SOURCE_REF = "refs/heads/unreviewed";
+      }
+
+      // When: the exact Python code used by the fresh promotion job validates the downloaded files
+      const result = Bun.spawn(["python3", "-c", await promotionVerifier()], {
+        env: f.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const status = await result.exited;
+
+      // Then: only the verified artifact can produce workflow-controlled configs, without build hooks
+      expect(status).toBe(mode === "good" || mode === "publish" ? 0 : 1);
+      if (mode === "good" || mode === "publish") {
+        const config = JSON.parse(await readFile(join(f.output, "ap-relay.json"), "utf8"));
+        expect(config.vars.APP_ENV).toBe("production");
+        expect(config.name).toBe("grokbot-bitwarden-ap-relay-staging");
+        expect(config.build).toBeUndefined();
+        expect(config.main).toBe(join(f.artifact, "ap-relay.mjs"));
+        expect(config.d1_databases[0].database_id).toMatch(/^[a-f0-9-]+$/);
+      }
+    } finally {
+      // And: no untrusted artifact or temporary configuration survives the scenario
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+}
+
+test("keeps default verification outside protected environments and gives only publication a deployment token", async () => {
+  // Given: the parsed actual workflow, including shared YAML anchor steps
+  const text = await readFile(
+    new URL("../../.github/workflows/deploy.yml", import.meta.url),
+    "utf8",
+  );
+  const workflow = Bun.YAML.parse(text) as {
+    on: { workflow_dispatch: { inputs: { dry_run: { default: boolean } } } };
+    jobs: Record<
+      string,
+      {
+        environment?: string;
+        if?: string;
+        env?: Record<string, string>;
+        steps: Array<{ uses?: string; run?: string; env?: Record<string, string> }>;
+      }
+    >;
+  };
+  const dryRun = workflow.jobs["dry-run"];
+  const publish = workflow.jobs.promote!;
+
+  // When: the default dry-run path is selected independently from real publication
+  expect(workflow.on.workflow_dispatch.inputs.dry_run.default).toBe(true);
+  expect(dryRun).toBeDefined();
+  expect(dryRun!.environment).toBeUndefined();
+  expect(dryRun!.if).toBe("${{ inputs.dry_run }}");
+  expect(publish.environment).toBe("${{ inputs.environment }}");
+  expect(publish.if).toBe("${{ !inputs.dry_run }}");
+
+  // Then: verification has no protected-environment vars/secrets, while publication exposes its token only last
+  expect(Object.values(dryRun!.env!)).toEqual(["", "", ""]);
+  expect(JSON.stringify(dryRun)).not.toContain("secrets.");
+  const dryCommands = dryRun!.steps
+    .flatMap((step) => (step.run ?? "").split("\n"))
+    .filter((line) => line.trim().startsWith("wrangler deploy"));
+  expect(dryCommands).toHaveLength(2);
+  for (const command of dryCommands) {
+    expect(command).toContain("--dry-run");
+    expect(command).toContain("--no-bundle");
+  }
+  for (const job of [dryRun!, publish]) {
+    expect(JSON.stringify(job.steps)).not.toContain("actions/checkout");
+    const commands = job.steps.map((step) => step.run ?? "").join("\n");
+    expect(commands).not.toContain("bun install");
+    expect(commands).not.toContain("bun run test");
+    expect(commands).not.toContain("migrations apply");
+  }
+  const tokenSteps = publish.steps.filter((step) =>
+    JSON.stringify(step).includes("secrets.CLOUDFLARE_API_TOKEN"),
+  );
+  expect(tokenSteps).toEqual([publish.steps.at(-1)!]);
+  const shared = (job: typeof publish) =>
+    job.steps.find((step) => step.run?.includes("# BEGIN_PROMOTION_VERIFIER"))!.run;
+  expect(shared(dryRun!)).toBe(shared(publish));
+});

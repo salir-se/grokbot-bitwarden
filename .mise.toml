@@ -9,7 +9,7 @@ sops = "latest"
 age = "latest"
 lefthook = "latest"
 actionlint = "latest"
-"npm:wrangler" = "latest"
+"npm:wrangler" = "4.170.0"
 
 [env]
 APP_ENV = "local"
