@@ -12,13 +12,13 @@ Grok Bot learns the available tools by calling MCP `initialize` and `tools/list`
 
 The current companion uses **remote HTTPS tool calls**, not a CLI process or browser extension installed by this repository. Grok Bot sends JSON-RPC requests to the Worker and receives non-secret JSON results. A separately configured Command connector would run a process on the Bot's computer, but this package supplies no stdio server.
 
-The proposed native flow is different: the agent requests an operation using opaque handles, while a privileged host-side Fill Executor receives an approved credential and fills the page. The agent must not receive the password and type it through an ordinary tool call. That native executor is not installed or authorized by connecting the public companion.
+The proposed native flow uses opaque handles: a restricted managed extension receiver decrypts freshly approved items and fills the bound page; an isolated host Fill Controller orchestrates opaque commands/grants/receipts and browser observation control. Neither the host controller nor an ordinary agent tool receives credential values. Connecting the public companion does not install or authorize that receiver or private control channel.
 
 ### Following the 1Password Reference Implementation
 
 The reference is the integrated **1Password for Agents** flow. Its [security documentation](https://support.1password.com/1password-for-agents-security/) describes approval in the user's app, decryption inside a confidential-computing enclave, and encrypted delivery of approved items to the 1Password extension in the agent's hosted browser. The browser extension performs the fill. The platform developer remains responsible for keeping filled credentials out of model-visible browser observations.
 
-This makes an extension-backed Bitwarden integration a valid direction. The currently missing supported bridge is tracked by [Bitwarden browser-fill request #167](https://github.com/bitwarden/agent-access/issues/167), which remains open; the pinned Agent Access client returns approved credentials to its calling process. Our [FillBackend design](adr/0002-fill-executor-and-backend-abstraction.md) therefore reserves an extension backend (F2), while the planned initial backend (F1) uses an isolated host executor. Installing a normal unlocked extension alone does not implement that bridge.
+This makes an extension-backed Bitwarden integration a valid direction. The currently missing supported bridge is tracked by [Bitwarden browser-fill request #167](https://github.com/bitwarden/agent-access/issues/167), which remains open; the pinned Agent Access client returns approved credentials to its calling process. The user-requested [v4 profile](spec/13-extension-autofill-profile.md) now makes a restricted managed extension the Agent Access RemoteClient/decryptor and transient approved-item owner. The host Fill Controller uses opaque commands/grants/receipts; private CDP can control its worker and trusted metadata but never carries credential values or types passwords. This replaces the historical F1-first/future-F2 ordering in [the revised component decision](adr/0002-fill-executor-and-backend-abstraction.md). Existing stubs still require migration. Managed-browser loading/coexistence, browser-safe protocol/MV3 lifetime, private channel identity and receiver-only key bootstrap need proof before production commitments; sample receiver work can proceed without waiting indefinitely for a stock API. There is no automatic F1 fallback. Installing a normal unlocked extension alone does not implement the restricted bridge.
 
 The approval policies also differ: [1Password's Grok Bot instructions](https://support.1password.com/1password-grok-bot/) allow an approved login to be reused for up to 30 days. This project's [current approval requirement](spec/04-requirements.md) requires a fresh human decision per credential release. Following the architecture does not silently change that requirement.
 
@@ -39,7 +39,7 @@ A reversible evaluation should use a dedicated test vault with disposable accoun
 | Public catalog publication | Maintainer submits an MCP URL or public GitHub repository to the platform | Reviewed marketplace discovery; distinct from adding a private custom connector |
 | Bitwarden `UserClient` | Vault Owner's trusted device | Local vault access and approval; not needed to try the companion tools |
 | Track 1 relay and D1/KV | Operator's Cloudflare account | Encrypted native-protocol routing and metadata; not an MCP server |
-| Track 1 Fill Executor and browser integration | Trusted host boundary controlled with the Grok Bot platform owner | Native zero-plaintext browser fill; not installed by a public plugin |
+| Track 1 Fill Controller, restricted receiver and browser integration | Trusted host controller/broker and managed Chromium extension controlled with the platform owner | Target native approved-item fill with no host-controller/model credential plaintext; requires capability and approval evidence, not installed by a public plugin |
 
 The [official Grok Bot instructions](https://docs.grok.com/grok-bot/computer-and-apps) describe custom connectors and team-policy restrictions. The [publication form](https://grok.com/marketplace/submit-a-plugin) accepts an MCP URL or public repository and requires review. It does not specify a source archive upload. No submission has been made for this project.
 
@@ -92,7 +92,7 @@ For public discovery, first establish a stable endpoint, complete the intended a
 
 ## Native Autofill Remains Gated
 
-Track 1's `cursor.keychain` provider, secure pairing ingress, host-side Fill Executor, and browser isolation require a confirmed platform integration contract. No verified self-service native-provider registration mechanism is documented in this repository. A Bitwarden listing, deep link, pairing card, or end-to-end fill must not be presented as available until the [platform and security gates](spec/12-requirements-resolution.md) are closed. Hosting a relay or installing a companion cannot close them.
+Track 1's `cursor.keychain` provider, secure receiver key bootstrap, restricted managed receiver, opaque host controller and browser isolation require a confirmed platform integration contract. No verified self-service native-provider registration mechanism is documented in this repository. A Bitwarden listing, deep link, pairing card, or end-to-end fill must not be presented as available until the [platform and security gates](spec/12-requirements-resolution.md) are closed. Hosting a relay or installing a companion cannot close them.
 
 ## Proposed Documentation Acceptance Criteria
 

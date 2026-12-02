@@ -1,6 +1,6 @@
 # 1. Reference documentation
 
-All links were fetched with HTTP clients on 2026-12-02. Status 200 unless noted. Links that returned 404 were dropped (listed at the end).
+The original reference tables retain HTTP checks recorded on 2026-12-02; status 200 unless noted. Links that returned 404 were dropped (listed below). Section 1.10 adds the extension-flow research provenance and its limits; it does not extend the earlier HTTP-success claim to every new link.
 
 ## 1.1 Bitwarden: agent credential access (primary basis)
 
@@ -109,3 +109,13 @@ All links were fetched with HTTP clients on 2026-12-02. Status 200 unless noted.
 | https://bitwarden.com/help/about-vault-items/ | 404, dropped |
 | https://1password.com/product/autofill/ | 404, dropped |
 | https://www.npmjs.com/package/@bitwarden/mcp-server | 403 to automated fetch; not verified, dropped (package name is confirmed by the repo's package.json) |
+
+## 1.10 Extension-backed approval/fill references (2026-12-02)
+
+| Source | Reference | What it supports / limit |
+| --- | --- | --- |
+| Official 1Password partner-preview extension API | [Extension API](https://www.1password.dev/agentic-autofill/partners/extension-api) | Reference initialization, restricted mode, request/status and opaque-reference fill operations. The [static research report](../analysis/extension-autofill-reference-analysis.md) records inspection provenance; this research pass could not reopen the API page through the web reader. It is not a Bitwarden API or native Grok Bot registration contract. |
+| Official Browserbase integration guide | [Agentic Autofill](https://docs.browserbase.com/integrations/1password/agentic-autofill) | Rechecked 2026-12-02: extension-worker control over CDP, correlated approval/status, opaque entry reference, real Chrome tab ID and separate website destination checking. Its 1Password OAuth/key setup is provider-specific and not a Bitwarden requirement. Hosted upload/config examples do not prove Grok Bot compatibility. |
+| Bell source, immutable revision | [bell-stack at b68d31789a8e2277ca23723df7dbe914a7063ec9](https://github.com/browserbase/bell-stack/tree/b68d31789a8e2277ca23723df7dbe914a7063ec9), [bridge](https://github.com/browserbase/bell-stack/blob/b68d31789a8e2277ca23723df7dbe914a7063ec9/server/onepassword/extension.ts), [login lifecycle](https://github.com/browserbase/bell-stack/blob/b68d31789a8e2277ca23723df7dbe914a7063ec9/server/onepassword/login.ts), [status](https://github.com/browserbase/bell-stack/blob/b68d31789a8e2277ca23723df7dbe914a7063ec9/docs/onepassword.md) | Pinned source analysis records verified-owner/request-entry correlation, encrypted opaque references, durable fill intent and guarded browser operations. Its personal integration remained disabled pending hosted extension coexistence/live proof at this revision; source tests do not establish production support. |
+| Local bounded static inspection | [Extension Autofill Reference Analysis](../analysis/extension-autofill-reference-analysis.md) | 1Password Nightly 8.12.50.10, extension ID `gejiddohjgogedgjnonbofjigllpkmbf`, CRX SHA-256 `7849f22bcbebfed37d9693d6f9e162ec2b0f54dead451c2971022a0ac5047c44`; hashed member/byte anchors and Bell provenance. No third-party code execution, account connection, independent CRX signature verification, full heap-erasure or all-path cleanup proof. Proprietary implementation is not copied. |
+| Current proposed adaptation | [Section 13](13-extension-autofill-profile.md), [ADR-016](../adr/0016-extension-backed-approved-item-autofill.md), [revised PR train](../plan/pr-train-roadmap.md) | Bitwarden PSK/Noise receiver, opaque host controller and capability/key-bootstrap gates. Project-owned internal operation names are proposals; stock Bitwarden extension support is not established by these references. |

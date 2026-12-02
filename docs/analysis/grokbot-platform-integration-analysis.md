@@ -5,6 +5,8 @@ Source: `.inbox/Grokbot Application Integration Specification.pdf` (21 pages, Go
 
 **DRAFT v3 evidence qualification:** This PDF compiles primary and secondary sources; it is not a platform-issued API contract or a partner commitment. The summaries below describe reported behavior (PSRE evidence C unless separately checked against a primary source), not runtime tests or independently confirmed current guarantees. Native access, residency, compatibility, and publication terms must be confirmed by their owners at the relevant release gate.
 
+**2026-12-02 correction:** The following PDF analysis is a historical reported snapshot, not the current delivery contract. Public 1Password partner SDK/extension documentation exists; this does not establish a public Grok Bot native-provider registration API. Approved plaintext necessarily reaches the hosted browser extension and destination DOM, so the historical claim of zero plaintext anywhere in Grok Bot infrastructure is incorrect. The user-requested [extension receiver target](../spec/13-extension-autofill-profile.md) replaces the F1-first recommendation. See [the pinned static extension and Bell analysis](extension-autofill-reference-analysis.md) for verified artifact evidence, sample-only limitations and unresolved platform/approval gates. Historical vault/account support comparisons below are not independently validated product guarantees.
+
 ---
 
 ## 1. Executive Summary

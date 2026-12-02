@@ -1,51 +1,70 @@
 # 7. Architecture, data, flows, state machines, invariants
 
-Status: **DRAFT v3 proposal**. These designs resolve internal contract gaps; they are not implemented or owner-approved production controls. The requirements-resolution ledger (section 12) records release gates.
+Status: **DRAFT v4 proposal**. These designs resolve internal contract gaps; they are not implemented or owner-approved production controls. The [extension profile](13-extension-autofill-profile.md) and [proposed receiver decision](../adr/0016-extension-backed-approved-item-autofill.md) define the target; the requirements-resolution ledger (section 12) records release gates. Current host-plaintext `FillBackend` stubs are legacy and do not implement this profile.
 
 ## 7.1 Components
 
+| Component / trust boundary | Responsibility | Data crossing its boundary |
+| --- | --- | --- |
+| Agent / `computerUse` | Task intent and later website verification | Existing public tool handles and allowed observations only |
+| Cloudflare Tool Service / BitwardenProvider / D1/KV | Owner authorization, routing, metadata state/outbox/audit | Opaque handles, bounded outcomes and encrypted key envelopes only |
+| Host Fill Controller + Browser Broker (`packages/fill-executor`) | Capability/channel identity, operation intent, target binding and observation exclusion | Authenticated opaque receiver commands/receipts, never credential values |
+| Restricted Extension Credential Receiver | Agent Access RemoteClient, Noise state/decryption, transient items, raw discovery mappings, form fill and cleanup | Ciphertext to relay; metadata to controller; approved input only to bound destination form |
+| Owner's Bitwarden UserClient | Vault unlock, selection and fresh human approval | Approved item through E2E protocol, never vault export |
+| External key authority | Receiver bootstrap/unwrap authorization independent of mutable cloud metadata | Reviewed receiver-bound key delivery; production mechanism gated |
+
 ```mermaid
 flowchart LR
-  subgraph AG["Agent trust domain (untrusted for secrets)"]
+  subgraph AG["Agent trust domain - untrusted for secrets"]
     LLM[Agent / LLM]
     SK[computerUse subagent]
   end
-  subgraph GB["Grok Bot backend (trusted)"]
-    TS["Tool Service<br/>cursor.keychain"]
+  subgraph CF["Cloudflare metadata and companion plane"]
+    TS["Tool Service - cursor.keychain"]
     PR[CredentialProvider registry]
     BP[BitwardenProvider]
-    CS[(Connection Store)]
-    GS[("Grant Store - metadata only")]
+    CS[(Connection and encrypted key envelopes)]
+    GS[(Grant metadata and outbox)]
     AU[(Audit Log)]
-    CARD[Card/Settings UI service]
+    CARD[Card / Settings UI]
+    RELAY[[Blind WebSocket relay]]
   end
-  subgraph IS["Isolated trust domain (agent cannot read)"]
-    FE["Fill Executor<br/>= Agent Access RemoteClient<br/>+ browser fill driver"]
-    MEM[("In-memory credential vault, TTL")]
+  subgraph HOST["Trusted host control plane"]
+    FC[Fill Controller]
+    BROKER[Browser Broker - observation exclusion]
   end
-  BR["Box browser<br/>top-frame tab"]
-  RELAY[["Agent Access relay<br/>wss, sees ciphertext only"]]
-  UC["Bitwarden UserClient<br/>unlocked vault + approval UI"]
-  VS[("Bitwarden vault server<br/>US / EU / self-hosted")]
+  subgraph BR["Managed browser - agent cannot access private profile/control"]
+    RX[Restricted Extension Credential Receiver]
+    MEM[(Transient approved items and raw mappings)]
+    PAGE[Bound page document and frame]
+  end
+  KMS[External key authority - bootstrap gated]
+  UC["Owner UserClient - vault unlock and fresh approval"]
+  VS[(Bitwarden server - US / EU / self-hosted)]
   LLM --> TS
-  SK --> BR
+  SK --> BROKER
   TS --> PR --> BP
   BP --> CS
   BP --> GS
   BP --> AU
-  BP <--> FE
-  FE <--> RELAY <--> UC
-  UC <--> VS
-  FE --> BR
   CARD --> BP
+  BP <-->|Opaque operations and metadata| FC
+  FC <-->|Authenticated private commands and receipts| RX
+  FC --> BROKER
+  BROKER --> PAGE
+  RX <--> MEM
+  RX -->|Receiver internal fill and cleanup| PAGE
+  RX <-->|Noise ciphertext| RELAY
+  RELAY <-->|Noise ciphertext| UC
+  UC <--> VS
+  KMS -.->|Reviewed receiver only key delivery| RX
 ```
 
-Boundaries: (1) Agent cannot read FE memory/process (A-1, SEC-3). (2) FE <-> UC is end-to-end encrypted Noise NNpsk2 with XChaCha20-Poly1305 [V protocol-v0]; the relay never sees plaintext. (3) Grok Bot never talks to the vault server [A-4].
-Credential plaintext is confined to the Fill Executor and the destination browser during input; backend services never hold it. `BitwardenProvider` handles only metadata (ids, states, hosts, outcomes).
+Boundaries: the agent cannot read controller/receiver memory, browser profile or private CDP/extension channel (SEC-3). The receiver and UserClient exchange pinned `Noise_NNpsk2_25519_ChaChaPoly_SHA256` handshake messages and custom XChaCha20-Poly1305 transport ciphertext through the blind relay. Grok Bot never contacts the vault server directly (A-4). The receiver is inside the hosted browser and therefore still inside Grok Bot infrastructure; approved plaintext is confined to that receiver/browser fill boundary, not the host controller or Cloudflare services. The controller may reach the extension worker and trusted tab metadata over private CDP, but sends no password-typing arguments. A standard full-vault extension login, CLI credential stdout and raw-CDP password input are not implicit fallbacks.
 
 ## 7.2 Data model
 
-All tables in the Grok Bot primary DB, per user region. Types in SQL-ish notation. `*_enc` = envelope encrypted with a per-connection data key wrapped by KMS.
+The following SQL is a **conceptual metadata illustration**, not executable SQLite/D1 migrations or a claim that the extension profile is implemented. Actual migrations remain immutable implementation artifacts under `migrations/`. Metadata stays in the user region; `*_enc` denotes envelope-encrypted connection keys. Receiver identity/session epoch and unique operation-intent/receipt metadata require planned additive migrations and repository contracts in the relevant implementation PRs; no runtime schema is changed by this document. Credential payloads and raw item mappings are never DB columns. External key-bootstrap authorization is independent of these rows, as required by 13.3.
 
 ```sql
 -- metadata row exists before pairing; key material has a separate removable lifecycle
@@ -142,27 +161,34 @@ CREATE TABLE credential_audit (
 );
 ```
 
-In-memory structure inside the Fill Executor (never persisted):
+Receiver-owned structures (never persisted; illustrative internal types, not public tool parameters):
+```text
+transportSession: { userId, connectionId, receiverIdentity, epoch } // one authoritative transport/key state
+receiverContexts: Map<context_id, { owner:{userId,conversationId,agentId,browserId}, transportEpoch }>
+grants: Map<entry_id, { context_id, owner, transportEpoch, credential: SecretItemBuffers, origin, absoluteExpiry, documentBinding, usedFields, newLoginContext? }>
+activeRequests: Map<proto_request_id, { entry_id, context_id, owner, transportEpoch }>
+rawItemMappings: Map<item_ref, { credentialId, context_id, owner, transportEpoch, absoluteExpiry }>
+operationReceipts: Map<operation_id, { context_id, owner, transportEpoch, boundedNonsecretOutcome }>
 ```
-grants: Map<entry_id, { credential: {username?, password?, totp?, uri?, credentialId?, notes?}, owner:{userId,conversationId,agentId,browserId}, origin, expiresAt, usedFields:Set, newLoginContext?:{secureUsernameRef,generationRules,site} }>
-activeRequests: Map<proto_request_id, entry_id>
-fillOwnership: exclusive grant + browser operation (one owner per browser)
-```
-Memory handling: typed as non-serializable secret buffers; zeroize on drop; swap and core dumps disabled (`mlock`/`PR_SET_DUMPABLE=0` or runtime equivalent); `notes` field discarded immediately on receipt (not needed).
+Controller/Broker structures contain only opaque `entry_id`/`item_ref`/subcontext identifiers, owner/browser context, authoritative connection transport epoch, real Chrome tab ID/document/frame/origin binding, exclusive operation ownership, durable intent and bounded receipts. The runtime authenticates each subcontext's full owner tuple; model arguments cannot choose one. They do not contain `SecretItemBuffers`, raw item IDs or credential comparison dictionaries. Per-subcontext operation history may disappear on teardown; its old identifiers then remain unavailable and cannot be replayed into another context. Authoritative transport teardown fences the whole epoch.
 
-Notes on PSK: the PSK token is entered once, used for the NNpsk2 handshake [V], then SHOULD be deleted (`psk_enc = NULL`) once `noise_state_enc` is persisted; re-pairing requires a new token.
+Receiver memory handling uses non-serializable owned secret buffers and best-effort explicit wiping; unused `notes` are discarded immediately. Browser code cannot assume Bun/Node globals or host `mlock`/`PR_SET_DUMPABLE` APIs. Validate Chromium process/profile isolation, crash-dump/debug restrictions and memory-canary behavior in the supported deployment. No claim of complete JavaScript heap erasure follows from `.fill(0)` or dropping references. Host `SecretBytes` remains useful for existing key primitives and fixtures, but the selected target does not put approved item payloads in the host process.
 
-Lifecycle: create the metadata row in `pairing` without keys; secure token submission creates the encrypted key child. Commit successful `connected` state only with non-null peer fingerprint and persisted identity/Noise state, then erase PSK. Pairing failure deletes the key child; an owner-authorized retry reuses that failed metadata row with fresh keys and a new pairing generation, avoiding owner/label uniqueness conflicts. Disconnect records `disconnect_requested_at` before any asynchronous work. Disconnect/revoke first fences the connection against new operations, invalidates active protocol IDs, cancels broker input, zeroizes live buffers, and deletes the key child within the existing 5 s target; if an executor cannot acknowledge, prevent its browser access and report disconnect still pending rather than falsely reporting erasure complete. This is a visible miss of the 5 s requirement, with an alert; it is not successful erasure or an approved waiver. The pending marker is operation metadata, not a connection-health state; status guidance is unavailable and all request/fill paths reject it until verified completion. Clear the marker only after cleanup and the disconnected transition commit.
+PSK and key bootstrap: secure card ingress must deliver pairing material only through a reviewed receiver-bound channel. Receiver-generated identity/Noise state may be persisted only as encrypted envelopes under the approved external key policy. Bootstrap, endpoint pinning, per-owner/context key binding and receiver-only unwrap delivery remain explicit production gates; a Cloudflare administrator or mutable D1 authorization row is not an external root of authority. After paired state and encrypted Noise state commit, erase PSK (`psk_enc = NULL`); re-pairing requires a new token. This remains Bitwarden PSK/Noise, not the reference provider's OAuth protocol.
+
+Lifecycle: create `pairing` metadata without keys. Reviewed secure token submission creates the encrypted key child; commit `connected` only with receiver capability/epoch binding, non-null peer fingerprint and persisted identity/Noise envelopes. Pairing failure deletes the key child; owner retry reuses the failed metadata row with fresh keys and pairing generation. Disconnect records `disconnect_requested_at` before asynchronous work, fences requests and old receiver epochs, abandons active protocol IDs, cancels broker input and instructs receiver cleanup/key deletion within 5 s. If controller or receiver cannot acknowledge, keep browser access fenced/quarantined and report cleanup pending with an alert, not verified erasure. Retain only minimal encrypted recovery material needed to complete revocation. Clear the operation marker only after acknowledged cleanup and disconnected-state commit; it is not a new connection-health state.
 
 Retention remains a proposed policy, not an authorized deletion job: audit 90 days; grant metadata/outbox 30 days; strip connection metadata within 24 h of disconnect. A separate ID-only tombstone (connection_id, user_id, disconnected_at) may remain for 30 days; delete the main row with grant `connection_id` set NULL, preserving grant ownership fields. Audit records have no required foreign key to deleted connections. Do not retain duplicate key-bearing copies in tombstones.
 
 Deleting the live key row does **not** prove erasure from DB backups. Backup retention and cryptographic erasure require security/data-owner approval before production. A restore must fence all restored credentials/connections until reconciled with an independent disconnect/revocation record; absent that record, require re-pairing before serving any restored connection. No claim of five-second backup erasure is made.
 
-Single-writer rule: assign one executor owner per connection and one browser operation owner. Transfer ownership only after the previous executor is fenced from relay/browser access; a DB lease alone is insufficient if an expired owner can still emit input. Persist changed Noise state before handing ownership over; if safe recovery cannot be established, mark reconnect required instead of starting two owners. The platform-specific fencing mechanism must pass crash/partition tests before activation.
+Single-writer rule: assign one authoritative receiver transport/key epoch per user-owned connection, serving separately authenticated isolated operation subcontexts for its conversations/agents/browsers. Each request/grant and raw mapping belongs to exactly one full owner tuple/subcontext; one controller/Broker operation owns each browser/grant. Concurrent subcontexts do not duplicate Noise state, open additional relay transports or implicitly transfer ownership. Cancellation or loss of one subcontext fences only its work; whole-connection disconnect/revoke or authoritative epoch loss fences all subcontexts. Actual managed-browser multiplexing, private-channel identity and cross-browser tab/observation isolation must be proven; an incapable runtime returns `FEATURE_UNAVAILABLE` rather than silently serializing the preserved concurrent-agent MVP or requiring per-bot connections. Transfer the authoritative epoch only after the previous transport/controller is fenced from relay and browser input; a DB lease alone is insufficient. Transfer encrypted Noise state only through reviewed receiver key bootstrap, never by returning plaintext keys/items to the host controller. If fencing or secure key recovery is uncertain, require re-pairing instead of starting two owners. Persist metadata intent before dispatch; receiver operation IDs permit a recorded bounded receipt or an unavailable result, never duplicate input/submit. MV3 suspension/restart, partition and ownership-transfer tests are activation gates.
 
-Notifications: state/revision and `credential_notification` insertion share a DB transaction. Deliver one change without waiting for sibling grants; dispatch reloads current state and absolute expiry, emits only metadata, and retries with the same event id. Consumers ignore stale revisions. Expire credentials against executor monotonic deadlines; delivery and wall-clock changes never extend TTL. On executor recovery, an active grant with `submission_outcome:pending` and persisted submission intent becomes `consumed` with `SUBMISSION_UNKNOWN`, even if dispatch cannot be proved; already terminal grants remain immutable and acknowledged earlier multi-step submissions are not reclassified as uncertain; other lost granted buffers become `revoked`/`GRANT_GONE` and pending requests become `error`/`GRANT_GONE`. Reconcile these records before allowing fills; no credential state is reconstructed from metadata.
+Notifications: state/revision and `credential_notification` insertion share a DB transaction. Deliver one change without waiting for sibling grants; dispatch reloads current state and absolute expiry, emits only metadata, and retries with the same event id. Consumers ignore stale revisions. Expire credentials against receiver monotonic deadlines and original absolute expiry; delivery, worker suspension and wall-clock changes never extend TTL. Authoritative transport/controller recovery first fences old messages and pending request IDs in every subcontext of its epoch; isolated subcontext/browser loss fences only that subcontext. On recovery, an affected active grant with `submission_outcome:pending` and persisted submission intent becomes `consumed` with `SUBMISSION_UNKNOWN`, even if dispatch cannot be proved; already terminal grants remain immutable and acknowledged earlier multi-step submissions are not reclassified as uncertain; other lost receiver grants become `revoked`/`GRANT_GONE` and pending requests become `error`/`GRANT_GONE`. Reconcile these records before allowing fills; no credential state is reconstructed from metadata.
 
 ## 7.3 Sequence flows
+
+All flows are proposed receiver-profile behavior; sample fixtures can exercise the contracts now, while real-vault use requires the capability, fresh-approval and key-bootstrap gates in chapter 13. Internal adapter operations are project-owned, not new upstream Bitwarden endpoints.
 
 ### 7.3.1 Connect (PSK token)
 
@@ -170,32 +196,38 @@ Notifications: state/revision and `credential_notification` insertion share a DB
 sequenceDiagram
   autonumber
   participant U as User
-  participant UC as Bitwarden UserClient (aac listen)
+  participant UC as Bitwarden UserClient
   participant A as Agent
   participant TS as Tool Service
   participant BP as BitwardenProvider
-  participant FE as Fill Executor
+  participant C as Host Fill Controller
+  participant E as Restricted receiver
   participant R as Relay
   A->>TS: GetCredentialProviderStatus
   TS-->>A: route offer_connect:bitwarden
   A->>TS: RequestBitwardenConnect{label}
   TS->>BP: createPendingConnection
-  BP-->>TS: card spec (secure token field)
-  TS-->>A: {ok,status:card_shown}  (turn continues)
-  U->>UC: start UserClient, unlock, create pairing token
-  U->>BP: submit token via card secure field (never via chat)
-  BP->>FE: pair(token, connection_id)
-  FE->>R: WS connect + challenge/sign (Ed25519)
-  FE->>R: Send(handshake-init, psk_id) to UC fingerprint
-  R->>UC: relay
+  BP->>C: Validate receiver capability and trusted browser context
+  C->>E: getCapabilities via authenticated private channel
+  E-->>C: Build readiness and restricted profile metadata
+  BP-->>TS: Card spec with secure token field
+  TS-->>A: card_shown - turn continues
+  U->>UC: Unlock and create pairing token
+  U->>E: Secure token via reviewed receiver-only ingress
+  E->>R: WS connect and Ed25519 challenge response
+  E->>R: Send handshake-init and psk_id to paired fingerprint
+  R->>UC: Relay ciphertext
   UC-->>R: handshake-response
-  R-->>FE: relay
-  FE-->>BP: paired(peer_fingerprint, noise_state)
-  BP->>BP: persist encrypted, state=connected, clear declined
-  BP-->>A: resume event credential_provider_connected
+  R-->>E: Relay ciphertext
+  E-->>BP: Paired receipt and receiver-bound encrypted key envelopes
+  BP->>BP: Commit connected epoch and clear declined
+  E->>E: Erase transient PSK after paired-state commit
+  BP-->>A: credential_provider_connected resume event
   A->>TS: GetCredentialProviderStatus
   TS-->>A: route use_provider:bitwarden
 ```
+
+A usable connection additionally requires reviewed artifact/channel identity and external key authorization; an extension name, successful Noise handshake or mutable metadata alone is insufficient. Secure card ingress and receiver bootstrap are planned capabilities, not implemented platform APIs.
 
 ### 7.3.2 Request + approve + fill
 
@@ -205,34 +237,45 @@ sequenceDiagram
   participant A as Agent
   participant TS as Tool Service
   participant BP as BitwardenProvider
-  participant FE as Fill Executor
+  participant C as Host Fill Controller and Broker
+  participant E as Restricted receiver
   participant UC as UserClient
   participant U as User
-  participant BR as Box browser
-  A->>BR: open sign-in page (computerUse)
+  participant BR as Bound browser document
+  A->>C: Open sign-in page through brokered computerUse
   A->>TS: RequestBitwardenLogins{goal, logins[{website,reason}]}
-  TS->>BP: authenticate context, validate host binding SEC-13, limits, approval policy
-  BP->>BP: create grants state=pending, audit request
-  BP-->>A: {ok, request_id, grants[{entry_id,state:pending}]}
-  BP->>U: companion card "Waiting for approval in Bitwarden for host"
-  BP->>FE: send credential-request{query:{domain}, requestId}
-  FE->>UC: E2E credential-request
-  UC->>U: prompt (approve? which item?)
-  U->>UC: approve
-  UC-->>FE: credential-response{credential, requestId}
-  FE->>FE: verify requestId, origin vs credential.uri (SEC-7), store in memory TTL
-  FE-->>BP: granted(entry_id) metadata only
-  BP->>BP: transaction state=granted, expires_at, revision + outbox event
-  BP-->>A: per-grant credential_approval{event_id, results:[state,revision]}
+  TS->>BP: Authorize context and validate host limits and approval profile
+  BP->>BP: Create pending grant metadata and audit request
+  BP-->>A: request_id and pending entry_id values
+  BP->>U: Metadata-only waiting companion card
+  BP->>C: beginRequest with authenticated context and opaque IDs
+  C->>E: Request bound to owner browser session and epoch
+  E->>UC: E2E credential-request with domain query and requestId
+  UC->>U: Fresh human item-selection prompt
+  U->>UC: Approve this release
+  UC-->>E: Encrypted credential-response
+  E->>E: Validate active request epoch and credential origin
+  E->>E: Hold released item under original absolute TTL
+  E-->>C: Correlated opaque grant and absolute expiry
+  C-->>BP: Metadata receipt only
+  BP->>BP: Commit granted revision and outbox atomically
+  BP-->>A: Current per-grant approval notification
   A->>TS: FillCredential{entry_id, site}
-  TS->>BP: fill(entry_id)
-  BP->>FE: fill
-  FE->>BR: claim browser + grant, mask, pin document, revalidate, fill, submit once, clear residue
-  FE->>FE: zeroize (complete=true)
-  FE-->>BP: submitted
-  BP-->>A: {ok, submitted:true, fields_filled}
-  A->>BR: verify page state (signed in?)
+  TS->>C: Authorize and claim grant and browser operation
+  C->>C: Commit unique intent and exclude agent observations
+  C->>E: fillGrantedLogin opaque operation and trusted target binding
+  E->>E: Revalidate epoch TTL document origin fields and destination
+  E->>BR: Receiver-internal input and requested single submit
+  E->>BR: Clear inserted values and verify cleanup
+  E->>E: Consume item or retain same-workflow complete:false item
+  E-->>C: Bounded outcome and cleanup receipt
+  C->>C: Validate receipt then resume observations or quarantine
+  C-->>BP: submitted and allow-listed outcome fields
+  BP-->>A: ok and submitted and fields_filled
+  A->>C: Separate site-specific signed-in verification
 ```
+
+The controller commits potential-submission intent before dispatching a submitting operation. Receiver duplicates return a recorded bounded receipt or an unavailable result, never repeat input or submission. Lost acknowledgment after possible submit consumes the grant with `SUBMISSION_UNKNOWN`; unknown cleanup withholds inspection and receiver teardown requires browser quarantine/discard. `complete:false` retains only this released item for stages of the same origin-bound workflow under its unchanged expiry; every later release needs a fresh approval.
 
 ### 7.3.3 Denied / timeout / offline
 
@@ -240,23 +283,29 @@ sequenceDiagram
 sequenceDiagram
   participant A as Agent
   participant BP as BitwardenProvider
-  participant FE as Fill Executor
+  participant C as Host Fill Controller
+  participant E as Restricted receiver
   participant UC as UserClient
   A->>BP: RequestBitwardenLogins
-  alt peer offline at call time
-    BP-->>A: ok:false USER_CLIENT_OFFLINE (retryable, wait_user_client)
-  else user denies
-    FE->>UC: credential-request
-    UC-->>FE: error user-rejected (or free-text error mapped)
-    BP-->>A: note state=denied, APPROVAL_DENIED
-  else no answer 180 s
-    BP->>FE: abandon requestId
-    BP-->>A: note state=timed_out, APPROVAL_TIMEOUT
+  alt Managed presence is authenticated online:false
+    BP-->>A: USER_CLIENT_OFFLINE with wait_user_client
+  else User denies
+    C->>E: beginRequest for current epoch
+    E->>UC: E2E credential-request
+    UC-->>E: Encrypted rejection
+    E-->>C: Correlated denied metadata
+    C-->>BP: Final denial receipt
+    BP-->>A: denied and APPROVAL_DENIED
+  else No answer within approval deadline
+    C->>E: Abandon requestId and fence its response
+    BP-->>A: timed_out and APPROVAL_TIMEOUT
   end
-  A->>A: fall back to Secure Form (sign-in skill step 3)
+  A->>A: Use separate Secure Form fallback
 ```
 
-Protocol v0 error mapping (errors are free-form strings [V]; until structured errors exist): lower-case, match substrings `reject|denied|declin` -> `APPROVAL_DENIED`; `not found|no match` -> `CREDENTIAL_NOT_FOUND`; `ambiguous|multiple` -> `CREDENTIAL_AMBIGUOUS`; `locked` -> `USER_CLIENT_LOCKED`; `forbidden|unauthor` -> auth-fail counter++; anything else -> `PROTOCOL_ERROR`. Replace with enum when Bitwarden ships it (`not-found, ambiguous, user-rejected, locked, forbidden, internal` per editor note).
+Unknown stock-relay presence is `null`, not proof of offline; a request can time out normally. Controller and receiver independently enforce the original 180 s default approval deadline (configured 30..600 s), including worker suspension. Status polling stops at final states; denial cannot trigger another request without fresh direct owner authorization.
+
+Protocol v0 error mapping remains bounded: lower-case free-form provider errors and match `reject|denied|declin` to `APPROVAL_DENIED`, `not found|no match` to `CREDENTIAL_NOT_FOUND`, `ambiguous|multiple` to `CREDENTIAL_AMBIGUOUS`, `locked` to `USER_CLIENT_LOCKED`, and `forbidden|unauthor` to the auth-failure counter; other errors become `PROTOCOL_ERROR`. Never return the raw error. Stock `aac v0.11.0` can collapse multiple matches and invalid cached sessions to not-found; do not infer unavailable distinctions or an unlock prompt. A future structured upstream enum requires compatibility review before replacing this mapping.
 
 ### 7.3.4 Disconnect / revoke
 
@@ -265,14 +314,26 @@ sequenceDiagram
   participant U as User
   participant UI as Settings UI
   participant BP as BitwardenProvider
-  participant FE as Fill Executor
+  participant C as Host Fill Controller and Broker
+  participant E as Restricted receiver
   U->>UI: Disconnect Bitwarden
-  UI->>BP: disconnect(connection_id)
-  BP->>FE: close session, zeroize all grants of connection
-  FE-->>BP: done
-  BP->>BP: delete keys/noise state, state=disconnected, audit
-  BP-->>UI: ok (<=5 s)
+  UI->>BP: Owner-authorized disconnect
+  BP->>BP: Commit disconnect fence before asynchronous cleanup
+  BP->>C: Fence epoch and cancel browser input
+  C->>E: revokeSession and discard transient grants
+  alt Cleanup acknowledged within 5 seconds
+    E-->>C: Bounded cleanup acknowledgment
+    C-->>BP: Cleanup verified
+    BP->>BP: Delete live keys and commit disconnected audit
+    BP-->>UI: Disconnected
+  else Cleanup unavailable or uncertain
+    C->>C: Keep browser fenced or quarantined
+    BP->>BP: Keep revocation recovery fence and raise alert
+    BP-->>UI: Cleanup pending - no erasure claim
+  end
 ```
+
+Restore reconciliation uses an independent revocation authority; restored rows cannot clear the fence. Minimal encrypted recovery material retained for remote cleanup is unavailable for new credential requests. Live-key deletion is not backup erasure.
 
 ### 7.3.5 Sign-up save (P2)
 
@@ -280,24 +341,30 @@ sequenceDiagram
 sequenceDiagram
   participant A as Agent
   participant BP as BitwardenProvider
-  participant FE as Fill Executor
+  participant C as Host Fill Controller
+  participant E as Restricted receiver
   participant UC as UserClient
   participant U as User
-  participant BR as Box browser
   A->>BP: RequestBitwardenSaveLogin{site, username_ref, password_rules}
-  BP->>FE: resolve owner-bound secure username_ref, generate(rules)
-  FE->>UC: credential-create{uri, username, password, collection_hint} (needs D-3)
-  UC->>U: approve creating item?
-  U->>UC: approve (choose collection)
-  UC-->>FE: created{credentialId}
-  BP-->>A: save outcome created, grant state=granted, kind=new_login
-  A->>BP: FillCredential{entry_id, mode: fill_new_password}
-  FE->>BR: fill username + password + confirm, submit
+  BP->>C: Authorize opaque secure reference and P2 capability
+  C->>E: Resolve through reviewed receiver-only ingress and generate
+  E->>UC: Approved versioned P2 create request - requires D-3
+  UC->>U: Approve creating item and choose collection
+  U->>UC: Fresh approval
+  UC-->>E: Encrypted confirmed creation
+  E-->>C: Created outcome and opaque granted reference
+  C-->>BP: Metadata only
+  BP-->>A: created outcome with granted new_login entry_id
+  A->>BP: FillCredential{entry_id, mode:fill_new_password}
+  BP->>C: Ordinary intent and observation-exclusion path
+  C->>E: Opaque target-bound fill operation
+  E->>E: Fill submit and cleanup under ordinary grant rules
 ```
-The item stays after submission. `created` is a vault-write outcome, not a grant state. `regenerate_for` is allowed only before any submission intent; once a submit may have occurred, return `SIGNUP_ALREADY_COMPLETED` and ask the user to verify account state. The executor does not infer nonexistence of a remote account from page text. Replacement additionally requires approved protocol write/update semantics; otherwise `FEATURE_UNAVAILABLE`, no overwrite.
+
+The item stays after submission. `created` is a vault-write outcome, not a grant state. `regenerate_for` is allowed only before any submission intent; once a submit may have occurred, return `SIGNUP_ALREADY_COMPLETED` and ask the user to verify account state. The receiver/controller do not infer nonexistence of a remote account from page text. Replacement additionally requires approved protocol write/update semantics; otherwise `FEATURE_UNAVAILABLE`, no overwrite. Password generation and raw item IDs stay receiver-internal; neither the model nor host controller receives them.
 
 ### 7.3.6 Headless routine
-Same as 7.3.2 with `agent_id`=routine; no human -> `APPROVAL_TIMEOUT`. The routine definition stores `requires_attendance: true` when it uses Bitwarden (so the owner is warned).
+Same as 7.3.2 with `agent_id`=routine; no human -> `APPROVAL_TIMEOUT`. The routine definition stores `requires_attendance: true` when it uses Bitwarden. Prior-run approvals and receiver grants never become standing release permission.
 
 ## 7.4 State machines
 
@@ -307,8 +374,8 @@ Same as 7.3.2 with `agent_id`=routine; no human -> `APPROVAL_TIMEOUT`. The routi
 stateDiagram-v2
   [*] --> pairing: RequestBitwardenConnect (card shown)
   pairing --> awaiting_verification: rendezvous code entered (P2)
-  awaiting_verification --> connected: fingerprint confirmed + handshake ok
-  pairing --> connected: PSK handshake ok
+  awaiting_verification --> connected: fingerprint confirmed and handshake and receiver profile ok
+  pairing --> connected: PSK handshake and reviewed receiver profile ok
   pairing --> unconnected: token invalid/expired/timeout (10 min)
   unconnected --> pairing: owner retries same metadata row, fresh keys/generation
   unconnected --> disconnected: owner cancel/disconnect
@@ -325,7 +392,7 @@ stateDiagram-v2
   revoked --> pairing: user re-pairs
   disconnected --> [*]
 ```
-Rules: a non-null `disconnect_requested_at` fences requests/fills with `CONNECTION_REVOKED` and status guidance `unavailable`, regardless of pairing health. Only `connected` with verified fresh-approval enforcement and no denial pause accepts real-vault requests; unverified enforcement returns `APPROVAL_POLICY_UNVERIFIED` and is a production activation blocker. Paused connections return `RATE_LIMITED` with remaining `retry_after_s`; pause does not change pairing health. Only an authenticated user-owner Settings action or expiry clears the pause; see 6.8. Otherwise only `connected` accepts new credential requests; `degraded` returns `USER_CLIENT_OFFLINE`/`RELAY_UNAVAILABLE`; entering `revoked`/`disconnected` zeroizes grants; internal state `revoked` (including `noise_desync`) is surfaced as `state: "reconnect_required"` in `GetCredentialProviderStatus` (G-11). On transient KMS failure: live connections continue using cached in-memory Noise state; cold-start KMS failure returns `INTERNAL` (`retryable: true`) without transitioning to `revoked` (G-11). Transition table is exhaustive; any other transition is a bug and MUST raise an alert.
+Rules: a non-null `disconnect_requested_at` fences requests/fills with `CONNECTION_REVOKED` and status guidance `unavailable`, regardless of pairing health. Only `connected` with current initialized receiver/session epoch, reviewed key authority, verified fresh-approval enforcement and no denial pause accepts real-vault requests; unverified enforcement returns `APPROVAL_POLICY_UNVERIFIED` and is a production activation blocker. Paused connections return `RATE_LIMITED` with remaining `retry_after_s`; pause does not change pairing health. Only an authenticated user-owner Settings action or expiry clears the pause; see 6.8. Otherwise only `connected` accepts new credential requests; `degraded` returns `USER_CLIENT_OFFLINE`/`RELAY_UNAVAILABLE`; entering `revoked`/`disconnected` zeroizes grants; internal state `revoked` (including `noise_desync`) is surfaced as `state: "reconnect_required"` in `GetCredentialProviderStatus` (G-11). On transient KMS failure, a live receiver may continue using its cached Noise state only while the reviewed key policy still confirms its authority; unknown revocation/authorization keeps work fenced. Cold-start KMS failure returns `INTERNAL` (`retryable:true`) without transitioning to `revoked` (G-11). No keys or credential payloads are exported to the controller as a recovery fallback. Missing/incompatible receiver capability instead returns `FEATURE_UNAVAILABLE`. Transition table is exhaustive; any other transition is a bug and MUST raise an alert.
 
 ### 7.4.2 Grant
 
@@ -343,11 +410,11 @@ stateDiagram-v2
   pending --> timed_out: 180 s
   pending --> not_found: no match
   pending --> ambiguous: multiple matches
-  pending --> error: protocol/origin/other/executor loss
+  pending --> error: protocol/origin/other/controller or receiver loss
   pending --> cancelled: user cancels / conversation ends / disconnect
   granted --> consumed: complete=true, submission uncertain, or unsafe partial fill
   granted --> expired: TTL
-  granted --> revoked: disconnect / revoke / conversation end / executor loss
+  granted --> revoked: disconnect / revoke / conversation end / controller or receiver loss
   denied --> [*]
   timed_out --> [*]
   not_found --> [*]
@@ -358,24 +425,24 @@ stateDiagram-v2
   expired --> [*]
   revoked --> [*]
 ```
-Terminal states are immutable. **First-terminal-response-wins (G-05):** because the relay fans out `Send` to all connected devices sharing a UserClient fingerprint (`protocol-v0.md` §3.3), once a grant leaves `pending`, `Fill Executor` removes `proto_request_id` from its active map and silently drops (and zeroizes) any subsequent `credential-response` for that `proto_request_id`. `granted --> granted` is allowed after a successfully completed `complete:false` step (multi-step), TTL not extended. Explicit `complete:true` consumes username-only too; omitted `complete` defaults false only for username-only. `FILL_IN_PROGRESS` is transient exclusive ownership, not a grant state. A submission with uncertain acknowledgement consumes the grant and returns `SUBMISSION_UNKNOWN`; never replay automatically. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
+Terminal states are immutable. **First-terminal-response-wins (G-05):** because the relay fans out `Send` to all connected devices sharing a UserClient fingerprint (`protocol-v0.md` §3.3), once a grant leaves `pending`, the receiver removes `proto_request_id` from its active map and silently discards any subsequent `credential-response` for that `proto_request_id`. `granted --> granted` is allowed after a successfully completed `complete:false` step within the same origin-bound login workflow; it retains the already released item under the original absolute TTL, not standing permission to fetch it again. Each stage has a distinct single-dispatch operation ID. Receiver/controller restart invalidates the old epoch and its pending protocol IDs before recovery. No credential payload or raw item mapping is restored from storage. Explicit `complete:true` consumes username-only too; omitted `complete` defaults false only for username-only. `FILL_IN_PROGRESS` is transient exclusive ownership, not a grant state. A submission with uncertain acknowledgement consumes the grant and returns `SUBMISSION_UNKNOWN`; never replay automatically. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
 
 ## 7.5 Security invariants (testable)
 
 | ID | Invariant |
 |----|-----------|
-| INV-1 | `credential_grant`, `credential_audit`, logs, metrics and all tool results never contain a credential field value, UserClient item id, item title, or URI path/query. |
-| INV-2 | The Fill Executor process AND the box browser's CDP control plane are not readable/reachable by the agent's tools (separate uid/namespace; no shared FS; no ptrace; no env sharing; CDP isolated on host-only socket/namespace, G-09). |
-| INV-3 | Credential executor buffers expire by their original TTL (<= 900 s); conversation-end notification fences further use immediately and clears buffers within the specified cleanup deadline (AC-6.3). Every terminal state zeroizes buffers; browser residue follows 6.5 cleanup/redaction rules. |
-| INV-4 | A fill only happens when active-tab origin == `website_origin` of the grant (scheme, host, port) and scheme is https. |
-| INV-5 | One approval releases exactly one credential for one request; the executor never re-sends a request without a new `proto_request_id` and new approval. |
+| INV-1 | `credential_grant`, `credential_audit`, logs and metrics never contain a credential field value, UserClient item id, item title or URI path/query. Tool results have the same prohibition except the explicitly opted-in `SearchBitwardenItems` projection may return its sanitized display `name` and registrable `hosts[]` under SEC-20; this exception permits no secret/raw ID or item-title persistence/logging. |
+| INV-2 | The host controller/Broker, receiver memory/profile and browser CDP/extension control plane are inaccessible to agent tools. A private worker-control channel is not a generic CDP proxy; no credential values enter its commands or receipts (SEC-3, SEC-9). |
+| INV-3 | Receiver credential buffers expire at their original TTL (<=900 s); conversation-end fences use immediately and clears buffers within AC-6.3. Complete/terminal states discard receiver buffers; browser residue must be cleared or observation remains blocked/quarantined under 6.5. |
+| INV-4 | Each input and submit is bound to the current receiver session/epoch, real Chrome tab, document generation, frame and exact HTTPS grant origin; replacement targets never inherit authorization. |
+| INV-5 | One fresh approval releases one item for one request/login workflow. A same-workflow complete:false stage retains that item under its original TTL; every new release requires a new protocol request ID and fresh approval. |
 | INV-6 | The pairing token/PSK/identity seed are write-only in every API and UI, encrypted at rest, deleted on disconnect. |
-| INV-7 | Executor outputs to the backend are limited to an allow-list schema (`granted|denied|...`, `submitted`, `fields_filled`, error codes). |
+| INV-7 | Receiver outputs to controller/backend use only the allow-listed metadata schema (state, opaque references, expiry, submission/cleanup outcome, field names and error codes). Values and value-comparison dictionaries remain receiver-internal. |
 | INV-8 | Prompt/page content cannot change `website`, `entry_id`, or the target of a fill: the tool service binds them from validated parameters and browser state only. |
-| INV-9 | Redaction starts before credential input; password inputs remain redacted in screenshots, DOM/value attributes and accessibility snapshots outside fill windows. Any field receiving credential material remains sensitive until cleared or its document is destroyed; if redaction/cleanup cannot be confirmed, withhold snapshots of that document. |
-| INV-10 | No code path writes executor memory to disk (core dumps off, no debug dumps, no heap snapshot endpoints in prod). |
-| INV-11 | Fill, repick and Cancel verify the authenticated user/conversation/agent/browser tuple; entry IDs never authorize access by possession alone. |
-| INV-12 | One executor owns a connection and one operation owns a browser/grant; a stale owner is fenced before ownership transfer. |
+| INV-9 | Broker observation exclusion begins before input and includes screenshots, DOM/value attributes, accessibility and events. Filled fields remain sensitive until confirmed cleared or their document is destroyed; unknown cleanup withholds inspection and receiver teardown quarantines/discards the browser context. |
+| INV-10 | No approved credential payload or raw item mapping is persisted, serialized into diagnostics or written through heap/core/browser-profile dumps. Encrypted connection-key envelopes have the separate SEC-4 lifecycle; receiver memory cleanup is tested without claiming total JavaScript heap erasure. |
+| INV-11 | Live fill, repick and Cancel verify the authenticated user/conversation/agent/browser tuple, isolated receiver subcontext and current authoritative transport epoch; entry IDs never authorize access by possession alone. Owner-authorized durable `SUBMISSION_UNKNOWN` replay is a metadata-only lookup and retains the 6.5 precedence exception before epoch/capability checks. |
+| INV-12 | One authoritative transport/key epoch owns a user connection and serves independently authenticated isolated subcontexts; one controller/Broker operation owns each browser/grant. Subcontext operations do not transfer transport ownership or invalidate another live context. Whole-connection ownership transfer fences previous owners first; durable unique intent precedes dispatch and replay never repeats input/submit. |
 
 ## 7.6 Audit event types
 `connect_started`, `connect_succeeded`, `connect_failed`, `heartbeat_lost`, `heartbeat_restored`, `revoked`, `disconnected`, `request_created`, `request_approved`, `request_denied`, `request_timed_out`, `request_failed`, `fill_attempted`, `fill_submitted`, `fill_failed`, `fill_submission_unknown`, `grant_expired`, `grant_revoked`, `save_requested` (P2), `save_created` (P2), `preference_changed`, `request_cancelled`, `requests_paused`, `requests_resumed`. Fields only those in `credential_audit`.
@@ -384,8 +451,8 @@ Terminal states are immutable. **First-terminal-response-wins (G-05):** because 
 
 | # | Case | Required behaviour |
 |---|------|--------------------|
-| E-1 | Login page on `accounts.example.com`, item saved under `example.com` | Query `domain` = `accounts.example.com`; UserClient responder normalizes (eTLD+1) per vendor policy [V]; executor check SEC-7 uses registrable domain (note G-02: `aac` v0.11.0 `bitwarden.rs` returns only `uris[0]`, so multi-URI items across different registrable domains fail SEC-7 until upstream returns the matched URI) |
-| E-2 | Two-step (identifier-first) login | Use `mode:"username_only"` with `complete:false`, then `password_only` |
+| E-1 | Login page on `accounts.example.com`, item saved under `example.com` | Query `domain` = `accounts.example.com`; UserClient responder normalizes (eTLD+1) per vendor policy [V]; receiver check SEC-7 uses registrable domain (note G-02: `aac` v0.11.0 `bitwarden.rs` returns only `uris[0]`, so multi-URI items across different registrable domains fail SEC-7 until upstream returns the matched URI) |
+| E-2 | Two-step (identifier-first) login | Use `mode:"username_only"` with `complete:false`, then `password_only`; intermediate stages retain only the same item/original expiry, final complete:true consumes it, and each operation is single-dispatch |
 | E-3 | Page loads form late/SPAs | Wait up to 5 s for form via MutationObserver; else `NO_LOGIN_FORM` |
 | E-4 | Page redirects to another origin between grant and fill | `HOST_MISMATCH`, grant stays until TTL |
 | E-5 | Login inside same-origin iframe | Allowed; cross-origin iframe -> `UNSUPPORTED_PAGE` |
@@ -393,10 +460,10 @@ Terminal states are immutable. **First-terminal-response-wins (G-05):** because 
 | E-7 | Password field with `maxlength` smaller than password | Fill fails -> `FILL_FAILED`; agent advises user (cannot be fixed by agent) |
 | E-8 | TOTP window about to roll | Wait for next window (AC-9.3) |
 | E-9 | UserClient replies after TTL/abandon | Drop (unknown/abandoned `requestId`), count metric |
-| E-10 | Replay or out-of-window message | Dropped by Noise replay window (`MAX_MESSAGE_AGE` = 86,400 s / 24 h past; `CLOCK_SKEW_TOLERANCE` = 60 s future [V]) and counted. Because `seen_nonces` is in-memory only and cleared on restart, Fill Executor also rejects any `credential-response` whose `requestId` is not in its active pending map (G-06). |
+| E-10 | Replay or out-of-window message | Dropped by Noise replay window (`MAX_MESSAGE_AGE` = 86,400 s / 24 h past; `CLOCK_SKEW_TOLERANCE` = 60 s future [V]) and counted. Because `seen_nonces` is in-memory only and cleared on restart, the receiver also rejects any `credential-response` whose `requestId` is not in its active pending map (G-06). |
 | E-11 | 24 h rekey boundary | Automatic rekey chain [V]; if gap > 1024 intervals (`MAX_REKEY_GAP`) or `c < recv_rekey_counter` -> `Desynchronized` -> transition to `revoked` (`revoke_reason: "noise_desync"`, surfaced as `reconnect_required` since PSK is deleted after pairing, G-11) |
-| E-12 | Executor crash/restart | Fence old owner; consume an active grant with unresolved submission intent as SUBMISSION_UNKNOWN; preserve known outcomes and terminal states; reconcile other lost pending grants to error/GRANT_GONE and live granted grants to revoked/GRANT_GONE with state notifications; recover connection keys only from provider_connection_key, or require re-pairing if fencing/state recovery is uncertain |
-| E-13 | Two agents request same site concurrently | Separate owner-bound grants and approvals; no merge or cross-agent repick; browser fills serialize with FILL_IN_PROGRESS on contention |
+| E-12 | Receiver/MV3 or controller crash/restart | Authoritative transport/controller loss fences every subcontext in its epoch; isolated operation-context/browser loss fences only that context without transferring transport ownership. For affected grants consume unresolved submission intent as SUBMISSION_UNKNOWN, preserve known outcomes/terminal states, and reconcile other lost pending/granted grants to error/revoked with GRANT_GONE and notifications. Never restore credential payloads/raw mappings; recover encrypted connection state only through reviewed receiver-bound key authority or require re-pairing. Unknown document cleanup quarantines/discards the affected browser context before agent control |
+| E-13 | Two agents request same site concurrently | One user-owned connection/transport epoch serves independent authenticated receiver subcontexts and grants/approvals; no merge, copied Noise state or cross-agent repick/cancel. Distinct browsers may proceed independently; fills sharing a browser serialize with FILL_IN_PROGRESS. Whole disconnect fences all subcontexts. Multiplexing/isolation proof is a capability gate, not a silently serialized MVP |
 | E-14 | User approves after the conversation ended | Credential dropped immediately; audit `request_failed` |
 | E-15 | Token pasted in chat | Redact, reject, instruct to regenerate (SEC-5) |
 | E-16 | Clock skew > 60 s | Messages rejected [V]; surface `PROTOCOL_ERROR` and metric `clock_skew` |
@@ -410,9 +477,9 @@ Terminal states are immutable. **First-terminal-response-wins (G-05):** because 
 
 Status: **PROVISIONAL, custom Grok Bot design**, not an upstream Agent Access capability. Evidence tier C: derives the smallest query-based extension from G-01/ADR-007; wire compatibility and scale are unvalidated. Production relay selection stays gated on a stock-`aac` interoperability test and relay security review.
 
-The executor uses this profile only for an explicitly configured, operator-controlled relay endpoint whose deployment advertises profile `grokbot-presence-v1` in its trusted configuration. A third-party relay defaults to stock v0; do not send speculative extension frames to discover support. No extension frame is sent to unmodified UserClients. `DeliveryFailed` and E2E ping are deferred; this version uses presence queries only.
+The receiver, orchestrated by its trusted controller, uses this profile only for an explicitly configured, operator-controlled relay endpoint whose deployment advertises profile `grokbot-presence-v1` in its trusted configuration. A third-party relay defaults to stock v0; do not send speculative extension frames to discover support. No extension frame is sent to unmodified UserClients. `DeliveryFailed` and E2E ping are deferred; this version uses presence queries only.
 
-Proposed JSON frames on the authenticated executor-to-managed-relay connection:
+Proposed JSON frames on the authenticated receiver-to-managed-relay connection (wire fields unchanged):
 ```json
 { "type": "PeerStatus", "profile": "grokbot-presence-v1", "request_id": "<opaque-query-id>", "fingerprint": "<paired-peer-fingerprint>" }
 ```
@@ -420,14 +487,14 @@ Proposed JSON frames on the authenticated executor-to-managed-relay connection:
 { "type": "PeerStatusResponse", "profile": "grokbot-presence-v1", "request_id": "<same-query-id>", "fingerprint": "<same-peer-fingerprint>", "online": true }
 ```
 
-The relay authenticates the executor identity using existing relay authentication and authorizes queries only for that connection's paired peer binding registered by the trusted control plane. A request outside the binding is rejected without revealing peer existence. The binding is removed on disconnect/revoke; a generic public fingerprint-presence lookup is not allowed. The concrete binding-registration mechanism is a build-time security prerequisite, not assumed available in upstream v0.
+The relay authenticates the receiver's Ed25519 relay identity and authorizes queries only for its paired UserClient binding registered by the trusted controller/control plane. That private registration must bind authenticated controller identity, connection, receiver identity/session epoch and paired peer; none comes from model arguments or a caller-controlled header. The registration/key-authorization mechanism is a production gate, not authority derived solely from mutable D1 metadata. A request outside the binding is rejected without revealing peer existence. The binding is removed on disconnect/revoke; a generic public fingerprint-presence lookup is not allowed. The concrete binding-registration mechanism is a build-time security prerequisite, not assumed available in upstream v0.
 
-Only a response matching an outstanding query ID, authenticated relay session and paired fingerprint updates the cache. `online:true` means at least one authenticated peer socket is live on the relay cluster, not that the vault is unlocked or approval is possible. Refresh every 45 s; a response ages out after 90 s (derived from the existing 45 s/two-miss policy). Query deadline is 5 s **provisional engineering default**; on deadline/malformed response or relay reconnection discard cached presence and expose `user_client_online:null`. A genuine authenticated `online:false` yields `degraded`/`USER_CLIENT_OFFLINE`; unknown presence does not assert offline and a request may time out normally. Relay connectivity failure still yields `RELAY_UNAVAILABLE`. Status performs no synchronous peer request.
+Only a response matching an outstanding query ID, authenticated relay session, current receiver epoch and paired fingerprint updates the receiver/controller metadata cache. The controller rejects receipts from stale/replaced receivers. Presence does not attest fresh approval or extend key authorization. `online:true` means at least one authenticated peer socket is live on the relay cluster, not that the vault is unlocked or approval is possible. Refresh every 45 s; a response ages out after 90 s (derived from the existing 45 s/two-miss policy). Query deadline is 5 s **provisional engineering default**; on deadline/malformed response or relay reconnection discard cached presence and expose `user_client_online:null`. A genuine authenticated `online:false` yields `degraded`/`USER_CLIENT_OFFLINE`; unknown presence does not assert offline and a request may time out normally. Relay connectivity failure still yields `RELAY_UNAVAILABLE`. Status performs no synchronous peer request.
 
-A single relay instance is the first interoperability test. Multiple instances must either share authenticated fingerprint-to-live-socket presence and routing, or route each paired executor/UserClient to the same instance; enable neither regional scale claims nor immediate offline guarantees until that topology is tested. A local-only socket map is insufficient for cluster-wide `online:false`.
+A single relay instance is the first interoperability test. Multiple instances must either share authenticated fingerprint-to-live-socket presence and routing, or route each paired receiver/UserClient to the same instance; enable neither regional scale claims nor immediate offline guarantees until that topology is tested. A local-only socket map is insufficient for cluster-wide `online:false`.
 
 Status: **PROVISIONAL**.
-- **CT-PRESENCE-1:** If a presence reply does not match the outstanding query, authenticated relay session and registered peer binding, then the Fill Executor shall discard it without changing cached peer state.
+- **CT-PRESENCE-1:** If a presence reply does not match the outstanding query, authenticated relay session and registered peer binding, then the Extension Credential Receiver shall discard it without changing cached peer state.
 - **CT-PRESENCE-2:** If the presence cache is older than 90 s, then the status service shall report `user_client_online:null` until a valid reply arrives.
 
-Verification: fake managed-relay tests cover stale/wrong-session replies, unauthorized peer probes, deadline expiry and false-vs-unknown status; compatibility tests connect unmodified `aac listen` and prove it receives no extension frames; a two-instance test places paired peers on different nodes and verifies shared presence/routing before horizontal deployment.
+Verification: fake managed-relay tests cover stale/wrong-session/old-epoch replies, controller/receiver substitution, unauthorized peer probes, deadline expiry and false-vs-unknown status; compatibility tests connect unmodified `aac listen` and prove it receives no extension frames; a two-instance test places paired peers on different nodes and verifies shared presence/routing before horizontal deployment.

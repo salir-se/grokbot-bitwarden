@@ -6,13 +6,13 @@ KMS resources.
 
 This document is the canonical reference for how `grokbot-bitwarden` declares, validates, classifies,
 masks, and migrates configuration across the Bun + TypeScript monorepo (`ADR-010`), Cloudflare
-Workers / Durable Objects / D1 / KV edge services (`ADR-013`), the host-side Fill Executor
-(`ADR-008`), and GitHub Actions CI/CD (`ADR-012`). It ties together the project's configuration and
+Workers / Durable Objects / D1 / KV edge services (`ADR-013`), the opaque host Fill Controller and restricted managed Chromium receiver
+([extension profile](../spec/13-extension-autofill-profile.md)), and GitHub Actions CI/CD (`ADR-012`). It ties together the project's configuration and
 infrastructure ADRs:
 
 - **[ADR-003](../adr/0003-kms-envelope-encryption-pairing-session-keys.md)** — KMS envelope encryption (`LocalDevKms` vs. Cloud KMS) and pairing session keys
 - **[ADR-007](../adr/0007-self-hosted-hardened-ap-relay-with-presence.md)** — hardened `ap-relay` with managed presence
-- **[ADR-008](../adr/0008-browser-cdp-control-plane-isolation.md)** — host-side Fill Executor and Unix-socket CDP isolation
+- **[ADR-008](../adr/0008-browser-cdp-control-plane-isolation.md)** — browser/extension private control and observation isolation
 - **[ADR-010](../adr/0010-polyglot-monorepo-structure.md)** — Bun + TypeScript monorepo managed by `mise`
 - **[ADR-011](../adr/0011-local-first-single-laptop-runtime.md)** — local-first single-laptop execution (`bun:sqlite`, `wrangler dev`, optional local Vaultwarden E2E)
 - **[ADR-012](../adr/0012-github-actions-cicd-and-release-cycle.md)** — path-filtered GitHub Actions CI/CD and `release-please`
@@ -28,6 +28,12 @@ infrastructure ADRs:
 > rotation, and CI decryption): **[environment-and-secrets.md](./environment-and-secrets.md)** and
 > **[secrets/README.md](../../secrets/README.md)**. This doc is the *rules*; those docs are the
 > *mechanics*.
+
+## Extension target qualification (2026-12-02)
+
+The [requested v4 profile](../spec/13-extension-autofill-profile.md) makes the restricted receiver the Noise endpoint and transient credential owner; the host controller is opaque. Bun remains build/test/host tooling, while the MV3 artifact runs in Chromium. Current config/interface stubs are not an implementation of this boundary. Qualified browser loading/coexistence, private worker control, MV3 lifetime, browser-safe protocol imports, artifact/session identity and receiver-only key bootstrap precede production schedule commitments.
+
+Keep native activation off for missing receiver capabilities (`FEATURE_UNAVAILABLE`) or unverified fresh approval (`APPROVAL_POLICY_UNVERIFIED`). No configuration default may silently select raw-CDP F1, CLI credential output or an unlocked full-vault extension. Sample-only fixtures proceed independently of upstream API delivery dates. Historical environment validation reports retain their original scope; this revision does not certify a production receiver, KMS identity or restore procedure.
 
 ## Environment Model
 
@@ -101,13 +107,13 @@ registry, and TypeScript + `arktype` validation remain the runtime safety gate.
 Every workflow must be runnable from a local checkout before it depends on hosted Cloudflare or
 Cloud KMS infrastructure (`ADR-011`); prefer `wrangler dev`, `bun:sqlite`, `LocalDevKms`,
 `fake-user-client`, `login-lab`, and the optional local Vaultwarden container (`mise run dev:e2e`).
-The default environment is always `local`. No script, Worker handler, Durable Object, Fill Executor
+The default environment is always `local`. No script, Worker handler, Durable Object, host Fill Controller or receiver
 daemon, migration, or test may *infer* staging or production from missing configuration.
 
 ### 2. `.env.example.d/*.env` Is The Configuration Registry
 
 Every environment variable must be declared first in `.env.example.d/*.env` — **including
-Cloudflare Worker (`wrangler.toml`) vars/secrets, Fill Executor host daemon settings, Axiom OTLP
+Cloudflare Worker (`wrangler.toml`) vars/secrets, opaque Fill Controller settings and reviewed receiver capability/bootstrap settings, Axiom OTLP
 settings, and CI-only tokens.** Code must not introduce a new variable unless it is documented
 there. A root `.env.example` (when present) is a comment-only index and shared format guide;
 declarations live only in the owning topic file (e.g. `.env.example.d/cloudflare.env`,
@@ -173,9 +179,8 @@ of the application uses them.
     Workers runtime injects Durable Object namespaces, D1 databases, KV namespaces, Service
     Bindings, and platform keys beyond scalar vars, so undeclared keys must pass through. Validate
     scalar configuration via `arktype`; validate platform *bindings* via `/health` probes.
-- **Host-side Fill Executor (`packages/fill-executor`)** — validate all daemon config (CDP Unix
-  socket path, KMS provider selection, relay `wss://` endpoint, mTLS cert paths) via
-  `requireEnvConfig` at process startup before opening sockets or attaching to CDP.
+- **Host-side Fill Controller (`packages/fill-executor`)** — validate private browser/worker channel, trusted receiver build/protocol profile, browser/session epoch, capability policy and any configured external key-authority references before opening privileged channels. Private CDP controls the extension worker and trusted metadata only; no password typing or credential values are configuration inputs.
+- **Restricted MV3 receiver** — build and validate browser-safe public configuration without assuming `Bun.env`, `process.env` or Node modules exist. Receiver capabilities and key bootstrap require authenticated context/artifact/channel verification, not a model-supplied extension ID. Long-lived session material requires reviewed secure ingress and context-bound encrypted recovery; no credential payload, vault unlock session or master password belongs in extension storage or environment files.
 - **Track 2 MCP `ui://` client assets (`packages/mcp-plugin`)** — centralize any public build-time
   configuration in one typed module; never read ambient env vars ad hoc inside UI components.
 - **Scripts / CLIs (`scripts/*`, D1 migrations)** — call `requireEnvConfig` at entry so they fail
@@ -191,7 +196,7 @@ Report all detected problems together when practical (`validateEnvConfig` return
 config:
 
 - Cloudflare Workers (`ap-relay`, `mcp-plugin`)
-- Host-side Fill Executor daemon (`fill-executor`)
+- Host-side opaque Fill Controller daemon (`fill-executor`)
 - D1 migration & local seed scripts
 - Scheduled Cron Triggers (audit/grant retention purges per `ADR-013`)
 - CI/CD helper scripts (`scripts/*`)
@@ -323,7 +328,7 @@ Rules:
 ### 18. Runtime Dependencies Are Declared
 
 Every external runtime dependency is visible from configuration and operations docs without reading
-feature code. Each deployable service (`ap-relay`, `mcp-plugin`, `fill-executor`) must declare its
+feature code. Each deployable service (`ap-relay`, `mcp-plugin`, `fill-executor`) and the managed receiver capability profile must declare its
 required bindings/external dependencies and expose a health check (`GET /health` for Workers, local
 health probe for `fill-executor`) that returns `503` when a required dependency (e.g. D1, Durable
 Object binding, Cloud KMS) is unreachable, while keeping optional integrations (e.g. external Axiom
@@ -333,7 +338,7 @@ means updating the config registry, the health check, and CI preflight.
 ### 19. Secrets Are Deploy-Time Dependencies
 
 Secret changes must be compatible with independently deployed components (e.g. `ap-relay` Worker vs.
-host-side `fill-executor` daemons). Never commit or log secrets. Validate required secrets before
+host-side opaque `fill-executor` controllers and separately versioned receiver artifacts). Never commit or log secrets. Validate required secrets before
 build, migration, deploy, smoke-test, and promotion. Use dual-secret / key-ring rotation windows
 when old and new versions overlap (for example, mTLS client CA rotation or Cloud KMS key version
 rotation under `ADR-003`). Do not remove an old secret until no deployed Worker, Cron Trigger, or

@@ -1,46 +1,46 @@
 # `@salir/gbb-fill-executor`
 
-Host-side isolated **Bun daemon** acting as the Bitwarden Agent Access `RemoteClient`, holding approved credentials transiently in zeroizable [`SecretBytes`](../common/src/secret.ts) RAM, and injecting credentials into the box browser over a host-only Unix-socket CDP channel ([`ADR-002`](../../docs/adr/0002-fill-executor-and-backend-abstraction.md), [`ADR-008`](../../docs/adr/0008-browser-cdp-control-plane-isolation.md), [`ADR-010`](../../docs/adr/0010-polyglot-monorepo-structure.md)).
+Target responsibility: isolated host-side **Bun Fill Controller** orchestrating a restricted **Extension Credential Receiver** through opaque requests, grants and bounded receipts. The receiver is Agent Access `RemoteClient`, approved-item decryptor and transient secret owner; the host never receives credential payloads or types their values. See the [extension profile](../../docs/spec/13-extension-autofill-profile.md) and [requested architecture direction](../../docs/adr/0016-extension-backed-approved-item-autofill.md).
 
-## Responsibilities
+## Current implementation and debt
 
-1. **Zero-Plaintext-to-LLM Boundary (`SEC-1`, `SEC-3`, `INV-1..3`)**: Decrypts `Noise_NNpsk2` `credential-response` frames inside host memory outside the agent Firecracker microVM; zeroizes `SecretBytes` immediately on fill, expiry (`<= 300 s`), cancel, or disconnect.
-2. **Pluggable `FillBackend` (`ADR-002`)**: Defines the `FillBackend` contract for MVP **F1** (host-only Unix-socket CDP `Input.insertText` with `SEC-6`/`SEC-7`/`SEC-18` checks) and future **F2** (Bitwarden browser-extension remote-fill API `#167`).
-3. **KMS Envelope Unwrap (`ADR-003`)**: Abstracts regional Cloud KMS behind `KmsProvider` (with `LocalDevKms` strictly blocked when `APP_ENV=production`).
-4. **Stage 1 Discovery Resolution (`ADR-014`)**: Maps ephemeral `bwi_<ULID>` `item_ref` handles to internal Bitwarden item targets without ever exposing raw `credentialId` or secrets to the LLM.
+This package currently contains interface stubs and contract tests, not a working host controller or extension receiver. `FillBackend.fill(request, credential: SecretBytes)` and its F1/F2 backend-kind union describe the former v3 plan and require migration in PR-08/09. The existing `KmsProvider`/transport declarations do not establish browser-safe key bootstrap or MV3 execution. No runtime or schema is changed by this documentation revision.
 
-## Architecture Overview (C4 Component View)
+## Target responsibilities
+
+- Authenticate owner/conversation/agent/browser context and pin receiver identity/session epoch; capability failures reject native requests before credential release.
+- Correlate request/status/entry/revision events, persist fill intent, dispatch an opaque operation once and validate bounded outcomes/cleanup receipts. Uncertain submission returns `SUBMISSION_UNKNOWN` without replay; website sign-in verification remains separate.
+- Broker exclusive browser control and suppress model-visible screenshots, DOM, accessibility and event observations before input. Keep inspection blocked until cleanup is verified; receiver loss requires quarantine or context discard.
+- Use private CDP only to control the extension worker and trusted browser metadata, never carry credential values or perform password typing. Page scripts, generic tools and Shell cannot invoke this channel.
+- Coordinate owner-bound key envelopes, independent revocation/recovery authority and secure receiver bootstrap only after capability qualification. Raw discovery mappings and transient approved items stay in the receiver.
+
+There is no automatic raw-CDP, CLI-stdout or unlocked-full-vault-extension fallback. Unsupported receiver capabilities return `FEATURE_UNAVAILABLE`; unverified fresh approval returns `APPROVAL_POLICY_UNVERIFIED`. Native activation remains off pending Gates A–C. One fresh release may serve stages of the same login workflow under its original TTL; it never grants standing permission for another release.
+
+## Architecture overview
 
 ```mermaid
-flowchart TB
-  classDef host fill:#1168BD,stroke:#0B4884,color:#FFFFFF
-  classDef comp fill:#85BBF0,stroke:#5D82A8,color:#000000
-  classDef ext fill:#999999,stroke:#6B6B6B,color:#FFFFFF
-
-  RELAY["[Container] packages/ap-relay\nCloudflare Workers + Durable Objects"]:::ext
-  KMS["[External] Regional Cloud KMS\n(1 CMK wrapping per-conn DEK)"]:::ext
-  BR["[External] Box Browser\n(Isolated PID/Net/Mount NS)"]:::ext
-
-  subgraph FE["Container: packages/fill-executor (Host-Side Bun Daemon)"]
-    TRANS["[Component] AgentAccessTransport\nNoise_NNpsk2 + CBOR + Hard Timeouts"]:::comp
-    VAULT["[Component] Grant RAM Vault\nSecretBytes + Monotonic TTL + Zeroize"]:::host
-    KMS_ADAPT["[Component] KmsProvider\nCloud KMS / LocalDevKms"]:::comp
-    BACKEND["[Component] FillBackend (F1 / F2)\nOrigin + eTLD+1 + CDP Input.insertText"]:::comp
-  end
-
-  TRANS <-->|"WSS + Noise NNpsk2 E2E"| RELAY
-  TRANS --> VAULT
-  VAULT --> BACKEND
-  KMS_ADAPT --> KMS
-  BACKEND <-->|"Host-Only Unix Socket CDP"| BR
+flowchart LR
+  AG["Agent: opaque tools"] --> HOST["Host Fill Controller: Bun
+Intent, context, receipts"]
+  HOST --> BROKER["Trusted Browser Broker
+Observation exclusion"]
+  HOST <-->|"Private channel: opaque operations"| EXT["Restricted Chromium MV3 receiver
+RemoteClient, transient items, fill, cleanup"]
+  EXT <-->|"Pinned PSK/Noise ciphertext"| RELAY["Cloudflare blind relay"]
+  EXT --> SITE["Bound destination form"]
+  AUTH["External key/revocation authority
+Bootstrap capability gate"] -.-> EXT
 ```
 
-## How We Test It
+Bun builds/tests host and browser-safe TypeScript. The extension executes in Chromium, without Bun/Node globals. Its supported packaging, private channel, artifact identity and key custody must be demonstrated; an extension ID alone is not attestation.
+
+## How it is tested
+
+Current tests verify interface shape only. Planned PR-08a proves browser imports, relay interoperability, managed extension install/coexistence/worker lifecycle and key bootstrap with disposable items. PR-08 covers authenticated opaque commands, correlation, TTL, revocation and restart fences. PR-09/11 exercise actual receiver fill/cleanup, observation races, lost receipts and end-to-end canary absence at host/backend/model/persistence boundaries. Fake-client tests do not establish real fresh approval or production capability.
 
 ```bash
-# Unit & contract tests
 bun test packages/fill-executor
-
-# Full monorepo check (fmt, typecheck, tests, security & doc gates)
-mise run check
+bun run format
+bun run verify
+bun run audit
 ```

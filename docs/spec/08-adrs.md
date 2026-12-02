@@ -1,7 +1,8 @@
 # 8. Architecture Decision Records
 
-Status of all ADRs: **Proposed — DRAFT v3 alignment** (for SpaceXAI/implementer confirmation). Each lists decision drivers: D1 zero plaintext to model; D2 per-item human approval; D3 headless-agent reality (agents have no human at the keyboard); D4 build effort; D5 Bitwarden maturity; D6 parity with 1Password UX.
+Status: **DRAFT v4 target alignment**. ADR-001–009 remain Proposed; ADR-010–014 are Accepted and their bodies remain immutable. ADR-015 is reserved by the [merged relay PR #11](https://github.com/salir-se/grokbot-bitwarden/pull/11). [Proposed ADR-016](../adr/0016-extension-backed-approved-item-autofill.md) records the user-requested restricted receiver/opaque controller direction; capability contracts and production activation remain unapproved. On acceptance it supersedes only affected host-secret/raw-input and raw discovery-mapping clauses of the accepted decisions. The [ADR index](../adr/README.md) is the complete status authority.
 
+Current target: the extension receiver owns Agent Access Noise decryption, transient approved items and actual fill/cleanup; the host Fill Controller holds opaque grants/receipts only. Private CDP reaches the extension worker and trusted metadata but never credential values or password typing. [Section 13](13-extension-autofill-profile.md) owns the profile, limits and capability evidence. Historical F1-first reasoning below is explicitly identified where replaced. Existing secret-bearing stubs are implementation debt, not current extension support.
 ---
 ## ADR-1: Base the integration on Bitwarden Agent Access (not MCP server, `bw serve`, or Secrets Manager)
 
@@ -12,35 +13,29 @@ Status of all ADRs: **Proposed — DRAFT v3 alignment** (for SpaceXAI/implemente
 - Secrets Manager [V]: machine secrets with access tokens and `bws`; no website-login autofill/approval model; separate product (free: 2 users, 3 projects, 3 machine accounts [V]).
 - Agent Access [V https://github.com/bitwarden/agent-access]: E2E-encrypted tunnel, JIT per-credential request, human-in-the-loop approval, open protocol/SDK, `aac connect --domain/--id`, `aac run` env injection. Alpha. Returns plaintext to the **RemoteClient** (by design) but never the whole vault.
 
-**Decision.** Use Agent Access protocol v0 as the transport for credential release. Grok Bot implements a RemoteClient (Fill Executor) using the Rust SDK (via UniFFI/WASM/sidecar). Do not use the MCP server, `bw serve`, or personal API keys for the agent path.
+**Decision.** Use Agent Access protocol v0 as the transport for credential release. The target restricted extension receiver implements the RemoteClient using qualified browser-safe pinned protocol code. Existing Bun protocol tests do not prove Chromium/MV3 execution; PR-08a must establish that capability. Do not use the MCP server, `bw serve`, or personal API keys for the agent path.
 
 **Consequences.** (+) Designed for D1 (with ADR-2/8) and D6; open and auditable. D2 remains blocked for production until a reviewed UserClient arrangement enforces fresh human approval; stock v0 response receipt cannot prove that. (+) Provider-agnostic protocol (Dashlane contributed [V]). (-) Alpha: breaking changes (R-1) so pin and wrap. (-) Needs a relay (D-1) and a UserClient with approval UI (D-2). (-) No writes/structured errors yet (D-3).
 
 **Alternatives rejected.** MCP server (leaks secrets to the model); `bw serve` wrapper (needs master password/session on a box where agents have shell; no per-item approval); Secrets Manager (wrong product for website logins; kept for machine secrets, ADR-5).
 
 ---
-## ADR-2: Fill via a Grok Bot-controlled Fill Executor now; migrate to Bitwarden's own browser-extension fill if/when available
+## ADR-2: Restricted extension receiver and opaque host Fill Controller
 
-**Context.** For 1Password, 1Password's own extension in the box browser performs fill+submit; the agent learns only "submitted" [D]. Agent Access hands credentials to the *RemoteClient*, not to a browser extension. Bitwarden's extension autofill [V https://bitwarden.com/help/auto-fill-browser/] is user-initiated; no remote "fill item X for agent" API is known (A-6). Options:
-- F1: Fill Executor (Grok Bot component, non-LLM) receives credential via Agent Access and types it via CDP/content script; memory-only, TTL, isolated.
-- F2: Bitwarden extension in box browser receives an approved fill command and fills itself (true parity; plaintext never in Grok Bot infra). Not available [A-6].
-- F3: Give the credential to the computerUse subagent (LLM) to type. Rejected: leaks to model.
-- F4: Environment injection (`aac run`) into a process for CLI/API logins. Rejected for the shared agent box; sample-only experiments may run on a developer-controlled device. A production isolated runner is separate P3 work (ADR-5).
+**Historical v3 baseline (replaced).** F1 placed approved plaintext and a TTL grant vault in a host executor which typed over raw CDP, reserving F2 for a future extension API. That ordering is no longer the target. Its claim of shipping with stock Agent Access did not establish the required fresh-approval or browser-security gates. F2 also cannot imply plaintext is absent from all Grok Bot infrastructure: the managed browser/extension remain within it.
 
-**Decision.** Implement F1 behind an interface `FillBackend` with a second implementation slot for F2 (tracking `bitwarden/agent-access#167`). Disclose plainly in the Connect card and docs that Grok Bot's fill component briefly handles the credential (differs from 1Password). Ship F1 only if A-1 is validated — including isolating the box browser's CDP control plane from the agent Shell (G-09).
+**Current proposed direction.** Follow [ADR-016](../adr/0016-extension-backed-approved-item-autofill.md): a restricted receiver is Agent Access RemoteClient/decryptor and transient secret owner; the Bun host controller uses only authenticated opaque commands/grants and bounded outcomes/cleanup receipts. Keep existing public tools, exact origin/document/frame binding, original TTL and independent sign-in verification. No automatic raw-CDP, CLI-stdout or full-vault-extension fallback exists.
 
-**Consequences.** (+) Works with today's Agent Access. (+) Clean upgrade path to F2. (-) Larger trust surface than 1Password; needs security review, isolation, masking (SEC-3/8, INV-2/9). (-) Fill heuristics (forms, SPA, multi-step) are Grok Bot's to maintain.
+**Consequences.** Host credential handling is removed from the planned orchestration API, while extension installation/coexistence, browser-safe codec/MV3 lifetime, private artifact/channel identity and receiver-only key bootstrap become explicit PR-08a qualification work. Unsupported capability returns `FEATURE_UNAVAILABLE`; unverified approval returns `APPROVAL_POLICY_UNVERIFIED`. Sample receiver/contracts can proceed without waiting indefinitely for stock issue #167, while real-vault native activation remains off.
 
 ---
-## ADR-3: Where pairing and session keys live
+## ADR-3: Receiver-bound key bootstrap and recovery
 
-**Context.** RemoteClient identity key (Ed25519, no rotation protocol in v0 [V]), PSK, and persisted Noise transport state allow re-establishing sessions; they must survive executor restarts but must never be readable by agents. Rekey every 24 h [V].
+**Historical v3 placement (replaced).** The host executor previously held KMS unwrap permission and active RemoteClient identity/Noise keys. Moving fill into a browser does not automatically solve receiver-only key custody, persistence or MV3 restart.
 
-**Decision.** Store per connection: identity seed, (transient) PSK, Noise state as envelope-encrypted blobs in the connection store; data key wrapped by cloud KMS with per-region key; decrypted only inside the Fill Executor. The backend (BitwardenProvider) holds only ciphertext + metadata. PSK deleted after successful pairing. Never place keys in the box filesystem, environment variables, memory/notes, or the Grok Bot Vault. Not stored on the user's computers. Disconnect removes live keys/grants within the existing 5 s bound by deleting the `provider_connection_key` child and disabling the connection; metadata retention follows §7.2. Backup erasure is not claimed and requires an approved restore/retention policy. Key rotation: re-pair (no in-protocol identity rotation).
+**Current proposed direction.** [The revised key record](../adr/0003-kms-envelope-encryption-pairing-session-keys.md) retains encrypted per-connection key envelopes, CAS, post-handshake PSK erasure, regional storage and desync/re-pairing behavior, but requires a reviewed receiver-bound bootstrap path. Bind key envelopes to owner/connection/purpose/version; verify external authority and secure token ingress before keys can reach the managed receiver. A mutable D1 row is not unwrap authorization. Controller/backend receive no approved-item plaintext.
 
-**Consequences.** (+) Reduces blast radius; consistent with SEC-4. (-) KMS dependency and per-connection key management; executor needs decrypt permission. (-) No identity rotation until protocol adds it.
-
-**Alternatives.** Keep session in executor RAM only (loses connection on restart: bad UX); store on user's device (agent runs server-side, impossible); put in Bitwarden vault (circular, needs unlock).
+**Recovery and cleanup.** Fence new work immediately on revoke; verify live cleanup within the existing deadline or report pending and preserve only minimal encrypted recovery material needed to finish revocation. Live row deletion is not backup destruction. Restore requires independent authoritative revocation evidence outside the snapshot; unavailable evidence fences use. Receiver/controller restart invalidates old grants and request IDs without reconstructing persisted credential payloads. Production bootstrap and recovery remain Gates B/C, not implemented capabilities.
 
 ---
 ## ADR-4: Approval UX
@@ -64,7 +59,7 @@ Status of all ADRs: **Proposed — DRAFT v3 alignment** (for SpaceXAI/implemente
 
 **Context.** Salir needs Telegram/Discord secrets in headless jobs. Secrets Manager provides machine accounts and access tokens [V], free for 2 users/3 projects/3 machine accounts [V]; separate product, enabled per organization (owner/admin), not part of the free Password Manager org automatically (must be activated, FAQ [V]).
 
-**Decision.** P3: add an optional "machine secrets" provider facet (`SecretsManagerProvider`) mapping tool `GetMachineSecretRef` -> env injection into approved routines (`bws run`-style), never returned to the model. Token (`BWS_ACCESS_TOKEN`) stored like ADR-3. This is separate from the Agent Access login flow.
+**Decision.** P3: add an optional "machine secrets" provider facet (`SecretsManagerProvider`) for separately reviewed isolated routines, with scoped machine-secret references and their own secret-isolation evidence. Historical `bws run`-style env injection is a candidate mechanism, not proof of secrecy on a shared agent box. `BWS_ACCESS_TOKEN` custody needs its own reviewed runtime design. This is separate from the Agent Access login flow.
 
 **Consequences.** (+) Truly headless for service credentials; revocable tokens with expiry [V]. (-) Extra product to activate; licensing/limits; not a replacement for logins.
 
@@ -85,14 +80,14 @@ Status of all ADRs: **Proposed — DRAFT v3 alignment** (for SpaceXAI/implemente
 **Consequences.** (+) Avoids adding unlocked CLI/session-token access to the shared box. (-) No Bitwarden-driven auto-fill; manual approvals via existing paths.
 
 
-## ADR-7..ADR-9 and v3 precedence
+## ADR-7..ADR-9 and v4 precedence
 
 These summaries do not supersede the full proposed ADRs or the canonical contracts in [06](06-tool-contracts.md) and [07](07-architecture.md).
 
 | ADR | Proposed decision | Unclosed validation gate |
 |-----|-------------------|--------------------------|
 | [ADR-007](../adr/0007-self-hosted-hardened-ap-relay-with-presence.md) | Harden self-hosted relay; use only the managed presence profile v1 in §7.8. | Exact profile/ACL/correlation/freshness and pinned-stock-client compatibility proof. No guessed upstream capability. |
-| [ADR-008](../adr/0008-browser-cdp-control-plane-isolation.md) | Host-isolated browser/CDP; authenticated filtered broker; masking active before input and retained for residual values. | Real-topology isolation and post-failure DOM/accessibility/screenshot tests. |
+| [ADR-008](../adr/0008-browser-cdp-control-plane-isolation.md) | Isolated browser/extension control, opaque host controller and authenticated filtered broker; observation exclusion before receiver input and quarantine for unverified cleanup. | Real-topology isolation and post-failure DOM/accessibility/screenshot tests. |
 | [ADR-009](../adr/0009-credential-provider-abstraction-and-dispatch.md) | Shared provider dispatch with authenticated grant ownership, per-grant/per-browser exclusion, and observable async lifecycle. | Cross-user/conversation rejection, concurrent fill, uncertain submission, and existing-provider regression tests. |
 
-The full ADRs remain Proposed. Brainstorming scope changes are alternatives until accepted explicitly; they do not promote TOTP to MVP or reduce NFR-7's 10k target by themselves.
+ADR-001–009 remain Proposed; Accepted ADR-010–014 are not reclassified by this summary. Brainstorming scope changes are alternatives until accepted explicitly; they do not promote TOTP to MVP or reduce NFR-7's 10k target by themselves.

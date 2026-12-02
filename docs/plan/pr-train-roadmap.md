@@ -1,21 +1,21 @@
 # PR-Train Implementation Roadmap (`v0.1.0-rc.1`)
 
-**Status:** Approved (aligned via `/grill-me` on 2026-12-02)
+**Status:** v3 train approved on 2026-12-02; v4 extension direction requested by the user. Revised capability contracts and production activation remain proposed. Completed PR IDs are retained; this is not approval to deploy.
 **Working Agreements:** [`AGENTS.md`](../../AGENTS.md)
 **Target Release Candidate:** `v0.1.0-rc.1` (Track 1 Native Provider Stack + Track 2 Public Cloudflare MCP Companion)
 
 ---
 
-## 1. Locked Execution Decisions
+## 1. Retained Decisions and Requested Target Revision
 
-These six decisions govern every PR in the train (never deviate silently — surface any change explicitly before coding):
+The original raw-CDP/host-plaintext decision is replaced by the requested target in [section 13](../spec/13-extension-autofill-profile.md) and [Proposed ADR-016](../adr/0016-extension-backed-approved-item-autofill.md). Accepted ADR bodies stay immutable; on acceptance, ADR-016 supersedes only affected clauses. Preserve unrelated Bun, local-first, CI, Cloudflare and metadata-discovery choices.
 
-1. **Unified RC Scope:** Deliver **Track 1** (`ap-relay` + `fill-executor` + `e2e-tests`) and **Track 2** (`mcp-plugin`) together in one 12-PR train toward `v0.1.0-rc.1`. Real-vault production activation remains gated behind the feature flag (`credential_provider_bitwarden`, default off) until external fresh-human approval attestation and SpaceXSI platform boundaries are verified.
+1. **Unified RC Scope:** Deliver **Track 1** (`ap-relay` + `fill-executor` + `e2e-tests`) and **Track 2** (`mcp-plugin`) together using the original 12 numbered steps plus the explicitly added PR-08a capability proof toward `v0.1.0-rc.1`. Real-vault production activation remains gated behind the feature flag (`credential_provider_bitwarden`, default off) until external fresh-human approval attestation and SpaceXSI platform boundaries are verified.
 2. **Real GitHub PR per Step:** Each PR lives on its own branch (`feat/pr-NN-<slug>`), opens a real GitHub Pull Request via `gh pr create`, passes CI + user review, and merges to `main` before dependent PRs branch off it.
 3. **Protocol v0 Interop Strategy (`PR-02`):** Implement `Noise_NNpsk2` + `XChaCha20-Poly1305` + CBOR using permissive-licensed `@noble/*` primitives validated against checked-in deterministic golden test vectors from upstream `bitwarden/agent-access` v0.11.0, plus an optional local `aac` smoke test when the binary is present (keeping CI 100% native Bun with zero Rust toolchain overhead).
-4. **Local-First Cloudflare Development (Wave 2):** Develop and test `ap-relay` and `mcp-plugin` 100% locally via `wrangler dev` / Miniflare plus `wrangler deploy --dry-run` in CI until Cloudflare Account ID, D1, and KV IDs are provisioned for staging.
-5. **Minimal Browser Control Surface (`PR-09` / `PR-11`):** Keep a raw, minimal Chrome DevTools Protocol (CDP) client inside the privileged `packages/fill-executor` daemon (zero Playwright dependency in the secret-holding process), while using Flashwright/Playwright exclusively inside `packages/e2e-tests` to launch and drive test browsers.
-6. **Immediate Coverage & Discovery Inclusion:** Enforce the **>= 85% line/function coverage hard floor** (target **>= 95%**) in `mise run check` and CI `code-check` immediately, and include opt-in two-stage metadata discovery (`SearchBitwardenItems` / `PR-10`) inside `v0.1.0-rc.1`.
+4. **Local-First Cloudflare Development (Wave 2):** Develop and test `ap-relay` and `mcp-plugin` 100% locally via the approved `wrangler dev` CLI boundary plus `wrangler deploy --dry-run` in CI until Cloudflare Account ID, D1, and KV IDs are provisioned for staging.
+5. **Extension Receiver and Opaque Host Controller (`PR-08a` / `PR-08` / `PR-09`):** The restricted managed extension is Agent Access `RemoteClient`, approved-item decryptor and transient secret owner. The host `packages/fill-executor` remains a Bun Fill Controller using opaque grants/receipts only. Its private CDP can control the extension worker and trusted browser metadata, never carry credentials or type passwords. Bun builds/tests host and browser-safe TypeScript; the MV3 extension executes in Chromium without Bun/Node globals. No automatic host-plaintext fallback.
+6. **Immediate Coverage & Discovery Inclusion:** Enforce the **>= 85% line/function coverage hard floor** (target **>= 95%**) in `bun run verify` and CI `code-check` immediately, and include opt-in two-stage metadata discovery (`SearchBitwardenItems` / `PR-10`) inside `v0.1.0-rc.1`.
 
 ---
 
@@ -35,10 +35,11 @@ flowchart LR
     PR06["PR-06\nTrack 2 mcp-plugin\nStreamable HTTP"]
   end
 
-  subgraph W3["Wave 3: Host Fill Executor & Harnesses (ADR-008)"]
+  subgraph W3["Wave 3: Restricted Receiver, Controller and Harnesses (ADR-016)"]
     PR07["PR-07\nFakeUserClient (FUC)\n& login-lab Fixtures"]
-    PR08["PR-08\nKmsProvider, Transport\n& Grant RAM Vault"]
-    PR09["PR-09\nFillBackend F1 Raw CDP\n& Broker Masking"]
+    PR08A["PR-08a\nCapability, browser codec\n& key-bootstrap proof"]
+    PR08["PR-08\nReceiver protocol + keys\n& opaque grant lifecycle"]
+    PR09["PR-09\nExtension fill + receipts\n& Broker observation control"]
   end
 
   subgraph W4["Wave 4: Discovery, Canary E2E & RC"]
@@ -50,8 +51,8 @@ flowchart LR
   PR01 --> PR02 --> PR03
   PR03 --> PR04 --> PR05
   PR01 --> PR06
-  PR02 --> PR07 --> PR08 --> PR09
-  PR03 --> PR08
+  PR02 --> PR07 --> PR08A --> PR08 --> PR09
+  PR03 --> PR08A
   PR05 --> PR10
   PR09 --> PR10 --> PR11 --> PR12
   PR06 --> PR12
@@ -61,7 +62,7 @@ flowchart LR
 
 ## 3. Detailed PR Train Specification
 
-Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, enforces **>= 85% coverage (target >= 95%)**, updates PRD + User Stories in the same PR for any user-visible change, registers cleanup issues for any new feature flag, and passes `mise run fmt && mise run check` locally before pushing.
+Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, enforces **>= 85% coverage (target >= 95%)**, updates PRD + User Stories in the same PR for any user-visible change, registers cleanup issues for any new feature flag, and passes `bun run format && bun run verify` locally before pushing.
 
 ### Wave 1 — Core Security, Crypto & Storage Primitives
 
@@ -83,7 +84,7 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 #### `PR-03` — `feat/pr-03-d1-sqlite-repository`
 - **Packages:** `packages/common`, `migrations/`
 - **Deliverables:**
-  - Adopt **Drizzle ORM (`drizzle-orm`) + Drizzle Kit (`drizzle-kit`)** (Apache-2.0) following [`docs/architecture/database-migrations.md`](../architecture/database-migrations.md): define the canonical SQLite/D1 schema in TypeScript (`drizzle-orm/sqlite-core`), configure `drizzle.config.ts` targeting `migrations/`, and generate/verify immutable SQL migrations.
+  - Adopt **Drizzle ORM (`drizzle-orm`, Apache-2.0) + Drizzle Kit (`drizzle-kit`, MIT)** following [`docs/architecture/database-migrations.md`](../architecture/database-migrations.md): define the canonical SQLite/D1 schema in TypeScript (`drizzle-orm/sqlite-core`), configure `drizzle.config.ts` targeting `migrations/`, and generate/verify immutable SQL migrations.
   - Typed SQLite/D1 repository (`drizzle-orm/bun-sqlite` locally, `drizzle-orm/d1` on Cloudflare Workers) for `provider_connection`, `connection_key_material`, `credential_grant`, `credential_notification`, `credential_audit`, and `revoked_connection_ids`.
   - Optimistic concurrency (`state_version`) preventing Noise split-brain, transactional notification outbox writes, revocation tombstone fencing, and batched 90-day audit / 30-day grant retention purges.
 - **Tests:** In-memory `bun:sqlite` + Drizzle integration tests covering migrations, concurrent transitions, revocation restore fencing, and batched purges.
@@ -97,7 +98,7 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 - **Deliverables:**
   - `PeerRelayDurableObject` using Cloudflare WebSocket Hibernation API to forward `Noise_NNpsk2` ciphertext frames blindly.
   - Frame size guard (`65,535 B`), per-IP / per-fingerprint rate limiting, and `<= 5` concurrent connections per fingerprint fan-out cap.
-- **Tests:** Unit + local `wrangler dev` / Miniflare integration tests for blind forwarding, frame-size rejection, and fan-out caps.
+- **Tests:** Unit + actual local `wrangler dev`/workerd integration tests for blind forwarding, frame-size rejection, and fan-out caps.
 
 #### `PR-05` — `feat/pr-05-ap-relay-presence-and-cron`
 - **Packages:** `packages/ap-relay`
@@ -114,7 +115,7 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 
 ---
 
-### Wave 3 — Isolated Host-Side Fill Executor & Local E2E Harnesses
+### Wave 3 — Restricted Extension Receiver, Opaque Host Controller and Local Harnesses
 
 #### `PR-07` — `feat/pr-07-fake-user-client-and-login-lab`
 - **Packages:** `packages/fake-user-client` (new, with C4 `README.md`), `packages/login-lab` (new, with C4 `README.md`)
@@ -123,26 +124,41 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
   - Local `login-lab` test site with standard login, multi-step SPA, TOTP, cross-origin iframe, GET-method form, and prompt-injection traps.
 - **Tests:** Fixture smoke tests verifying every `login-lab` trap route and `FUC` response mode.
 
-#### `PR-08` — `feat/pr-08-fill-executor-kms-transport-vault`
-- **Packages:** `packages/fill-executor`
+#### `PR-08a` — Capability, browser protocol and key-bootstrap proof (new bounded prerequisite)
+- **Status:** Proposed implementation slice for the user-requested target, before PR-08/09 production estimates. Preserve existing PR-08/09 IDs; this adds a qualification step.
+- **Packages:** browser-safe `packages/common` imports, `packages/fill-executor` controller adapter and a proposed managed MV3 receiver artifact; any new package must have a C4 README.
 - **Deliverables:**
-  - `KmsProvider` (1 regional CMK wrapping per-connection DEKs cached in zeroized `SecretBytes` RAM; `LocalDevKms` hard-blocked when `APP_ENV=production`).
-  - `AgentAccessTransport` with independent hard timeouts (mitigating upstream `#161` SDK hangs).
-  - Owner/conversation/agent-bound Grant RAM Vault with monotonic TTL expiry, restart reconciliation (`SUBMISSION_UNKNOWN` / `GRANT_GONE`), and immediate zeroization on fill/cancel/disconnect.
-- **Tests:** BDD unit + restart reconciliation + cross-owner `GRANT_GONE` negative tests.
+  - Prove hosted-browser extension install/update/coexistence, private worker control, actual Chrome tab IDs vs CDP target IDs, receiver artifact/session identity and restart behavior using disposable sample items.
+  - Prove pinned PSK/Noise/CBOR code runs in Chromium without Bun/Node globals, interoperates with the local relay and survives the documented MV3 lifetime model.
+  - Define secure token ingress, receiver-only session-key bootstrap, externally administered key authority and authenticated controller channel. A manifest name/extension ID is not attestation.
+  - Define internal capabilities/request/status/fill/revoke operations and bounded correlated receipts. Stock unsupported capabilities fail closed; a reviewed project-owned receiver is an alternative to waiting for upstream #167, not an already supported stock API.
+- **Tests/evidence:** browser build/import test; real managed-browser sample smoke; wrong-build/owner/browser/epoch/channel negatives; fresh-approval cache/replay negatives; prototype key custody and restart/revoke evidence.
+- **Exit:** record supported and unsupported capabilities and remaining Gates A–C. A failed production capability leaves native activation off but does not stop sample-only contract/receiver work or enable F1 fallback.
 
-#### `PR-09` — `feat/pr-09-fill-backend-f1-raw-cdp`
-- **Packages:** `packages/fill-executor`
+#### `PR-08` — Receiver protocol, key bootstrap and opaque grants (revised original step)
+- **Packages:** `packages/fill-executor` host controller, browser receiver artifact and shared browser-safe protocol contracts.
 - **Deliverables:**
-  - Minimal raw CDP client over Unix socket/WebSocket behind `FillBackend` F1 (`Input.insertText`), enforcing exact HTTPS origin + eTLD+1 checks, visible/enabled `input[type=password]` checks, document/frame pinning, screenshot/DOM masking during fill, concurrent `FILL_IN_PROGRESS` locking, single-submit consumption, and residue clearing on failure.
-- **Tests:** Flashwright integration tests against `login-lab` covering happy path, `<= 2.5 s` SPA wait, cross-origin iframe rejection, GET-form rejection, and concurrent fill locking.
+  - Receiver owns Agent Access transport, approved-item decryption and transient memory. Controller/backend receive only opaque request/grant references, absolute expiry and allow-listed state/outcomes.
+  - Implement the qualified key bootstrap/envelope mechanism with owner/connection/purpose/version binding, secure PSK ingress and independent authoritative restore/revocation fences. Preserve CAS, encrypted key-row lifecycle and immutable migrations; add fields only through generated additive migrations.
+  - Correlate owner/conversation/agent/browser/receiver epoch/request/entry/revision. Bound status polling, stop on final decisions, enforce denial policy and fresh approval per release.
+  - Receiver-only grants expire at original TTL (default 300 s, maximum 900 s); restart fences old grants/request IDs without reconstructing secrets from storage. Preserve one approved item's same-workflow intermediate stages only within that original TTL.
+  - Migrate the current `FillBackend.fill(request, credential: SecretBytes)` stub to opaque operation/grant commands. Existing stubs and Bun tests are implementation debt, not proof of this profile.
+- **Tests:** BDD channel/capability contracts, real receiver protocol tests, cross-owner/epoch/replay negatives, approval policy, worker restart, TTL, remote cleanup outage and restored-DB independent authority tests.
+
+#### `PR-09` — Extension fill and Browser Broker observation control (revised original step)
+- **Packages:** managed receiver, `packages/fill-executor` controller/broker and `packages/e2e-tests`.
+- **Deliverables:**
+  - Extension fills via opaque operations, checking exact HTTPS origin, document/frame generation, safe password fields and form destination before each input/submit. Host private CDP never carries or types credential values.
+  - Controller persists unique operation intent before dispatch; receiver deduplicates operations and returns bounded outcomes/cleanup receipts. Lost acknowledgment consumes the grant and returns `SUBMISSION_UNKNOWN` without replay.
+  - Broker excludes concurrent agent input and screenshot/DOM/accessibility/event observation; retain redaction until residue is cleared, or quarantine/discard the affected context after cleanup uncertainty or worker loss.
+- **Tests:** actual receiver plus Flashwright/login-lab: happy path, SPA/multi-step, same-origin frame and unsafe destination cases, navigation/focus/revoke/expiry races, concurrent observations/fills, submit-false residue and lost receipt/restart. `submitted` stays separate from site authentication success.
 
 ---
 
 ### Wave 4 — Two-Stage Discovery, Canary E2E & Release Candidate
 
 #### `PR-10` — `feat/pr-10-search-bitwarden-items`
-- **Packages:** `packages/fill-executor`, `packages/common`, `docs/spec/`
+- **Packages:** receiver/controller, `packages/common`, `docs/spec/`
 - **Deliverables:**
   - Opt-in per-connection (`allow_item_name_discovery`, default `false`) `SearchBitwardenItems` returning ephemeral `bwi_<ULID>` handles (`<= 300 s`, max 10 items, `<= 30` queries/h, control-char sanitized `name`, registrable `hosts[]` only) wired into `RequestBitwardenLogins` (`item_ref`) with `FEATURE_UNAVAILABLE` fallback on stock Protocol v0.
   - Feature-flag cleanup issue registered for `allow_item_name_discovery`.
@@ -151,12 +167,17 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 #### `PR-11` — `feat/pr-11-canary-e2e-security-suite`
 - **Packages:** `packages/e2e-tests`
 - **Deliverables:**
-  - Full automated security regression suite against self-hosted Vaultwarden + `login-lab` + `FUC` + Flashwright: canary password/TOTP zero-leak verification across tool outputs, logs, DB, and transcripts (`T-SEC-01`), prompt-injection host-mismatch trap (`T-SEC-06`), denial-pause rate limiting (`SEC-11`), and `APPROVAL_POLICY_UNVERIFIED` gate verification (`SEC-2`).
-- **Tests:** Full `mise run test:e2e` passing locally and in GitHub Actions `e2e.yml`.
+  - Full automated security regression suite through the actual restricted receiver and private controller/broker channel against self-hosted Vaultwarden + `login-lab` + `FUC` + Flashwright: canary password/TOTP zero-leak verification across tool outputs, logs, DB, and transcripts (`T-SEC-01`), prompt-injection host-mismatch trap (`T-SEC-06`), denial-pause rate limiting (`SEC-11`), and `APPROVAL_POLICY_UNVERIFIED` gate verification (`SEC-2`).
+- **Tests:** Full local browser/receiver canary outcome suite plus CI `e2e.yml`; include real pinned-client limitations, MV3 suspension/restart, request/status stop conditions, wrong receiver/epoch, lost acknowledgments and cleanup quarantine. Native activation still needs independent fresh-approval evidence; fake approvals are not a bypass.
 
 #### `PR-12` — `feat/pr-12-observability-runbooks-rc1`
 - **Packages:** `packages/ap-relay`, `packages/fill-executor`, `docs/runbooks/`, `.github/workflows/`
 - **Deliverables:**
   - `SEC-1`-safe Tail Worker / OpenTelemetry structured telemetry (`gen_ai.conversation.id`, `gen_ai.tool.call.id`), SLO burn-rate alert configs, and the 5 operational runbooks (`RB-RELAY-01`, `RB-DESYNC-01`, `RB-CANARY-01`, `RB-KILL-01`, `RB-KMS-01`).
+  - Receiver unavailable/version mismatch, artifact/channel integrity, key-bootstrap failure, remote revocation, extension recovery and emergency-stop runbooks; publish capability/support matrix and unresolved activation evidence.
   - Verified `wrangler deploy --dry-run` in CI and registered cleanup issue for `credential_provider_bitwarden`.
-- **Outcome:** Repository ready for `release-please` to cut **`v0.1.0-rc.1`**.
+- **Outcome:** Capability-qualified repository candidate, explicitly distinguishing sample-only support from production-approved profiles, ready for `release-please` to cut **`v0.1.0-rc.1`**.
+
+## 4. Existing PR checkpoint
+
+Merged original steps: PR-01 ([#6](https://github.com/salir-se/grokbot-bitwarden/pull/6)), PR-06 ([#7](https://github.com/salir-se/grokbot-bitwarden/pull/7)) and PR-07 ([#5](https://github.com/salir-se/grokbot-bitwarden/pull/5)). Also merged after independent bug hunts, regression fixes, normal hooks and full verification: PR-02 [#8](https://github.com/salir-se/grokbot-bitwarden/pull/8), PR-03 [#10](https://github.com/salir-se/grokbot-bitwarden/pull/10), PR-04 [#11](https://github.com/salir-se/grokbot-bitwarden/pull/11), and independent connection guide [#9](https://github.com/salir-se/grokbot-bitwarden/pull/9). PR-05 and PR-08a/08/09/10/11/12 are planned, with no future PR URL inferred. See [HANDOFF](HANDOFF.md) for combined-tree assurance, exact-commit CI and publication checkpoints.
