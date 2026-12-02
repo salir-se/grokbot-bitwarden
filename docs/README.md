@@ -10,6 +10,7 @@ Adopted from `salir-se/salir` and tailored to `grokbot-bitwarden` (Bun + `mise` 
 - [Environment & Secrets Runbook](architecture/environment-and-secrets.md) — Project-unique `.secrets/age.key`, `secrets/*.enc.json`, `mise` env switching, `wrangler deploy --secrets-file`, and rotation
 - [Security Principles (OWASP ASVS 5.0 / CASA Tier 2)](architecture/security-principles.md) — 8 north-star engineering controls mapped to `packages/common` and `SEC-1..19`
 - [Security & Resilience Principle Catalogue (190 principles)](architecture/security-principle-catalogue.md) — ISO 27001 / DORA / NIST CSF v2 / CIS v8 / AI-01..AI-12 reference catalogue (verbatim for `MET-07` traceability)
+- [Database Safety: Expand → Migrate → Contract](architecture/database-migrations.md) — Rollback-safe SQLite / Cloudflare D1 migrations, immutable SQL history, D1 Time Travel + `revoked_connection_ids` restore safety, and batched retention purges
 - [Testing Strategy](architecture/testing-strategy.md) — Bun test + Flashwright + Vaultwarden pyramid, 8 Outcome Test Rules, atomic order-independence, and 300 ms / silent-pass suite health invariants
 
 ## 1. Specification Pack (`docs/spec/`)
