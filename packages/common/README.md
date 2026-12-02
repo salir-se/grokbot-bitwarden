@@ -4,7 +4,7 @@ Shared, zero-dependency domain primitives and vetted security controls for every
 
 ## Responsibilities
 
-1. **Opaque Prefixed Identifiers (`src/ids.ts`)**: Generates and validates Crockford Base32 ULIDs (`bwc_` connection, `bwr_` request, `bwg_` grant, `bwa_` audit event) per [`06-tool-contracts.md` §6.9](../../docs/spec/06-tool-contracts.md). Never exposes Bitwarden `credentialId` handles (`SEC-1`).
+1. **Opaque Prefixed Identifiers (`src/ids.ts`)**: Generates and validates Crockford Base32 ULIDs (`bwc_` connection, `bwr_` request, `bwg_` grant, `bwi_` item reference per `ADR-014`, `bwa_` audit event) per [`06-tool-contracts.md` §6.9](../../docs/spec/06-tool-contracts.md). Never exposes Bitwarden `credentialId` handles (`SEC-1`).
 2. **Canonical Error & Action Contracts (`src/errors.ts`)**: Single source of truth for `ERROR_CODES`, `NEXT_ACTIONS`, and `KeychainError` (`06-tool-contracts.md` §6.0).
 3. **Non-Serializable Secret Buffers (`src/secret.ts`)**: `SecretBytes` wraps `Uint8Array` with `[REDACTED]` `toString()`/`toJSON()` and explicit `.zeroize()` wiping (`INV-3`, `ADR-010`).
 4. **Leaked-Token Redaction (`src/redaction.ts`)**: Deterministic detectors for 129-char `PskToken`, 11-char `RendezvousCode` (when connect card is active), and 88-char `BW_SESSION` Base64 keys (`SEC-5`, `G-07`, `T-SEC-03`).
@@ -19,7 +19,7 @@ flowchart TB
   classDef consumer fill:#999999,stroke:#6B6B6B,color:#FFFFFF
 
   subgraph COMMON["Container / Library: packages/common (@grokbot-bitwarden/common)"]
-    IDS["[Component] ids.ts\nPrefixed ULIDs (bwc_/bwr_/bwg_/bwa_)"]:::comp
+    IDS["[Component] ids.ts\nPrefixed ULIDs (bwc_/bwr_/bwg_/bwi_/bwa_)"]:::comp
     ERR["[Component] errors.ts\nERROR_CODES, NEXT_ACTIONS, KeychainError"]:::comp
     SEC["[Component] secret.ts\nSecretBytes (Uint8Array + .zeroize())"]:::comp
     RED["[Component] redaction.ts\nSEC-5 PSK / Rendezvous / BW_SESSION scrubber"]:::comp

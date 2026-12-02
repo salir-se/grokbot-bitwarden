@@ -9,6 +9,7 @@ export const ID_PREFIXES = {
   connection: "bwc_",
   request: "bwr_",
   grant: "bwg_",
+  itemRef: "bwi_",
   audit: "bwa_",
 } as const;
 
@@ -16,6 +17,7 @@ export type IdKind = keyof typeof ID_PREFIXES;
 export type ConnectionId = `bwc_${string}`;
 export type RequestId = `bwr_${string}`;
 export type GrantId = `bwg_${string}`;
+export type ItemRef = `bwi_${string}`;
 export type AuditEventRef = `bwa_${string}`;
 
 const ULID_BODY_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -54,6 +56,10 @@ export function createRequestId(nowMs?: number): RequestId {
 
 export function createGrantId(nowMs?: number): GrantId {
   return `${ID_PREFIXES.grant}${generateUlid(nowMs)}`;
+}
+
+export function createItemRef(nowMs?: number): ItemRef {
+  return `${ID_PREFIXES.itemRef}${generateUlid(nowMs)}`;
 }
 
 export function createAuditEventRef(nowMs?: number): AuditEventRef {

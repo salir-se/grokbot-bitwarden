@@ -9,6 +9,7 @@ Namespace: `cursor.keychain` (same as 1Password). JSON Schema draft 2020-12. All
 | `GetCredentialProviderStatus` | EXTENDED | itself |
 | `RequestBitwardenConnect` | NEW | `RequestOnePasswordConnect` |
 | `SetBitwardenPreference` | NEW | `SetOnePasswordPreference` |
+| `SearchBitwardenItems` (P2, ADR-014) | NEW | *(none — opt-in metadata-only discovery)* |
 | `RequestBitwardenLogins` | NEW | `RequestOnePasswordLogins` |
 | `FillCredential` | EXTENDED | itself (dispatch by `entry_id` prefix) |
 | `RequestBitwardenSaveLogin` (P2) | NEW | `Vault save kind:"login"` (generate) |
@@ -195,6 +196,66 @@ Card content requirements (UI): title "Connect Bitwarden"; steps 1) install/open
 Input: `{ "type":"object", "required":["declined"], "additionalProperties":false, "properties": { "declined": {"type":"boolean"}, "uses_bitwarden": {"type":"boolean", "description":"Record that the user says they use Bitwarden (enables offering Connect)."} } }`
 Output: `{ "ok": true, "declined": boolean, "uses_bitwarden": boolean }`. Per user, not per device. Connecting clears `declined`. Errors: `FEATURE_DISABLED`, `INVALID_ARGUMENT`.
 
+## 6.3a SearchBitwardenItems (NEW, P2, ADR-014)
+
+Description: *Search the user's connected Bitwarden vault for login item names and registrable hosts matching a query (Stage 1 metadata discovery). Requires per-connection opt-in (`allow_item_name_discovery: true`) and a UserClient supporting the managed `credential-discover` extension. Never returns usernames, passwords, TOTP, notes, custom fields, URI paths/queries, or raw Bitwarden item IDs. Pass a returned `item_ref` into `RequestBitwardenLogins` to request explicit human permission (`SEC-2`) to use that credential on a specific web page.*
+
+Input:
+```json
+{
+  "type": "object",
+  "required": ["query"],
+  "additionalProperties": false,
+  "properties": {
+    "query": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 80,
+      "description": "Search term (service name or domain fragment). Wildcards and empty queries are rejected."
+    },
+    "connection_id": { "type": "string", "pattern": "^bwc_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "limit": { "type": "integer", "minimum": 1, "maximum": 10, "default": 5 }
+  }
+}
+```
+
+Output:
+```json
+{
+  "type": "object",
+  "required": ["ok", "items", "truncated"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": { "const": true },
+    "items": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["item_ref", "name", "hosts"],
+        "additionalProperties": false,
+        "properties": {
+          "item_ref": {
+            "type": "string",
+            "pattern": "^bwi_[0-9A-HJKMNP-TV-Z]{26}$",
+            "description": "Ephemeral opaque handle (TTL <= 300 s) bound to (user, conversation, agent, connection)."
+          },
+          "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "hosts": {
+            "type": "array",
+            "maxItems": 5,
+            "items": { "type": "string", "maxLength": 253 }
+          }
+        }
+      }
+    },
+    "truncated": { "type": "boolean" }
+  }
+}
+```
+
+Rate limit: `<= 30` queries/hour/connection. Errors: `FEATURE_DISABLED` (opt-in off), `FEATURE_UNAVAILABLE` (stock Protocol v0 UserClient lacks `credential-discover`), `INVALID_ARGUMENT`, `NOT_CONNECTED`, `CONNECTION_AMBIGUOUS`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, `RATE_LIMITED`.
+
 ## 6.4 RequestBitwardenLogins (NEW)
 
 Description: *Ask Bitwarden for the user's logins: everything the task needs, up to five at once. First open the sign-in page in the box browser. Grok Bot sends each request through Agent Access, the user approves each one in Bitwarden, and you are told which logins were granted, by entry_id, never a username or password. Then call FillCredential with that entry_id on each sign-in page. Write goal and reason in the user's language with no names, account identifiers, or secrets. To the user call these their Bitwarden logins and say Bitwarden approved it and Grok Bot filled it; never "saved login".*
@@ -218,6 +279,8 @@ Input:
           "website": { "type": "string", "format": "uri", "pattern": "^https://", "minLength": 9, "maxLength": 2083,
                        "description": "Absolute https URL of the sign-in page. Fill is bound to this exact origin." },
           "reason": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "item_ref": { "type": "string", "pattern": "^bwi_[0-9A-HJKMNP-TV-Z]{26}$",
+                        "description": "Optional opaque item reference from SearchBitwardenItems (ADR-014). Still requires fresh explicit human approval (SEC-2) and exact origin verification (SEC-6/SEC-7)." },
           "keywords": { "type": "array", "minItems": 1, "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 50 } },
           "repick": { "type": "boolean", "default": false }
         }
@@ -485,4 +548,4 @@ Register the two absolute `$id` schemas in 6.0 and below before validating refer
   ]
 }
 ```
- IDs are ULID (Crockford base32, 26 chars) with prefixes: `bwc_` connection, `bwr_` request, `bwg_` grant, `bwa_` audit event.
+ IDs are ULID (Crockford base32, 26 chars) with prefixes: `bwc_` connection, `bwr_` request, `bwg_` grant, `bwi_` item reference (ADR-014), `bwa_` audit event.

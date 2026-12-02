@@ -63,7 +63,7 @@ and the credential is filled and submitted into the sign-in page in the box brow
 
 ### Out of scope
 - Writing a new vault client or replacing the upstream credential-release protocol. Reuse `bitwarden/agent-access`; the proposed hardened relay build and executor-only presence extension are explicitly scoped by ADR-007 and section 7.8, subject to compatibility verification.
-- Reading or exporting the full vault; listing item titles or sites to the agent.
+- Reading or exporting the full vault, or unprompted/bulk listing of all item titles or sites to the agent. *(Opted-in, query-scoped metadata-only name discovery via `SearchBitwardenItems` is governed separately by `FR-28`, `SEC-20`, and [ADR-014](../adr/0014-metadata-discovery-vs-permission-gated-secret-release.md).)*
 - Passkey (WebAuthn) support, SSH keys, cards, identities in MVP (P3 / future).
 - Secrets Manager for website logins (it is a machine-secret product; only ADR-5 touches it, phase P3).
 - Changing how the Grok Bot Vault or 1Password integration work.

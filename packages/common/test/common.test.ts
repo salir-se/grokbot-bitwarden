@@ -4,6 +4,7 @@ import {
   createAuditEventRef,
   createConnectionId,
   createGrantId,
+  createItemRef,
   createRequestId,
   isValidPrefixedId,
   redactLeakedTokens,
@@ -15,11 +16,13 @@ describe("prefixed ULID generators (§6.9)", () => {
     expect(isValidPrefixedId("connection", createConnectionId())).toBe(true);
     expect(isValidPrefixedId("request", createRequestId())).toBe(true);
     expect(isValidPrefixedId("grant", createGrantId())).toBe(true);
+    expect(isValidPrefixedId("itemRef", createItemRef())).toBe(true);
     expect(isValidPrefixedId("audit", createAuditEventRef())).toBe(true);
   });
 
   test("rejects wrong prefixes and non-Crockford characters", () => {
     expect(isValidPrefixedId("grant", createConnectionId())).toBe(false);
+    expect(isValidPrefixedId("itemRef", createGrantId())).toBe(false);
     expect(isValidPrefixedId("grant", "bwg_not-a-valid-ulid")).toBe(false);
   });
 });
