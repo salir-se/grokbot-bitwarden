@@ -464,6 +464,8 @@ Operator deployment now builds and verifies the real Worker artifacts without Cl
 
 The fixed relay template retains all three merged DO classes/migrations, D1/KV and daily retention Cron. Presence authority defaults deny; real promotion may use strictly validated public controller roots and exact HTTPS audience only from the selected environment's variables. Dry-run always emits no presence authority. Neither artifact-provided configuration nor unverified certificate headers supply that authority, and native upgrades remain disabled.
 
+Fresh promotion setup SHALL place its fixed Node/Wrangler tool configuration in the actual installation/execution directory and scope trust to that generated directory. Tool selection SHALL work independently of repository configuration and project environment export.
+
 ## Repository secret-scanning safeguards
 
 When a developer commits, the repository SHALL run pinned Gitleaks and TruffleHog against the final added/modified staged file blobs after formatter restaging. When a developer pushes, it SHALL scan every outgoing changed blob and commit message, including merge-only changes and all reachable history for new branches. Missing/erroring scanners SHALL block; no provider verification, update check or candidate-bearing output is permitted. Reviewed allowances SHALL match scanner, rule, exact path and candidate digest. This developer safeguard does not approve native activation or change application dependency licensing; the separately installed TruffleHog development executable has the explicitly requested narrow exception described in [the proposed scanner decision](adr/0019-offline-secret-scanners-in-git-hooks.md).
@@ -756,6 +758,7 @@ The local proof implements a bounded portion of AC-18.1/2/3/5/10: browser-safe c
 - Given a real publication request, When main/caller SHA/digest, environment IDs or required-reviewer/self-review protection do not match, Then publication fails closed.
 - Given a verified artifact, When the fresh job publishes, Then it runs no repository install/test/build or artifact-supplied hook, uses pinned Wrangler with workflow-owned configs and `--no-bundle`, retains native activation OFF and performs no implicit remote SQL migration.
 - Given merged managed presence and retention handlers, When trusted promotion configs are generated, Then all three DO classes/migrations, D1/KV and daily Cron are preserved; presence roots default deny and are accepted only from validated selected-environment variables. Incomplete/malformed roots, private-key fields, noncanonical/non-HTTPS audience and duplicate JSON keys are rejected; dry-run always emits no presence authority.
+- Given a fresh runner with separate workspace and toolchain directories, When shared promotion setup runs, Then the actual toolchain directory contains the pinned Node/Wrangler configuration, installation and final commands use that directory, and trust is limited to the generated toolchain while project environment export remains disabled.
 
 ## Developer workflow — offline secret scanners
 
