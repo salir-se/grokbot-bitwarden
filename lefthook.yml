@@ -1,0 +1,34 @@
+# Automated Git hooks managed by lefthook (installed via `mise install && lefthook install`)
+# pre-commit: auto-format + lint staged files, typecheck TS changes, validate docs links
+# pre-push: full quality gate (lint, typecheck, test, docs links, permissive-license check)
+
+pre-commit:
+  parallel: true
+  commands:
+    biome-fix:
+      glob: "*.{ts,tsx,js,jsx,json,jsonc}"
+      run: bunx @biomejs/biome check --write --no-errors-on-unmatched {staged_files}
+      stage_fixed: true
+    typecheck:
+      glob: "*.{ts,tsx}"
+      run: bun run typecheck
+    test-affected:
+      glob: "*.{ts,tsx}"
+      run: bun test
+    docs-links:
+      glob: "docs/**/*.md"
+      run: bun run check:docs
+
+pre-push:
+  parallel: true
+  commands:
+    lint:
+      run: bun run lint
+    typecheck:
+      run: bun run typecheck
+    test:
+      run: bun test
+    docs-links:
+      run: bun run check:docs
+    licenses:
+      run: bun run check:licenses

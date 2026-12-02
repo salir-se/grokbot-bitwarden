@@ -1,6 +1,22 @@
 # Temporary folder for sharing files with the AI assistant
 .inbox/
 
+# Bun / Node / TypeScript
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Local dev secrets & ephemeral state
+.env
+.env.local
+.env.*.local
+.mise.local.toml
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+
 # OS / editor noise
 .DS_Store
 *.swp

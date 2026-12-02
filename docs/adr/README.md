@@ -15,7 +15,7 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 | [ADR-007](./0007-self-hosted-hardened-ap-relay-with-presence.md) | Self-Hosted Hardened `ap-relay` with Peer-Presence Extension and Rate Limiting | Proposed | 2026-12-02 | Relay Infrastructure (G-01/G-04/G-14) |
 | [ADR-008](./0008-browser-cdp-control-plane-isolation.md) | Box Browser CDP Control-Plane Isolation from Agent Shell | Proposed | 2026-12-02 | Sandbox Security Gate (G-09) |
 | [ADR-009](./0009-credential-provider-abstraction-and-dispatch.md) | Multi-Provider `CredentialProvider` Abstraction and `entry_id` Prefix Dispatch | Proposed | 2026-12-02 | Tool Service & Extensibility |
-| [ADR-010](./0010-polyglot-monorepo-structure.md) | Polyglot Monorepo Architecture for Core Crates, Test Harnesses, and Companion Plugin | Accepted | 2026-12-02 | Repository & Workspace Structure |
+| [ADR-010](./0010-polyglot-monorepo-structure.md) | Single-Language Bun + TypeScript Monorepo Managed by `mise` | Accepted | 2026-12-02 | Repository & Workspace Structure |
 | [ADR-011](./0011-local-first-single-laptop-runtime.md) | Local-First Single-Laptop Execution Architecture | Accepted | 2026-12-02 | Local Dev & Runtime Parity |
 | [ADR-012](./0012-github-actions-cicd-and-release-cycle.md) | Optimal-Speed GitHub Actions CI/CD and Clean Release Cycle | Accepted | 2026-12-02 | CI/CD, Security Gates & Releases |
 
@@ -32,9 +32,9 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 | ADR-007 | Self-Hosted Hardened `ap-relay` (Apache-2.0) + managed presence profile v1 | **TRIAL** | Baseline MVP relay; adds presence & rate limiting. (Stock `wss://ap.lesspassword.dev` demo relay is **HOLD**.) |
 | ADR-008 | Host-Isolated Browser Namespace + Filtered `computerUse` RPC Broker | **ADOPT** | Mandatory security gate (`T-SEC-05b`) for ADR-002 F1. (Agent-reachable `localhost:9222` CDP is **HOLD**.) |
 | ADR-009 | `CredentialProvider` Registry + `bwg_` `entry_id` Prefix Dispatch | **ADOPT** | Backward-compatible multi-provider boundary mirroring 1Password and supporting future providers (e.g., Dashlane). |
-| ADR-010 | Polyglot Monorepo (Rust Cargo Workspace + pnpm Workspace) | **ADOPT** | Single repo for Rust crates, TS packages, shared JSON Schemas/Protobuf, and docs; unified permissive-license policy (`deny.toml`). |
-| ADR-011 | Local-First Execution (`justfile` + Docker Compose + `KmsProvider`/`RelayBackplane` traits) | **ADOPT** | Full stack runnable on one laptop; `local-dev` mocks excluded at compile time (`--no-default-features`) from prod builds. |
-| ADR-012 | Path-Filtered GitHub Actions + `cargo-nextest`/`rust-cache` + `release-please` | **ADOPT** | `< 30 s` doc PRs, `< 4 min` code PRs, `cargo-deny` GPL/AGPL hard-fail, automated SemVer releases + CycloneDX SBOM + SLSA provenance. |
+| ADR-010 | Bun + TypeScript Monorepo + `mise` + Biome | **ADOPT** | Single runtime (`bun`), single lockfile (`bun.lock`), `mise.toml` tool/task manager, Biome lint/format, audited `@noble/*` MIT crypto, `Uint8Array.fill(0)` zeroization. |
+| ADR-011 | Local-First Execution (`mise` tasks + `bun:sqlite` / Docker Compose + Adapter Traits) | **ADOPT** | Full stack runnable on one laptop (Tier 0 zero-Docker `< 2 s` + Tier 1 Compose Postgres/Valkey); `LocalDevKms` hard-blocked in production. |
+| ADR-012 | Path-Filtered GitHub Actions + `jdx/mise-action` + Bun + `release-please` | **ADOPT** | `< 20 s` doc PRs, `< 60 s` code PRs, permissive-license hard-fail, automated SemVer releases + compiled binaries + SBOM/SLSA provenance. |
 
 ## 3. Y-Statement Summaries
 

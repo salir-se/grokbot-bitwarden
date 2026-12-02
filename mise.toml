@@ -1,0 +1,57 @@
+# Pinned project toolchain & task runner (ADR-010, ADR-011, ADR-012)
+# Run `mise install` to provision exact tool versions locally and in CI.
+
+[tools]
+bun = "1.4.5"
+lefthook = "latest"
+
+[env]
+GROKBOT_ENV = "development"
+
+[tasks.install]
+description = "Install Bun workspace dependencies and Git hooks (lefthook)"
+run = "bun install && lefthook install"
+
+[tasks."hooks:install"]
+description = "Install lefthook Git hooks"
+run = "lefthook install"
+
+[tasks.lint]
+description = "Lint codebase with Biome via Bun"
+run = "bun run lint"
+
+[tasks.fmt]
+description = "Format codebase with Biome via Bun"
+run = "bun run fmt"
+
+[tasks."fmt:check"]
+description = "Check formatting without modifying files"
+run = "bun run fmt:check"
+
+[tasks.typecheck]
+description = "Run strict TypeScript type checks across all workspaces"
+run = "bun run typecheck"
+
+[tasks.test]
+description = "Run Bun test suite across all workspaces"
+run = "bun test"
+
+[tasks."check:docs"]
+description = "Verify zero broken local links in docs/spec/, docs/adr/, docs/brainstorming/, docs/analysis/, docs/well-architected/"
+run = "bun run scripts/check-docs-links.ts"
+
+[tasks."check:licenses"]
+description = "Verify zero GPL/AGPL/LGPL dependencies (permissive licenses only)"
+run = "bun run scripts/check-licenses.ts"
+
+[tasks.check]
+description = "Run full PR quality gate locally (lint, fmt:check, typecheck, test, check:docs, check:licenses)"
+depends = ["lint", "fmt:check", "typecheck", "test", "check:docs", "check:licenses"]
+
+[tasks."dev:infra"]
+description = "Start Tier 1 local-first Docker Compose stack (PostgreSQL 16 + Valkey 8)"
+run = "docker compose -f infra/compose.local.yaml up -d"
+
+[tasks."dev:down"]
+description = "Stop Tier 1 local-first Docker Compose stack"
+run = "docker compose -f infra/compose.local.yaml down"
