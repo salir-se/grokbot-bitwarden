@@ -195,6 +195,8 @@ Every package in `packages/*` ships its own `README.md` with responsibilities, C
 
 ## Contributing & Releases
 
+Git hooks check changed Markdown at the repository root and in documentation and package directories. Install them with `mise run hooks:install`; normal pushes run the full configured quality gate.
+
 1. Follow **Conventional Commits** (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `test:`) so `release-please` generates accurate SemVer bumps and `CHANGELOG.md` entries.
 2. Every new workspace package under `packages/*` must include a `README.md` (responsibilities, C4 Mermaid diagram, test commands) and follow [`docs/architecture/testing-strategy.md`](docs/architecture/testing-strategy.md).
 3. All dependencies must use permissive open-source licenses (Apache-2.0, MIT, BSD).
