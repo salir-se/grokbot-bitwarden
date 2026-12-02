@@ -19,10 +19,10 @@ This repository provides:
 
 ### Delivery Tracks & Current Status
 
-| Track                                     | Scope                                                                                                                                                                             | Hosting                                                                            | Status                                                                                                                                                                                       |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Track 1 — First-Party Native Provider** | Native `bitwarden` provider in `cursor.keychain`, hardened `ap-relay` (Cloudflare Durable Objects), and isolated host-side `fill-executor` (`ADR-001..009`, `ADR-013`, `ADR-014`) | Cloudflare Edge (`ap-relay` + D1/KV) + SpaceXSI Firecracker Host (`fill-executor`) | **PR-Train Ready (`v0.1.0-rc.1` foundation)** — Production activation requires SpaceXSI & Security Gates A–C; see [`12-requirements-resolution.md`](docs/spec/12-requirements-resolution.md) |
-| **Track 2 — Public MCP Companion Plugin** | Streamable HTTP MCP endpoint for non-secret guidance and diagnostic redaction; plugin packaging and interactive cards remain planned                                              | Cloudflare Workers, or local Wrangler behind an HTTPS tunnel                       | **MCP endpoint implemented; Grok Bot connection not yet verified.** No marketplace listing, plugin archive, OAuth service, or native autofill is supplied.                                   |
+| Track                                     | Scope                                                                                                                                                                                                                          | Hosting                                                                                  | Status                                                                                                                                                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Track 1 — First-Party Native Provider** | Native `bitwarden` provider in `cursor.keychain`, hardened `ap-relay` (Cloudflare Durable Objects), and host-side Fill Controller plus restricted browser Extension Credential Receiver (`ADR-001..009`, `ADR-013`, `ADR-014`) | Cloudflare Edge (`ap-relay` + D1/KV), isolated host controller, managed receiver browser | **Foundations implemented; native receiver and fill remain planned** — Production activation requires SpaceXSI & Security Gates A–C; see [`12-requirements-resolution.md`](docs/spec/12-requirements-resolution.md) |
+| **Track 2 — Public MCP Companion Plugin** | Streamable HTTP MCP endpoint for non-secret guidance and diagnostic redaction; plugin packaging and interactive cards remain planned                                                                                           | Cloudflare Workers, or local Wrangler behind an HTTPS tunnel                             | **MCP endpoint implemented; Grok Bot connection not yet verified.** No marketplace listing, plugin archive, OAuth service, or native autofill is supplied.                                                          |
 
 ---
 
@@ -30,12 +30,12 @@ This repository provides:
 
 **Add the Track 2 MCP server by its HTTPS URL.** Grok Bot does not discover this repository automatically, and uploading a source archive does not register a connector or install the native Bitwarden provider.
 
-| Goal                                                      | What to run or register                                                                                | Current boundary                                                                                                                             |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Try the companion during development                      | Local MCP Worker + public HTTPS tunnel; enter `<tunnel-url>/mcp` in Grok Bot's custom connector dialog | Synthetic, non-secret inputs only; no marketplace submission needed for this route                                                           |
-| Share a stable companion endpoint                         | Host `packages/mcp-plugin` on Cloudflare Workers; users add its HTTPS `/mcp` URL                       | Deployment is operator-managed; this repository supplies no live service URL                                                                 |
-| Appear in public app search                               | Submit an MCP server URL or public plugin repository for marketplace review                            | Separate publication step; no approved listing or install link exists for this project                                                       |
-| Fill browser logins without exposing secrets to the model | Track 1: Cloudflare relay + isolated host-side Fill Executor + platform-native provider integration    | **Unavailable today:** requires platform ownership and verified security gates; a public MCP connector cannot grant host-side browser access |
+| Goal                                                      | What to run or register                                                                                   | Current boundary                                                                                                                             |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Try the companion during development                      | Local MCP Worker + public HTTPS tunnel; enter `<tunnel-url>/mcp` in Grok Bot's custom connector dialog    | Synthetic, non-secret inputs only; no marketplace submission needed for this route                                                           |
+| Share a stable companion endpoint                         | Host `packages/mcp-plugin` on Cloudflare Workers; users add its HTTPS `/mcp` URL                          | Deployment is operator-managed; this repository supplies no live service URL                                                                 |
+| Appear in public app search                               | Submit an MCP server URL or public plugin repository for marketplace review                               | Separate publication step; no approved listing or install link exists for this project                                                       |
+| Fill browser logins without exposing secrets to the model | Track 1: Cloudflare relay + restricted extension receiver + host controller + platform-native integration | **Unavailable today:** requires platform ownership and verified security gates; a public MCP connector cannot grant host-side browser access |
 
 See the [connection and local-development guide](docs/grokbot-connection-guide.md) for exact steps, hosting responsibilities, discovery checks, and registration requirements. The platform documents [custom connectors](https://docs.grok.com/grok-bot/computer-and-apps) separately from [marketplace submission](https://grok.com/marketplace/submit-a-plugin).
 
@@ -70,7 +70,7 @@ flowchart TB
 
   OWNER["[Person] Vault Owner\nApproves each login in Bitwarden, manages Settings"]:::person
   AGENT["[External System] Grok Bot Agent (LLM + computerUse)\nHosted by SpaceXSI; sees opaque bwg_ grant IDs only"]:::ext_sys
-  OUR_SYS["[Software System] grokbot-bitwarden\nOUR CODE: Cloudflare ap-relay + Isolated Fill Executor + Track 2 MCP"]:::our_sys
+  OUR_SYS["[Software System] grokbot-bitwarden\nTARGET: Cloudflare relay + restricted receiver + opaque host controller + Track 2 MCP"]:::our_sys
   BW_CLIENT["[External System] Bitwarden UserClient (aac listen + bw)\nRuns on User Device; unlocks vault & prompts human"]:::ext_sys
   BW_VAULT["[External System] Bitwarden Vault Server\nUS / EU Cloud or User Self-Hosted"]:::ext_sys
   TARGET["[External System] Target Sign-In Website\nHTTPS login form in Managed Chromium"]:::ext_sys
@@ -80,8 +80,10 @@ flowchart TB
   AGENT -->|"Tool calls (entry_id only)"| OUR_SYS
   OUR_SYS <-->|"Noise_NNpsk2 E2E ciphertext (WSS)"| BW_CLIENT
   BW_CLIENT <-->|"Encrypted vault sync"| BW_VAULT
-  OUR_SYS -->|"Isolated host-only CDP fill + submit"| TARGET
+  OUR_SYS -->|"Receiver inserts approved item and submits"| TARGET
 ```
+
+The diagram describes the proposed native target, not working autofill. Reference findings and verification limits are in [the static analysis](docs/analysis/extension-autofill-reference-analysis.md).
 
 See [docs/architecture-hosting-map.md](docs/architecture-hosting-map.md) for the full **C4 Level 1–3 + Local-First Deployment** diagrams and hosting ownership matrix.
 
@@ -90,9 +92,9 @@ See [docs/architecture-hosting-map.md](docs/architecture-hosting-map.md) for the
 ## Core Security Invariants
 
 - **Zero plaintext to the model (`SEC-1`, `INV-1`):** Usernames, passwords, TOTP seeds/codes, pairing tokens, and Bitwarden item IDs never appear in tool results, LLM transcripts, logs, metrics, DB rows, or audit records.
-- **Per-login human approval (`SEC-2`, `INV-5`):** Every credential release is user-mediated out of band in Bitwarden.
-- **Host-side isolation (`ADR-008`, `INV-2`):** The Fill Executor and Chromium's Unix-socket CDP control plane are isolated from the shared Firecracker microVM agent Shell (`T-SEC-05`, `T-SEC-05b`).
-- **Ephemeral memory-only secrets (`INV-3`, `ADR-010`):** Granted credentials live strictly in non-serializable `SecretBytes` (`Uint8Array` wiped via `.zeroize()`) with a hard TTL (`<= 300 s`, max `900 s`).
+- **Fresh human approval (`SEC-2`, `INV-5`):** Every new item release requires an explicit human decision in Bitwarden; an already released item may serve the same origin-bound workflow only within its original TTL.
+- **Browser isolation:** The proposed receiver owns decryption and input; the host controller carries opaque commands and receipts. Private worker control, browser files, screenshots, DOM and extension storage must be inaccessible to the agent. This replaces host plaintext fill as the target; see [the extension profile](docs/spec/13-extension-autofill-profile.md) and [proposed architecture decision](docs/adr/0016-extension-backed-approved-item-autofill.md). These capabilities remain unverified.
+- **Ephemeral memory-only secrets (`INV-3`, `ADR-010`):** In the target receiver, approved items live in transient memory for a default 300 s, maximum 900 s absolute TTL, with best-effort buffer wiping and DOM cleanup or browser quarantine. JavaScript wiping does not guarantee removal of all heap copies.
 - **Exact-origin + eTLD+1 binding (`SEC-6`, `SEC-7`):** `https://` only, exact active-tab origin verification before typing, and `submitted` is never conflated with `signed in`.
 - **Permissive-license supply chain (`WA-SEC-06`):** Strictly Apache-2.0 / MIT / BSD dependencies (zero GPL/AGPL/LGPL), enforced on every commit and PR by `scripts/check-licenses.ts`.
 
@@ -168,7 +170,7 @@ Operator infrastructure secrets (Cloudflare API tokens, Axiom OTLP tokens) use a
 │   ├── ap-relay/              # Cloudflare Workers + Durable Objects WebSocket Hibernation relay
 │   ├── common/                # Shared ULIDs, ErrorCode, SecretBytes, token redactor, schema tests
 │   ├── e2e-tests/             # E2E, SQLite migration & canary test suite
-│   ├── fill-executor/         # Host-side isolated Bun daemon (FillBackend, KmsProvider, Transport)
+│   ├── fill-executor/         # Host controller contracts (runtime migration to opaque receiver pending)
 │   └── mcp-plugin/            # Track 2 Cloudflare Workers Streamable HTTP MCP companion
 ├── schemas/                   # Canonical Draft 2020-12 JSON Schemas for tool contracts
 ├── scripts/                   # Docs/pele Mermaid validator, permissive-license audit, SOPS guard

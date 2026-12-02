@@ -1,5 +1,15 @@
 # 2. Current-state analysis
 
+## 2.0 Dated extension-flow findings and current implementation boundary (2026-12-02)
+
+The original tool/skill analysis below records documented Grok Bot behavior and explicitly marked protocol inferences. The new [bounded static inspection and pinned Bell analysis](../analysis/extension-autofill-reference-analysis.md) add evidence for initialization/restricted mode → request → human approval → status → opaque granted reference → extension fill → bounded receipt → separate website verification. They do not prove stock Bitwarden APIs, managed Grok Bot extension loading, fresh per-release approval, complete memory erasure or all-path cleanup.
+
+The user-requested [v4 target](13-extension-autofill-profile.md) now puts the Agent Access `RemoteClient`, approved-item Noise decryption and transient credentials inside a restricted managed Chromium receiver. The host `fill-executor` package becomes an opaque Fill Controller with private worker/metadata control; it never carries credential values or performs raw password typing. The extension/browser remain Grok Bot infrastructure. Bitwarden retains PSK/Noise; 1Password's OAuth/enclave cryptography and approval-reuse policy are not imported.
+
+Current runtime interfaces still accept secret-bearing fill arguments and contain no working restricted receiver. Protocol/repository/relay foundation PRs and the public non-secret MCP companion are not native autofill. PR-08a first qualifies browser-safe protocol execution, extension lifecycle/coexistence, private channel/artifact identity and receiver-only key bootstrap with disposable items. Missing capabilities fail closed; no automatic F1 or full-vault-extension fallback exists. Real-vault activation remains off under Gates A–C.
+
+The account/setup observations in section 2.2 are a historical session snapshot, not an instruction to connect a personal vault or execute third-party artifacts. Current feasibility and approval requirements take precedence over its earlier proposed next-target suggestions.
+
 ## 2.1 The 1Password integration in Grok Bot
 
 ### Documented ([D]: from tool schemas and the `sign-in` / `vault` skills)
@@ -57,7 +67,7 @@ sequenceDiagram
 | Underlying mechanism = 1Password for Agents / agent identity key + approval + Agentic Autofill, **not** Connect server/service account/SDK (those return plaintext) | [A], supported by https://1password.com/blog/1password-for-ai-agents |
 | Where grant state and tokens are stored | Unknown [A]; spec defines its own in `07-architecture.md` |
 
-## 2.2 Current Salir / Bitwarden setup (as of this session)
+## 2.2 Salir / Bitwarden setup (historical session snapshot)
 
 | Fact | Detail |
 |------|--------|

@@ -5,7 +5,7 @@ All project documentation lives under `docs/`:
 - **[Project Vocabulary Index](vocabulary.md)** — Canonical domain names, naming rules, topic shards (`docs/vocabulary/`), and collision map (adapted from `salir-se/salir`).
 - **[Architecture & Hosting Ownership Map](architecture-hosting-map.md)** — C4 Model Mermaid diagrams & ownership matrix showing where our code runs, who hosts each component (Cloudflare vs. SpaceXSI vs. User Device vs. Laptop), and secret boundaries.
 - **[Security Audit & Design Verification Report](security-audit/design-and-foundation-verification.md)** — Boundary-driven security verification using `cloudflare/security-audit-skill` (4 confirmed foundation findings + 4 `needs_validation` runtime/cloud gates).
-- **[PR-Train Implementation Roadmap (`v0.1.0-rc.1`)](plan/pr-train-roadmap.md)** — Approved 4-wave, 12-PR implementation plan with dependency graph, locked architecture decisions, and per-PR test pyramid gates.
+- **[PR-Train Implementation Roadmap (`v0.1.0-rc.1`)](plan/pr-train-roadmap.md)** — Retained numbered delivery steps plus the new PR-08a capability proof; user-requested extension target, dependency graph and per-PR evidence gates, with native production approval still open.
 - **[Session Handoff Document](plan/HANDOFF.md)** — Current state snapshot, open PRs, locked decisions (including Drizzle ORM for D1/SQLite), and step-by-step resume checklist.
 
 ## 0. Engineering & Security Standards (`docs/architecture/`)
@@ -30,15 +30,18 @@ Adopted from `salir-se/salir` and tailored to `grokbot-bitwarden` (Bun + `mise` 
 - [09 — Test Plan & Definition of Done](spec/09-test-plan.md)
 - [10 — Interim Plan & Feature Request](spec/10-interim-and-feature-request.md)
 - [11 — Gap Analysis & Primary-Source Research (G-01..G-21)](spec/11-gap-analysis-and-research.md)
-- [12 — Requirements Resolution, Traceability & Decision Gates (v3)](spec/12-requirements-resolution.md)
-- [Single-File Full Specification (DRAFT v3)](bitwarden-grokbot-spec.md)
+- [12 — Requirements Resolution, Traceability & Decision Gates (v4 alignment)](spec/12-requirements-resolution.md)
+- [13 — Extension-Backed Approved-Item Autofill](spec/13-extension-autofill-profile.md) — receiver secret ownership, opaque host operations, capability proof and acceptance mapping
+- [Single-File Full Specification (generated mirror)](bitwarden-grokbot-spec.md)
 
-The v3 pack is a proposed first-party integration, not an implemented connector. Read the [authority and delivery boundary](spec/README.md#authority-and-delivery-boundary) and [remaining activation gates](spec/12-requirements-resolution.md#essential-decision-bundles) before treating a recommendation as an approved commitment.
+The v4 target is a proposed first-party integration, not an implemented native connector. The restricted receiver is the Agent Access decryptor and transient secret owner; the Bun host controller keeps opaque grants/receipts only. Current runtime stubs still require migration. Private CDP can control the extension worker but never carries credential values or types passwords. No automatic F1 fallback exists. Read the [authority and delivery boundary](spec/README.md#authority-and-delivery-boundary) and [remaining activation gates](spec/12-requirements-resolution.md#essential-decision-bundles) before treating a recommendation as an approved commitment.
 
 ## 2. Architecture Decision Records (`docs/adr/`)
 Extracted and structured via the `adr-architect` skill:
 - [ADR Index, Technology Radar & Dependency Graph](adr/README.md)
 - `ADR-001` through `ADR-009` (Proposed — explicit ADRs + triggered architecture ADRs for self-hosted `ap-relay`, browser CDP isolation, and `CredentialProvider` abstraction)
+- ADR-015 is reserved by the [open relay PR #11](https://github.com/salir-se/grokbot-bitwarden/pull/11); do not infer a local file before integration.
+- [ADR-016 — Extension-backed approved-item target](adr/0016-extension-backed-approved-item-autofill.md) is Proposed: user-requested direction, unapproved production activation. On acceptance it supersedes only affected clauses in immutable Accepted ADRs.
 - `ADR-010` through `ADR-014` (Accepted — Bun + TypeScript monorepo via `mise`, local-first single-laptop execution, GitHub Actions CI/CD + `lefthook`, Cloudflare-first production infrastructure, and two-stage metadata discovery vs. permission-gated secret release)
 
 ## 3. Requirements & Specification Brainstorming Analysis (`docs/brainstorming/`)
@@ -51,9 +54,13 @@ Generated via the `brainstorming-orchestrator` skill:
 ## 4. Platform Integration Analysis (`docs/analysis/`)
 - [Grok Bot Platform Integration Analysis](analysis/grokbot-platform-integration-analysis.md) — Analysis of `Grokbot Application Integration Specification.pdf` (1Password Nitro Enclave partner model vs. public MCP + Cursor Plugin framework and direct impact on `grokbot-bitwarden`)
 
+- [Extension Autofill Reference Analysis](analysis/extension-autofill-reference-analysis.md) — bounded static 1Password artifact and pinned Bell evidence, with explicit execution/production limits.
+
 ## 5. Well-Architected Framework Review (`docs/well-architected/`)
 Generated via the `well-architected` skill across all 6 cloud-agnostic pillars (43 gaps identified: 23 High, 18 Medium, 2 Low):
 - [Executive Dashboard, Cross-Pillar Trade-Offs & Remediation Plan](well-architected/README.md)
 - [01 — Security & Reliability Review](well-architected/01-security-and-reliability.md) (`WA-SEC-01..10`, `WA-REL-01..08`)
 - [02 — Operational Excellence & Performance Efficiency Review](well-architected/02-operational-excellence-and-performance.md) (`WA-OPS-01..07`, `WA-PERF-01..07`)
 - [03 — Cost Optimization & Sustainability Review](well-architected/03-cost-and-sustainability.md) (`WA-COST-01..06`, `WA-SUS-01..05`)
+
+Historical brainstorming, audits and Well-Architected reports preserve evidence from their original scope. Read them with the current [extension profile](spec/13-extension-autofill-profile.md); prior F1/CDP findings and passing foundation checks do not certify the new receiver, fresh human approval or production capability.

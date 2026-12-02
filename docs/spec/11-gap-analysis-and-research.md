@@ -2,6 +2,8 @@
 
 Date: 2026-12-02.
 Historical scope: this chapter records the v1/v2 audit and recommendations. Its quoted defects and proposed fixes are not a current completion report. The v3 [resolution ledger](12-requirements-resolution.md) records remaining contradictions, adopted draft contracts, and production gates; in particular, fresh per-item human approval is not guaranteed by stock Agent Access v0.
+**Dated supersession pointer (2026-12-02):** the user-requested [v4 extension profile](13-extension-autofill-profile.md), [ADR-016](../adr/0016-extension-backed-approved-item-autofill.md) and [revised delivery plan](../plan/pr-train-roadmap.md) replace the historical F1-first/host-plaintext placement discussed here. Keep this chapter's original source observations and findings as evidence; statements recommending F1 or claiming extension-fill availability are not the current delivery contract. The target receiver owns Agent Access decryption/transient items; host control remains opaque. Browser capability, key bootstrap, fresh approval, observation isolation and restore evidence remain gates, with no automatic F1 fallback. See the [static reference report](../analysis/extension-autofill-reference-analysis.md) for what the later artifact/Bell inspection did and did not verify.
+
 Scope: Complete audit of the Bitwarden native credential-provider specification pack (`README.md`, `01-references.md` through `10-interim-and-feature-request.md`), identification of technical, security, protocol, and contract gaps, and primary-source research covering each gap.
 
 Evidence tags follow `README.md`:

@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-02
 **Status**: Proposed
-**Revision**: DRAFT v3 alignment; proposed behavior, not an accepted decision or production authorization.
+**Revision**: DRAFT v4 alignment; extension direction requested, production activation unapproved.
 **Technology Radar**: ADOPT
 **Supersedes**: None
 **Superseded by**: None
@@ -40,11 +40,13 @@ Without a unified internal abstraction and deterministic dispatch/routing contra
 
 We will introduce an internal **`CredentialProvider` interface and `CredentialProviderRegistry`** inside Grok Bot's `cursor.keychain` Tool Service (FR-23), wrap the existing 1Password integration as `OnePasswordProvider` with zero behavior change, and register `BitwardenProvider` behind the `credential_provider_bitwarden` feature flag (FR-1).
 
+The Bitwarden adapter now delegates to the opaque host Fill Controller and restricted extension receiver in [ADR-016](0016-extension-backed-approved-item-autofill.md) and [section 13](../spec/13-extension-autofill-profile.md). It never passes credential plaintext to the host controller or receives it in adapter results. Capability and approval-profile failures remain explicit; there is no automatic F1 fallback.
+
 Five proposed architectural rules govern multi-provider operation:
 1. **`entry_id` Prefix Dispatch (FR-24)**: `FillCredential` inspects `entry_id` to dispatch calls without breaking existing 1Password callers: `^bwg_[0-9A-HJKMNP-TV-Z]{26}$` routes to `BitwardenProvider`, while existing 1Password IDs continue routing unchanged to `OnePasswordProvider`. `FillCredential` adds only optional fields (`mode`, `complete`, with `complete` defaulting to `true` for `auto`/`fill_new_password` and effectively `false` for `username_only`, G-18) and returns `INVALID_ARGUMENT` on `mode`/grant `kind` mismatch (G-21).
 2. **Deterministic Status Routing (§6.1, E-17, G-20)**: `GetCredentialProviderStatus` aggregates cached health from all enabled providers (<= 300 ms, NFR-3) and computes a single `route` (`use_provider:<p>`, `offer_connect:<p>`, or `secure_form`): drop `disabled` providers; prefer `guidance == "use"` candidates (breaking 2-provider ties by per-user `preferred_provider`, defaulting to `onepassword` to preserve existing behavior); exclude `degraded` providers from `use` candidates; otherwise offer connect if `uses_<provider>` is set; else `secure_form`. Each provider entry includes `requires_human_approval` (G-20) and `user_client_online` (`boolean | null`, G-01).
 3. **Internal Normalization & New Bitwarden Envelopes (§6.0, §6.4)**: Provider adapters normalize errors internally. New Bitwarden results use the strict error and approval schemas in §6; existing 1Password public payloads remain unchanged unless an additive compatibility test proves otherwise. Bitwarden approval notes require `provider`, report each grant decision without waiting for the batch, and carry the lifecycle metadata defined in §6.4.
-4. **Authenticated Ownership & Exclusive Fill**: Resolve user, conversation, agent, and browser context from trusted server state. Grant handles are locators, not bearer authorization. Enforce the §6.5 per-grant/per-browser exclusion and submission-uncertainty rules before dispatching to any backend.
+4. **Authenticated Ownership & Exclusive Fill**: Resolve user, conversation, agent, and browser context from trusted server state. Grant handles are locators, not bearer authorization. Enforce the §6.5 per-grant/per-browser exclusion and submission-uncertainty rules before dispatching an opaque operation to the managed receiver; bind receiver/session epoch from trusted context.
 5. **30 s Idempotency & `repick` Precedence (FR-12, G-19)**: `RequestBitwardenLogins` deduplicates repeat pending requests by `(conversation_id, website_origin, keywords_hash)` within 30 s, while `repick: true` bypasses the idempotency cache, discards the prior grant, and issues a new `entry_id`.
 
 ```typescript
@@ -91,7 +93,7 @@ export interface CredentialProvider {
 ## Related Decisions
 
 - **ADR-001**: Base Credential Release on Bitwarden Agent Access Protocol v0 - Backs the `BitwardenProvider` implementation registered here.
-- **ADR-002**: Isolated Fill Executor Behind FillBackend Interface - Executes `BitwardenProvider.fill()` when `FillCredential` dispatches a `bwg_` `entry_id`.
+- **ADR-002**: Opaque Fill Controller and restricted receiver boundary - Orchestrates `BitwardenProvider.fill()` when `FillCredential` dispatches a `bwg_` `entry_id`.
 - **ADR-004**: Human-in-the-Loop Approval UX - Defines the approval note states (`cancelled`) and `requires_human_approval` semantics exposed by this contract.
 - **ADR-007**: Self-Hosted Hardened `ap-relay` with Peer-Presence Extension - Supplies `user_client_online` health signals aggregated by `GetCredentialProviderStatus`.
 - **ADR-008**: Box Browser CDP Control-Plane Isolation - Secures the browser target shared across all registered `CredentialProvider` implementations.

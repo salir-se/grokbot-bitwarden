@@ -1,15 +1,15 @@
 # Bitwarden native credential-provider integration for Grok Bot: spec pack
 
-Status: DRAFT v3 (requirements-resolution review). Date: 2026-12-02. Owner: Oleksandr Kucherenko.
-Scope: specification only. No integration has been implemented, installed, or connected. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
+Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-02. Owner: Oleksandr Kucherenko.
+Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the native receiver/controller integration is not implemented or connected. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
 
 ## Authority and delivery boundary
 
 This pack specifies a **proposed first-party native provider**, requiring Grok Bot platform engineering and partner access. It is not a public MCP/plugin implementation plan. An optional public companion has a separate, non-secret scope and cannot claim native credential-fill parity.
 
-The user's hard constraints remain binding: no password/TOTP/key exposure to the model, fresh explicit per-item human approval, and no regression of existing 1Password/Vault behavior. The proposed design cannot weaken those constraints. All ADRs remain **Proposed**; no stakeholder approval or production readiness is inferred from this revision.
+The user's hard constraints remain binding: no password/TOTP/key exposure to the model, fresh explicit per-item human approval, and no regression of existing 1Password/Vault behavior. The proposed design cannot weaken those constraints. The user requested the extension-backed architecture direction. The detailed receiver/platform contracts remain proposed; Accepted ADR-010..014 retain their unaffected decisions and their bodies remain immutable. Proposed ADR-016 records the clauses requiring supersession. No production readiness is inferred.
 
-For implementing and reviewing this draft, `04` defines requirements, `06` defines interfaces, `07` defines lifecycle, and `05`/`09` define verification. They must agree; a conflict is an unresolved defect, not permission to choose the weaker statement. `12` records recommended resolutions, evidence, and remaining gates. `11` preserves historical v1/v2 findings; brainstorming and the platform analysis supply evidence/options, not automatic scope changes. The single-file document is a generated copy of this pack.
+For implementing and reviewing this draft, `04` defines requirements, `06` defines interfaces, `07` defines lifecycle, and `05`/`09` define verification. They must agree; a conflict is an unresolved defect, not permission to choose the weaker statement. `12` records recommended resolutions and gates; [13](13-extension-autofill-profile.md) defines the current extension receiver/controller profile and acceptance mapping. `11` preserves historical v1/v2 findings; brainstorming and the platform analysis supply evidence/options, not automatic scope changes. The single-file document is a generated copy of this pack.
 
 The draft baseline retains TOTP and account creation in P2, Secrets Manager in P3, and the existing 10k-connections-per-region capacity target. The technical-CLI onboarding limitation is explicit. Brainstorming proposals to change those phase/capacity decisions remain pending, rather than silently becoming requirements.
 
@@ -31,7 +31,8 @@ The draft baseline retains TOTP and account creation in P2, Secrets Manager in P
 | 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
 | 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
 | 11 | 11-gap-analysis-and-research.md | Historical v1/v2 gap analysis (G-01..G-21) and source research |
-| 12 | 12-requirements-resolution.md | v3 resolution ledger, evidence, verification, execution order, and activation gates |
+| 12 | 12-requirements-resolution.md | Resolution ledger, evidence, execution order and activation gates |
+| 13 | 13-extension-autofill-profile.md | Receiver-owned secrets, opaque controller operations, capability proof and acceptance mapping |
 
 The single-file concatenation of all of these is [bitwarden-grokbot-spec.md](../bitwarden-grokbot-spec.md).
 
@@ -40,7 +41,7 @@ The single-file concatenation of all of these is [bitwarden-grokbot-spec.md](../
 ## Implementer brief
 
 ### Goal
-Add Bitwarden as a second native credential provider in Grok Bot, mirroring the 1Password integration 1:1:
+Add Bitwarden as a second native credential provider in Grok Bot, following the 1Password request/approval/opaque-grant/extension-fill control flow, while retaining Bitwarden protocol and fresh per-release approval:
 the user connects Bitwarden once, the agent asks for the logins a task needs, the user approves each one in Bitwarden,
 and the credential is filled and submitted into the sign-in page in the box browser. **Grok Bot-controlled outputs never disclose credential values; passwords, TOTP material, and keys never reach the model.** Destination websites may display the username after submission, as explicitly scoped by SEC-8 and T-SEC-01. The provider tools return only grant metadata, states, and submission outcomes.
 
@@ -51,7 +52,7 @@ and the credential is filled and submitted into the sign-in page in the box brow
 4. **Existing tool and skill behaviour must not regress**: 1Password and Grok Bot Vault flows keep working unchanged; `FillCredential` stays backward-compatible (only optional fields added).
 5. **Base protocol = Bitwarden Agent Access (protocol v0, early alpha).** Where v0 lacks something (structured errors, purpose metadata, writes), this spec says so and defines a degraded behaviour. Do not invent Bitwarden server endpoints.
 6. **No interaction with a user's Bitwarden vault server by Grok Bot.** Grok Bot talks only to the Agent Access relay; the vault server (US cloud, EU cloud, or self-hosted) is touched only by the user's Bitwarden client. [Inferred from protocol, see A-4.]
-7. Credentials live in memory only inside the Fill Executor, with a hard TTL; never written to disk, DB, logs, or crash dumps.
+7. Approved credentials live only in transient memory of the restricted Extension Credential Receiver, under the original hard TTL. The host Fill Controller, Cloudflare backend and model receive only opaque handles and bounded outcomes. No credential payload is persisted. The receiver runs inside the hosted browser; it is not outside all Grok Bot infrastructure.
 
 ### Definition of done
 - All FR-/NFR-/SEC- items marked MVP in `04-requirements.md` are implemented.
@@ -88,12 +89,12 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 
 | ID | Assumption | Status / If false |
 |----|------------|-------------------|
-| A-1 | Grok Bot backend can run a privileged, non-LLM **Fill Executor** that controls the box browser (CDP/extension) and is not readable by the agent's Shell tool (separate process/user/namespace or host-side), **including isolating the browser CDP control plane from the agent Shell** (G-09). | **Must validate.** If false, plaintext could be read by the agent via memory or CDP attach; ADR-2 option F2 becomes mandatory, or the feature cannot ship. |
+| A-1 | The platform can install a reviewed restricted receiver in the hosted browser and supply an isolated host controller/private extension channel and observation broker. | **Must validate in PR-08a.** No public MCP configuration proves native installation, co-loading, private CDP or receiver isolation. If unavailable, return `FEATURE_UNAVAILABLE` and keep native access off. |
 | A-2 | The Agent Access **relay** is available for production use (hosted by Bitwarden or self-hostable by SpaceXAI). | **Resolved [V] (G-04):** Default relay `wss://ap.lesspassword.dev` is explicitly *"not hardened for production"*. `ap-relay` is Apache-2.0, so **SpaceXAI-hosted hardened relay** is the MVP baseline (D-1). |
 | A-3 | A Bitwarden client able to act as Agent Access **UserClient** with a native approval prompt exists or will exist for desktop/mobile. | **False today [V] (G-04):** Confirmed by open issue #166 (2026-11-30). Only `aac listen` CLI TUI exists (no Linux ARM64 binary, #165). MVP targets technical users running `aac listen`. |
 | A-4 | In Agent Access mode Grok Bot never contacts the vault server; server environment (US/EU/self-hosted) is a UserClient concern. | **Confirmed [V].** Field `server_env` kept NULL/reserved. |
-| A-5 | 1Password's integration is built on 1Password for Agents with its browser extension filling (Agentic Autofill); Grok Bot wraps it. | **Confirmed [V].** |
-| A-6 | Bitwarden's browser extension has **no public API** for "fill item X into this tab on behalf of a remote agent". | **Confirmed [V] (G-04):** Open issue #167 (2026-11-30). ADR-2 F1 required for MVP; F2 slot retained. |
+| A-5 | 1Password Agentic Autofill exposes request/status/fill on its extension worker, and Bell orchestrates opaque references. | **Confirmed by static/pinned-source inspection.** Live hosted compatibility and complete internal security are not proved; see [reference analysis](../analysis/extension-autofill-reference-analysis.md). |
+| A-6 | A supported stock Bitwarden approved-item remote-fill API has not been established. | [Issue #167](https://github.com/bitwarden/agent-access/issues/167) remains open. The primary target is a qualified managed receiver; an upstream implementation can substitute if it meets the same profile. No automatic raw-CDP fallback. |
 | A-7 | Agent Access v0 has no write operations (credential-create/update). | **Confirmed [V]:** Listed under `protocol-v0.md` §5.4 Open items. |
 | A-8 | Every successful response proves a fresh human approval. | **False / activation gate (RES-01):** `aac listen` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`); protocol v0 does not distinguish cached from fresh approval. A visible chat card, low request rate, or fast/slow response is not proof. Routines remain attended; production activation requires a validated enforcement mechanism preserving SEC-2. |
 | A-9 | Free Bitwarden accounts work with `bw` and thus with Agent Access. | **Confirmed [V] (G-03):** Works for logins AND raw `login.totp` extraction (`bitwarden.rs` uses `bw get item`, not Premium-only `bw get totp`). |
@@ -104,6 +105,7 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 - **Connection**: the paired Grok Bot <-> Bitwarden UserClient relationship (a Noise session + identity).
 - **UserClient**: the Bitwarden-side peer that holds the (unlocked) vault and prompts the human. [V protocol-v0]
 - **RemoteClient**: the Grok Bot-side peer that requests credentials. [V protocol-v0]
-- **Fill Executor**: new Grok Bot component acting as RemoteClient and filling the browser. Not an LLM tool.
+- **Fill Controller**: host-side orchestration and observation fencing in the existing `fill-executor` package; opaque commands only.
+- **Extension Credential Receiver**: restricted browser runtime acting as RemoteClient, holding transient grants and performing fill/cleanup. It is not a full-vault client.
 - **Grant**: Grok Bot's record that a specific login was approved for a specific website, addressed by an opaque `entry_id`.
 - **entry_id**: opaque grant handle returned to the agent: `bwg_` + ULID. Never a Bitwarden item id.

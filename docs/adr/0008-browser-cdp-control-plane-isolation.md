@@ -1,98 +1,56 @@
-# ADR-008: Box Browser CDP Control-Plane Isolation from Agent Shell
+# ADR-008: Managed browser and extension control-plane isolation
 
 **Date**: 2026-12-02
 **Status**: Proposed
-**Revision**: DRAFT v3 alignment; proposed behavior, not an accepted decision or production authorization.
-**Technology Radar**: ADOPT
+**Revision**: DRAFT v4 target alignment; direction requested by the user, production activation unapproved.
+**Technology Radar**: TRIAL
 **Supersedes**: None
-**Superseded by**: None
+**Superseded by**: Proposed [ADR-016](0016-extension-backed-approved-item-autofill.md) for affected credential-placement choices; no acceptance implied.
 
 ## Context and Problem Statement
 
-ADR-002 adopts an isolated Fill Executor (F1) that receives approved credentials over Bitwarden Agent Access and injects them into the box browser's active sign-in form using Chrome DevTools Protocol (CDP) (`Input.insertText` / content script). The specification's Assumption A-1, Security Requirement SEC-3, and Security Invariant INV-2 mandate that the agent's Shell and file tools cannot read Fill Executor memory, environment variables, `/proc`, or `ptrace` the executor process.
+The v3 F1 proposal isolated CDP so a host daemon could type credential values without agent interception. Raw CDP password typing is no longer the baseline. Its underlying threat remains: agent Shell, generic CDP, page listeners, DOM and screenshot access can expose a credential after an extension fills it.
 
-However, the v2 security audit identified a **critical architectural bypass (G-09)**: in typical sandboxed browser containers ("box browser"), Chrome/Chromium exposes its CDP debugging endpoint on `localhost:9222` (or a shared container socket) inside the **same network and PID namespace** where the agent's Shell tool executes. Even if the Fill Executor runs in a completely separate host-side process, an agent (or prompt-injected command running in the agent Shell) that can reach `localhost:9222` or the browser's `/proc/<pid>` can attach `Runtime.evaluate`, `Page.addScriptToEvaluateOnNewDocument`, or DOM `input` event listeners **before** calling `FillCredential`, capturing the plaintext password as the Fill Executor types it into the page.
-
-Without isolating the browser's CDP control plane from the agent Shell, ADR-002's zero-plaintext-to-model guarantee (D1 / SEC-1 / INV-2) is broken by design. This ADR establishes the mandatory browser-isolation architecture that gates shipping ADR-002 F1.
+Extension installation alone does not establish secrecy. The hosted browser and receiver remain Grok Bot infrastructure, and a full unlocked vault client could expose substantially more than one approved item.
 
 ## Decision Drivers
 
-- **Zero Plaintext to Model (D1 / SEC-1 / INV-2)**: Prevent any agent tool (`Shell`, file read, `computerUse`) from intercepting credentials during or prior to `FillCredential`.
-- **Hard Release Gate for ADR-002 (A-1 / G-09)**: ADR-002 F1 cannot ship unless CDP isolation is architecturally enforced and verified by automated penetration tests (`T-SEC-05`, `T-SEC-05b`).
-- **Preserve `computerUse` Functionality**: The `computerUse` subagent must still be able to navigate, click, type non-secret text, and inspect screenshots/DOM snapshots (with masking activated before input and retained for residual values per SEC-8 / INV-9).
-- **Defense-in-Depth**: Isolate both network/socket reachability (`localhost:9222`) and OS-level process/filesystem access (`/proc/<browser_pid>`, browser profile/cookies).
-- **Minimal Latency Impact (NFR-2)**: Browser control-plane proxying must keep `FillCredential` within p95 <= 4 s.
+- Fresh human approval for each release, no standing approval cache.
+- No credential plaintext in host orchestration, backend or model outputs.
+- Authenticated owner/browser/session binding and exact origin enforcement.
+- Original TTL, single-dispatch fill and conservative restart/revocation handling.
+- Reusable Cloudflare relay/metadata and pinned Bitwarden PSK/Noise protocol.
+- Capability evidence before production schedule or activation claims.
 
 ## Considered Options
 
-### Option 1: Host-Isolated Browser & CDP Unix Socket with Filtered `computerUse` Broker (Chosen)
-- **Pros**: Completely removes CDP ports/sockets, browser `/proc`, and browser profile directories from the agent Shell's network, PID, and mount namespaces; Fill Executor connects directly to the host-only CDP Unix domain socket; `computerUse` interacts exclusively through a filtered RPC broker that enforces pre-input and residual-value masking (INV-9) and blocks `Runtime.evaluate`/listener injection on sensitive inputs; OS-enforced boundary verifiable by `T-SEC-05b`.
-- **Cons**: Requires container/sandbox orchestration changes in the box runtime (separate network/PID namespace or host-side browser container); adds a thin filtered broker hop for `computerUse` actions.
-
-### Option 2: Keep Browser Inside Agent Container with CDP Authentication Token
-- **Pros**: Simpler container topology; no namespace split required.
-- **Cons**: Fails against local OS access — if the browser runs in the agent's container/UID namespace, the agent Shell can read the CDP token from `/proc/<browser_pid>/cmdline`, inspect browser memory/profile, or load a malicious extension. Does not satisfy INV-2.
-
-### Option 3: Rely Solely on Fill Executor Process Isolation (Leave `localhost:9222` Open)
-- **Pros**: Zero changes to existing box browser deployment.
-- **Cons**: Leaves Critical vulnerability G-09 wide open — any Shell command can attach to `localhost:9222` and steal plaintext passwords on `FillCredential`. Violates SEC-3 and INV-2; disqualified.
+1. **Restricted receiver and opaque controller (chosen target):** removes host credential handling; requires managed extension, key bootstrap and isolation evidence.
+2. **Host decrypts, extension only fills:** reuses v3 key/transport code but violates the chosen host-plaintext boundary; requires a separate explicit decision.
+3. **Raw CDP F1 or waiting only for stock support:** the former diverges from the requested flow; the latter needlessly blocks sample receiver/contract work. Neither is the delivery baseline.
 
 ## Decision
 
-We will **isolate the box browser and its CDP control plane completely from the agent Shell's network, PID, and filesystem namespaces**, exposing CDP exclusively to the isolated Fill Executor (ADR-002) over a host-only Unix domain socket (or isolated management network namespace).
+Keep browser/CDP/profile/extension controls outside agent Shell and generic tool access. Only the authenticated host Fill Controller and Browser Broker may reach the managed receiver's private control channel and trusted browser metadata. Private CDP can control the extension worker but must never carry credential values or execute password typing. Page scripts and arbitrary extension messages cannot invoke privileged commands.
 
-The sandbox topology enforces three strict boundaries:
-1. **No Agent Reachability to CDP or Browser Process**: The agent Shell container has **zero** route to the CDP port/socket (no `localhost:9222` listener in the agent network namespace), no visibility into the browser's PID namespace (`/proc/<browser_pid>`), and no mount access to the browser's user-data/profile directory.
-2. **Filtered `computerUse` Broker**: The `computerUse` subagent interacts with the browser strictly through a restricted screenshot/input RPC broker that never exposes raw CDP (`Runtime.evaluate`, `Page.addScriptToEvaluateOnNewDocument`, `Debugger`, `Network.getResponseBody`) to the agent and activates password/username masking before `FillCredential` input and retains it while values remain, including `submit:false` and failed submission. Password/TOTP values are stripped permanently from DOM/accessibility snapshots; post-submit website-reflected usernames follow the explicit G-10 exception. The broker serializes browser-target operations and disallows navigation/focus changes during secret input.
-3. **Mandatory Automated Verification (`T-SEC-05` & `T-SEC-05b`)**: CI and release gating must run automated exploit tests from inside the agent Shell attempting to (a) connect to CDP TCP ports and Unix sockets, (b) read Fill Executor or browser `/proc` memory/env/profile files, and (c) inject DOM input listeners into the active tab prior to `FillCredential`. Every attempt must fail.
+The broker establishes exclusive control and suppresses screenshot, DOM, accessibility and event observations before secret input. The receiver binds each operation to authenticated owner/session epoch, a real Chrome tab ID, document generation, frame and exact HTTPS origin; a CDP target ID is not a Chrome tab ID. Revalidate before each input/submit and stop on navigation, expiry or revocation.
 
-```text
-+-----------------------------------+      +----------------------------------------+
-| Agent Sandbox (Untrusted)         |      | Isolated Host / Control Plane          |
-|  - LLM / Shell / File Tools       |      |  - Fill Executor (UID_FE, PR_SET_DUMP) |
-|  - NO CDP port/socket             |      |       | (host-only CDP Unix socket)    |
-|  - NO browser /proc or profile    |      |       v                                |
-|  - computerUse ---> Filtered RPC -+----->|  - Box Browser (UID_BR, isolated net)  |
-+-----------------------------------+      +----------------------------------------+
-```
+Keep values sensitive while residue remains, including `submit:false` and failures. Resume inspection only after a bounded cleanup receipt; if receiver loss prevents verification, quarantine or discard the affected browser context. Report only bounded outcomes. `submitted` does not prove the website signed in. Existing 1Password and Vault behavior must not regress.
 
 ## Consequences
 
-### Positive Consequences
-- **Closes Critical Vulnerability G-09**: Prevents Shell-to-CDP credential interception, making ADR-002's zero-plaintext-to-model guarantee enforceable in practice.
-- **Protects Both Providers**: Hardens the box browser against session-cookie and DOM exfiltration for 1Password and Grok Bot Vault as well as Bitwarden.
-- **Deterministic Security Gate**: `T-SEC-05b` provides an objective, repeatable pass/fail verification before enabling `credential_provider_bitwarden`.
-
-### Negative Consequences
-- **Sandbox Infrastructure Complexity**: Splitting the browser and agent Shell into separate PID/network/mount namespaces requires engineering changes to Grok Bot's box runtime before MVP launch.
-- **Debugging Friction**: Developers cannot attach directly to `localhost:9222` from inside an agent Shell session when troubleshooting browser automation issues.
-
-### Neutral Consequences
-- **Prerequisite for ADR-002 F1 Only**: If Bitwarden eventually ships native extension autofill (ADR-002 F2, `#167`), CDP isolation remains good defense-in-depth for session cookies and `Vault` fills even though plaintext no longer transits CDP.
-- **Local Unauthenticated CDP Classified as HOLD**: Exposing `localhost:9222` inside an agent-accessible container is permanently disallowed.
+The host API becomes smaller and uses opaque grants and receipts. Extension packaging, browser-safe protocol code, key bootstrap and observation isolation become explicit dependencies. The extension still handles plaintext inside the hosted browser; no claim of enclave-equivalent or whole-infrastructure secrecy is made. Local fixtures can proceed while real-vault activation remains disabled.
 
 ## Implementation Requirements
 
-### Immediate Tasks
-- [ ] Audit current box browser deployment to confirm how CDP and browser processes are currently isolated from the agent Shell (validate A-1).
-- [ ] Move box browser into an isolated PID/network/mount namespace with CDP bound exclusively to a host-only Unix domain socket accessible only by the Fill Executor UID.
-- [ ] Ensure `computerUse` communicates solely through a filtered RPC broker that enforces pre-input and residual-value masking (SEC-8, INV-9) and blocks raw CDP access.
-- [ ] Implement and gate CI on security tests `T-SEC-05` (Fill Executor isolation) and `T-SEC-05b` (CDP/browser isolation from agent Shell).
+- [ ] Prove supported hosted-browser extension install/update/coexistence and private worker control.
+- [ ] Deny Shell, profile, raw CDP, extension-debug and page-message access to privileged receiver operations.
+- [ ] Test races involving navigation, focus, concurrent fills/observations, expiry, disconnect and worker loss.
+- [ ] Run real receiver canaries across model-visible screenshots, DOM, accessibility, events, diagnostics and persistent artifacts.
 
-### Future Considerations
-- [ ] Extend automated isolation checks (`T-SEC-05b`) to any future browser engines or mobile emulators added to the box runtime.
+## Related Decisions and References
 
-## Related Decisions
-
-- **ADR-002**: Isolated Fill Executor Behind FillBackend Interface - Depends directly on this ADR as a hard launch gate for F1.
-- **ADR-009**: Multi-Provider `CredentialProvider` Abstraction - Benefits from hardened browser isolation across all credential providers (`bitwarden`, `onepassword`, and Vault).
-
-## References
-
-- [Spec Pack: `11-gap-analysis-and-research.md` (G-09: Box Browser CDP Isolation Threat)](../spec/11-gap-analysis-and-research.md)
-- [Spec Pack: `04-requirements.md` (SEC-3, SEC-8) and `07-architecture.md` (INV-2, INV-9)](../spec/07-architecture.md)
-- [Spec Pack: `README.md` (Assumption A-1)](../spec/README.md)
-
----
-
-*Establishes strict namespace and socket isolation of the box browser's CDP control plane from the agent Shell as a mandatory security gate for shipping the Fill Executor.*
+- [ADR-016: extension-backed approved-item target](0016-extension-backed-approved-item-autofill.md) records the current direction and accepted clauses requiring supersession on acceptance.
+- [Extension profile](../spec/13-extension-autofill-profile.md) owns operations, requirements and activation evidence.
+- [Pinned transport](0001-agent-access-protocol-transport.md) retains Bitwarden PSK/Noise; [human approval](0004-human-in-the-loop-approval-ux.md) remains per release.
+- [Cloudflare hosting](0013-cloudflare-first-production-infrastructure.md) remains the blind relay/metadata plane; its accepted body is immutable.
+- [Provider dispatch](0009-credential-provider-abstraction-and-dispatch.md) keeps existing opaque tool handles.

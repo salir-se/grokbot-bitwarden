@@ -7,9 +7,15 @@ same assertion at two layers. One test per feature is exempt from that rule and 
 
 All TypeScript/Bun unit, contract, protocol, integration, and security suites run on **Bun test**
 (`bun test`). All browser E2E suites run on **Flashwright** against the local `login-lab` test harness
-(never Vitest or Playwright).
+(using the existing approved browser harness). The managed receiver itself executes in Chromium MV3 without Bun/Node globals; Bun test/build success alone is not browser protocol evidence.
 
 ---
+
+## Target revision and evidence boundary (2026-12-02)
+
+The [extension profile](../spec/13-extension-autofill-profile.md) moves approved-item Noise decryption and transient memory into the restricted receiver. The host Fill Controller uses only opaque commands/grants/receipts; private CDP can control its worker and trusted metadata but never carries credential values or types passwords. Current secret-bearing stubs remain implementation debt. Historical test reports keep their original scope and do not validate this new target.
+
+PR-08a first qualifies managed extension install/update/coexistence, private worker control, browser-safe codec interoperability, receiver identity/key bootstrap and MV3 suspension/restart with disposable items. PR-08/09 then implement the receiver/controller boundary; PR-11 must exercise the actual receiver. Unsupported stock capabilities fail closed, never fall back automatically to F1 or a full unlocked vault extension. Sample-only contracts can proceed while Gates A–C remain open.
 
 ## Test Pyramid
 
@@ -21,9 +27,9 @@ Mapped directly to [`09-test-plan.md` §9.1–9.6](../spec/09-test-plan.md):
 | 2. Contract | `bun test` + JSON Schema / `arktype` + golden files | Every tool input/output/error against [`06-tool-contracts.md`](../spec/06-tool-contracts.md); approval-note schema; additive-only regression check on `FillCredential` for 1Password (`09-test-plan.md` §9.6) | `09-test-plan.md` §9.1, §9.6 |
 | 3. Protocol / FUC | `bun test` + Fake UserClient (FUC) | `Noise_NNpsk2` PSK handshake, `XChaCha20-Poly1305` request/response, replay/reordering (`T-SEC-04`), 24 h rekey, +90 s clock skew, malformed frames, unknown message types (`NFR-11`), scripted approve/deny/delay/locked/ambiguous (`T-APR-01..08`) | `09-test-plan.md` §9.1–9.4 |
 | 4. Integration / Vaultwarden E2E | `bun test` + local `ap-relay` + `aac listen --provider example` / Vaultwarden container | Real tunnel end-to-end without a production vault (`T-CON-01..07`, `T-REQ-01..06`, `T-REV-01..05`, `T-NET-01..03`, `T-DAT-01..03`, `T-AUD-01..02`); real-client compatibility record for stock `aac` | `09-test-plan.md` §9.1, §9.4 |
-| 5. Browser E2E | **Flashwright** + local HTTPS `login-lab` | Box-browser fill/submit flows across `/simple`, `/two-step`, `/spa`, `/iframe-same`, `/iframe-cross`, `/redirect-offsite`, `/picker`, `/otp`, `/signup`, `/maxlen` (`T-FIL-01..11`), concurrent fill barriers, post-fill masking (`T-SEC-10`, `T-SEC-15`), decoy/GET/off-origin rejection (`T-SEC-16`) | `09-test-plan.md` §9.1–9.4 |
-| 6. Security Canary | `bun test` + FUC + heap/artifact scanner + isolation harness | All release-blocking security gates **`T-SEC-01..19`** (canary leak scan across all artifacts, schema fuzz, token-in-chat redaction, executor & browser CDP isolation `T-SEC-05`/`05b`, host binding, approval policy `T-SEC-17`, local scrubber `T-SEC-18`, denial retry `T-SEC-19`) | `09-test-plan.md` §9.4, [Security Principles](./security-principles.md) |
-| 7. Chaos | `bun test` + fault-injection proxy | Relay kill, peer drop, Fill Executor restart reconciliation (`T-EXP-04`), unreachable executor on disconnect (`T-REV-05`), KMS failure, lost submit ack (`T-FIL-10`) | `09-test-plan.md` §9.1, §9.4 |
+| 5. Browser E2E | **Flashwright** + local HTTPS `login-lab` | Actual restricted receiver fill/cleanup and opaque controller/broker flows across `/simple`, `/two-step`, `/spa`, `/iframe-same`, `/iframe-cross`, `/redirect-offsite`, `/picker`, `/otp`, `/signup`, `/maxlen` (`T-FIL-01..11`), concurrent fill barriers, post-fill masking (`T-SEC-10`, `T-SEC-15`), decoy/GET/off-origin rejection (`T-SEC-16`) | `09-test-plan.md` §9.1–9.4 |
+| 6. Security Canary | `bun test` + FUC + heap/artifact scanner + isolation harness | All release-blocking security gates **`T-SEC-01..19`** (canary leak scan across all artifacts, schema fuzz, token-in-chat redaction, receiver/controller, private extension channel and browser CDP isolation `T-SEC-05`/`05b`, host binding, approval policy `T-SEC-17`, local scrubber `T-SEC-18`, denial retry `T-SEC-19`) | `09-test-plan.md` §9.4, [Security Principles](./security-principles.md) |
+| 7. Chaos | `bun test` + fault-injection proxy | Relay kill, peer drop, receiver/controller restart fencing and MV3 suspension (`T-EXP-04`), unreachable receiver on disconnect (`T-REV-05`), KMS failure, lost submit ack (`T-FIL-10`) | `09-test-plan.md` §9.1, §9.4 |
 | 8. Load & Soak | `k6` | `NFR-1/2/3/6/7` latency at p95 under 100+ concurrent connections (FUC with 200 ms think time), heartbeat `degraded` (≤100 s) and recovery (≤60 s), 24 h soak across a rekey boundary | `09-test-plan.md` §9.5 |
 
 > **Release gate reminder (`SEC-2`):** Passing Fake UserClient or `--provider example` suites proves
@@ -42,8 +48,7 @@ blinds an alert.
 These **8 Outcome Test Rules** apply to every feature, at every level:
 
 1. **Name the outcome, and test it.** Every feature states the user-visible outcome ("when the user
-   approves in Bitwarden, the Fill Executor types the credentials into `login-lab` and zeroizes them
-   without leaking a single canary byte") and has one **outcome test** that fails unless that outcome
+   approves a correlated release in Bitwarden, the restricted receiver fills `login-lab`, reports bounded receipts and discards transient items without returning a credential byte to the host/model") and has one **outcome test** that fails unless that outcome
    occurs. It drives the real entrypoint (tool handler, HTTP/Worker route, Durable Object `fetch()` /
    `alarm()`, Cron `scheduled()`, CLI command) and asserts the real side effect, using fakes only at
    external vendors (KMS, Bitwarden UserClient via FUC). Name the file **`*.outcome.test.ts`**, or mark
@@ -53,7 +58,7 @@ These **8 Outcome Test Rules** apply to every feature, at every level:
    counts as the feature's outcome test, and a feature whose only tests assert refusals is untested.
    When a refusal test pins a temporary limitation (such as P2 write protocol `D-3` or `SEC-2` stock
    `aac` gating), link the tracking issue/decision that removes it.
-3. **Test the flag state the environments have.** Server and executor code is not only tested at coded
+3. **Test the flag state the environments have.** Controller and receiver code is not only tested at coded
    defaults (`credential_provider_bitwarden = false`), which turn the feature off. Every feature's
    outcome test runs with **release flags ON** (`credential_provider_bitwarden = true` and any phase
    flags active in staging/production). If a flag combination turns the feature into a no-op, fix it or
@@ -66,7 +71,7 @@ These **8 Outcome Test Rules** apply to every feature, at every level:
    (real `ap-relay`, real `bun:sqlite`/D1 schema, real `aac` compatibility check).
 5. **Background, Durable Object, and Cron handlers are a level.** Cloudflare Durable Object `alarm()`
    handlers (grant TTL expiry, heartbeat watchdog, denial-pause expiry), Cron `scheduled()` handlers
-   (30-day tombstone and 90-day audit retention purges), and async notification workers have no browser
+   (30-day terminal-grant and 90-day audit retention purges; revocation evidence is retained), and async notification workers have no browser
    to notice when they silently stop running. Each must have an outcome test that invokes the exported
    `scheduled()` / `alarm()` / queue handler directly and asserts both the persisted state change and
    the emitted structured log event.
@@ -75,7 +80,7 @@ These **8 Outcome Test Rules** apply to every feature, at every level:
    restored and tested against the independent revocation record (`T-DAT-03`); an encrypted `sops`
    config is decrypted and validated by the startup schema. Asserting the bytes written is not enough.
 7. **Ran once for real.** A feature with no UI (relay presence extension, TTL reaper, audit retention
-   cron, restart reconciler) is done only when it has run once in staging (or local-first full stack
+   cron, receiver restart reconciler) is done only when it has run once in staging (or local-first full stack
    for pre-staging milestones) and the PR records the real execution evidence (structured log line,
    audit row, or command output). Asynchronous handlers also ship with alerts on **silence** (it never
    ran) and on **skips** (it ran and did nothing).
@@ -98,7 +103,7 @@ cache entry, a fake clock, or a DB row is a record of one execution order, not a
   never leaks into the next test. Give every injected mock a safe default implementation rather than
   returning `undefined`.
 - **Isolate module-level caches and singletons.** Heartbeat status caches (`NFR-3`), denial-rate sliding
-  windows (`SEC-11`), and Fill Executor in-memory grant maps (`FR-9`) must be instantiated per test or
+  windows (`SEC-11`), and receiver transient grant memory and controller opaque operation maps (`FR-9`) must be instantiated per test or
   explicitly cleared and zeroized in `afterEach`.
 - **Control time explicitly.** Any test covering grant TTL (300 s / 900 s), approval timeout
   (30..600 s), heartbeat keepalive (45 s), or denial-pause windows (600 s) must use an injectable clock
@@ -128,6 +133,13 @@ Validation rule: reading only the `Given / When / Then / And` comments must be e
 it is not, improve the comments or split the test.
 
 ---
+
+## Receiver outcome and failure evidence
+
+- Canary values may exist only in the trusted UserClient/receiver and destination input path. Capture host/controller/backend/MCP/model outputs, logs/traces/stores/profile artifacts and model-visible screenshots, DOM, accessibility and event streams; assert no credential value crosses those boundaries. A fake or extension upload ID does not close this gate.
+- Test capability/build/channel substitution, forged owner/browser/session epoch, cached/replayed/wrong-request approvals, delayed/reordered status, and final decisions stopping automatic polls/requests. Unverified approval returns `APPROVAL_POLICY_UNVERIFIED`; unsupported receiver capability returns `FEATURE_UNAVAILABLE`.
+- Drive navigation/focus/revoke/TTL/conversation-end races before input and submit, duplicate operations/lost receipts, worker suspension/restart, submit-false residue and cleanup failure. Assert no repeat submission, no reconstructed persisted credential payload, and quarantine/discard before returning inspection when cleanup is unverified.
+- Restore old metadata against an independently authoritative revocation record; unknown authority must fence use. Browser compatibility, real fresh approval and production load remain separate evidence requirements from passing local fixtures.
 
 ## Rules of Thumb
 
