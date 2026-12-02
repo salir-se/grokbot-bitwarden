@@ -42,8 +42,8 @@ description = "Run native multi-threaded TypeScript typechecks (`bun --config=.b
 run = "bun --config=.bunfig.toml check --no-script"
 
 [tasks.test]
-description = "Run Bun unit & security test suite across all workspaces"
-run = "bun test"
+description = "Run Bun unit & security test suite across all workspaces with >= 85% coverage floor"
+run = "bun --config=.bunfig.toml test --coverage"
 
 [tasks."test:e2e"]
 description = "Run E2E test suite against local self-hosted Vaultwarden (requires `mise run dev:e2e`)"

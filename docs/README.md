@@ -5,6 +5,7 @@ All project documentation lives under `docs/`:
 - **[Project Vocabulary Index](vocabulary.md)** — Canonical domain names, naming rules, topic shards (`docs/vocabulary/`), and collision map (adapted from `salir-se/salir`).
 - **[Architecture & Hosting Ownership Map](architecture-hosting-map.md)** — C4 Model Mermaid diagrams & ownership matrix showing where our code runs, who hosts each component (Cloudflare vs. SpaceXSI vs. User Device vs. Laptop), and secret boundaries.
 - **[Security Audit & Design Verification Report](security-audit/design-and-foundation-verification.md)** — Boundary-driven security verification using `cloudflare/security-audit-skill` (4 confirmed foundation findings + 4 `needs_validation` runtime/cloud gates).
+- **[PR-Train Implementation Roadmap (`v0.1.0-rc.1`)](plan/pr-train-roadmap.md)** — Approved 4-wave, 12-PR implementation plan with dependency graph, locked architecture decisions, and per-PR test pyramid gates.
 
 ## 0. Engineering & Security Standards (`docs/architecture/`)
 Adopted from `salir-se/salir` and tailored to `grokbot-bitwarden` (Bun + `mise` + Cloudflare + `sops`/`age` + Flashwright):
