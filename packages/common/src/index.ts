@@ -5,3 +5,6 @@ export * from "./redaction.ts";
 export * from "./secret.ts";
 export * from "./totp.ts";
 export * from "./validators.ts";
+export * from "./cbor.ts";
+export * from "./noise.ts";
+export * from "./protocol.ts";

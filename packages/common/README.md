@@ -1,6 +1,6 @@
 # `@salir/gbb-common`
 
-Shared, zero-dependency domain primitives and vetted security controls for every package in the `grokbot-bitwarden` monorepo ([Security Principle #1](../../docs/architecture/security-principles.md)).
+Shared domain primitives and vetted security controls for every package in the `grokbot-bitwarden` monorepo ([Security Principle #1](../../docs/architecture/security-principles.md)).
 
 ## Responsibilities
 
@@ -11,7 +11,8 @@ Shared, zero-dependency domain primitives and vetted security controls for every
 5. **HTTPS Origin & eTLD+1 Guard (`src/origin.ts`)**: Normalizes strict `https://` origins, rejects non-HTTPS schemes, embedded userinfo, IPv4/IPv6 literals, localhost, and malformed URLs (`SEC-6`, `E-18`), and matches eTLD+1 registrable domains including multi-part public suffixes (`SEC-7`).
 6. **RFC 6238 TOTP Engine (`src/totp.ts`)**: Classifies raw Base32 seeds and `otpauth://totp/...` URIs into `SecretBytes` without leaking seeds in errors/logs, and generates 6- or 8-digit TOTP codes using built-in Web Crypto HMAC-SHA1/256/512 (`G-03`, `SEC-1`).
 7. **Tool Input Validators & Discovery Sanitizer (`src/validators.ts`)**: Zero-dependency runtime validators synced to [`schemas/*.schema.json`](../../schemas/README.md) (`SearchBitwardenItems`, `RequestBitwardenLogins`, `FillCredential`) plus `sanitizeDiscoveryItemName` (`NV-03`, `ADR-014`, `SEC-20`).
-8. **Planned Additions**: Protocol v0 `Noise_NNpsk2` + `XChaCha20-Poly1305` + CBOR (`@noble/*`), D1/SQLite repository abstraction, and `SEC-1`-safe `@opentelemetry/api` telemetry helpers.
+8. **Pinned Protocol v0 Codec (`src/cbor.ts`, `src/noise.ts`, `src/protocol.ts`)**: Classical `Noise_NNpsk2_25519_ChaChaPoly_SHA256` handshake, custom XChaCha20-Poly1305 transport, bounded deterministic CBOR, Ed25519 relay authentication and encrypted application JSON envelopes. Uses exact MIT-licensed `@noble/*` dependencies. See [wire details and verification limits](../../docs/architecture/protocol-v0-codec.md), including source pin, COSE quirks and owned-secret lifecycle.
+9. **Planned Additions**: D1/SQLite repository abstraction and `SEC-1`-safe `@opentelemetry/api` telemetry helpers.
 
 ## Architecture Overview (C4 Component View)
 
@@ -29,6 +30,7 @@ flowchart TB
     ORG["[Component] origin.ts\nHTTPS Origin Normalizer & eTLD+1 Matcher"]:::comp
     TOTP["[Component] totp.ts\nRFC 6238 TOTP Parser & Web Crypto HMAC"]:::comp
     VAL["[Component] validators.ts\nTool Schema Validators & Name Sanitizer"]:::comp
+    PROT["[Component] cbor/noise/protocol.ts\nPinned v0 Wire Codec & Authentication"]:::comp
   end
 
   RELAY["[Container] packages/ap-relay\nCloudflare Worker + Durable Objects"]:::consumer
@@ -38,6 +40,7 @@ flowchart TB
 
   RELAY --> IDS
   RELAY --> ERR
+  RELAY --> PROT
   FE --> IDS
   FE --> ERR
   FE --> SEC
@@ -45,6 +48,7 @@ flowchart TB
   FE --> ORG
   FE --> TOTP
   FE --> VAL
+  FE --> PROT
   MCP --> ERR
   MCP --> RED
   MCP --> VAL
@@ -74,3 +78,6 @@ bun run verify
 - **`test/origin.test.ts`**: Strict HTTPS origin normalization, non-HTTPS/userinfo/IP/localhost/malformed rejection (`SEC-6`, `E-18`, `T-SEC-02`), eTLD+1 multi-part suffix extraction, and domain/origin matchers (`SEC-7`).
 - **`test/totp.test.ts`**: Raw Base32 and `otpauth://totp` parsing into `SecretBytes`, no-leak negative cases, and full RFC 6238 Appendix B test vectors for SHA-1, SHA-256, and SHA-512 (`G-03`, `SEC-1`).
 - **`test/validators.test.ts`**: Strict schema validation for `SearchBitwardenItems`, `RequestBitwardenLogins`, and `FillCredential`, plus `sanitizeDiscoveryItemName` control-char/newline stripping and 120-char truncation (`NV-03`, `ADR-014`, `SEC-20`).
+
+- **`test/protocol.test.ts`**: Source-pinned independent vectors, CBOR bounds/ambiguity, PSK sequencing, COSE authentication, forged-frame state isolation, replay, clock/rekey boundaries and secret-wrapped persistence.
+- **`test/protocol.aac.integration.test.ts`**: Optional real `aac` 0.11.0 local-only encrypted exchange; reports a skip when `AAC_BIN` is absent. This does not prove fresh human approval.
