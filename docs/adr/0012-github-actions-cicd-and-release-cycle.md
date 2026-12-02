@@ -61,8 +61,8 @@ We will implement a **tiered, path-filtered GitHub Actions CI/CD pipeline** back
 ## Implementation Requirements
 
 ### Immediate Tasks
-- [x] Create `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `release-please-config.json`, `.release-please-manifest.json`, and `.github/dependabot.yml`.
-- [ ] Add `.github/workflows/e2e.yml` once `packages/login-lab` and `packages/e2e-tests` are implemented.
+- [x] Create `.github/workflows/ci.yml`, `.github/workflows/e2e.yml`, `.github/workflows/release.yml`, `release-please-config.json`, `.release-please-manifest.json`, and `.github/dependabot.yml`.
+- [ ] Expand `.github/workflows/e2e.yml` with `packages/login-lab` + Flashwright browser fill + `aac` v0.11.0 interop tests as packages land.
 - [ ] Enable GitHub branch protection on `main` requiring `docs-check` and `code-check`.
 
 ## Related ADRs

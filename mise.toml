@@ -33,8 +33,12 @@ description = "Run strict TypeScript type checks across all workspaces"
 run = "bun run typecheck"
 
 [tasks.test]
-description = "Run Bun test suite across all workspaces"
+description = "Run Bun unit & security test suite across all workspaces"
 run = "bun test"
+
+[tasks."test:e2e"]
+description = "Run E2E test suite against local self-hosted Vaultwarden (requires `mise run dev:e2e`)"
+run = "E2E_VAULTWARDEN_URL=http://127.0.0.1:8088 bun test packages/e2e-tests"
 
 [tasks."check:docs"]
 description = "Verify zero broken local links in docs/spec/, docs/adr/, docs/brainstorming/, docs/analysis/, docs/well-architected/"

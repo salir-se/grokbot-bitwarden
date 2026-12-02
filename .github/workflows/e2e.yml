@@ -1,0 +1,58 @@
+name: E2E
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/**"
+      - "infra/compose.local.yaml"
+      - ".github/workflows/e2e.yml"
+      - "package.json"
+      - "bun.lock"
+      - "mise.toml"
+  pull_request:
+    types: [labeled]
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: E2E (Vaultwarden + Flashwright + Canary)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-e2e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jdx/mise-action@v2
+        with:
+          cache: true
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Start local self-hosted Vaultwarden E2E server
+        run: docker compose -f infra/compose.local.yaml up -d --wait
+
+      - name: Run E2E test suite
+        run: mise run test:e2e
+
+      - name: Tear down E2E containers
+        if: always()
+        run: docker compose -f infra/compose.local.yaml down -v
