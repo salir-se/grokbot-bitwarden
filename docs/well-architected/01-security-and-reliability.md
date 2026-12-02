@@ -1,9 +1,9 @@
 # Well-Architected Framework Review: Security & Reliability Pillars
 
 **Project:** `grokbot-bitwarden` (Bitwarden Native Credential-Provider Integration for Grok Bot)  
-**Review Scope:** Security Pillar & Reliability Pillar (Track 1 First-Party Native Integration, v2/v3 Draft Spec & `ADR-001`–`ADR-009`)  
+**Review Scope:** Security Pillar & Reliability Pillar (Track 1 First-Party Native Integration, v3 Draft Spec & `ADR-001`–`ADR-014`, aligned with **`ADR-013` Cloudflare-First Infrastructure**)  
 **Date:** 2026-12-02  
-**Methodology:** Cloud-Agnostic Well-Architected Framework (`well-architected` skill: `references/security.md`, `references/reliability.md`)  
+**Methodology:** Cloud-Agnostic Well-Architected Framework mapped to **Cloudflare Workers + Durable Objects + D1 + KV + Cloudflare Access** (`ADR-013`) + **Host-Side Firecracker Fill Executor** (`ADR-008`)  
 **Effort Scale:** **Low** = hours/days · **Medium** = days/weeks · **High** = weeks/months  
 **Trade-Off Priority Order:** Safety → Security → Reliability → Compliance → Cost → Performance → Sustainability
 
@@ -21,7 +21,7 @@ This review identifies **18 concrete architectural gaps** across Security (**10*
 | **Reliability** | 4 | 3 | 1 | **8** | Missing per-flow SLO/RTO/RPO (`WA-REL-01`), stateful `ap-relay` SPOF & multi-node routing (`WA-REL-02`), Fill Executor shard split-brain causing Noise desync (`WA-REL-03`), missing circuit breakers & `#161` SDK hang isolation (`WA-REL-04`) |
 
 > [!IMPORTANT]
-> **Hard MVP Launch Gates:** Do not enable `credential_provider_bitwarden` in production until `WA-SEC-02` (cross-bot cookie isolation policy/mitigation), `WA-SEC-03` (`PeerStatus` auth scoping), `WA-SEC-04` (mTLS/workload identity for Fill Executor & CDP broker), `WA-SEC-05` (backup restore-exclusion & crypto-erasure sign-off), `WA-REL-02` (multi-AZ HA `ap-relay`), `WA-REL-03` (single-owner shard lease for Fill Executor), and `WA-REL-04` (hard SDK timeouts + circuit breakers) are closed and verified in CI/staging.
+> **Hard MVP Launch Gates (Cloudflare-Aligned per `ADR-013`):** Do not enable `credential_provider_bitwarden` in production until `WA-SEC-02` (cross-bot cookie isolation policy/mitigation), `WA-SEC-03` (`PeerStatus` Cloudflare Access mTLS + Ed25519 paired-tuple auth scoping), `WA-SEC-04` (mTLS/workload identity for Fill Executor & CDP broker), `WA-SEC-05` (D1 Time Travel restore-exclusion via `revoked_connection_ids` + KMS erasure sign-off), `WA-REL-02` (**Cloudflare Workers + Durable Objects WebSocket Hibernation** `ap-relay` eliminating single-node SPOF), `WA-REL-03` (single-owner shard lease for Fill Executor), and `WA-REL-04` (hard SDK timeouts + circuit breakers) are closed and verified in CI/staging.
 
 ---
 
@@ -35,28 +35,30 @@ flowchart TB
     CU["computerUse Subagent"]
   end
 
-  subgraph CONTROL["Control Plane: Grok Bot Backend (Regional)"]
+  subgraph CONTROL["Control Plane: Cloudflare Workers + D1 + KV (ADR-013)"]
     TS["Tool Service (cursor.keychain)"]
     BP["BitwardenProvider\n(Metadata Only)"]
-    DB[("Primary DB\nprovider_connection / grant / audit")]
+    DB[("Cloudflare D1 (SQLite)\nprovider_connection / grant / audit / revoked_ids")]
+    KV["Cloudflare KV\n(Cached Status + Rate Limits)"]
     KMS["Regional Cloud KMS"]
   end
 
-  subgraph DATA["Isolated Data Plane: Host / Enclave Trust Domain"]
+  subgraph DATA["Isolated Data Plane: Host / Enclave Trust Domain (ADR-008)"]
     BROKER["Filtered computerUse RPC Broker\n(Masking + CDP Filter)"]
-    FE["Fill Executor Shard\n(RemoteClient + RAM Vault + CDP Driver)"]
+    FE["Fill Executor Shard (Bun)\n(RemoteClient + SecretBytes RAM + CDP Driver)"]
     BR["Box Browser\n(Isolated PID/Net/Mount NS)"]
   end
 
-  subgraph EDGE["Edge & External Dependencies"]
-    RELAY["SpaceXSI Hardened ap-relay\n(WSS + PeerStatus + Rate Limits)"]
+  subgraph EDGE["Cloudflare Edge & External Dependencies (ADR-013)"]
+    RELAY["Cloudflare Workers + Durable Objects\nap-relay (WebSocket Hibernation + Access mTLS + Rate Limits)"]
     UC["Bitwarden UserClient (aac listen)\n(User Device)"]
     VS[("Bitwarden Vault Server\nUS / EU / Self-Hosted")]
   end
 
   LLM --> TS --> BP
   BP --> DB
-  BP <-->|"mTLS + Allow-Listed Schema"| FE
+  BP --> KV
+  BP <-->|"Cloudflare Access mTLS + Allow-Listed Schema"| FE
   FE -->|"kms:Decrypt (Cold Start Only)"| KMS
   FE <-->|"Host-Only Unix Socket (CDP)"| BR
   CU --> BROKER --> BR

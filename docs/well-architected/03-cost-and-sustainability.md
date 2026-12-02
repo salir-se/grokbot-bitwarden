@@ -43,23 +43,25 @@ However, the specification pack currently lacks **FinOps governance, unit-econom
 
 ---
 
-## 2. Illustrative Unit Economics & Infrastructure Cost Model
+## 2. Illustrative Unit Economics & Infrastructure Cost Model (Cloudflare-First vs. Legacy AWS Baseline)
 
-To ground the Cost Optimization findings, the table below models indicative cloud infrastructure costs (AWS-equivalent on-demand pricing, ARM64 Graviton right-sized) for **Technical Beta (1,000 active connections, single region)** vs. **GA Target (`NFR-7`: 10,000 active connections/region)**, assuming an average of 5 login fills per connection per day (~150 fills/connection/month).
+Per [`ADR-013`](../adr/0013-cloudflare-first-production-infrastructure.md), the **adopted production baseline** replaces always-on `ap-relay` compute, Valkey/Redis HA, cross-AZ NAT egress, and managed PostgreSQL with **Cloudflare Workers + Durable Objects (WebSocket Hibernation API) + D1 (SQLite) + KV**, while keeping only the pooled `Fill Executor` host-side (`ADR-008`).
 
-| Cost Component | Beta (1,000 conn, 1 region) | GA (10,000 conn, 1 region) | Primary Cost Driver / Risk |
-|----------------|-----------------------------|----------------------------|----------------------------|
-| **Self-Hosted `ap-relay` Compute** (2× ARM64 `c7g.medium` HA for Beta; 2–3× `c7g.large` for GA) | ~\$55 / mo | ~\$160 / mo | Low due to Rust/Tokio (~10–50 KB/socket); HA minimum floor dominates Beta. |
-| **Isolated `Fill Executor` Compute** (shared isolated pool, ARM64; vs. per-box always-on sidecar) | ~\$75 / mo (pooled) | ~\$300 / mo (pooled) | **Warning:** Always-on per-box sidecar (`D-Q3`) could add 5–10× idle RAM overhead. |
-| **Cloud KMS** (1 regional CMK + DEK wrap/unwrap with RAM caching) | ~\$1.50 / mo | ~\$5 / mo | **Warning:** Misreading `SEC-4` as 1 CMK/connection = **\$10,000/mo** at 10k! |
-| **Internet & Cross-AZ Egress** (45 s keepalives + Noise frames, ~15 KB/fill + keepalive overhead) | ~\$10 / mo | ~\$95 / mo | Fan-out amplification (`G-05`) or cross-AZ NAT gateways can multiply this 3–10×. |
-| **PostgreSQL Storage & IOPS** (`provider_connection`, 30 d grants, 90 d audit partitioned) | ~\$15 / mo | ~\$60 / mo | Unpartitioned `DELETE` bloat and unpruned backups drive runaway storage/IOPS. |
-| **Observability** (Prometheus metrics + structured logs, bounded cardinality) | ~\$20 / mo | ~\$80 / mo | High-cardinality labels (`connection_id`) can cause >\$500/mo TSDB explosion. |
-| **Estimated Monthly Total (Optimized)** | **~\$176 / mo** | **~\$700 / mo** | — |
-| **Unit Cost per Active Connection / Month** | **~\$0.18 / conn / mo** | **~\$0.07 / conn / mo** | Fixed HA floor amortizes cleanly at scale if right-sized. |
-| **Unit Cost per Login Fill (at 150 fills/conn/mo)** | **~\$0.0012 / fill** | **~\$0.00047 / fill** | Well within free-feature margin if guardrails (`WA-COST-01..06`) are enforced. |
+### Adopted Cloudflare-First Cost Model (`ADR-013`) vs. Legacy AWS Baseline
 
-> **Key Takeaway:** When engineered with Rust, ARM64, shared regional CMK + cached DEKs, partitioned PostgreSQL, and a pooled Fill Executor, Bitwarden native integration is **highly economical (~$0.07/active-connection/month at 10k scale)**. Conversely, failing to close the gaps below can easily push costs **10×–100× higher** without adding user value.
+| Cost Component | Cloudflare-First Beta (1k conn) | Cloudflare-First GA (10k conn) | Legacy AWS Baseline (1k / 10k) | Primary Savings / Risk Driver |
+|---|---:|---:|---:|---|
+| **`ap-relay` WebSocket Relay** | **\$5–\$15 / mo** *(Workers Paid + DO WebSocket Hibernation)* | **\$25–\$60 / mo** *(DO requests/duration only on active frames)* | ~\$55 / ~\$160 / mo *(2–3× ARM64 pods + NLB)* | **DO Hibernation API** drops idle WebSocket CPU/RAM billing to \$0 (`WA-SUS-01`). |
+| **Metadata, Grants & Audit DB** | **\$0–\$5 / mo** *(Cloudflare D1 SQLite included quota)* | **\$5–\$15 / mo** *(D1 rows read/written + Cron purge)* | ~\$15 / ~\$60 / mo *(Managed PostgreSQL + IOPS)* | Zero idle DB compute; batched Cron purge prevents storage bloat (`WA-COST-05`). |
+| **Status Cache & Rate Limiting** | **\$0–\$5 / mo** *(Cloudflare KV + Workers Rate Limiting)* | **\$5–\$10 / mo** *(KV edge reads)* | Included in Redis/Valkey HA (+\$40–\$120/mo) | Eliminates Valkey HA cluster completely. |
+| **Internet & Cross-AZ Egress** | **\$0 / mo** *(Cloudflare zero egress fees)* | **\$0 / mo** *(Cloudflare zero egress fees)* | ~\$10 / ~\$95 / mo *(AWS NAT + egress)* | Still enforce `<= 5` conns/fingerprint fan-out cap (`WA-COST-04`) to bound DO request count. |
+| **Cloud KMS (1 Regional CMK + Cached DEKs)** | **~\$1.50 / mo** | **~\$5 / mo** | ~\$1.50 / ~\$5 / mo | **Warning (`WA-COST-02`):** Never provision 1 CMK/connection (\$10k/mo trap). |
+| **Observability** | **\$0–\$10 / mo** *(Workers Observability / Logpush)* | **\$15–\$35 / mo** *(Axiom/Grafana OTLP)* | ~\$20 / ~\$80 / mo | Strict `SEC-1` allow-list + low-cardinality metrics (`WA-SUS-03`). |
+| **Host-Side `Fill Executor` (`ADR-008`)** | Amortized on existing Firecracker hosts (~\$5–\$15/mo incremental) | Amortized on existing Firecracker hosts (~\$30–\$60/mo incremental) | ~\$75 / ~\$300 / mo *(dedicated pool)* | Pooled Bun daemon on `linux/arm64` hosts; zero per-box sidecar overhead (`WA-COST-03`). |
+| **Estimated Monthly Total** | **~\$15–\$50 / mo** | **~\$85–\$185 / mo** | **~\$176 / ~\$700 / mo** | **~70–80% cost reduction** and near-zero idle energy waste (`WA-SUS-01`). |
+| **Unit Cost / Active Connection / Mo** | **~\$0.015–\$0.05 / conn / mo** | **~\$0.009–\$0.019 / conn / mo** | ~\$0.18 / ~\$0.07 / conn / mo | Easily clears `<= \$0.10/conn/mo` GA FinOps ceiling (`WA-COST-01`). |
+
+> **Key Takeaway (`ADR-013`):** Adopting **Cloudflare Workers + Durable Objects (WebSocket Hibernation) + D1 + KV** cuts monthly infrastructure cost by **~70–80%** (from ~\$176/mo → **~\$15–\$50/mo** in Beta; ~\$700/mo → **~\$85–\$185/mo** at 10k GA) AND directly resolves the **38.4M idle keepalive frame / energy-waste gap (`WA-SUS-01`)** because hibernated Durable Objects consume zero CPU/RAM between real credential requests. The detailed AWS-equivalent breakdown in Sections 3–4 below is retained as the cloud-agnostic worst-case reference baseline.
 
 ---
 

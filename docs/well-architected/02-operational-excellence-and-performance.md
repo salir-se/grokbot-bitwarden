@@ -3,12 +3,20 @@
 **Project:** `grokbot-bitwarden` (Native Bitwarden Credential-Provider Integration for Grok Bot)  
 **Review Date:** 2026-12-02  
 **Pillars Covered:** Operational Excellence, Performance Efficiency  
-**Framework Baseline:** Cloud-Agnostic Well-Architected Framework (`.agents/skills/well-architected/SKILL.md`, `references/operational-excellence.md`, `references/performance-efficiency.md`)  
+**Framework Baseline:** Cloud-Agnostic Well-Architected Framework mapped to **Cloudflare-First Production Infrastructure (`ADR-013`)** + **Bun/TypeScript Monorepo (`ADR-010`)**  
 **Reviewed Artifacts:**
 - `docs/spec/04-requirements.md`, `06-tool-contracts.md`, `07-architecture.md`, `09-test-plan.md`, `11-gap-analysis-and-research.md`
-- `docs/adr/README.md`, `0002-fill-executor-and-backend-abstraction.md`, `0007-self-hosted-hardened-ap-relay-with-presence.md`, `0009-credential-provider-abstraction-and-dispatch.md`
+- `docs/adr/README.md`, `0002`, `0007`, `0009`, `0010`, `0012`, `0013`, `0014`
+- `docs/architecture/database-migrations.md`, `docs/architecture-hosting-map.md`
 - `docs/analysis/grokbot-platform-integration-analysis.md`
 - `docs/brainstorming/03-mvp-slicing-roadmap-and-decisions.md`
+
+> [!NOTE]
+> **Cloudflare-First Adoption (`ADR-013`):** Where detailed gap sections below reference historical v2 Rust/PostgreSQL/Redis/Prometheus examples, the **adopted implementation baseline** uses:
+> - **IaC & Builds (`WA-OPS-01`):** `wrangler.toml` + Cloudflare Terraform Provider + Bun (`bun install --frozen-lockfile`, `bun fmt`, `bun check`, `bun test`, `bun audit`, `scripts/check-licenses.ts`, `scripts/check-sops-secrets.ts`) via `mise` and GitHub Actions (`ADR-010`, `ADR-012`).
+> - **Observability & Alerting (`WA-OPS-02`, `WA-OPS-03`):** **Cloudflare Workers Observability + Tail Workers + Logpush** exporting OTLP with `SEC-1` allow-list scrubbing to Axiom/Grafana; zero self-hosted Prometheus/OTel Collector ops.
+> - **Relay & DB Performance (`WA-PERF-02`, `WA-PERF-03`):** **Cloudflare Workers + Durable Objects (WebSocket Hibernation)** sharded per peer fingerprint (replacing multi-AZ `ap-relay` + Redis pub/sub), **Cloudflare KV** for `< 10 ms` `GetCredentialProviderStatus` reads (`NFR-3`), and **Cloudflare D1 (SQLite)** composite indexes + **Cloudflare Cron Trigger** batched retention purges (replacing `pg_partman`).
+> - **Host-Side Fill Executor (`WA-PERF-04`):** Remains a pooled Bun daemon on the Firecracker host (`ADR-008`) for `0 ms` local Unix-socket CDP.
 
 ---
 
