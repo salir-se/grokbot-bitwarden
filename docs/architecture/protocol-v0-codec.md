@@ -83,7 +83,8 @@ HChaCha20 and CBOR code. It imports no production codec or `@noble` code. Synthe
 public test fixtures, never production vault data. The [provenance manifest](../../packages/common/test/fixtures/protocol-v0-provenance.json)
 records the source, generator, vector digests and generating runtime versions.
 
-Runtime, test suites and CI remain native Bun; no Rust or Node execution is added to CI. Fixture
+Runtime and test drivers remain native Bun; CI also executes the pinned released `aac` binary as
+a black-box interoperability peer, without installing a Rust toolchain or executing Node. Fixture
 regeneration is a separate offline maintainer operation using an already installed system Node
 because Bun 1.4.5's `node:crypto` does not provide `chacha20-poly1305`:
 
@@ -112,6 +113,13 @@ process timeout, discards captured stdout/stderr, and removes local state afterw
 AAC_BIN=/absolute/path/to/aac bun test packages/common/test/protocol.aac.integration.test.ts
 ```
 
-When `AAC_BIN` is absent, that integration test is **skipped**. Golden-vector and round-trip tests
-remain useful but do not claim a completed real-client interoperability test. No test here
+When `AAC_BIN` is absent locally, that integration test is **skipped**. The full CI code gate
+downloads the official Linux x86-64 release archive, checks the pinned SHA-256
+`a05b35bcc2cb9c87bc32c2ffaf83a1e8f29ac32590e609621f92e8b94d86e368` before extracting the
+single executable, and requires the actual exchange to pass. The archive digest was verified
+against [the v0.11.0 release asset metadata](https://api.github.com/repos/bitwarden/agent-access/releases/tags/v0.11.0).
+On 2026-12-02 the local released-binary exchange passed all seven assertions. This qualifies the
+codec against a real released RemoteClient through a synthetic relay/responder; it does not
+establish real-relay or UserClient browser interoperability. Independent binary signature
+verification was not performed. No test here
 satisfies the separate fresh-human-approval or SpaceXSI browser-isolation production gates.

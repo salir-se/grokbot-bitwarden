@@ -90,6 +90,16 @@ jobs:
         run: bun run typecheck
       - name: Run unit & security tests with coverage floor
         run: bun run test
+      - name: Verify the released Agent Access v0.11.0 peer
+        run: |
+          fixture_dir="$(mktemp -d -t gbb-aac.XXXXXX)"
+          trap 'rm -rf "$fixture_dir"' EXIT
+          curl --fail --location --retry 3 --max-time 60 \
+            --output "$fixture_dir/aac.tar.gz" \
+            https://github.com/bitwarden/agent-access/releases/download/v0.11.0/aac-linux-x86_64.tar.gz
+          echo "a05b35bcc2cb9c87bc32c2ffaf83a1e8f29ac32590e609621f92e8b94d86e368  $fixture_dir/aac.tar.gz" | sha256sum --check --status
+          tar -xzf "$fixture_dir/aac.tar.gz" -C "$fixture_dir" -- aac
+          AAC_BIN="$fixture_dir/aac" bun test packages/common/test/protocol.aac.integration.test.ts
       - name: Dependency vulnerability gate
         run: bun run audit
       - name: Permissive-license gate (no GPL/AGPL/LGPL)
