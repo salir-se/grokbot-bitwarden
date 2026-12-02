@@ -37,6 +37,7 @@ jobs:
               - "schemas/**"
               - "secrets/**"
               - ".github/workflows/**"
+              - ".github/actions/**"
               - "package.json"
               - "bun.lock"
               - ".bunfig.toml"
@@ -88,6 +89,8 @@ jobs:
         run: bun run format:check
       - name: TypeScript typecheck (native bun check)
         run: bun run typecheck
+      - name: Provision pinned Chrome for Testing for required MV3 integration
+        uses: ./.github/actions/setup-cft
       - name: Run unit & security tests with coverage floor
         run: bun run test
       - name: Verify the released Agent Access v0.11.0 peer
@@ -108,3 +111,9 @@ jobs:
         run: bun run check:secrets
       - name: Lint GitHub Actions workflows (actionlint)
         run: actionlint
+      - name: Clean up owned Chromium fixture
+        if: always()
+        run: |
+          if [ -n "${CHROMIUM_FIXTURE_DIR:-}" ]; then
+            rm -rf -- "$CHROMIUM_FIXTURE_DIR"
+          fi

@@ -1,0 +1,16 @@
+{
+  "name": "@salir/gbb-browser-receiver",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/receiver.ts"
+  },
+  "scripts": {
+    "build": "bun run build.ts"
+  },
+  "dependencies": {
+    "@salir/gbb-common": "workspace:*"
+  }
+}

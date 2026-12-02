@@ -103,8 +103,8 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 #### `PR-05` — `feat/pr-05-ap-relay-presence-and-cron`
 - **Packages:** `packages/ap-relay`
 - **Deliverables:**
-  - Managed `PeerStatus` presence endpoint authenticated via Cloudflare Access mTLS + per-executor Ed25519 request signing scoped strictly to paired `(executor, user_client)` tuples.
-  - Daily Cloudflare Cron Trigger executing batched D1 retention purges and KV cached status updates.
+  - Private controller HTTP registration/revocation authenticated by Cloudflare runtime mTLS metadata plus per-controller Ed25519 signatures and configured owner scope. The unchanged §7.8 `PeerStatus` query/response remains on the authenticated receiver WebSocket, scoped to that receiver's paired UserClient/connection/epoch/session; no public HTTP fingerprint lookup is introduced.
+  - Daily Cloudflare Cron Trigger executing one bounded native D1 repository retention batch and updating KV retention-job timestamp/counts; daily KV health is not the 45-second receiver presence cache or authorization.
 - **Tests:** Dummy-tenant negative auth tests (Executor A cannot query UserClient B's presence) and Cron purge integration tests.
 
 #### `PR-06` — `feat/pr-06-mcp-plugin-streamable-http`
@@ -125,7 +125,8 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 - **Tests:** Fixture smoke tests verifying every `login-lab` trap route and `FUC` response mode.
 
 #### `PR-08a` — Capability, browser protocol and key-bootstrap proof (new bounded prerequisite)
-- **Status:** Proposed implementation slice for the user-requested target, before PR-08/09 production estimates. Preserve existing PR-08/09 IDs; this adds a qualification step.
+- **Status:** Local synthetic capability implementation prepared for review; before PR-08/09 production estimates. Preserve existing PR-08/09 IDs; this adds a qualification step.
+- **Delivered boundary:** buildable `@salir/gbb-browser-receiver`, browser-safe codec, actual Chromium/workerd encrypted sample flow, numeric tab identity and forced MV3 stop/start. All production bootstrap and fill remain refused. [Capability matrix](../spec/13-extension-autofill-profile.md#136-pr-08a-capability-evidence-and-unavailable-production-surfaces) records remaining gates; this is not completed hosted/Grok qualification.
 - **Packages:** browser-safe `packages/common` imports, `packages/fill-executor` controller adapter and a proposed managed MV3 receiver artifact; any new package must have a C4 README.
 - **Deliverables:**
   - Prove hosted-browser extension install/update/coexistence, private worker control, actual Chrome tab IDs vs CDP target IDs, receiver artifact/session identity and restart behavior using disposable sample items.

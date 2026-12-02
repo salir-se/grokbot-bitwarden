@@ -38,3 +38,13 @@ new_sqlite_classes = ["ConnectionGatewayDurableObject"]
 
 [vars]
 APP_ENV = "production"
+PRESENCE_AUDIENCE = ""
+PRESENCE_CONTROLLERS = "{}"
+
+[[durable_objects.bindings]]
+name = "PRESENCE_BINDING_DO"
+class_name = "PresenceBindingDurableObject"
+
+[[migrations]]
+tag = "v3-presence-binding"
+new_sqlite_classes = ["PresenceBindingDurableObject"]

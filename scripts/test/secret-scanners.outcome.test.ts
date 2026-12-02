@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -124,18 +124,113 @@ test("both real hook scanners reject indexed and outgoing historical credentials
   }
 }, 120_000);
 
-test("installed Lefthook scans formatter-restaged content and forwards actual Git pre-push stdin", async () => {
-  // Given: actual Lefthook jobs are copied from repository configuration into an isolated repository
+test("application hook checks discard both diagnostic streams and reject arbitrary check names", async () => {
+  // Given: an existing application check writes a synthetic token heavily to both output streams
+  const root = await mkdtemp(join(tmpdir(), "gbb-private-hook-outcome-"));
+  const token = ["gh", "p_", crypto.randomUUID().replaceAll("-", "") + "a1B2"].join("");
+  const helper = resolve(import.meta.dir, "../run-private-hook-check.ts");
+  async function run(check: string) {
+    const p = Bun.spawn([process.execPath, helper, check], {
+      cwd: root,
+      env: cleanEnv(),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err, code] = await Promise.all([
+      new Response(p.stdout).text(),
+      new Response(p.stderr).text(),
+      p.exited,
+    ]);
+    return { code, text: out + err };
+  }
+  try {
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ scripts: { typecheck: `${process.execPath} diagnostics.ts` } }),
+    );
+    await writeFile(join(root, "private-input"), token);
+    const script = `const value=await Bun.file("private-input").text(); process.stdout.write(value.repeat(65536)); process.stderr.write(value.repeat(65536));`;
+    await writeFile(join(root, "diagnostics.ts"), script + "process.exit(1);");
+
+    // When: the allowlisted check fails after emitting credential-bearing diagnostics
+    const failed = await run("typecheck");
+
+    // Then: output is bounded fixed metadata on failure, success and rejected arbitrary arguments
+    expect(failed.code).toBe(1);
+    expect(failed.text).toBe("hook-check: typecheck ERROR\n");
+    await writeFile(join(root, "diagnostics.ts"), script);
+    expect(await run("typecheck")).toEqual({ code: 0, text: "hook-check: typecheck CLEAN\n" });
+    expect(await run(token)).toEqual({ code: 1, text: "hook-check: ERROR\n" });
+    await writeFile(join(root, "diagnostics.ts"), "process.kill(process.pid, 'SIGTERM');");
+    expect((await run("typecheck")).code).toBe(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("staged formatting keeps configured ignores and cannot follow working-tree symlink escapes", async () => {
+  // Given: the index owns safe source while ignored syntax and working-tree symlinks remain private edits
+  const root = await mkdtemp(join(tmpdir(), "gbb-staged-format-outcome-"));
+  try {
+    await git(root, "init", "-q");
+    await mkdir(join(root, ".agents"));
+    await mkdir(join(root, "directory"));
+    await mkdir(join(root, "outside"));
+    const ignored = "export const = ;\n";
+    const outside = "outside bytes must remain unchanged\n";
+    await writeFile(join(root, ".agents/ignored.ts"), ignored);
+    await writeFile(join(root, "directory/escape.ts"), "export const safe={ok:true}\n");
+    await writeFile(join(root, "link.ts"), "export const safe={ok:true}\n");
+    await writeFile(join(root, "--candidate.ts"), "export const safe={ok:true}\n");
+    await git(
+      root,
+      "add",
+      "--",
+      ".agents/ignored.ts",
+      "directory/escape.ts",
+      "link.ts",
+      "--candidate.ts",
+    );
+    await rename(join(root, "directory"), join(root, "saved-directory"));
+    await writeFile(join(root, "outside/escape.ts"), outside);
+    await symlink(join(root, "outside"), join(root, "directory"));
+    await unlink(join(root, "link.ts"));
+    await symlink(join(root, "outside/escape.ts"), join(root, "link.ts"));
+
+    // When: native Bun formats private staged snapshots using the real repository configuration
+    const p = Bun.spawn([process.execPath, resolve(import.meta.dir, "../format-staged.ts")], {
+      cwd: root,
+      env: cleanEnv(),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err, code] = await Promise.all([
+      new Response(p.stdout).text(),
+      new Response(p.stderr).text(),
+      p.exited,
+    ]);
+
+    // Then: configured ignored bytes and outside working-tree targets stay unchanged while safe index source is formatted
+    expect(code).toBe(0);
+    expect(out + err).toContain("staged-format: CLEAN");
+    expect(await git(root, "show", ":.agents/ignored.ts")).toBe(ignored.trim());
+    expect(await Bun.file(join(root, "outside/escape.ts")).text()).toBe(outside);
+    expect(await git(root, "show", ":directory/escape.ts")).toContain("ok: true");
+    expect(await git(root, "show", ":link.ts")).toContain("ok: true");
+    expect(await git(root, "show", ":--candidate.ts")).toContain("ok: true");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("installed hooks keep malformed source private, preserve partial staging and stop after scanner failure", async () => {
+  // Given: actual configured hook jobs run in a disposable repository with real pinned scanners
   const root = await mkdtemp(join(tmpdir(), "gbb-installed-secret-hooks-"));
   const token = ["gh", "p_", crypto.randomUUID().replaceAll("-", "") + "a1B2"].join("");
-  const config = Bun.YAML.parse(
-    await Bun.file(resolve(import.meta.dir, "../../.lefthook.yml")).text(),
-  ) as {
-    "pre-commit": { parallel: boolean; commands: Record<string, object> };
-    "pre-push": { commands: Record<string, object> };
-  };
+  const project = resolve(import.meta.dir, "../..");
+  const config = Bun.YAML.parse(await Bun.file(join(project, ".lefthook.yml")).text()) as any;
   const lefthook = Bun.spawnSync(["mise", "which", "lefthook"], {
-    cwd: resolve(import.meta.dir, "../.."),
+    cwd: project,
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -147,6 +242,8 @@ test("installed Lefthook scans formatter-restaged content and forwards actual Gi
     LEFTHOOK_CONFIG: join(root, ".lefthook.yml"),
   };
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
+  const resolveCommand = (s: string) =>
+    s.replace("bun run scripts/", `${quote(process.execPath)} ${quote(join(project, "scripts"))}/`);
   async function run(args: string[]) {
     const p = Bun.spawn(args, { cwd: root, env, stdout: "pipe", stderr: "pipe" });
     const [out, err, code] = await Promise.all([
@@ -160,57 +257,107 @@ test("installed Lefthook scans formatter-restaged content and forwards actual Gi
     await git(root, "init", "-q");
     await git(root, "config", "user.name", "Installed hook fixture");
     await git(root, "config", "user.email", "fixture@example.test");
-    const formatter = join(root, "format-fixture.ts");
+    await copyFile(join(project, ".bunfig.toml"), join(root, ".bunfig.toml"));
     await writeFile(
-      formatter,
-      `await Bun.sleep(2000); await Bun.write("safe.txt", ${JSON.stringify(`github_token=${token}\n`)});`,
+      join(root, "package.json"),
+      JSON.stringify({ scripts: { typecheck: "bun check --no-script safe.ts" } }),
     );
-    const hook = `${quote(process.execPath)} ${quote(script)}`;
-    await writeFile(
-      join(root, ".lefthook.yml"),
-      Bun.YAML.stringify({
-        "pre-commit": {
-          parallel: config["pre-commit"].parallel,
-          commands: {
-            "bun-fmt": {
-              ...config["pre-commit"].commands["bun-fmt"],
-              glob: "*.txt",
-              run: `${quote(process.execPath)} ${quote(formatter)}`,
-            },
-            "secret-scanners": {
-              ...config["pre-commit"].commands["secret-scanners"],
-              run: `${hook} pre-commit`,
-            },
-          },
-        },
-        "pre-push": {
-          commands: {
-            "secret-scanners": {
-              ...config["pre-push"].commands["secret-scanners"],
-              run: `${hook} pre-push`,
-            },
-          },
-        },
-      }),
-    );
+    const marker = join(root, "application-check-ran");
+    const markerScript = join(root, "application-check.ts");
+    await writeFile(markerScript, `await Bun.write(${JSON.stringify(marker)}, "executed");`);
+    const jobs: Record<string, any> = {};
+    for (const name of ["pre-commit", "pre-push"]) {
+      const source = config[name];
+      const commands: Record<string, any> = {};
+      for (const key of name === "pre-commit"
+        ? ["bun-fmt", "secret-scanners", "typecheck"]
+        : ["secret-scanners"])
+        commands[key] = { ...source.commands[key], run: resolveCommand(source.commands[key].run) };
+      commands["application-check"] = {
+        priority: 99,
+        run: `${quote(process.execPath)} ${quote(markerScript)}`,
+      };
+      jobs[name] = { parallel: source.parallel, piped: source.piped ?? false, commands };
+    }
+    await writeFile(join(root, ".lefthook.yml"), Bun.YAML.stringify(jobs));
     expect((await run([lefthook, "install"])).code).toBe(0);
-    await writeFile(join(root, "safe.txt"), "safe\n");
-    await git(root, "add", "safe.txt");
+    const filename = `${token}.ts`;
+    const file = join(root, filename);
+    await writeFile(file, `export const token = { github_token: "${token}";\n`);
+    await git(root, "add", filename);
 
-    // When: normal git commit runs a formatter that adds a synthetic token and stages its fix
-    const commit = await run(["git", "commit", "-m", "Hook test"]);
+    // When: native formatting rejects malformed staged source with a candidate-bearing filename
+    const malformed = await run(["git", "commit", "-m", "Malformed synthetic source"]);
 
-    // Then: both scanners see the final index after formatting and prevent that normal commit
-    expect(commit.code).not.toBe(0);
-    expect(commit.text).toContain("gitleaks=1");
-    expect(commit.text).toContain("trufflehog=1");
-    expect(commit.text).not.toContain(token);
+    // Then: raw formatter diagnostics never reach hook output and later application checks do not run
+    expect(malformed.code).not.toBe(0);
+    expect(malformed.text.includes(token)).toBe(false);
+    expect(await Bun.file(marker).exists()).toBe(false);
 
-    // And: plumbing constructs intentionally unsafe synthetic history, without invoking or bypassing any commit hook
+    // And: valid staged credentials are blocked after formatting and still cannot reach later checks
+    await writeFile(file, `export const github_token = "${token}";\n`);
+    await git(root, "add", filename);
+    const blocked = await run(["git", "commit", "-m", "Synthetic credential"]);
+    expect(blocked.code).not.toBe(0);
+    expect(blocked.text).toContain("gitleaks=1");
+    expect(blocked.text).toContain("trufflehog=1");
+    expect(blocked.text.includes(token)).toBe(false);
+    expect(await Bun.file(marker).exists()).toBe(false);
+
+    // And: a clean staged file can commit while private unstaged edits remain byte-for-byte unchanged
+    await git(root, "rm", "--cached", "-f", filename);
+    const safe = join(root, "safe.ts");
+    await writeFile(safe, "export const value={safe:true}\n");
+    await git(root, "add", "safe.ts");
+    const unstaged = `export const github_token = "${token}";\n`;
+    await writeFile(safe, unstaged);
+    const partial = await run(["git", "commit", "-m", "Commit only staged safe code"]);
+    expect(partial.code).toBe(0);
+    expect(partial.text.includes(token)).toBe(false);
+    expect(await Bun.file(safe).text()).toBe(unstaged);
+    expect((await git(root, "show", "HEAD:safe.ts")).includes(token)).toBe(false);
+    expect(await Bun.file(marker).exists()).toBe(true);
+    await rm(marker);
+
+    // And: a real --only commit honors its temporary index instead of unrelated staged credentials
+    await writeFile(join(root, "only.ts"), "export const only={ok:true}\n");
+    await git(root, "add", "only.ts");
+    await writeFile(safe, `export const value: "safe" = "${token}";\n`);
+    const privateError = await run(["git", "commit", "-m", "Keep unstaged diagnostics private"]);
+    expect(privateError.code).not.toBe(0);
+    expect(privateError.text.includes(token)).toBe(false);
+    expect(privateError.text).toContain("hook-check: typecheck ERROR");
+    expect(await Bun.file(marker).exists()).toBe(false);
+    await writeFile(safe, unstaged);
+    await git(root, "add", "safe.ts", "only.ts");
+    const only = await run([
+      "git",
+      "commit",
+      "--only",
+      "only.ts",
+      "-m",
+      "Commit only a safe selected file",
+    ]);
+    expect(only.code).toBe(0);
+    expect(only.text.includes(token)).toBe(false);
+    expect((await git(root, "show", "HEAD:only.ts")).includes("ok: true")).toBe(true);
+    expect((await git(root, "diff", "--cached", "--name-only")).includes("safe.ts")).toBe(true);
+    await rm(marker);
+
+    // And: an actual push refuses unsafe historical content before any application-check marker executes
+    await writeFile(safe, `export const github_token = "${token}";\n`);
+    await git(root, "add", "safe.ts");
     const tree = await git(root, "write-tree");
-    const unsafe = await git(root, "commit-tree", tree, "-m", "Synthetic unsafe history");
+    const unsafe = await git(
+      root,
+      "commit-tree",
+      tree,
+      "-p",
+      "HEAD",
+      "-m",
+      "Synthetic unsafe history",
+    );
     await git(root, "update-ref", "refs/heads/scanner-fixture", unsafe);
-    await git(root, "symbolic-ref", "HEAD", "refs/heads/scanner-fixture");
     const remote = join(root, "remote.git");
     await git(root, "init", "--bare", "-q", remote);
     const push = await run([
@@ -222,14 +369,8 @@ test("installed Lefthook scans formatter-restaged content and forwards actual Gi
     expect(push.code).not.toBe(0);
     expect(push.text).toContain("gitleaks=1");
     expect(push.text).toContain("trufflehog=1");
-    expect(push.text).not.toContain(token);
-
-    // And: a token appearing in a filename cannot escape through metadata-only hook output
-    await writeFile(join(root, `${token}.txt`), `github_token=${token}\n`);
-    await git(root, "add", `${token}.txt`);
-    const name = await scan(root, "pre-commit");
-    expect(name.code).toBe(1);
-    expect(name.text).not.toContain(token);
+    expect(push.text.includes(token)).toBe(false);
+    expect(await Bun.file(marker).exists()).toBe(false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

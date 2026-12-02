@@ -1,13 +1,15 @@
 import { encode } from "cborg";
 
-export async function identityResponse(challenge: Uint8Array<ArrayBuffer>): Promise<{
+export async function identityResponse(
+  challenge: Uint8Array<ArrayBuffer>,
+  providedKeys?: CryptoKeyPair,
+): Promise<{
   fingerprint: string;
   response: { AuthResponse: [{ cose_key_bytes: number[] }, { cose_sign1_bytes: number[] }] };
 }> {
-  const keys = (await crypto.subtle.generateKey("Ed25519", true, [
-    "sign",
-    "verify",
-  ])) as CryptoKeyPair;
+  const keys =
+    providedKeys ??
+    ((await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair);
   const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
   const fingerprint = Buffer.from(await crypto.subtle.digest("SHA-256", publicKey)).toString("hex");
   const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", keys.privateKey, challenge));

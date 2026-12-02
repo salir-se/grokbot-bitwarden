@@ -1,0 +1,18 @@
+name: Setup pinned Chrome for Testing
+description: Verify the inspected Linux Chrome archive and version for required local MV3 tests. The caller must always remove CHROMIUM_FIXTURE_DIR.
+runs:
+  using: composite
+  steps:
+    - name: Download and verify the inspected browser fixture
+      shell: bash
+      run: |
+        fixture_dir="$(mktemp -d -t gbb-chromium.XXXXXX)"
+        echo "CHROMIUM_FIXTURE_DIR=$fixture_dir" >> "$GITHUB_ENV"
+        curl --fail --location --retry 3 --max-time 180 \
+          --output "$fixture_dir/chrome.zip" \
+          https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.6/linux64/chrome-linux64.zip
+        echo "370601106c1b5619aae5f06f7a3fdc60836486135934779461e2a208d777f596  $fixture_dir/chrome.zip" | sha256sum --check --status
+        unzip -q "$fixture_dir/chrome.zip" -d "$fixture_dir"
+        version="$("$fixture_dir/chrome-linux64/chrome" --version | sed 's/[[:space:]]*$//')"
+        [ "$version" = "Google Chrome for Testing 159.0.8154.6" ]
+        echo "CHROMIUM_BIN=$fixture_dir/chrome-linux64/chrome" >> "$GITHUB_ENV"
