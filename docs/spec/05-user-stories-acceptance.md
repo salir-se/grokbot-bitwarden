@@ -207,3 +207,14 @@ As a contributor, I want normal commits and pushes to reject accidental credenti
 - Given malformed indexed source or credential-bearing unstaged diagnostics, When a hook check fails, Then both output streams stay private and later checks do not run. Native staged formatting preserves unstaged edits, respects configured ignores and temporary Git indexes, and never follows working-tree symlink targets.
 
 Evidence is the installed-hook and real-scanner outcomes plus failure/allowance tests; see [scanner architecture and limitations](../adr/0019-offline-secret-scanners-in-git-hooks.md). These checks do not replace fresh human approval or runtime canary gates.
+
+## Release acceptance — complete standalone artifact inventory
+
+These are publication-readiness requirements; no binary publication job is implemented by this documentation change.
+
+- Given a standalone Bun executable and a passing npm license report, When release readiness is reviewed, Then the npm result alone does not close licensing: the actual embedded runtime and architecture-specific artifact inventory must also be qualified.
+- Given an incomplete notice/source/relink package or unresolved runtime policy, When a binary release is proposed, Then publication remains pending; local compilation and source delivery do not imply an accepted exception.
+- Given the browser receiver ZIP or a separately installed development tool, When inventories are prepared, Then their actual distributed contents are recorded separately rather than inheriting an executable's or development tool's license conclusion.
+- Given the current runtime proposal, When a maintainer reads its status, Then it identifies the exact verified inputs, outstanding evidence and owner decision without altering accepted architecture records or the npm dependency allowlist.
+
+Evidence and limits are recorded in the [standalone distribution report](../analysis/standalone-bun-runtime-distribution.md) and [proposed decision](../adr/0022-standalone-runtime-distribution-policy.md).

@@ -470,6 +470,10 @@ Fresh promotion setup SHALL place its fixed Node/Wrangler tool configuration in 
 
 When a developer commits, the repository SHALL run pinned Gitleaks and TruffleHog against the final added/modified staged file blobs after formatter restaging. When a developer pushes, it SHALL scan every outgoing changed blob and commit message, including merge-only changes and all reachable history for new branches. Missing/erroring scanners SHALL block; no provider verification, update check or candidate-bearing output is permitted. Reviewed allowances SHALL match scanner, rule, exact path and candidate digest. This developer safeguard does not approve native activation or change application dependency licensing; the separately installed TruffleHog development executable has the explicitly requested narrow exception described in [the proposed scanner decision](adr/0019-offline-secret-scanners-in-git-hooks.md).
 
+## Standalone binary distribution readiness
+
+Before a standalone executable is considered ready for publication, its review SHALL cover the embedded runtime as well as npm dependencies, with target-specific identities, complete artifact inventory, applicable notices/source materials and bound build/test provenance. The existing npm license gate SHALL NOT be described as proof of the complete executable's licensing. Pinned Bun embeds native LGPL components; the distribution decision and qualification remain pending in the [proposed runtime policy](adr/0022-standalone-runtime-distribution-policy.md). This proposal does not accept a license exception or change application dependencies. Local source implementation and compiled functional tests can continue.
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -766,6 +770,17 @@ As a contributor, I want normal commits and pushes to reject accidental credenti
 - Given malformed indexed source or credential-bearing unstaged diagnostics, When a hook check fails, Then both output streams stay private and later checks do not run. Native staged formatting preserves unstaged edits, respects configured ignores and temporary Git indexes, and never follows working-tree symlink targets.
 
 Evidence is the installed-hook and real-scanner outcomes plus failure/allowance tests; see [scanner architecture and limitations](adr/0019-offline-secret-scanners-in-git-hooks.md). These checks do not replace fresh human approval or runtime canary gates.
+
+## Release acceptance — complete standalone artifact inventory
+
+These are publication-readiness requirements; no binary publication job is implemented by this documentation change.
+
+- Given a standalone Bun executable and a passing npm license report, When release readiness is reviewed, Then the npm result alone does not close licensing: the actual embedded runtime and architecture-specific artifact inventory must also be qualified.
+- Given an incomplete notice/source/relink package or unresolved runtime policy, When a binary release is proposed, Then publication remains pending; local compilation and source delivery do not imply an accepted exception.
+- Given the browser receiver ZIP or a separately installed development tool, When inventories are prepared, Then their actual distributed contents are recorded separately rather than inheriting an executable's or development tool's license conclusion.
+- Given the current runtime proposal, When a maintainer reads its status, Then it identifies the exact verified inputs, outstanding evidence and owner decision without altering accepted architecture records or the npm dependency allowlist.
+
+Evidence and limits are recorded in the [standalone distribution report](analysis/standalone-bun-runtime-distribution.md) and [proposed decision](adr/0022-standalone-runtime-distribution-policy.md).
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 
