@@ -1,9 +1,17 @@
 import type {
+  D1Database,
   DurableObjectId,
   DurableObjectState,
+  KVNamespace,
   WebSocket as RelaySocket,
 } from "@cloudflare/workers-types";
 
+import {
+  bindingStub,
+  digestHex,
+  internalRequest,
+  type PresenceCommand,
+} from "./core/presence-control.ts";
 import { MAX_RELAY_ENVELOPE_BYTES, parseClientMessage, verifyIdentity } from "./core/protocol.ts";
 
 export const MAX_CONNECTIONS_PER_FINGERPRINT = 5;
@@ -26,6 +34,11 @@ export interface RelayEnv {
   PEER_RELAY_DO: RelayNamespace;
   CONNECTION_GATEWAY_DO: RelayNamespace;
   APP_ENV?: string;
+  PRESENCE_BINDING_DO?: RelayNamespace;
+  PRESENCE_CONTROLLERS?: string;
+  PRESENCE_AUDIENCE?: string;
+  DB?: D1Database;
+  STATUS_KV?: KVNamespace;
 }
 
 declare const WebSocketPair: { new (): { 0: RelaySocket; 1: RelaySocket } };
@@ -54,6 +67,7 @@ interface Attachment {
   fingerprint: string | null;
   authenticated: boolean;
   closed: boolean;
+  relaySession: string;
 }
 
 /** One hibernatable socket per connection; the verified fingerprint selects its coordinator after auth. */
@@ -64,6 +78,7 @@ export class ConnectionGatewayDurableObject {
     private readonly ctx: DurableObjectState,
     private readonly env: RelayEnv,
     private readonly now = Date.now,
+    private readonly presenceDeadlineMs = 4_000,
   ) {}
 
   private liveAttachment(ws: RelaySocket): Attachment | null {
@@ -82,9 +97,17 @@ export class ConnectionGatewayDurableObject {
     if (path === "/alive") {
       const ws = this.socket();
       const expected = new URL(incoming.url).searchParams.get("fingerprint");
+      const session = new URL(incoming.url).searchParams.get("session");
+      const verified = new URL(incoming.url).searchParams.has("verified");
       const attachment = ws?.deserializeAttachment() as Attachment | undefined;
       return new Response(null, {
-        status: ws && (!expected || attachment?.fingerprint === expected) ? 200 : 410,
+        status:
+          ws &&
+          (!expected || attachment?.fingerprint === expected) &&
+          (!(session || verified) || attachment?.authenticated) &&
+          (!session || attachment?.relaySession === session)
+            ? 200
+            : 410,
       });
     }
     if (path === "/deliver" && incoming.method === "POST") {
@@ -123,6 +146,7 @@ export class ConnectionGatewayDurableObject {
     if (!ip || !HEX.test(ip)) return new Response(null, { status: 400 });
     const pair = new WebSocketPair();
     const challenge = [...crypto.getRandomValues(new Uint8Array(32))];
+    const relaySession = await digestHex(Uint8Array.from(challenge));
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment({
       ip,
@@ -131,6 +155,7 @@ export class ConnectionGatewayDurableObject {
       fingerprint: null,
       authenticated: false,
       closed: false,
+      relaySession,
     } satisfies Attachment);
     try {
       // Arm the absolute deadline before awaiting admission: that dependency may stall or fail.
@@ -217,6 +242,68 @@ export class ConnectionGatewayDurableObject {
         await this.ctx.storage.deleteAlarm();
         return;
       }
+      if ("type" in frame) {
+        // Bound the complete chain, including authority/storage/RPC/body reads. The abandoned
+        // operation never sends or closes a socket; only its timely result may affect this queue.
+        let active = true;
+        const operation = (async (): Promise<{ status: number; online?: boolean }> => {
+          const allowed = await peer(this.env, `ip:${attachment.ip}`).fetch(
+            request("/message", { gateway: this.ctx.id.toString() }),
+          );
+          if (!active) return { status: 503 };
+          if (!allowed.ok) return { status: 403 };
+          if (!this.liveAttachment(ws)) return { status: 503 };
+          const recent = (
+            (await this.ctx.storage.get<Array<{ id: string; at: number }>>("presenceQueries")) ?? []
+          ).filter((q) => q.at > this.now() - 90_000);
+          if (!active) return { status: 503 };
+          if (recent.length >= 256 || recent.some((q) => q.id === frame.request_id))
+            return { status: 403 };
+          await this.ctx.storage.put("presenceQueries", [
+            ...recent,
+            { id: frame.request_id, at: this.now() },
+          ]);
+          if (!active) return { status: 503 };
+          const result = await peer(this.env, attachment.fingerprint!).fetch(
+            request("/presence-query", {
+              gateway: this.ctx.id.toString(),
+              relaySession: attachment.relaySession,
+              fingerprint: frame.fingerprint,
+            }),
+          );
+          if (!active) return { status: 503 };
+          if (!result.ok) return { status: result.status };
+          const state = (await result.json()) as { online?: unknown };
+          return typeof state.online === "boolean"
+            ? { status: 200, online: state.online }
+            : { status: 503 };
+        })();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const result = await Promise.race([
+          operation.catch(() => ({ status: 503, online: undefined })),
+          new Promise<{ status: number; online?: boolean }>((resolve) => {
+            timer = setTimeout(() => resolve({ status: 503 }), this.presenceDeadlineMs);
+          }),
+        ]);
+        active = false;
+        clearTimeout(timer);
+        if (result.status === 503) return; // Unknown; never invent an offline result.
+        if (result.status !== 200) {
+          await this.close(ws, 1008);
+          return;
+        }
+        if (this.liveAttachment(ws))
+          ws.send(
+            JSON.stringify({
+              type: "PeerStatusResponse",
+              profile: "grokbot-presence-v1",
+              request_id: frame.request_id,
+              fingerprint: frame.fingerprint,
+              online: result.online,
+            }),
+          );
+        return;
+      }
       if (!("Send" in frame)) {
         await this.close(ws, 1008);
         return;
@@ -298,6 +385,7 @@ export class PeerRelayDurableObject {
     private readonly ctx: DurableObjectState,
     private readonly env: RelayEnv,
     private readonly now = Date.now,
+    private readonly presenceProbeMs = 2_000,
   ) {}
 
   private async members(): Promise<string[]> {
@@ -342,6 +430,8 @@ export class PeerRelayDurableObject {
   async fetch(incoming: Request): Promise<Response> {
     const path = new URL(incoming.url).pathname;
     if (incoming.method !== "POST") return new Response(null, { status: 404 });
+    if (["/has-session", "/presence-bind", "/presence-query", "/presence"].includes(path))
+      return this.presence(incoming, path);
     const value = (await incoming.json()) as {
       gateway?: string;
       fingerprint?: string;
@@ -417,6 +507,87 @@ export class PeerRelayDurableObject {
       return this.deliver(value.source, value.destination, value.payload ?? []);
     }
     return new Response(null, { status: 404 });
+  }
+
+  private async presence(incoming: Request, path: string): Promise<Response> {
+    if (path === "/presence-bind") {
+      const command = (await incoming.json()) as PresenceCommand;
+      return this.ctx.blockConcurrencyWhile(async () => {
+        const previous = await this.ctx.storage.get<PresenceCommand>("presenceBinding");
+        if (
+          previous &&
+          (previous.connection_id !== command.connection_id ||
+            previous.controller_id !== command.controller_id ||
+            previous.user_id !== command.user_id ||
+            previous.generation > command.generation)
+        )
+          return new Response(null, { status: 403 });
+        await this.ctx.storage.put("presenceBinding", command);
+        return new Response(null, { status: 204 });
+      });
+    }
+    if (path === "/presence-query") {
+      const query = (await incoming.json()) as {
+        gateway: string;
+        fingerprint: string;
+        relaySession: string;
+      };
+      const allowed = await this.ctx.blockConcurrencyWhile(
+        async () =>
+          (await this.members()).includes(query.gateway) &&
+          (await this.budget("messages", MAX_MESSAGES_PER_FINGERPRINT_MINUTE)),
+      );
+      const receiver = await this.ctx.storage.get<string>("fingerprint");
+      const binding = await this.ctx.storage.get<PresenceCommand>("presenceBinding");
+      if (!allowed || !receiver || !binding || !this.env.PRESENCE_BINDING_DO)
+        return new Response(null, { status: 403 });
+      return bindingStub(this.env, binding.connection_id)!.fetch(
+        internalRequest("/query", { ...query, receiver, epoch: binding.epoch }),
+      );
+    }
+    const value = (await incoming.json()) as PresenceCommand;
+    const fingerprint = await this.ctx.storage.get<string>("fingerprint");
+    const members = await this.members();
+    if (members.length > MAX_CONNECTIONS_PER_FINGERPRINT)
+      return new Response(null, { status: 503 });
+    const online =
+      members.length === 0
+        ? false
+        : await new Promise<boolean | null>((resolve) => {
+            let remaining = members.length,
+              unknown = false,
+              settled = false;
+            const finish = (result: boolean | null) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              resolve(result);
+            };
+            const timer = setTimeout(() => finish(null), this.presenceProbeMs);
+            const completed = (status: number) => {
+              if (settled) return; // Late probes cannot change authority, emit replies or restart the deadline.
+              if (status === 200) {
+                finish(true);
+                return;
+              }
+              if (status !== 410) unknown = true;
+              if (--remaining === 0) finish(unknown ? null : false);
+            };
+            for (const id of members) {
+              const suffix = path === "/has-session" ? `&session=${value.relay_session}` : "";
+              void gateway(this.env, id)
+                .fetch(
+                  `https://relay.internal/alive?verified=1&fingerprint=${fingerprint}${suffix}`,
+                )
+                .then(
+                  (result) => completed(result.status),
+                  () => completed(503),
+                );
+            }
+          });
+    if (online === null) return new Response(null, { status: 503 });
+    if (path === "/has-session") return new Response(null, { status: online ? 204 : 403 });
+    return Response.json({ online });
   }
 
   private async deliver(source: string, destination: string, payload: number[]): Promise<Response> {
