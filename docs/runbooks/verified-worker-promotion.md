@@ -22,6 +22,8 @@ Dispatch **Verify and promote Cloudflare Workers** at the intended source revisi
 
 Record the full source SHA, manifest SHA-256, environment, tool version and dry-run results from the summary. Review the source and artifact identities; a checksum does not certify malicious code as safe. The artifacts contain only two standalone `.mjs` files and `manifest.json`; no configurations, package manifests or build hooks are consumed. Identical reviewed sources must produce the same manifest digest before publication; differences require investigation and a new review, not a bypass.
 
+The fresh toolchain pins Node `26.14.0` and Wrangler `4.170.0`. Shared trusted setup writes `mise.toml` directly in the toolchain directory used by installation and final execution, and persists trust for that directory only. Keep the mise action's `env:false`: tools resolve through its shims without exporting repository environment. The pinned action's inline configuration input writes in the workspace instead of its requested execution directory; using that input here caused a real hosted dry-run to finish installation with no selected tools and then fail with `wrangler: command not found`. The regression executes the actual setup from a separate empty workspace and verifies selection in the toolchain directory.
+
 ## Real publication prerequisites
 
 An owner must provision the target GitHub Environment and Cloudflare resources deliberately. This runbook does not configure them:
@@ -33,7 +35,7 @@ An owner must provision the target GitHub Environment and Cloudflare resources d
 - Worker names are `grokbot-bitwarden-ap-relay-<environment>` and `grokbot-bitwarden-mcp-plugin-<environment>`; the D1 config name is `grokbot-bitwarden-db-<environment>`. Verify existing resource ownership and routing explicitly. This naming change never implicitly renames a live Worker/database, copies existing data or changes customer traffic.
 - Any required SQL migration has completed the independently reviewed procedure below. Native browser, fresh approval, key authority, privacy and residency gates remain open unless separately closed with evidence.
 
-Only after that review, dispatch at **main** with `dry_run=false`, exact `source_sha` and the previously reviewed `manifest_sha256`. The job rejects a different branch, missing/mismatched review inputs, unprotected environment or altered artifact. A fresh runner installs pinned Wrangler from an empty directory, with no repository checkout/config/install/test/cache. Workflow-generated configs contain no build hooks and `--no-bundle` uses the verified bytes. A partially successful two-Worker publication is possible: inspect deployment results before retrying and keep native access disabled. There is no cross-Worker atomic deployment or automatic rollback claim.
+Only after that review, dispatch at **main** with `dry_run=false`, exact `source_sha` and the previously reviewed `manifest_sha256`. The job rejects a different branch, missing/mismatched review inputs, unprotected environment or altered artifact. A fresh runner installs the pinned Node/Wrangler tools in the workflow-owned directory, with no repository checkout/config/install/test/cache. Workflow-generated configs contain no build hooks and `--no-bundle` uses the verified bytes. A partially successful two-Worker publication is possible: inspect deployment results before retrying and keep native access disabled. There is no cross-Worker atomic deployment or automatic rollback claim.
 
 ## Separate SQL migration procedure
 

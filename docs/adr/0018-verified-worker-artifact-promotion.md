@@ -35,6 +35,8 @@ Separate fresh GitHub-hosted jobs handle dry-run and real promotion. Dry-run has
 
 The workflow generates fixed configs from reviewed templates and selected GitHub Environment variables. It installs pinned Wrangler through the pinned mise action in an empty tool directory with no cache or repository config. `--no-bundle` publishes the exact verified files. The Cloudflare token is exposed only to the final publication step. Default dry-run needs no Cloudflare credentials; missing resource IDs use marked synthetic IDs for local validation. Every generated config sets `APP_ENV=production`, retaining the current native activation refusal.
 
+Shared setup materializes the fixed Node `26.14.0` / Wrangler `4.170.0` configuration in that actual execution directory and scopes persisted trust to it. The action retains `env:false`; its inline configuration input is omitted because the pinned implementation writes that file in the workspace despite a different execution directory. A real hosted dry-run exposed this mismatch before publication. Local regression checks actual directory-based tool selection, and isolated fresh-install qualification executes both real no-bundle dry-runs without credentials.
+
 Worker and D1 names are explicitly environment-suffixed. This does not rename existing resources or migrate data; operators must verify/provision the intended target before real publication. Remote SQL migration is removed from this workflow. The [promotion/migration runbook](../runbooks/verified-worker-promotion.md) requires separately reviewed additive SQL, recovery/bookmark evidence and an explicit migration operation before compatible code promotion. Durable Object class migration declarations remain fixed deployment metadata.
 
 ## Consequences
