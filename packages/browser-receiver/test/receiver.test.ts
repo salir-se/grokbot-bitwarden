@@ -368,3 +368,26 @@ test("accepts a source-shaped nullable optional error beside a genuine credentia
     fixture.stop();
   }
 });
+
+test("requires a canonical string grant ID instead of coercing private status commands", async () => {
+  // Given: a live opaque grant owned by the current request context.
+  const fixture = receiverFixture("delay");
+  try {
+    const { pending, command } = await readyGrant(fixture);
+
+    // When: malformed handles include an array that stringifies to that valid grant ID.
+    const rejected = [];
+    for (const entry_id of [[pending.entry_id], { id: pending.entry_id }, 1, null, "bwg_invalid"])
+      rejected.push(await fixture.receiver.dispatch({ ...command, entry_id }));
+
+    // Then: every malformed handle is rejected before lookup and valid status retains its string ID.
+    expect(rejected).toEqual(new Array(5).fill({ ok: false, error: { code: "INVALID_ARGUMENT" } }));
+    expect(await fixture.receiver.dispatch(command)).toMatchObject({
+      ok: true,
+      entry_id: pending.entry_id,
+      state: "pending",
+    });
+  } finally {
+    fixture.stop();
+  }
+});

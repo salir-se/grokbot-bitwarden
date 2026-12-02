@@ -5,6 +5,7 @@ import {
   decodeProtocolMessage,
   encodeProtocolMessage,
   isSameRegistrableDomain,
+  isValidPrefixedId,
   NoiseHandshake,
   type NoiseTransport,
   normalizeHttpsOrigin,
@@ -220,7 +221,10 @@ export class Receiver {
         const value = shape(raw, ["operation", "context", "entry_id"]);
         const context = this.#context(value.context);
         this.#expire();
-        const grant = this.#grants.get(String(value.entry_id));
+        if (typeof value.entry_id !== "string" || !isValidPrefixedId("grant", value.entry_id))
+          reject();
+        const entryId = value.entry_id;
+        const grant = this.#grants.get(entryId);
         if (
           !grant ||
           Object.keys(context).some(
@@ -230,7 +234,7 @@ export class Receiver {
           reject("GRANT_GONE");
         return {
           ok: true,
-          entry_id: value.entry_id,
+          entry_id: entryId,
           state: grant.state,
           ...(grant.expiresAt === undefined
             ? {}

@@ -11,14 +11,22 @@ import {
 
 import { Receiver } from "../src/receiver.ts";
 
+// Public fixture identity is deterministic: derive it once, while every test owns its live transport.
+const fixturePeer = (() => {
+  const challenge = new Uint8Array(32).fill(1);
+  const identity = SecretBytes.fromBytes(new Uint8Array(32).fill(0x55));
+  try {
+    return verifyRelayAuthResponse(createRelayAuthResponse(identity, challenge), challenge)!;
+  } finally {
+    identity.zeroize();
+  }
+})();
+
 export function receiverFixture(
   mode: "approve" | "deny" | "delay" | "wrong-origin" | "full" = "approve",
 ) {
   const challenge = new Uint8Array(32).fill(1);
-  const identity = SecretBytes.fromBytes(new Uint8Array(32).fill(0x55));
-  const proof = createRelayAuthResponse(identity, challenge);
-  const peer = verifyRelayAuthResponse(proof, challenge)!;
-  identity.zeroize();
+  const peer = fixturePeer.slice();
   let transport: NoiseTransport | undefined;
   let self: number[];
   let lastRequest: { requestId: string; query: { domain: string } };
