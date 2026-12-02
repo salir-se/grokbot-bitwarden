@@ -9,6 +9,9 @@ age = "latest"
 
 [env]
 GROKBOT_ENV = "development"
+# Auto-decrypt SOPS-encrypted secrets into the terminal session for wrangler, tofu, etc.
+# Uses ~/.config/sops/age/keys.txt (or SOPS_AGE_KEY in CI) and redacts values in mise output.
+_.file = { path = "secrets/dev.enc.env", redact = true }
 
 [tasks.install]
 description = "Install Bun workspace dependencies and Git hooks (lefthook)"
