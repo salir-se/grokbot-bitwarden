@@ -40,7 +40,7 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-5.1 Given grant `granted`, active tab origin == grant origin, form present, When `FillCredential{entry_id, site}`, Then the form is filled and submitted, result `{ok:true,submitted:true,fields_filled:["username","password"]}` and the result contains no values.
 - AC-5.2 Given the page requires username first then password (two-step), When `mode:"username_only"` then `mode:"password_only"`, Then each step fills and submits; the grant stays `granted` until TTL or `complete`.
 - AC-5.3 Given active tab origin != grant origin, Then `HOST_MISMATCH`, nothing typed, grant unchanged.
-- AC-5.4 Given page is a method picker ("Continue with Google"), Then `UNSUPPORTED_PAGE` with `next_action:"navigate_to_form_or_use_request_box_help"`.
+- AC-5.4 Given page is a method picker ("Continue with Google"), Then `UNSUPPORTED_PAGE` with `next_action:"request_box_help"`.
 - AC-5.5 Given no password field found within 5 s, Then `NO_LOGIN_FORM`.
 - AC-5.6 Given submit button not found/click fails, Then `ok:true,submitted:false`, fields_filled listed, agent checks page.
 - AC-5.7 Given the sign-in is accepted by the site, the tool still reports only `submitted:true` (not signed-in); agent verifies by page state.
@@ -65,9 +65,9 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-8.5 Given the user denies the save, nothing is created and no password is typed.
 
 ## US-9 TOTP fill [P2]
-- AC-9.1 Given a granted credential with `totp` (code or otpauth URI) and a page asking for a code, When `FillCredential{mode:"totp_only"}`, Then the current code is typed and submitted; result has no code.
-- AC-9.2 Given no TOTP on the item, Then `TOTP_UNAVAILABLE`.
-- AC-9.3 Given otpauth URI, Then the executor computes the code locally with 30 s step; if less than 3 s remain in the window it waits for the next window.
+- AC-9.1 Given a granted credential with `totp` (pre-computed 6–8 digit code, `otpauth://` URI, or bare Base32 secret — G-03) and a page asking for a code, When `FillCredential{mode:"totp_only"}`, Then the current code is typed and submitted; result has no code.
+- AC-9.2 Given no TOTP on the item or an unrecognized `totp` string format, Then fail closed with `TOTP_UNAVAILABLE` (never type raw seed strings into the form).
+- AC-9.3 Given an `otpauth://` URI or bare Base32 secret, Then the executor computes the code locally using RFC 6238 (defaulting to SHA-1, 6 digits, 30 s step for bare Base32); if less than 3 s remain in the window it waits for the next window.
 
 ## US-10 Self-hosted / EU server [M]
 - AC-10.1 Given the user's Bitwarden client is configured for a self-hosted or EU server, When pairing and approving, Then behaviour is identical; Grok Bot stores no vault server URL (field `server_env` null).
@@ -81,7 +81,7 @@ As an agent, I need routing guidance at a sign-in page.
 
 ## US-12 Routine / headless run [M]
 - AC-12.1 Given a scheduled routine needs a login and no human is available, When `RequestBitwardenLogins` is called, Then after NFR-4 timeout the result is `APPROVAL_TIMEOUT` and the routine's fallback path (message the user / skip) runs; no credential was released.
-- AC-12.2 Given UserClient offline at call time, Then immediate `USER_CLIENT_OFFLINE` (no wait) with `retryable:true`.
+- AC-12.2 Given UserClient offline at call time (when relay presence extension is active per G-01), Then immediate `USER_CLIENT_OFFLINE` (no wait) with `retryable:true`; on stock Protocol v0 relay without presence, degrades to `APPROVAL_TIMEOUT` with guidance to check UserClient.
 - AC-12.3 Given a routine ran yesterday with an approval, Then today it requires a new approval (no cross-run grant reuse).
 - AC-12.4 Status for routines says whether a human-approval path exists; the routine author is warned at creation if it depends on Bitwarden (provider requires attendance).
 

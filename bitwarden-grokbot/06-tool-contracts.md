@@ -67,7 +67,7 @@ Schema for the error object (`$id: grokbot:keychain/error`):
 | `HOST_MISMATCH` | Active page / credential URI origin differs from grant | no | navigate_to_form |
 | `GRANT_GONE` | Unknown, consumed, or executor lost it | no | re_request_logins |
 | `GRANT_EXPIRED` | TTL passed | no | re_request_logins |
-| `GRANT_PENDING` | Approval still pending | yes | wait (no action) |
+| `GRANT_PENDING` | Approval still pending | yes | none |
 | `PAGE_NOT_ACTIVE` | Sign-in page not the active tab | yes | navigate_to_form |
 | `UNSUPPORTED_PAGE` | Method picker / SSO-only / passkey-only page | no | request_box_help |
 | `NO_LOGIN_FORM` | No fillable form found | yes | navigate_to_form |
@@ -107,7 +107,8 @@ Output schema:
           "provider": { "enum": ["onepassword", "bitwarden"] },
           "state": { "enum": ["not_connected", "connected", "degraded", "reconnect_required", "declined", "disabled"] },
           "guidance": { "enum": ["use", "offer_connect", "do_not_offer", "wait_user_client", "reconnect", "unavailable"] },
-          "user_client_online": { "type": ["boolean", "null"] },
+          "user_client_online": { "type": ["boolean", "null"], "description": "null when relay does not support peer presence (G-01)." },
+          "requires_human_approval": { "type": "boolean", "description": "true for Bitwarden MVP; used to warn routine authors (AC-12.4, G-20)." },
           "connections": {
             "type": "array",
             "maxItems": 5,
@@ -242,7 +243,7 @@ Approval note (asynchronous message delivered to the agent when every grant is t
 ```json
 {
   "type": "object",
-  "required": ["type", "request_id", "results"],
+  "required": ["type", "provider", "request_id", "results"],
   "additionalProperties": false,
   "properties": {
     "type": { "const": "credential_approval" },
@@ -257,7 +258,7 @@ Approval note (asynchronous message delivered to the agent when every grant is t
         "properties": {
           "entry_id": { "type": "string" },
           "website": { "type": "string" },
-          "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "error"] },
+          "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "cancelled", "error"] },
           "expires_in_s": { "type": "integer", "description": "present when granted" },
           "error_code": { "$ref": "#/$defs/ErrorCode" }
         }
@@ -266,7 +267,7 @@ Approval note (asynchronous message delivered to the agent when every grant is t
   }
 }
 ```
-Behavioural rules: duplicate websites in one call -> `INVALID_ARGUMENT`. `repick:true` for a website with an existing grant discards it first. Request sending is idempotent per `(conversation, website, 30 s)` window: a repeat call within the window while pending returns the same `entry_id`.
+Behavioural rules: duplicate websites in one call -> `INVALID_ARGUMENT`. `repick:true` for a website with an existing grant discards it first and **bypasses** the 30 s idempotency window (G-19). Request sending is idempotent per `(conversation_id, website_origin, keywords_hash, 30 s)` window: a repeat call within the window while pending returns the same `entry_id`.
 
 ## 6.5 FillCredential (EXTENDED)
 
@@ -283,7 +284,7 @@ Input (new fields optional; defaults reproduce current behaviour):
     "site": { "type": "string", "description": "Exact URL computerUse reports for the open sign-in page." },
     "mode": { "enum": ["auto", "username_only", "password_only", "totp_only", "fill_new_password"], "default": "auto" },
     "submit": { "type": "boolean", "default": true },
-    "complete": { "type": "boolean", "default": true, "description": "Zeroize the credential after this fill. Set false for the first step of a multi-step login." }
+    "complete": { "type": "boolean", "default": true, "description": "Zeroize the credential after this fill. Defaults to true for auto/fill_new_password; ignored (kept granted) for username_only unless explicitly needed. Set true on the final step (password_only/totp_only) to zeroize (G-18)." }
   }
 }
 ```
@@ -304,12 +305,12 @@ Output:
 }
 ```
 Execution contract (normative):
-1. Resolve grant; `GRANT_GONE` if missing/consumed; `GRANT_EXPIRED` if past TTL; `GRANT_PENDING` if pending.
+1. Resolve grant; `GRANT_GONE` if missing/consumed; `GRANT_EXPIRED` if past TTL; `GRANT_PENDING` if pending. Verify `mode` matches grant `kind` (e.g., `fill_new_password` requires `kind:"new_login"`; mismatch -> `INVALID_ARGUMENT`, G-21). Verify required credential fields exist (e.g., missing `password` in `auto`/`password_only` -> `FILL_FAILED`, G-08).
 2. Read active tab URL via browser hook (not from `site` alone; `site` is a hint/disambiguator). Verify SEC-6 (`HOST_MISMATCH` / `INSECURE_ORIGIN` / `PAGE_NOT_ACTIVE`).
 3. Detect page type; method picker/SSO-only -> `UNSUPPORTED_PAGE`.
-4. Locate fields by autocomplete attributes (`username`, `current-password`, `new-password`, `one-time-code`), input types, labels; top frame only.
-5. Type with realistic key events (value setter + `input`/`change` events) and submit via submit button, else Enter.
-6. If `complete` and mode is not a partial step: zeroize and set `consumed`.
+4. Locate fields by autocomplete attributes (`username`, `current-password`, `new-password`, `one-time-code`), input types, labels; top frame (and same-origin iframes) including open Shadow DOM roots (G-12).
+5. Type via CDP `Input.insertText` on focused elements (or native `HTMLInputElement.prototype.value` setter + bubbling `input`/`change` events for React/Vue/Angular controlled inputs, G-12) and submit via submit button, else Enter.
+6. If `complete` is true and `mode` is not `username_only`: zeroize and set `consumed` (G-18).
 7. Mask during fill: set a "fill-in-progress" flag so screenshot/DOM-snapshot hooks blank the form fields for the agent.
 8. Return result with names only.
 
@@ -349,7 +350,7 @@ Replace step 2 ("1Password") with:
 
 > 2. Password manager: at a username-and-password login that no saved Vault login fits, call `GetCredentialProviderStatus`. Follow its `route`:
 >    - `use_provider:onepassword` -> `RequestOnePasswordLogins` then `FillCredential`.
->    - `use_provider:bitwarden` -> `RequestBitwardenLogins` then `FillCredential`. Wait for the approval note; do not call `FillCredential` on a pending `entry_id`. On `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, or `CREDENTIAL_NOT_FOUND`, go to step 3.
+>    - `use_provider:bitwarden` -> wait for any login redirect to settle on the actual sign-in form URL (G-12), then `RequestBitwardenLogins` then `FillCredential`. Wait for the approval note; do not call `FillCredential` on a pending `entry_id`. On `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, or `CREDENTIAL_NOT_FOUND`, go to step 3.
 >    - `offer_connect:<provider>` -> offer the matching Connect card once, only if the user told you they use it.
 >    - `secure_form` -> step 3.
 >    Never mention a provider the user has not said they use. To the user say "Bitwarden approved it and Grok Bot filled it".
@@ -361,7 +362,7 @@ One-time codes: add "when Bitwarden filled the code (`mode:totp_only`) you are d
 `vault` skill: line "try 1Password next when it is connected" becomes "try the connected password manager next, as the `sign-in` skill says".
 
 ## 6.8 Settings and card UI contract (non-tool)
-- Settings > Connect apps: row "Bitwarden" with states Not connected / Connected / Reconnect needed; actions Connect, Disconnect; detail pane shows label, paired date, last used, audit list, relay URL (advanced), pairing method.
+- Settings > Connect apps: row "Bitwarden" with states Not connected / Connected / Reconnect needed; actions Connect, Disconnect; detail pane shows label, paired date, last used, audit list, relay URL (advanced), pairing method. Use plain text "Bitwarden" (never "BitWarden") and a generic vault/key icon until Bitwarden trademark/logo clearance (D-6, G-13) is obtained; include attribution *"Bitwarden is a trademark of Bitwarden, Inc."*
 - Deep link `grokbot://app/v1/plugin/native?id=bitwarden`.
 - Chat companion card while pending: "Waiting for your approval in Bitwarden for <host> (reason: <reason>)" with Cancel, timer to timeout. Plain text only (SEC-14).
 
