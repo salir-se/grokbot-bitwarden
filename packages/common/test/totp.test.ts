@@ -4,21 +4,22 @@ import { generateTotpCode, parseTotpInput, SecretBytes } from "../src/index.ts";
 
 describe("parseTotpInput (RFC 6238, G-03, SEC-1)", () => {
   test("parses a raw Base32 secret with spaces/lowercase and stores decoded bytes in SecretBytes", () => {
-    // Given
+    // Given: a human-formatted raw Base32 TOTP seed with lowercase letters and spaces
     const rawSeed = "jbsw y3dp ehpk 3pxp";
 
-    // When
+    // When: the TOTP input is classified and parsed
     const parsed = parseTotpInput(rawSeed);
 
-    // Then
+    // Then: it is recognized as a raw Base32 seed with default SHA-1 / 6-digit / 30-second parameters
     expect(parsed.kind).toBe("raw_base32");
     expect(parsed.algorithm).toBe("SHA-1");
     expect(parsed.digits).toBe(6);
     expect(parsed.periodSec).toBe(30);
+
+    // And: the decoded key is stored in a non-serializable SecretBytes buffer that wipes cleanly
     expect(parsed.secret).toBeInstanceOf(SecretBytes);
     expect(parsed.secret.toString()).toBe("[REDACTED]");
     expect(parsed.secret.byteLength).toBe(10);
-
     expect(parsed.secret.expose((bytes) => Array.from(bytes))).toEqual([
       0x48, 0x65, 0x6c, 0x6c, 0x6f, 0x21, 0xde, 0xad, 0xbe, 0xef,
     ]);
@@ -28,15 +29,15 @@ describe("parseTotpInput (RFC 6238, G-03, SEC-1)", () => {
   });
 
   test("parses an otpauth://totp URI from SecretBytes with custom algorithm, digits, and period", () => {
-    // Given
+    // Given: an otpauth://totp URI wrapped inside SecretBytes specifying SHA-256, 8 digits, and a 60-second period
     const uri =
       "otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example&algorithm=SHA256&digits=8&period=60";
     const wrapped = SecretBytes.fromUtf8(uri);
 
-    // When
+    // When: the wrapped URI is parsed
     const parsed = parseTotpInput(wrapped);
 
-    // Then
+    // Then: it is classified as an otpauth URI with all custom parameters extracted into SecretBytes
     expect(parsed.kind).toBe("otpauth_uri");
     expect(parsed.algorithm).toBe("SHA-256");
     expect(parsed.digits).toBe(8);
@@ -48,19 +49,19 @@ describe("parseTotpInput (RFC 6238, G-03, SEC-1)", () => {
   });
 
   test("parses an otpauth://totp URI with default params as well as SHA-1 and SHA-512", () => {
-    // Given
+    // Given: otpauth://totp URIs using default settings, explicit SHA-1, and explicit SHA-512
     const defaultUri = "otpauth://totp/Example:bob@example.com?secret=JBSWY3DPEHPK3PXP";
     const sha1Uri =
       "otpauth://totp/Example:bob@example.com?secret=JBSWY3DPEHPK3PXP&algorithm=SHA1&digits=6&period=30";
     const sha512Uri =
       "otpauth://totp/Example:bob@example.com?secret=JBSWY3DPEHPK3PXP&algorithm=SHA-512&digits=8&period=45";
 
-    // When
+    // When: each URI is parsed
     const parsedDefault = parseTotpInput(defaultUri);
     const parsedSha1 = parseTotpInput(sha1Uri);
     const parsedSha512 = parseTotpInput(sha512Uri);
 
-    // Then
+    // Then: each configuration reflects its default or explicit algorithm, digit count, and period
     expect(parsedDefault.algorithm).toBe("SHA-1");
     expect(parsedDefault.digits).toBe(6);
     expect(parsedDefault.periodSec).toBe(30);
@@ -79,7 +80,7 @@ describe("parseTotpInput (RFC 6238, G-03, SEC-1)", () => {
   });
 
   test("rejects pre-computed numeric TOTP codes, short raw Base32 seeds, and spaces/+ in otpauth secret", () => {
-    // Given
+    // Given: pre-computed numeric TOTP codes, under-length raw seeds, and otpauth URIs with space or '+' in secret
     const invalidCases = [
       "234567",
       "12345678",
@@ -89,14 +90,15 @@ describe("parseTotpInput (RFC 6238, G-03, SEC-1)", () => {
       "otpauth://totp/Example:alice@example.com?secret=JBSWY3DP%20EHPK3PXP",
     ];
 
-    // When & Then
+    // When: each invalid input is passed to the TOTP parser
+    // Then: every case fails closed by throwing an error
     for (const bad of invalidCases) {
       expect(() => parseTotpInput(bad)).toThrow();
     }
   });
 
   test("rejects unsupported otpauth types, invalid parameters, and malformed Base32 without leaking the secret", () => {
-    // Given
+    // Given: malformed or unsupported TOTP inputs containing a canary seed value
     const canarySeed = "CNRYSEED234567";
     const invalidInputs = [
       "",
@@ -115,7 +117,8 @@ describe("parseTotpInput (RFC 6238, G-03, SEC-1)", () => {
       "not-valid-base32-!@#$",
     ];
 
-    // When & Then
+    // When: each invalid input is rejected by the TOTP parser
+    // Then: an error is thrown and the canary seed never appears in any error message
     for (const bad of invalidInputs) {
       let caught: Error | undefined;
       try {
@@ -137,7 +140,7 @@ describe("generateTotpCode (RFC 6238 Appendix B official test vectors)", () => {
   // SHA-512: "1234567890123456789012345678901234567890123456789012345678901234" (64 bytes)
 
   test("matches all RFC 6238 Appendix B 8-digit vectors for SHA-1, SHA-256, and SHA-512", async () => {
-    // Given
+    // Given: the official RFC 6238 Appendix B test secrets and reference timestamps for SHA-1, SHA-256, and SHA-512
     const sha1Secret = SecretBytes.fromUtf8("12345678901234567890");
     const sha256Secret = SecretBytes.fromUtf8("12345678901234567890123456789012");
     const sha512Secret = SecretBytes.fromUtf8(
@@ -159,7 +162,8 @@ describe("generateTotpCode (RFC 6238 Appendix B official test vectors)", () => {
     ];
 
     try {
-      // When & Then
+      // When: 8-digit TOTP codes are generated for every algorithm and reference timestamp
+      // Then: every generated code matches the RFC 6238 specification exactly
       for (const vector of vectors) {
         const timestampMs = vector.timeSec * 1000;
 
@@ -191,14 +195,14 @@ describe("generateTotpCode (RFC 6238 Appendix B official test vectors)", () => {
   });
 
   test("defaults to 6-digit SHA-1 with 30-second period", async () => {
-    // Given
+    // Given: an active RFC 6238 SHA-1 test secret and timestamp 59 seconds
     const secret = SecretBytes.fromUtf8("12345678901234567890");
 
     try {
-      // When
+      // When: a TOTP code is generated without specifying algorithm, digits, or period
       const code = await generateTotpCode(secret, { timestampMs: 59_000 });
 
-      // Then
+      // Then: it produces the expected 6-digit SHA-1 code
       expect(code).toBe("287082");
     } finally {
       secret.zeroize();
@@ -206,7 +210,7 @@ describe("generateTotpCode (RFC 6238 Appendix B official test vectors)", () => {
   });
 
   test("rejects zeroized secrets, empty secrets, and invalid generation options", async () => {
-    // Given
+    // Given: a wiped secret, an empty secret, and a valid secret for boundary option checks
     const wiped = SecretBytes.fromUtf8("12345678901234567890");
     wiped.zeroize();
 
@@ -214,13 +218,16 @@ describe("generateTotpCode (RFC 6238 Appendix B official test vectors)", () => {
     const valid = SecretBytes.fromUtf8("12345678901234567890");
 
     try {
-      // When & Then
+      // When: TOTP generation is attempted with wiped, empty, or out-of-range inputs
+      // Then: each invalid call rejects cleanly
       await expect(generateTotpCode(wiped)).rejects.toThrow("zeroized");
       await expect(generateTotpCode(empty)).rejects.toThrow("empty");
       await expect(generateTotpCode(valid, { timestampMs: -1 })).rejects.toThrow("timestampMs");
       await expect(generateTotpCode(valid, { timestampMs: 1e25 })).rejects.toThrow("timestampMs");
       await expect(generateTotpCode(valid, { periodSec: 0 })).rejects.toThrow("periodSec");
       await expect(generateTotpCode(valid, { digits: 7 as 6 })).rejects.toThrow("digits");
+
+      // And: the maximum safe JavaScript timestamp still produces a valid 6-digit code without wraparound
       expect(await generateTotpCode(valid, { timestampMs: Number.MAX_SAFE_INTEGER })).toMatch(
         /^\d{6}$/,
       );

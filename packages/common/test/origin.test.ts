@@ -9,13 +9,13 @@ import {
 
 describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
   test("normalizes valid HTTPS URLs by lowercasing host, removing default port 443, and stripping path/query", () => {
-    // Given
+    // Given: a valid HTTPS login URL with mixed-case host, default port 443, path, query, and fragment
     const rawUrl = "https://Accounts.Example.COM:443/login?next=%2Fdashboard#top";
 
-    // When
+    // When: the URL is normalized to a canonical HTTPS origin
     const result = normalizeHttpsOrigin(rawUrl);
 
-    // Then
+    // Then: it succeeds with a lowercase origin, bare host, and registrable domain
     expect(result).toEqual({
       ok: true,
       origin: "https://accounts.example.com",
@@ -25,13 +25,13 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
   });
 
   test("preserves non-default HTTPS ports in origin while keeping bare hostname in host", () => {
-    // Given
+    // Given: a valid HTTPS URL using a custom port on a multi-part public suffix
     const rawUrl = "https://sso.service.co.uk:8443/auth";
 
-    // When
+    // When: the URL is normalized
     const result = normalizeHttpsOrigin(rawUrl);
 
-    // Then
+    // Then: the non-default port is preserved in the origin while host and registrable domain remain clean hostnames
     expect(result).toEqual({
       ok: true,
       origin: "https://sso.service.co.uk:8443",
@@ -41,7 +41,7 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
   });
 
   test("rejects non-HTTPS schemes with INSECURE_ORIGIN", () => {
-    // Given
+    // Given: a set of URLs using plaintext HTTP or non-web schemes
     const insecureUrls = [
       "http://example.com/login",
       "data:text/html,<form></form>",
@@ -51,10 +51,10 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
       "ftp://files.example.com",
     ];
 
-    // When
+    // When: each URL is evaluated by the origin guard
     const results = insecureUrls.map((url) => normalizeHttpsOrigin(url));
 
-    // Then
+    // Then: every non-HTTPS URL is rejected as an insecure origin
     for (const result of results) {
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -64,17 +64,18 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
   });
 
   test("rejects embedded userinfo without leaking credentials in the error message", () => {
-    // Given
+    // Given: HTTPS URLs containing embedded username or password credentials in the authority
     const urlsWithUserinfo = [
       "https://alice:SuperSecretPass99@example.com/login",
       "https://alice@example.com/login",
       "https://@example.com/login",
     ];
 
-    // When
+    // When: each URL is evaluated by the origin guard
     const results = urlsWithUserinfo.map((url) => normalizeHttpsOrigin(url));
 
-    // Then
+    // Then: every URL is rejected as an insecure origin
+    // And: no embedded username or password appears in any error message
     for (const result of results) {
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -86,7 +87,7 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
   });
 
   test("rejects IPv4 literals, numeric IPv4 aliases, and IPv6 literals with INSECURE_ORIGIN", () => {
-    // Given
+    // Given: HTTPS URLs targeting direct IPv4, integer-encoded IPv4, or IPv6 addresses
     const ipUrls = [
       "https://127.0.0.1/login",
       "https://192.168.1.10:8443/",
@@ -95,10 +96,10 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
       "https://[2001:db8::1]:8443/",
     ];
 
-    // When
+    // When: each URL is evaluated by the origin guard
     const results = ipUrls.map((url) => normalizeHttpsOrigin(url));
 
-    // Then
+    // Then: every IP-literal target is rejected as an insecure origin
     for (const result of results) {
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -108,17 +109,17 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
   });
 
   test("rejects localhost and bare hostnames without a dot with INSECURE_ORIGIN", () => {
-    // Given
+    // Given: HTTPS URLs targeting localhost or single-label internal hostnames
     const localUrls = [
       "https://localhost/login",
       "https://app.localhost:8443/login",
       "https://intranet/login",
     ];
 
-    // When
+    // When: each URL is evaluated by the origin guard
     const results = localUrls.map((url) => normalizeHttpsOrigin(url));
 
-    // Then
+    // Then: every local or bare hostname is rejected as an insecure origin
     for (const result of results) {
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -128,7 +129,7 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
   });
 
   test("rejects malformed URLs, port 0, control characters, trailing-dot FQDNs, and bare public suffixes with INVALID_ARGUMENT", () => {
-    // Given
+    // Given: malformed URLs, invalid ports, control/whitespace injections, backslash authorities, and bare public suffixes
     const malformedUrls = [
       "",
       "   ",
@@ -148,10 +149,10 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
       " https://example.com ",
     ];
 
-    // When
+    // When: each malformed input is evaluated by the origin guard
     const results = malformedUrls.map((url) => normalizeHttpsOrigin(url));
 
-    // Then
+    // Then: every malformed URL is rejected as an invalid argument
     for (const result of results) {
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -163,7 +164,7 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
 
 describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () => {
   test("extracts eTLD+1 for standard TLDs, multi-part public suffixes, and Unicode IDNs", () => {
-    // Given
+    // Given: hostnames spanning standard TLDs, multi-part public suffixes, and Unicode internationalized domains
     const cases: ReadonlyArray<readonly [string, string]> = [
       ["example.com", "example.com"],
       ["accounts.example.com", "example.com"],
@@ -179,11 +180,13 @@ describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () 
       ["sub.münchen.de", "xn--mnchen-3ya.de"],
     ];
 
-    // When & Then
+    // When: the registrable domain is extracted for each hostname
+    // Then: each hostname resolves to its expected canonical eTLD+1
     for (const [hostname, expected] of cases) {
       expect(extractRegistrableDomain(hostname)).toBe(expected);
     }
 
+    // And: normalizing a full Unicode IDN URL produces the same punycode registrable domain
     const idnUrl = normalizeHttpsOrigin("https://sub.münchen.de/login");
     expect(idnUrl.ok).toBe(true);
     if (idnUrl.ok) {
@@ -192,7 +195,7 @@ describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () 
   });
 
   test("isolates multi-tenant shared-hosting public suffixes so sibling tenants never match", () => {
-    // Given
+    // Given: common multi-tenant shared-hosting suffixes where each subdomain is an independent tenant
     const sharedHosts = [
       "github.io",
       "gitlab.io",
@@ -208,7 +211,8 @@ describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () 
       "s3.amazonaws.com",
     ];
 
-    // When & Then
+    // When: registrable domains and tenant matches are evaluated on each shared suffix
+    // Then: bare suffixes are rejected, each tenant owns its own boundary, and sibling tenants never match
     for (const suffix of sharedHosts) {
       expect(extractRegistrableDomain(suffix)).toBeNull();
       expect(extractRegistrableDomain(`attacker.${suffix}`)).toBe(`attacker.${suffix}`);
@@ -218,7 +222,7 @@ describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () 
   });
 
   test("returns null for bare public suffixes, IPs (including hex/numeric), delimiters, localhost, and malformed hostnames", () => {
-    // Given
+    // Given: invalid hostnames including bare public suffixes, hex/numeric IPs, URL delimiters, and malformed DNS labels
     const invalidHosts = [
       "",
       "localhost",
@@ -243,19 +247,20 @@ describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () 
       `${"a".repeat(64)}.com`,
     ];
 
-    // When & Then
+    // When: registrable domain extraction is attempted for each invalid host
+    // Then: every invalid host fails closed by returning null
     for (const host of invalidHosts) {
       expect(extractRegistrableDomain(host)).toBeNull();
     }
   });
 
   test("matches same registrable domain across subdomains and rejects cross-domain hosts", () => {
-    // Given
+    // Given: two subdomains of the same registrable domain and a different domain under the same public suffix
     const sameDomainA = "accounts.example.co.uk";
     const sameDomainB = "app.example.co.uk";
     const otherDomain = "evil.co.uk";
 
-    // When
+    // When: registrable-domain equivalence is checked for hostnames and URLs
     const sameMatch = isSameRegistrableDomain(sameDomainA, sameDomainB);
     const crossMatch = isSameRegistrableDomain(sameDomainA, otherDomain);
     const urlMatch = isSameRegistrableDomain(
@@ -267,7 +272,7 @@ describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () 
       "https://example.com",
     );
 
-    // Then
+    // Then: subdomains of the same HTTPS domain match while cross-domain and non-HTTPS targets are rejected
     expect(sameMatch).toBe(true);
     expect(crossMatch).toBe(false);
     expect(urlMatch).toBe(true);
@@ -275,10 +280,11 @@ describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () 
   });
 
   test("requires exact scheme, host, and port match in isExactOriginMatch", () => {
-    // Given
+    // Given: a granted HTTPS login origin
     const base = "https://accounts.example.com/login";
 
-    // When & Then
+    // When: compared against equivalent and mismatched candidate page URLs
+    // Then: only URLs matching the exact scheme, host, and effective port succeed
     expect(isExactOriginMatch(base, "https://ACCOUNTS.EXAMPLE.COM:443/callback")).toBe(true);
     expect(isExactOriginMatch(base, "https://app.example.com/login")).toBe(false);
     expect(isExactOriginMatch(base, "https://accounts.example.com:8443/login")).toBe(false);

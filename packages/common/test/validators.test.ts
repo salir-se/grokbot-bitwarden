@@ -12,14 +12,14 @@ import {
 
 describe("validateSearchBitwardenItemsInput (schemas/search-bitwarden-items.schema.json, SEC-20)", () => {
   test("accepts a valid query with default limit and optional connection_id", () => {
-    // Given
+    // Given: a valid metadata search query scoped to an existing Bitwarden connection
     const connectionId = createConnectionId();
     const input = { query: "github", connection_id: connectionId };
 
-    // When
+    // When: the search tool input is validated
     const result = validateSearchBitwardenItemsInput(input);
 
-    // Then
+    // Then: validation succeeds and applies the default result limit of 5
     expect(result).toEqual({
       ok: true,
       value: {
@@ -31,7 +31,7 @@ describe("validateSearchBitwardenItemsInput (schemas/search-bitwarden-items.sche
   });
 
   test("rejects short queries, wildcards, whitespace-only queries, out-of-range limits, bad connection_id, and unknown keys", () => {
-    // Given
+    // Given: invalid search payloads attempting short/wildcard/invisible-char enumeration, bad limits, or extra fields
     const invalidCases: unknown[] = [
       null,
       "not-an-object",
@@ -52,7 +52,8 @@ describe("validateSearchBitwardenItemsInput (schemas/search-bitwarden-items.sche
       { query: "github", extra: true },
     ];
 
-    // When & Then
+    // When: each invalid search payload is validated
+    // Then: every payload is rejected with INVALID_ARGUMENT
     for (const bad of invalidCases) {
       const result = validateSearchBitwardenItemsInput(bad);
       expect(result.ok).toBe(false);
@@ -65,7 +66,7 @@ describe("validateSearchBitwardenItemsInput (schemas/search-bitwarden-items.sche
 
 describe("validateRequestBitwardenLoginsInput (schemas/request-bitwarden-logins.schema.json)", () => {
   test("accepts a valid login request with optional item_ref, keywords, and repick", () => {
-    // Given
+    // Given: a well-formed login approval request targeting an HTTPS billing portal with an opaque item reference
     const connectionId = createConnectionId();
     const itemRef = createItemRef();
     const input = {
@@ -82,10 +83,10 @@ describe("validateRequestBitwardenLoginsInput (schemas/request-bitwarden-logins.
       ],
     };
 
-    // When
+    // When: the login request input is validated
     const result = validateRequestBitwardenLoginsInput(input);
 
-    // Then
+    // Then: validation succeeds and preserves all normalized request fields
     expect(result).toEqual({
       ok: true,
       value: {
@@ -105,7 +106,7 @@ describe("validateRequestBitwardenLoginsInput (schemas/request-bitwarden-logins.
   });
 
   test("returns INSECURE_ORIGIN when any login website uses non-HTTPS or disallowed host", () => {
-    // Given
+    // Given: a login request whose target website uses plaintext HTTP
     const input = {
       goal: "Sign in",
       logins: [
@@ -116,10 +117,10 @@ describe("validateRequestBitwardenLoginsInput (schemas/request-bitwarden-logins.
       ],
     };
 
-    // When
+    // When: the login request input is validated
     const result = validateRequestBitwardenLoginsInput(input);
 
-    // Then
+    // Then: validation fails closed with INSECURE_ORIGIN
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.code).toBe("INSECURE_ORIGIN");
@@ -127,7 +128,7 @@ describe("validateRequestBitwardenLoginsInput (schemas/request-bitwarden-logins.
   });
 
   test("rejects invalid goal, empty/oversized logins, invalid item_ref/keywords, and unknown keys", () => {
-    // Given
+    // Given: malformed login request payloads violating schema bounds, URL prefix rules, or unknown-key restrictions
     const validLogin = { website: "https://example.com/login", reason: "Sign in" };
     const invalidCases: unknown[] = [
       null,
@@ -176,7 +177,8 @@ describe("validateRequestBitwardenLoginsInput (schemas/request-bitwarden-logins.
       { goal: "ok", logins: [validLogin], unexpected: true },
     ];
 
-    // When & Then
+    // When: each malformed login request is validated
+    // Then: every payload is rejected with INVALID_ARGUMENT
     for (const bad of invalidCases) {
       const result = validateRequestBitwardenLoginsInput(bad);
       expect(result.ok).toBe(false);
@@ -189,17 +191,17 @@ describe("validateRequestBitwardenLoginsInput (schemas/request-bitwarden-logins.
 
 describe("validateFillCredentialInput (schemas/fill-credential.schema.json)", () => {
   test("accepts a valid fill input and applies default mode and submit", () => {
-    // Given
+    // Given: a fill credential request with a valid grant handle and HTTPS site
     const entryId = createGrantId();
     const input = {
       entry_id: entryId,
       site: "https://accounts.example.com/login",
     };
 
-    // When
+    // When: the fill request is validated
     const result = validateFillCredentialInput(input);
 
-    // Then
+    // Then: validation succeeds with default login mode and automatic form submission enabled
     expect(result).toEqual({
       ok: true,
       value: {
@@ -212,7 +214,7 @@ describe("validateFillCredentialInput (schemas/fill-credential.schema.json)", ()
   });
 
   test("accepts explicit mode and submit flags", () => {
-    // Given
+    // Given: a fill request explicitly requesting TOTP-only fill without submitting the form
     const input = {
       entry_id: "entry_123",
       site: "https://accounts.example.com/2fa",
@@ -220,10 +222,10 @@ describe("validateFillCredentialInput (schemas/fill-credential.schema.json)", ()
       submit: false,
     };
 
-    // When
+    // When: the fill request is validated
     const result = validateFillCredentialInput(input);
 
-    // Then
+    // Then: the explicit mode and submit flag are preserved
     expect(result).toEqual({
       ok: true,
       value: {
@@ -236,7 +238,8 @@ describe("validateFillCredentialInput (schemas/fill-credential.schema.json)", ()
   });
 
   test("rejects insecure sites with INSECURE_ORIGIN and invalid fields or unknown keys with INVALID_ARGUMENT", () => {
-    // Given
+    // Given: a fill request targeting a loopback IP address
+    // And: a set of fill requests with invalid entry IDs, malformed URLs, unknown modes, or extra keys
     const insecureSite = validateFillCredentialInput({
       entry_id: "entry_123",
       site: "https://127.0.0.1/login",
@@ -255,12 +258,14 @@ describe("validateFillCredentialInput (schemas/fill-credential.schema.json)", ()
       { entry_id: "entry_1", site: "https://example.com", unknown: 1 },
     ];
 
-    // When & Then
+    // When: the insecure site request is evaluated
+    // Then: it is rejected with INSECURE_ORIGIN
     expect(insecureSite.ok).toBe(false);
     if (!insecureSite.ok) {
       expect(insecureSite.code).toBe("INSECURE_ORIGIN");
     }
 
+    // And: every malformed fill request is rejected with INVALID_ARGUMENT
     for (const bad of invalidCases) {
       const result = validateFillCredentialInput(bad);
       expect(result.ok).toBe(false);
@@ -273,15 +278,16 @@ describe("validateFillCredentialInput (schemas/fill-credential.schema.json)", ()
 
 describe("sanitizeDiscoveryItemName (NV-03, ADR-014, SEC-20)", () => {
   test("strips ASCII/Unicode control chars and bidi overrides, collapses newlines, trims, and caps at 120 chars", () => {
-    // Given
+    // Given: an untrusted vault item name containing control characters, bidi overrides, and newlines
+    // And: an overlong vault item name exceeding the 120-character discovery cap
     const dirty = "  \u0000Acme\r\nAdmin\tPortal\u0007\u202E\u0085  ";
     const overlong = `${"A".repeat(150)}`;
 
-    // When
+    // When: both item names are sanitized for discovery output
     const cleaned = sanitizeDiscoveryItemName(dirty);
     const truncated = sanitizeDiscoveryItemName(overlong);
 
-    // Then
+    // Then: control characters are stripped, line breaks collapse to single spaces, and length is capped at 120 characters
     expect(cleaned).toBe("Acme Admin Portal");
     expect(truncated.length).toBe(120);
     expect(truncated).toBe("A".repeat(120));
