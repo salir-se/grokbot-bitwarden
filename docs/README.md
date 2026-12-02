@@ -24,7 +24,7 @@ The v3 pack is a proposed first-party integration, not an implemented connector.
 Extracted and structured via the `adr-architect` skill:
 - [ADR Index, Technology Radar & Dependency Graph](adr/README.md)
 - `ADR-001` through `ADR-009` (Proposed — explicit ADRs + triggered architecture ADRs for self-hosted `ap-relay`, browser CDP isolation, and `CredentialProvider` abstraction)
-- `ADR-010` through `ADR-012` (Accepted — polyglot monorepo structure, local-first single-laptop execution, and path-filtered GitHub Actions CI/CD + release cycle)
+- `ADR-010` through `ADR-013` (Accepted — Bun + TypeScript monorepo via `mise`, local-first single-laptop execution, GitHub Actions CI/CD + `lefthook`, and Cloudflare-first production infrastructure)
 
 ## 3. Requirements & Specification Brainstorming Analysis (`docs/brainstorming/`)
 Generated via the `brainstorming-orchestrator` skill:

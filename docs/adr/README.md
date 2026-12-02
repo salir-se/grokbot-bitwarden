@@ -18,6 +18,7 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 | [ADR-010](./0010-polyglot-monorepo-structure.md) | Single-Language Bun + TypeScript Monorepo Managed by `mise` | Accepted | 2026-12-02 | Repository & Workspace Structure |
 | [ADR-011](./0011-local-first-single-laptop-runtime.md) | Local-First Single-Laptop Execution Architecture | Accepted | 2026-12-02 | Local Dev & Runtime Parity |
 | [ADR-012](./0012-github-actions-cicd-and-release-cycle.md) | Optimal-Speed GitHub Actions CI/CD and Clean Release Cycle | Accepted | 2026-12-02 | CI/CD, Security Gates & Releases |
+| [ADR-013](./0013-cloudflare-first-production-infrastructure.md) | Cloudflare-First Production Infrastructure (Workers, Durable Objects WebSocket Hibernation, D1, KV) | Accepted | 2026-12-02 | Primary Cloud Infrastructure |
 
 ## 2. Technology Radar Summary
 
@@ -35,6 +36,7 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 | ADR-010 | Bun + TypeScript Monorepo + `mise` + Biome | **ADOPT** | Single runtime (`bun`), single lockfile (`bun.lock`), `mise.toml` tool/task manager, Biome lint/format, audited `@noble/*` MIT crypto, `Uint8Array.fill(0)` zeroization. |
 | ADR-011 | Local-First Execution (`mise` tasks + `bun:sqlite` / Docker Compose + Adapter Traits) | **ADOPT** | Full stack runnable on one laptop (Tier 0 zero-Docker `< 2 s` + Tier 1 Compose Postgres/Valkey); `LocalDevKms` hard-blocked in production. |
 | ADR-012 | Path-Filtered GitHub Actions + `jdx/mise-action` + Bun + `release-please` | **ADOPT** | `< 20 s` doc PRs, `< 60 s` code PRs, permissive-license hard-fail, automated SemVer releases + compiled binaries + SBOM/SLSA provenance. |
+| ADR-013 | Cloudflare Workers + Durable Objects (WebSocket Hibernation) + D1 + KV | **ADOPT** | Primary cloud infra for `ap-relay`, metadata/audit (D1 = SQLite parity with `bun:sqlite`), and Track 2 MCP plugin; eliminates Valkey HA and idle keepalive cost. Fill Executor stays host-side (`ADR-008`). |
 
 ## 3. Y-Statement Summaries
 
@@ -50,6 +52,7 @@ This directory contains the Architecture Decision Records for the **Bitwarden Na
 - **ADR-010**: In the context of coordinating Rust core crates (`ap-relay`, `fill-executor`, `fake-user-client`), TypeScript packages (`login-lab`, `mcp-plugin`, E2E), shared schemas/Protobuf, and specs, facing contract drift and license-governance risk, we decided for a **single polyglot monorepo (Cargo + pnpm workspaces)** to achieve atomic cross-layer PRs and unified permissive-license enforcement, accepting disciplined CI path filtering.
 - **ADR-011**: In the context of developing and testing a cloud-KMS/multi-AZ-relay/browser-CDP security stack, facing high onboarding friction if cloud accounts are required locally, we decided for a **local-first single-laptop architecture using pluggable `KmsProvider`/`RelayBackplane` traits and `justfile` + Docker Compose** to achieve `< 15 s` zero-cloud local E2E execution while compile-time gating (`--no-default-features`) dev mocks out of production binaries.
 - **ADR-012**: In the context of building, testing, and releasing a polyglot security monorepo on GitHub, facing slow Rust rebuilds and strict supply-chain/license requirements, we decided for **tiered path-filtered GitHub Actions (`rust-cache`, `cargo-nextest`, `cargo-deny`) with `release-please` SemVer releases, SBOMs, and SLSA provenance** to achieve sub-5-minute PR feedback and auditable, repeatable releases, accepting Conventional Commit PR discipline.
+- **ADR-013**: In the context of operating `ap-relay`, metadata/audit storage, and the Track 2 MCP plugin in production, facing multi-AZ Valkey complexity, idle WebSocket keepalive waste (`WA-SUS-01`), and cost ceilings (`WA-COST-01`), we decided for **Cloudflare Workers + Durable Objects (WebSocket Hibernation) + D1 + KV as primary infrastructure** to eliminate Valkey/LB overhead and achieve SQLite local-to-prod parity at ~$15–$50/mo, accepting a thin Cloudflare adapter layer and keeping the Track 1 Fill Executor on the Firecracker host (`ADR-008`).
 
 ## 4. ADR Dependency Graph
 
@@ -94,14 +97,15 @@ ADR-001 (Agent Access Protocol v0 Transport)
      └── Protected:   ADR-008 (CDP isolation across all providers)
 
 Engineering & Delivery Foundations (Accepted):
-ADR-010 (Polyglot Monorepo: Cargo + pnpm + shared schemas/proto)
-├──→ ADR-011 (Local-First Single-Laptop Execution via traits + justfile + Compose)
-└──→ ADR-012 (Path-Filtered GitHub Actions CI/CD + release-please + SBOM/SLSA)
+ADR-010 (Bun + TypeScript Monorepo managed by mise)
+├──→ ADR-011 (Local-First Single-Laptop Execution via bun:sqlite + wrangler dev + Compose)
+├──→ ADR-012 (Path-Filtered GitHub Actions CI/CD + lefthook + release-please)
+└──→ ADR-013 (Cloudflare-First Production Infra: Workers + Durable Objects + D1 + KV)
 ```
 
 ---
 
-*Next available ADR number: **ADR-013**. Follow the [`adr-architect`](../../.agents/skills/adr-architect/SKILL.md) skill conventions when adding or superseding records.*
+*Next available ADR number: **ADR-014**. Follow the [`adr-architect`](../../.agents/skills/adr-architect/SKILL.md) skill conventions when adding or superseding records.*
 
 
 **v3 interpretation:** Technology Radar labels describe proposed technology choices; they do not accept these ADRs or authorize launch. Fresh-human approval, real browser isolation, native platform participation, managed relay compatibility, and backup/restore policy remain the activation gates in the [PRD](../spec/03-prd.md#310-delivery-gates-and-proposed-baseline).
