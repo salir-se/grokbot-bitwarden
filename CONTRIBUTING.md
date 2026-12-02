@@ -1,6 +1,6 @@
 # Contributing to `grokbot-bitwarden`
 
-Thank you for your interest in contributing! This repository uses a **100% native Bun + TypeScript monorepo** managed by [`mise`](https://mise.jdx.dev) and [`lefthook`](https://github.com/evilmartians/lefthook).
+Thank you for your interest in contributing! Please read [`AGENTS.md`](AGENTS.md) first for our core engineering, TDD/BDD, coverage, documentation, and communication principles. This repository uses a **100% native Bun + TypeScript monorepo** managed by [`mise`](https://mise.jdx.dev) and [`lefthook`](https://github.com/evilmartians/lefthook).
 
 ## Prerequisites
 

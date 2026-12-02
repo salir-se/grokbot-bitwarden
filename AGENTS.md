@@ -1,0 +1,79 @@
+# AGENTS.md — Engineering Principles & Working Agreements
+
+This file defines the non-negotiable engineering, testing, security, and communication principles for all humans and AI coding agents working in `salir-se/grokbot-bitwarden`. Read this file **before** planning, writing code, editing documentation, or opening a pull request.
+
+---
+
+## 1. Core Engineering Principles
+
+1. **Strong TDD with BDD-Oriented Tests**
+   - Write failing tests first, implement the smallest passing change, then refactor.
+   - Structure every test around observable behavior using explicit `// Given`, `// When`, and `// Then` comments.
+   - Keep code and tests human-readable: use blank lines to separate logical steps (setup, action, assertion; validation, state transition, output) instead of dense walls of code.
+
+2. **High Code Coverage (>= 85% Hard Floor, >= 95% Target)**
+   - Maintain **>= 85%** line and function coverage across all runtime packages as a hard floor (enforced via `.bunfig.toml` and `bun test --coverage`), and strive for **>= 95%** as best effort.
+   - Cover negative, boundary, and security failure paths — not just happy paths.
+
+3. **Full Test Pyramid (Unit, Contract, Integration, Smoke, E2E)**
+   - Implement the complete pyramid described in [`docs/architecture/testing-strategy.md`](docs/architecture/testing-strategy.md):
+     - **Unit tests:** fast, atomic, order-independent (`< 300 ms` suite budget, silent on pass).
+     - **Contract tests:** validate TypeScript implementations against canonical JSON Schemas in [`schemas/`](schemas/README.md) and wire protocols.
+     - **Integration & migration tests:** verify SQLite/D1 migrations (`migrations/`) and adapter boundaries locally via `bun:sqlite` / `wrangler dev`.
+     - **Smoke & E2E tests:** verify end-to-end flows (`packages/e2e-tests`) against self-hosted Vaultwarden + Flashwright + canary secret traps.
+
+4. **DRY / KISS / TDD / BDD / Instrument-Before-Optimize**
+   - Prefer simple, explicit code over premature abstractions (**KISS**) and consolidate real shared primitives in `@grokbot-bitwarden/common` (**DRY**).
+   - Never optimize speculatively: add structured telemetry, timings, or benchmarks first (**instrument-before-optimize**) before introducing complexity.
+
+5. **Documentation & Feature-Flag Hygiene in the Same PR**
+   - Any **user-visible change** MUST update the Product Requirements Document ([`docs/spec/03-prd.md`](docs/spec/03-prd.md)) and User Stories & Acceptance Criteria ([`docs/spec/05-user-stories-acceptance.md`](docs/spec/05-user-stories-acceptance.md)) in the **same PR**.
+   - Any **new feature flag** is NOT done until it is registered in configuration/docs AND a tracking cleanup issue exists for its removal or graduation.
+   - Every workspace package under `packages/*` MUST maintain a `README.md` documenting its responsibilities, C4 Mermaid architecture overview, and how it is tested.
+
+6. **Boy Scout Rule (Bounded Cleanup)**
+   - Leave the code immediately in front of you cleaner than you found it (e.g., fix a broken unit test that blocks others' deployments, remove dead local imports, tighten an adjacent assertion).
+   - Do **not** refactor unrelated modules unprompted — keep diffs focused and reviewable.
+
+7. **Incident & Bug Fix Strategy (Fix → Prevent → Audit → Recover)**
+   - **Fix** the root cause cleanly.
+   - **Prevent** recurrence with a targeted regression test and/or automated CI check.
+   - **Learn & Sweep:** check the rest of the codebase to confirm the same defect does not repeat elsewhere.
+   - **Recover Corrupted State:** repair any corrupted data state either via self-healing logic or a documented manual migration/remediation — **never leave corrupted data behind without a fix**.
+
+8. **Plan Before Building (No Silent Deviations)**
+   - For any non-trivial task, present a **coarse-grained roadmap** (what you will do and why) for user approval before writing code.
+   - Once approved, execute within those guardrails. If new facts require changing the plan, surface the roadmap change explicitly — never deviate silently.
+
+9. **Explain, Then Reference**
+   - In anything written for a person (chat replies, PR bodies, issue comments, review notes), **never cite a rule, decision, requirement, or flag by its identifier alone** (e.g., never write just _"per ADR-014"_ or _"violates SEC-20"_).
+   - First explain in plain language **what the rule states and why it matters** for the decision in front of the reader so they can decide without opening another document; **then** give the identifier and clickable link as the reference.
+
+10. **Test Locally First**
+    - Always run formatting, typechecking, unit/contract/migration tests, doc/Mermaid validation, license checks, and SOPS checks locally (`mise run fmt && mise run check`) **before** pushing to a PR or remote branch. Never use CI as your first test runner.
+
+---
+
+## 2. Project-Specific Guardrails
+
+- **Zero Plaintext Secrets to the LLM & Mandatory Human Approval:** Passwords, TOTP seeds, notes, raw Bitwarden item IDs, and session keys must never appear in tool results, logs, traces, transcripts, or diagnostics; every credential release requires fresh explicit human approval in Bitwarden ([`docs/spec/04-requirements.md`](docs/spec/04-requirements.md)).
+- **100% Native Bun + `mise` Toolchain:** Use `bun --config=.bunfig.toml fmt --no-script`, `bun --config=.bunfig.toml check --no-script`, `bun test`, and `bun audit`. Do not introduce Biome, Prettier, ESLint, or `tsc`.
+- **Cloudflare-First + Host-Side Fill Executor Boundary:** `ap-relay` (Workers + Durable Objects WebSocket Hibernation), D1/KV metadata, and Track 2 `mcp-plugin` run on Cloudflare; Track 1 `fill-executor` stays host-side on the Firecracker host for browser CDP isolation ([`docs/adr/0013-cloudflare-first-production-infrastructure.md`](docs/adr/0013-cloudflare-first-production-infrastructure.md), [`docs/adr/0008-browser-cdp-control-plane-isolation.md`](docs/adr/0008-browser-cdp-control-plane-isolation.md)).
+- **Secrets & Licenses:** Never commit `.secrets/age.key` or plaintext secrets; operator secrets live in SOPS-encrypted `secrets/*.enc.json` ([`docs/architecture/environment-and-secrets.md`](docs/architecture/environment-and-secrets.md)). Only permissive licenses (Apache-2.0, MIT, BSD, ISC) are allowed in repository dependencies.
+- **Canonical Vocabulary & Naming:** Read [`docs/vocabulary.md`](docs/vocabulary.md) before modifying specs, schemas, UI copy, or code (always capitalize `Bitwarden`, `SpaceXSI`, `Cursor`; never equate `submitted` with `signed in`).
+- **Mermaid Diagrams:** Validate every Mermaid diagram locally with `pele` via `mise run check:docs` before committing.
+
+---
+
+## 3. Quick Local Verification Checklist
+
+```bash
+# 1. Format with native Bun formatter
+mise run fmt
+
+# 2. Run full local gate (fmt:check, typecheck, test, check:docs [pele], check:licenses, secrets:check)
+mise run check
+
+# 3. Verify code coverage meets >= 85% floor (target >= 95%)
+bun --config=.bunfig.toml test --coverage
+```

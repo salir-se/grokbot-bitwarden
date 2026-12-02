@@ -11,3 +11,6 @@ sortImports = true
 sortPackageJson = true
 endOfLine = "lf"
 ignorePatterns = ["docs/**", ".agents/**", "secrets/**", ".inbox/**", ".secrets/**"]
+
+[test]
+coverageThreshold = { line = 0.85, function = 0.85 }
