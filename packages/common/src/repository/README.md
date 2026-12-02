@@ -33,3 +33,5 @@ bun run format
 bun run verify
 bun run audit
 ```
+
+The root override pins only `@esbuild-kit/core-utils>esbuild` to `0.25.12`, the patched version already resolved for Drizzle Kit. Its deprecated TypeScript loader otherwise pulls `0.18.20`, affected by [the esbuild development-server advisory](https://github.com/advisories/GHSA-67mh-4wv8-2f99). Keep the override until the upstream loader dependency is removed or patched; migration generation and loader transforms are verified with this resolution. It does not change the separate `tsx` dependency.
