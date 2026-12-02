@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 import { Glob } from "bun";
+import { render as renderMermaid } from "pele";
 
 const DOCS_DIR = resolve(import.meta.dir, "../docs");
 const PACKAGES_DIR = resolve(import.meta.dir, "../packages");
@@ -9,77 +10,25 @@ const SKIP_FILES = new Set([resolve(DOCS_DIR, "bitwarden-grokbot-spec.md")]);
 
 const LINK_RE = /\[[^\]]+\]\(([^)]+)\)/g;
 const MERMAID_BLOCK_RE = /```mermaid\n([\s\S]*?)```/g;
-const SUPPORTED_MERMAID_HEADERS = [
-  "flowchart ",
-  "graph ",
-  "sequenceDiagram",
-  "stateDiagram-v2",
-  "stateDiagram",
-  "classDiagram",
-  "erDiagram",
-  "xychart-beta",
-];
 const IGNORED_PREFIXES = ["http://", "https://", "mailto:", "#", "grokbot://", "file://"];
 
 const broken: Array<{ file: string; target: string }> = [];
 const mermaidErrors: Array<{ file: string; block: number; reason: string }> = [];
 const missingReadmes: string[] = [];
+let mermaidBlocksChecked = 0;
 
 function checkMermaidBlocks(fileLabel: string, content: string): void {
   let blockIndex = 0;
   for (const match of content.matchAll(MERMAID_BLOCK_RE)) {
     blockIndex++;
+    mermaidBlocksChecked++;
     const body = match[1] ?? "";
-    const lines = body
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0 && !line.startsWith("%%"));
-
-    const header = lines[0] ?? "";
-    if (!SUPPORTED_MERMAID_HEADERS.some((prefix) => header.startsWith(prefix))) {
-      mermaidErrors.push({
-        file: fileLabel,
-        block: blockIndex,
-        reason: `unsupported or missing Mermaid header "${header}"`,
-      });
-      continue;
-    }
-
-    if (header.startsWith("sequenceDiagram")) {
-      for (const line of lines.slice(1)) {
-        if (line.includes(";") && !line.startsWith("Note ")) {
-          mermaidErrors.push({
-            file: fileLabel,
-            block: blockIndex,
-            reason: `semicolon in sequenceDiagram message breaks Mermaid parser: "${line}"`,
-          });
-        }
-      }
-    }
-
-    if (header.startsWith("flowchart ") || header.startsWith("graph ")) {
-      let subgraphDepth = 0;
-      for (const line of lines.slice(1)) {
-        if (line.startsWith("subgraph ")) {
-          subgraphDepth++;
-        } else if (line === "end") {
-          subgraphDepth--;
-        }
-        if (/\|"[^"]*"\s+\.->/.test(line) || /\|[^|\n]+\s+\.->/.test(line)) {
-          mermaidErrors.push({
-            file: fileLabel,
-            block: blockIndex,
-            reason: `malformed edge label (missing closing '|'): "${line}"`,
-          });
-        }
-      }
-      if (subgraphDepth !== 0) {
-        mermaidErrors.push({
-          file: fileLabel,
-          block: blockIndex,
-          reason: `unbalanced subgraph/end blocks (delta=${subgraphDepth})`,
-        });
-      }
+    try {
+      renderMermaid(body);
+    } catch (error) {
+      const reason =
+        error instanceof Error ? (error.message.split("\n")[0] ?? error.message) : String(error);
+      mermaidErrors.push({ file: fileLabel, block: blockIndex, reason });
     }
   }
 }
@@ -159,4 +108,6 @@ if (mermaidErrors.length > 0) {
   process.exit(1);
 }
 
-console.log("OK: 0 broken local links, all Mermaid diagrams valid, all packages have README.md.");
+console.log(
+  `OK: 0 broken local links, ${mermaidBlocksChecked} Mermaid diagram(s) verified via pele, all packages have README.md.`,
+);
