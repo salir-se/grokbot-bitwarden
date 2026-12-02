@@ -195,6 +195,10 @@ function buildPairingGuide(clientType: PairingClientType): McpToolCallResult {
   const payload = {
     track: MCP_PLUGIN_TRACK,
     secretHandling: "none",
+    guidanceOnly: true,
+    nativeAutofillAvailable: false,
+    availabilityNotice:
+      "Native Bitwarden integration and its Connect Card are unavailable in this checkout. The following steps describe future setup after platform access and security verification; do not generate or submit a pairing token for this companion.",
     clientType,
     steps: [
       clientLaunchStep,
@@ -263,6 +267,9 @@ function buildConnectionStatus(state: ConnectionStatusState): McpToolCallResult 
   const payload = {
     track: MCP_PLUGIN_TRACK,
     secretHandling: "none",
+    guidanceOnly: true,
+    availabilityNotice:
+      "Native Bitwarden integration is unavailable in this checkout. Connection state was not queried: the value below is caller-supplied or a default example. The following advice is conditional on a future verified native integration.",
     nativeAutofillAvailable: false,
     requiresTrack1NativeProvider: true,
     connectionState: state,

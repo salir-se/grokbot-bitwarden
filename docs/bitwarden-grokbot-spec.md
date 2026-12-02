@@ -400,6 +400,10 @@ Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them wi
 
 This pack specifies **Track 1, a native first-party/partner proposal**. Public MCP/plugin packaging does not grant access to native credential-provider registration or the isolated browser control plane. A non-secret Track 2 companion is optional and is not an alternate implementation of the native fill promise. The platform analysis is a source-backed design input, not a platform commitment or an independently validated runtime contract.
 
+**Companion discovery clarification (2026-12-02):** The implemented Track 2 endpoint is configured by HTTPS `/mcp` URL in Grok Bot's custom connector dialog. Developers can expose a local Worker through a tunnel; marketplace publication is a separate reviewed distribution path. The current service supplies guidance and redaction, with no authentication, live vault lookup, plugin archive, or secure pairing UI. Its Cloudflare runtime entry must load successfully without exposing library constants as service entrypoints. See the [connection guide](grokbot-connection-guide.md) for executable local checks and explicit platform gates.
+
+The public companion limits each request to 65,536 actual UTF-8 bytes, including its JSON envelope, before parsing or scanning it. Oversized streamed uploads are cancelled with a fixed, non-reflecting HTTP 413 response; unreadable or invalid UTF-8 bodies receive HTTP 400. Content-Length is not trusted as the input-size authority.
+
 | Gate | Recommended resolution / evidence | Work permitted now | Owner and trigger |
 |------|-----------------------------------|--------------------|-------------------|
 | Fresh approval and isolation | Retain SEC-2; reject timed-cache releases. Existing draft constraints (C) and the documented upstream policy/cache path (B) show the gap; no reviewed enforcement arrangement exists in this repository. | Sample-vault mocks, contract tests, isolation prototype. No production credential releases. | Security lead + Bitwarden/client maintainer; before any real-vault pilot. |
@@ -507,6 +511,14 @@ Decision status: **DRAFT v3 — proposed requirements, not stakeholder approval 
 # 5. User stories and acceptance criteria
 
 Format: Given / When / Then. IDs `US-n` and `AC-n.m`. Phase in brackets. "Fixture" names are defined in `09-test-plan.md`.
+
+### Track 2 companion connection clarification (2026-12-02)
+
+- Given the configured MCP Worker entry, when the local Cloudflare runtime starts, then `/health`, MCP initialization, tool discovery, and a synthetic companion tool call succeed without invalid service-export errors.
+- Given a hosted endpoint or a developer's HTTPS tunnel, when the user adds its full `/mcp` URL as a Grok Bot custom connector, then in-app tool discovery and invocation are the required connection evidence; a health check alone is insufficient. **In-app validation remains pending.**
+- Given only the companion connector, when the user reads setup instructions, then they are told that no archive upload, native Bitwarden Settings entry, secure pairing card, or native browser autofill is supplied by this connection. The current unauthenticated endpoint accepts only synthetic non-secret demonstrations.
+- Given either pairing guidance or a caller-supplied connection state, when the companion returns its result, then it marks the response as guidance only, native autofill unavailable, and any supplied state as unverified rather than reporting a live vault connection.
+- Given a public MCP request, when its streamed body crosses 65,536 UTF-8 bytes, then the Worker cancels reading and returns a fixed HTTP 413 error without echoing any request field, even when Content-Length is absent or understated. A valid request exactly at the limit succeeds, including a multibyte character split across chunks; an unreadable or invalid UTF-8 body receives a fixed HTTP 400 error.
 
 Decision status: **DRAFT v3 — proposed acceptance specification.** These scenarios describe tests to implement; none are claimed executed. Production scenarios assume the SEC-2 approval-profile gate has been satisfied; stock `aac` tests use sample credentials and establish compatibility limitations only.
 
@@ -623,6 +635,15 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-15.7 Given a stock or unknown UserClient profile with timed auto-approval available, When native real-vault activation is evaluated, Then activation remains disabled; a request reaching the unsupported profile returns `APPROVAL_POLICY_UNVERIFIED`. A fake client returning `approved:true` does not prove a fresh human action.
 - AC-15.8 Given output text contains a canary credential value, When the executor serializes metadata, Then it rejects the output locally with fixed error text; backend traffic contains neither the value nor a credential dictionary, and backend allow-list validation rejects an injected extra field.
 - AC-15.9 Given a denial for an origin in the current task, When an agent or page requests it again without fresh direct user authorization, Then no new protocol request is sent; trusted direct user authorization permits a new request ID and approval flow.
+
+## US-16 Find Bitwarden login by name and use it on a web page [P2] (ADR-014)
+As a Grok Bot user, I want to ask Grok Bot to find a matching login in my Bitwarden vault by name or site and use it on a specific web page, so that Grok Bot can locate the right credential without ever reading or accessing the secret until I explicitly approve the release.
+
+- AC-16.1 Given a connection with default settings (`allow_item_name_discovery: false`), When the agent calls `SearchBitwardenItems`, Then the Tool Service returns `FEATURE_DISABLED` without querying the UserClient.
+- AC-16.2 Given `allow_item_name_discovery: true` on a connection paired with a UserClient that supports `credential-discover`, When the agent calls `SearchBitwardenItems{query:"acme"}`, Then the response contains at most 10 items, each strictly shaped as `{ item_ref: "bwi_<ULID>", name, hosts[] }` with zero usernames, passwords, TOTP, notes, URI paths/queries, or raw Bitwarden `credentialId` (verified by T-SEC-01 canary test).
+- AC-16.3 Given `allow_item_name_discovery: true` on a stock Protocol v0 UserClient (`aac listen` v0.11.0 without `credential-discover`), When the agent calls `SearchBitwardenItems`, Then the Tool Service returns `FEATURE_UNAVAILABLE` and the agent falls back to `RequestBitwardenLogins` using `website` and `keywords`.
+- AC-16.4 Given an `item_ref` returned by `SearchBitwardenItems`, When the agent navigates to the target web page and calls `RequestBitwardenLogins` with `{ website, reason, item_ref }`, Then the Fill Executor resolves `item_ref` internally to the target item, requests fresh explicit human approval in Bitwarden (`SEC-2`), and upon approval issues a single-use short-lived Grant (`bwg_<ULID>`, `<= 300 s`) that `FillCredential` fills and zeroizes.
+- AC-16.5 Given an `item_ref` from another user, conversation, or agent, or an expired `item_ref` (`> 300 s`), When passed to `RequestBitwardenLogins`, Then the Tool Service rejects the item without leaking existence or metadata; and if `website` fails `SEC-6`/`SEC-7` origin validation, the Fill Executor discards the credential with `HOST_MISMATCH` even when `item_ref` matched.
 
 ---
 

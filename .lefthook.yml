@@ -15,7 +15,7 @@ pre-commit:
       glob: "*.{ts,tsx}"
       run: bun run test
     docs-links:
-      glob: "{docs,packages}/**/*.md"
+      glob: "*.md"
       run: bun run check:docs
     sops-guard:
       glob: "secrets/**/*"

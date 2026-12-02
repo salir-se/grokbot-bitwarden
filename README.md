@@ -22,64 +22,41 @@ This repository provides:
 | Track                                     | Scope                                                                                                                                                                             | Hosting                                                                            | Status                                                                                                                                                                                       |
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Track 1 — First-Party Native Provider** | Native `bitwarden` provider in `cursor.keychain`, hardened `ap-relay` (Cloudflare Durable Objects), and isolated host-side `fill-executor` (`ADR-001..009`, `ADR-013`, `ADR-014`) | Cloudflare Edge (`ap-relay` + D1/KV) + SpaceXSI Firecracker Host (`fill-executor`) | **PR-Train Ready (`v0.1.0-rc.1` foundation)** — Production activation requires SpaceXSI & Security Gates A–C; see [`12-requirements-resolution.md`](docs/spec/12-requirements-resolution.md) |
-| **Track 2 — Public MCP Companion Plugin** | Open-source Streamable HTTP MCP + `ui://` companion plugin for non-secret Bitwarden workflows (`plugin.json`, `mcp.json`, `SKILL.md`)                                             | Cloudflare Workers (`salir-se`)                                                    | **Scaffolded (`packages/mcp-plugin`)** — Apache-2.0 Marketplace-compliant; never exposes passwords to the LLM                                                                                |
+| **Track 2 — Public MCP Companion Plugin** | Streamable HTTP MCP endpoint for non-secret guidance and diagnostic redaction; plugin packaging and interactive cards remain planned                                              | Cloudflare Workers, or local Wrangler behind an HTTPS tunnel                       | **MCP endpoint implemented; Grok Bot connection not yet verified.** No marketplace listing, plugin archive, OAuth service, or native autofill is supplied.                                   |
 
 ---
 
-## Quick Start: Install & Use with Grok Bot
+## How Grok Bot Finds This Application
 
-### Option A — Native Bitwarden Provider in Grok Bot (Track 1: Zero-Plaintext Browser Autofill)
+**Add the Track 2 MCP server by its HTTPS URL.** Grok Bot does not discover this repository automatically, and uploading a source archive does not register a connector or install the native Bitwarden provider.
 
-> **Release status:** Track 1 is currently progressing through the [12-PR implementation train](docs/plan/pr-train-roadmap.md) toward `v0.1.0-rc.1`. Native real-vault activation in Grok Bot remains feature-flagged off until SpaceXSI platform integration and fresh-human approval verification complete.
+| Goal                                                      | What to run or register                                                                                | Current boundary                                                                                                                             |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Try the companion during development                      | Local MCP Worker + public HTTPS tunnel; enter `<tunnel-url>/mcp` in Grok Bot's custom connector dialog | Synthetic, non-secret inputs only; no marketplace submission needed for this route                                                           |
+| Share a stable companion endpoint                         | Host `packages/mcp-plugin` on Cloudflare Workers; users add its HTTPS `/mcp` URL                       | Deployment is operator-managed; this repository supplies no live service URL                                                                 |
+| Appear in public app search                               | Submit an MCP server URL or public plugin repository for marketplace review                            | Separate publication step; no approved listing or install link exists for this project                                                       |
+| Fill browser logins without exposing secrets to the model | Track 1: Cloudflare relay + isolated host-side Fill Executor + platform-native provider integration    | **Unavailable today:** requires platform ownership and verified security gates; a public MCP connector cannot grant host-side browser access |
 
-1. **Prepare your Bitwarden `UserClient` (on your own device):**
-   - Works with **Free Bitwarden accounts**, US/EU Cloud, or self-hosted / Vaultwarden servers.
-   - Unlock your Bitwarden CLI (`bw unlock`) and start the Agent Access listener pointing to your hardened relay:
-     ```bash
-     aac listen --relay wss://<your-ap-relay-host>
-     ```
-   - Generate a one-time pairing token in `aac listen`.
+See the [connection and local-development guide](docs/grokbot-connection-guide.md) for exact steps, hosting responsibilities, discovery checks, and registration requirements. The platform documents [custom connectors](https://docs.grok.com/grok-bot/computer-and-apps) separately from [marketplace submission](https://grok.com/marketplace/submit-a-plugin).
 
-2. **Connect Bitwarden inside Grok Bot:**
-   - Open **Settings → Connect apps → Bitwarden** (or open `grokbot://app/v1/plugin/native?id=bitwarden`, or tell Grok Bot: _"Connect my Bitwarden vault"_).
-   - Paste the pairing token **only** into the secure Connect card input field — **never paste pairing tokens or `BW_SESSION` keys into chat** (any accidental paste is redacted and burned).
+### Try the Non-Secret Companion Locally
 
-3. **Use Bitwarden logins on a web page:**
-   - Ask Grok Bot in plain language, for example:
-     > _"Sign in to `https://staging.acme.example` using my Acme staging login in Bitwarden."_
-   - _(Optional Stage 1 discovery, `ADR-014`)_ If you opted into item-name discovery on that connection, Grok Bot can search matching login names/hosts (`SearchBitwardenItems`) using ephemeral opaque handles (`bwi_<ULID>`) without seeing any username or password.
-   - Grok Bot sends a login request (`RequestBitwardenLogins`) and displays a plain-text companion card while waiting.
+After the [development setup below](#local-development-quick-start-single-laptop-zero-cloud-required), start these in separate terminals:
 
-4. **Approve in Bitwarden — Grok Bot fills without seeing the secret:**
-   - Approve the single login in Bitwarden on your device.
-   - The isolated Fill Executor receives the credential in memory (`SecretBytes`), verifies the exact `https://` origin, fills and submits the sign-in form in the browser, and immediately zeroizes the secret from RAM.
-   - Grok Bot reports: **"Bitwarden approved it and Grok Bot filled it."**
+```bash
+wrangler dev --config packages/mcp-plugin/wrangler.toml --ip 127.0.0.1 --port 8787
+```
 
----
+```bash
+# Install cloudflared separately; this temporary tunnel exposes only the companion Worker.
+cloudflared tunnel --url http://127.0.0.1:8787
+```
 
-### Option B — Public MCP Companion Plugin in Grok Bot / Cursor (Track 2: Non-Secret Companion)
+In Grok Bot desktop, open **Connect apps → Add a custom connector**, enter a name, choose **Remote HTTPS**, and enter `https://<generated-tunnel-host>/mcp`. Choose **Add plugin**, then check the three companion tools are available. Team policy may require admin approval. Keep both terminals running; update the connector when the tunnel URL changes.
 
-Track 2 runs as a lightweight **Cloudflare Worker** (`packages/mcp-plugin`) providing non-secret onboarding guidance, connection status checks, and leaked-token protection:
+The current endpoint has no authentication or live vault connection. Use only synthetic diagnostic text; do not send credentials, pairing tokens, or real logs containing secrets. A tunnel provides reachability, not authentication. Run `bitwarden_connection_status` to inspect guidance; it does not query an actual connection.
 
-1. **Run locally or deploy to Cloudflare Workers:**
-   ```bash
-   # Local preview (no Cloudflare account required)
-   wrangler dev --config packages/mcp-plugin/wrangler.toml
-
-   # Deploy to your Cloudflare account
-   wrangler deploy --config packages/mcp-plugin/wrangler.toml
-   ```
-2. **Register the Streamable HTTP MCP endpoint in Grok Bot / Cursor (`mcp.json`):**
-   ```json
-   {
-     "mcpServers": {
-       "grokbot-bitwarden": {
-         "url": "https://<your-mcp-plugin-worker>.workers.dev/mcp"
-       }
-     }
-   }
-   ```
-   _(Track 2 never handles or returns plaintext passwords, TOTP seeds, or `BW_SESSION` keys.)_
+Native Bitwarden Settings entries, a secure pairing card, item discovery, and automatic browser fill remain **target behavior**, subject to [platform access and security activation gates](docs/spec/12-requirements-resolution.md). The earlier native setup walkthrough was a proposal, not an available installation path.
 
 ---
 
@@ -217,6 +194,8 @@ Every package in `packages/*` ships its own `README.md` with responsibilities, C
 ---
 
 ## Contributing & Releases
+
+Git hooks check changed Markdown at the repository root and in documentation and package directories. Install them with `mise run hooks:install`; normal pushes run the full configured quality gate.
 
 1. Follow **Conventional Commits** (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `test:`) so `release-please` generates accurate SemVer bumps and `CHANGELOG.md` entries.
 2. Every new workspace package under `packages/*` must include a `README.md` (responsibilities, C4 Mermaid diagram, test commands) and follow [`docs/architecture/testing-strategy.md`](docs/architecture/testing-strategy.md).
