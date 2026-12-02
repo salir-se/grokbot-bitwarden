@@ -15,6 +15,8 @@ Add the Worker's HTTPS `/mcp` URL as a Grok Bot custom connector; there is no pl
 - `GET /health` — Returns non-secret Track 2 health metadata (`service: "mcp-plugin"`, `secretHandling: "none"`).
 - `POST /mcp` — Streamable HTTP JSON-RPC 2.0 MCP endpoint (`protocolVersion: "2025-03-26"`) supporting `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`. Non-POST requests return `405 Method Not Allowed`.
 
+Request bodies are limited to **65,536 actual UTF-8 bytes**, including the JSON envelope. The Worker counts streamed bytes before JSON parsing, cancels oversized uploads, and returns a fixed `413` error without echoing the request. Missing or misleading `Content-Length` does not bypass the limit. Unreadable or invalid UTF-8 bodies return a fixed `400` error.
+
 ## Companion MCP Tools
 
 1. **`bitwarden_pairing_guide`**: Returns step-by-step instructions for pairing Bitwarden Agent Access (`aac listen`) with Grok Bot via the Connect Card without pasting secrets into chat.
