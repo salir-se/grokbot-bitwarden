@@ -83,9 +83,10 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 #### `PR-03` — `feat/pr-03-d1-sqlite-repository`
 - **Packages:** `packages/common`, `migrations/`
 - **Deliverables:**
-  - SQLite/D1 repository abstraction (`provider_connection`, `connection_key_material`, `credential_grant`, `credential_notification`, `credential_audit`, `revoked_connection_ids`).
+  - Adopt **Drizzle ORM (`drizzle-orm`) + Drizzle Kit (`drizzle-kit`)** (Apache-2.0) following [`docs/architecture/database-migrations.md`](../architecture/database-migrations.md): define the canonical SQLite/D1 schema in TypeScript (`drizzle-orm/sqlite-core`), configure `drizzle.config.ts` targeting `migrations/`, and generate/verify immutable SQL migrations.
+  - Typed SQLite/D1 repository (`drizzle-orm/bun-sqlite` locally, `drizzle-orm/d1` on Cloudflare Workers) for `provider_connection`, `connection_key_material`, `credential_grant`, `credential_notification`, `credential_audit`, and `revoked_connection_ids`.
   - Optimistic concurrency (`state_version`) preventing Noise split-brain, transactional notification outbox writes, revocation tombstone fencing, and batched 90-day audit / 30-day grant retention purges.
-- **Tests:** In-memory `bun:sqlite` integration tests covering concurrent transitions, revocation restore fencing, and batched purges.
+- **Tests:** In-memory `bun:sqlite` + Drizzle integration tests covering migrations, concurrent transitions, revocation restore fencing, and batched purges.
 
 ---
 
