@@ -1,0 +1,16 @@
+{
+  "name": "@grokbot-bitwarden/fake-user-client",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@grokbot-bitwarden/common": "workspace:*"
+  }
+}
