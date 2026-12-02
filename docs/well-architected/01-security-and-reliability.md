@@ -60,7 +60,7 @@ flowchart TB
   FE -->|"kms:Decrypt (Cold Start Only)"| KMS
   FE <-->|"Host-Only Unix Socket (CDP)"| BR
   CU --> BROKER --> BR
-  OTHER -.->|"Shared Browser Cookies\n(WA-SEC-02 Blast Radius)" .-> BR
+  OTHER -.->|"Shared Browser Cookies\n(WA-SEC-02 Blast Radius)"| BR
   FE <-->|"WSS + Noise NNpsk2 E2E"| RELAY <-->|"WSS + Noise NNpsk2 E2E"| UC <--> VS
 ```
 

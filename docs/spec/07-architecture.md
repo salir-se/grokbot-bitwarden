@@ -191,7 +191,7 @@ sequenceDiagram
   UC-->>R: handshake-response
   R-->>FE: relay
   FE-->>BP: paired(peer_fingerprint, noise_state)
-  BP->>BP: persist encrypted; state=connected; clear declined
+  BP->>BP: persist encrypted, state=connected, clear declined
   BP-->>A: resume event credential_provider_connected
   A->>TS: GetCredentialProviderStatus
   TS-->>A: route use_provider:bitwarden
@@ -211,7 +211,7 @@ sequenceDiagram
   participant BR as Box browser
   A->>BR: open sign-in page (computerUse)
   A->>TS: RequestBitwardenLogins{goal, logins[{website,reason}]}
-  TS->>BP: authenticate context; validate host binding SEC-13, limits, approval policy
+  TS->>BP: authenticate context, validate host binding SEC-13, limits, approval policy
   BP->>BP: create grants state=pending, audit request
   BP-->>A: {ok, request_id, grants[{entry_id,state:pending}]}
   BP->>U: companion card "Waiting for approval in Bitwarden for host"
@@ -227,7 +227,7 @@ sequenceDiagram
   A->>TS: FillCredential{entry_id, site}
   TS->>BP: fill(entry_id)
   BP->>FE: fill
-  FE->>BR: claim browser + grant; mask; pin document; revalidate; fill; submit once; clear residue
+  FE->>BR: claim browser + grant, mask, pin document, revalidate, fill, submit once, clear residue
   FE->>FE: zeroize (complete=true)
   FE-->>BP: submitted
   BP-->>A: {ok, submitted:true, fields_filled}
@@ -285,14 +285,14 @@ sequenceDiagram
   participant U as User
   participant BR as Box browser
   A->>BP: RequestBitwardenSaveLogin{site, username_ref, password_rules}
-  BP->>FE: resolve owner-bound secure username_ref; generate(rules)
+  BP->>FE: resolve owner-bound secure username_ref, generate(rules)
   FE->>UC: credential-create{uri, username, password, collection_hint} (needs D-3)
   UC->>U: approve creating item?
   U->>UC: approve (choose collection)
   UC-->>FE: created{credentialId}
-  BP-->>A: save outcome created; grant state=granted, kind=new_login
+  BP-->>A: save outcome created, grant state=granted, kind=new_login
   A->>BP: FillCredential{entry_id, mode: fill_new_password}
-  FE->>BR: fill username + password + confirm; submit
+  FE->>BR: fill username + password + confirm, submit
 ```
 The item stays after submission. `created` is a vault-write outcome, not a grant state. `regenerate_for` is allowed only before any submission intent; once a submit may have occurred, return `SIGNUP_ALREADY_COMPLETED` and ask the user to verify account state. The executor does not infer nonexistence of a remote account from page text. Replacement additionally requires approved protocol write/update semantics; otherwise `FEATURE_UNAVAILABLE`, no overwrite.
 
