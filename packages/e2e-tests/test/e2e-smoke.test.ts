@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { createGrantId, isValidPrefixedId, redactLeakedTokens } from "../../common/src/index.ts";
 
 const VAULTWARDEN_URL = process.env.E2E_VAULTWARDEN_URL;

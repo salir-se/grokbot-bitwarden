@@ -27,20 +27,22 @@ jobs:
         with:
           filters: |
             docs:
-              - 'docs/**'
-              - 'scripts/check-docs-links.ts'
+              - "docs/**"
+              - "packages/**/README.md"
+              - "scripts/check-docs-links.ts"
             code:
-              - 'packages/**'
-              - 'scripts/**'
-              - 'schemas/**'
-              - 'package.json'
-              - 'bun.lock'
-              - 'biome.json'
-              - 'tsconfig*.json'
-              - 'mise.toml'
+              - "packages/**"
+              - "scripts/**"
+              - "schemas/**"
+              - "secrets/**"
+              - "package.json"
+              - "bun.lock"
+              - "bunfig.toml"
+              - "tsconfig*.json"
+              - "mise.toml"
 
   docs-check:
-    name: Docs link integrity
+    name: Docs link & package README integrity
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
@@ -49,11 +51,11 @@ jobs:
       - uses: jdx/mise-action@v2
         with:
           cache: true
-      - name: Check local Markdown links
+      - name: Check local Markdown links & package READMEs
         run: mise run check:docs
 
   code-check:
-    name: Lint, typecheck, test, license gate
+    name: Bun fmt, check, test, audit, license & SOPS gate
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -71,11 +73,15 @@ jobs:
             bun-${{ runner.os }}-
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
-      - name: Lint & format check (Biome)
-        run: mise run lint
-      - name: TypeScript typecheck
+      - name: Format check (native bun fmt)
+        run: mise run fmt:check
+      - name: TypeScript typecheck (native bun check)
         run: mise run typecheck
-      - name: Run unit & security tests
+      - name: Run unit & security tests (bun test)
         run: mise run test
+      - name: Dependency vulnerability gate (bun audit)
+        run: bun audit --audit-level=critical
       - name: Permissive-license gate (no GPL/AGPL/LGPL)
         run: mise run check:licenses
+      - name: SOPS encrypted secrets gate
+        run: mise run secrets:check

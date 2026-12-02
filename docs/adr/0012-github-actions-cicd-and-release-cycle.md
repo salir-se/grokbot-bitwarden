@@ -12,7 +12,7 @@ With the monorepo standardized on **Bun + TypeScript** and **`mise`** (`ADR-010`
 
 ## Decision Drivers
 
-- **Sub-Minute PR Feedback**: Doc-only PRs complete in `< 20 s`; full code PRs (Biome lint/format + `tsc --noEmit` + `bun test` + license/security audit) complete in `< 45–60 s`.
+- **Sub-Minute PR Feedback**: Doc-only PRs complete in `< 20 s`; full code PRs (native `bun fmt --check` + `bun check` + `bun test` + `bun audit` + license/SOPS gates) complete in `< 30–45 s`.
 - **Zero Drift Between Local & CI**: CI installs the exact same tool versions from `mise.toml` via `jdx/mise-action` and runs the exact same `mise run ...` tasks developers run locally.
 - **Clean, Automated Release Cycle**: Conventional Commits + `release-please` automate SemVer bumps, `CHANGELOG.md`, GitHub Releases, standalone compiled `bun build --compile` binaries (`linux-arm64`, `linux-x64`), CycloneDX SBOMs, and GitHub Artifact Attestations (SLSA).
 - **Supply-Chain & Security Hard Gates**: Frozen lockfile (`bun install --frozen-lockfile`), permissive-license gate (hard-fail on GPL/AGPL/LGPL), least-privilege `permissions:`, and Dependabot.

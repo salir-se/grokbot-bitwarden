@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+
 import { Glob } from "bun";
 
 const FORBIDDEN_LICENSE_RE = /\b(A?GPL|LGPL|SSPL|CPAL|EUPL|OSL)\b/i;

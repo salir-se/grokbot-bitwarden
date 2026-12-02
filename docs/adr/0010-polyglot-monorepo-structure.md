@@ -17,7 +17,8 @@ Splitting into multiple repositories or mixing Rust + TypeScript toolchains earl
 
 ## Decision Drivers
 
-- **Single Toolchain & Atomic Contracts**: One runtime (`bun`), one lockfile (`bun.lock`), one formatter/linter (`biome`), and one task/tool manager (`mise.toml`) across all packages, schemas, and tests.
+- **Single Toolchain & Atomic Contracts**: One runtime (`bun`), one lockfile (`bun.lock`), native Bun formatting (`bun fmt`), native multi-threaded TypeScript checking (`bun check`), native testing (`bun test`), and one tool/task manager (`mise.toml`) — zero Biome, Prettier, or `tsc` dependencies.
+- **Self-Documenting Packages**: Every workspace package under `packages/*` MUST contain a `README.md` documenting its responsibilities, C4 architecture overview (Mermaid), and how it is tested (enforced by `scripts/check-docs-links.ts`).
 - **Single-Laptop Local-First Ergonomics (`ADR-011`)**: `mise install && bun install && mise run test` must work out of the box on any laptop with zero Rust/cloud setup.
 - **Permissive-License Governance (`WA-SEC-06`, Marketplace Rules)**: Strictly MIT / Apache-2.0 / BSD dependencies (zero GPL/AGPL/LGPL), verified automatically in CI.
 - **Optimal CI Execution Time (`ADR-012`)**: Sub-minute PR feedback using `jdx/mise-action` + `bun` caching and path-filtered jobs.
@@ -52,9 +53,9 @@ grokbot-bitwarden/
 ├── migrations/              # PostgreSQL 16+ schema & pg_partman migrations
 ├── infra/                   # Local Docker Compose (ADR-011) + production deployment manifests
 ├── docs/                    # Spec pack (spec/), ADRs (adr/), brainstorming/, analysis/, well-architected/
-├── mise.toml                # Pinned tool versions (bun, biome) & unified task runner
-├── biome.json               # Fast MIT linter & formatter config
-├── tsconfig.base.json       # Shared strict TypeScript compiler config
+├── mise.toml                # Pinned tool versions (bun, lefthook, sops, age) & unified task runner
+├── bunfig.toml              # Native Bun formatter (`[fmt]`) & runtime config (zero Biome/tsc)
+├── tsconfig.base.json       # Shared strict TypeScript compiler config (consumed by `bun check`)
 └── package.json             # Bun workspace root & scripts
 ```
 

@@ -1,22 +1,21 @@
 # Automated Git hooks managed by lefthook (installed via `mise install && lefthook install`)
-# pre-commit: auto-format + lint staged files, typecheck TS changes, validate docs links
-# pre-push: full quality gate (lint, typecheck, test, docs links, permissive-license check)
+# Uses 100% native Bun commands (`bun fmt`, `bun check`, `bun test`) — zero Biome/tsc dependencies.
 
 pre-commit:
   parallel: true
   commands:
-    biome-fix:
+    bun-fmt:
       glob: "*.{ts,tsx,js,jsx,json,jsonc}"
-      run: bunx @biomejs/biome check --write --no-errors-on-unmatched {staged_files}
+      run: bun fmt --no-script --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
     typecheck:
       glob: "*.{ts,tsx}"
-      run: bun run typecheck
+      run: bun check --no-script
     test-affected:
       glob: "*.{ts,tsx}"
       run: bun test
     docs-links:
-      glob: "docs/**/*.md"
+      glob: "{docs,packages}/**/*.md"
       run: bun run check:docs
     sops-guard:
       glob: "secrets/**/*"
@@ -25,10 +24,10 @@ pre-commit:
 pre-push:
   parallel: true
   commands:
-    lint:
-      run: bun run lint
+    fmt-check:
+      run: bun fmt --no-script --check
     typecheck:
-      run: bun run typecheck
+      run: bun check --no-script
     test:
       run: bun test
     docs-links:

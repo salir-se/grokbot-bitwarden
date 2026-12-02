@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+
 import { Glob } from "bun";
 
 const SECRETS_DIR = resolve(import.meta.dir, "../secrets");
