@@ -1,7 +1,7 @@
 # ADR-022: Standalone runtime distribution policy
 
 **Date**: 2026-12-02
-**Status**: Proposed — owner decision and redistribution qualification pending
+**Status**: Proposed — owner selected narrow runtime qualification; redistribution qualification pending
 **Technology Radar**: ASSESS for standalone runtime redistribution
 **Supersedes**: None
 **Superseded by**: None
@@ -12,7 +12,7 @@ The first release is intended to include standalone Linux x64 and arm64 executab
 
 The project's [permissive application dependency rule](../../AGENTS.md) and [accepted workspace decision](0010-polyglot-monorepo-structure.md) exclude copyleft dependencies. Investigation of pinned Bun 1.4.5 found native LGPL components inside its runtime. The current npm license gate does not inspect that closure. The [evidence report](../analysis/standalone-bun-runtime-distribution.md) records exact source/runtime identities, the inspection performed and its limits.
 
-No release artifact or runtime exception is approved by this proposal. Source implementation, local compilation and functional verification can continue while the distribution decision is reviewed.
+On 2026-12-02 the owner selected qualification of a narrow Bun-runtime exception. This authorizes preparing the pinned runtime's inventory, notices, corresponding-source/relink materials and artifact evidence. It does not authorize publication before qualification is complete. Source implementation, local compilation and functional verification can continue.
 
 ## Decision Drivers
 
@@ -25,10 +25,10 @@ No release artifact or runtime exception is approved by this proposal. Source im
 
 ## Considered Options
 
-### Option 1: Narrow Bun-runtime exception after qualification (recommended for review)
+### Option 1: Narrow Bun-runtime exception after qualification (owner-selected direction)
 
 - **Pros**: Preserves the implementation and standalone experience; keeps the npm dependency policy intact.
-- **Cons**: Requires an explicit policy exception and qualified notices/source/relink materials; qualification is incomplete.
+- **Cons**: Requires qualified notices/source/relink materials for the selected exception; qualification is incomplete.
 
 ### Option 2: Strictly permissive closure with a separate runtime/distribution redesign
 
@@ -42,9 +42,9 @@ No release artifact or runtime exception is approved by this proposal. Source im
 
 ## Decision
 
-We will prepare the evidence and redistribution inventory while keeping binary publication pending. Option 1 is the proposed direction for owner review, not an accepted exception. The owner may instead select Option 2 through a separate reviewed plan.
+We will qualify the owner-selected exception for the native components actually embedded by pinned Bun 1.4.5 in the standalone controller/Browser Host and authority executables. The exception is conditional on complete artifact inventories, applicable texts/notices, corresponding-source and modification/relink materials, retention and bound build/test evidence. Binary publication remains pending until these conditions are satisfied.
 
-The application license checker and accepted architecture records stay unchanged. Any eventual exception must name the exact bundled runtime/components and its conditions; it must not become a general exemption for application dependencies. This document introduces no feature flag, release bypass or runtime port.
+The exception does not extend to application/npm dependencies, browser receiver contents, unrelated runtimes, or an unreviewed Bun upgrade. The application license checker and accepted architecture records stay unchanged. External marketplace terms still need separate eligibility review; the owner decision cannot waive a platform's distribution restrictions. This document introduces no feature flag, release bypass or runtime port.
 
 ## Consequences
 
@@ -55,7 +55,7 @@ The application license checker and accepted architecture records stay unchanged
 
 ### Negative Consequences
 
-- Binary publication has an unresolved policy and qualification dependency.
+- Binary publication depends on completing the selected runtime qualification.
 - Complete inventories, notices and source/relink evidence require work beyond the npm license gate.
 
 ### Neutral Consequences
@@ -67,7 +67,7 @@ The application license checker and accepted architecture records stay unchanged
 
 ### Immediate Tasks
 
-- [ ] Obtain an explicit owner decision on the proposed runtime exception or a distribution redesign.
+- [x] Record the owner's selection of a narrow Bun-runtime exception, conditional on qualification (2026-12-02).
 - [ ] Inventory each actual target executable and receiver ZIP using the [minimum release record](../analysis/standalone-bun-runtime-distribution.md#minimum-release-inventory).
 - [ ] Qualify applicable third-party texts/notices and corresponding source/material availability.
 - [ ] Demonstrate the required replacement-runtime/rebuild procedure; do not treat an upstream summary as proof of this project's complete package.
@@ -92,4 +92,4 @@ The application license checker and accepted architecture records stay unchanged
 
 ---
 
-This proposal makes standalone distribution evidence and its pending owner decision explicit.
+This proposal records the owner-selected runtime qualification and the evidence still required before publication.

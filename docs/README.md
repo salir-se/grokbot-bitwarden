@@ -55,7 +55,7 @@ Generated via the `brainstorming-orchestrator` skill:
 - [Grok Bot Platform Integration Analysis](analysis/grokbot-platform-integration-analysis.md) — Analysis of `Grokbot Application Integration Specification.pdf` (1Password Nitro Enclave partner model vs. public MCP + Cursor Plugin framework and direct impact on `grokbot-bitwarden`)
 
 - [Extension Autofill Reference Analysis](analysis/extension-autofill-reference-analysis.md) — bounded static 1Password artifact and pinned Bell evidence, with explicit execution/production limits.
-- [Standalone Runtime Distribution Evidence](analysis/standalone-bun-runtime-distribution.md) — pinned Bun/runtime inventory, publication requirements and the pending distribution-policy decision.
+- [Standalone Runtime Distribution Evidence](analysis/standalone-bun-runtime-distribution.md) — pinned Bun/runtime inventory, owner-selected narrow exception and unfinished publication qualification.
 
 ## 5. Well-Architected Framework Review (`docs/well-architected/`)
 Generated via the `well-architected` skill across all 6 cloud-agnostic pillars (43 gaps identified: 23 High, 18 Medium, 2 Low):

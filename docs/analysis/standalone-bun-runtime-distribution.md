@@ -1,6 +1,6 @@
-# Standalone Bun runtime distribution: evidence and open decision
+# Standalone Bun runtime distribution: evidence and selected qualification
 
-Verified 2026-12-02. This report concerns the contents of distributable standalone executables. It does not change application licensing, approve a runtime exception, or authorize publication.
+Verified 2026-12-02. The owner selected qualification of a narrow Bun-runtime exception on this date. This report concerns standalone executable contents; it does not authorize publication before qualification or broaden application dependency licensing.
 
 ## Verified boundary
 
@@ -45,11 +45,13 @@ Bind the executable/ZIP, inventory, notices and any required source-material dig
 
 ## Decision options
 
-1. **Preserve standalone Bun, with a specific runtime exception after qualification.** This preserves the current implementation and no-system-Bun acceptance. It requires an explicit owner decision and a qualified redistribution package; neither exists yet.
+1. **Preserve standalone Bun, with a specific runtime exception after qualification (owner-selected direction).** This preserves the current implementation and no-system-Bun acceptance. The owner authorized qualification on 2026-12-02; the required redistribution package is not yet qualified.
 2. **Preserve a strictly permissive redistributed closure and redesign the runtime/distribution.** This requires a separate architecture plan and meaningful implementation work. A launcher that needs a system Bun installation changes the existing standalone acceptance and must be described as such.
 3. **Hold binary publication while continuing source implementation and local testing.** This is the current reversible baseline. It avoids claiming compliance or replacing the runtime before the owner can review the first two options.
 
-The [proposed distribution decision](../adr/0022-standalone-runtime-distribution-policy.md) records these options. No accepted architecture record or dependency allowlist is amended here.
+The [proposed distribution decision](../adr/0022-standalone-runtime-distribution-policy.md) records the selected direction and its conditions. Scope is the native components actually embedded by pinned Bun 1.4.5 in the standalone controller/Browser Host and authority executables. Application/npm dependencies, receiver contents, unrelated runtimes and unreviewed Bun upgrades are outside this exception. No accepted architecture record or dependency allowlist is amended here.
+
+Repository authorization does not waive external marketplace terms. The [Cursor Publisher Terms](https://cursor.com/marketplace-publisher-terms) restrict included plugin components to permissive licenses. Eligibility of any proposed listing and its actual delivered contents needs separate review; no marketplace submission is authorized by the runtime exception.
 
 ## Still unverified
 
