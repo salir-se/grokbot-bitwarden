@@ -1,4 +1,4 @@
-import { type ErrorCode, SecretBytes } from "@grokbot-bitwarden/common";
+import { type ErrorCode, SecretBytes } from "@salir/gbb-common";
 
 export type FakeUserClientMode =
   "approve" | "deny" | "timeout" | "locked" | "ambiguous" | "not_found" | "auto_approve_cached";

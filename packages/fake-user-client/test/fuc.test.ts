@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { createRequestId, SecretBytes } from "@grokbot-bitwarden/common";
+import { createRequestId, SecretBytes } from "@salir/gbb-common";
 
 import { createCanaryVaultItem, FakeUserClient, type FakeVaultItemInput } from "../src/index.ts";
 

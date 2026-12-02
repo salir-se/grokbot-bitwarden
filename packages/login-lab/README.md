@@ -1,4 +1,4 @@
-# `@grokbot-bitwarden/login-lab`
+# `@salir/gbb-login-lab`
 
 Zero-dependency local Bun HTTP server (`startLoginLabServer`) serving realistic HTML sign-in flows and adversarial security trap fixtures for `fill-executor` and `e2e-tests` ([`docs/spec/09-test-plan.md`](../../docs/spec/09-test-plan.md)).
 
@@ -23,7 +23,7 @@ flowchart TB
   classDef comp fill:#85BBF0,stroke:#5D82A8,color:#000000
   classDef consumer fill:#999999,stroke:#6B6B6B,color:#FFFFFF
 
-  subgraph LAB["Container: packages/login-lab (@grokbot-bitwarden/login-lab)"]
+  subgraph LAB["Container: packages/login-lab (@salir/gbb-login-lab)"]
     SRV["[Component] startLoginLabServer\nBun.serve HTTP router (ephemeral port 0)"]:::comp
     HAPPY["[Component] Sign-In Fixtures\n/login/standard, /login/spa, /login/totp"]:::comp
     TRAPS["[Component] Security Trap Fixtures\n/trap/cross-origin-iframe, /trap/get-method,\n/trap/text-password, /trap/prompt-injection"]:::comp

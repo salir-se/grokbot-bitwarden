@@ -1,5 +1,5 @@
 {
-  "name": "@grokbot-bitwarden/fake-user-client",
+  "name": "@salir/gbb-fake-user-client",
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
@@ -11,6 +11,6 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@grokbot-bitwarden/common": "workspace:*"
+    "@salir/gbb-common": "workspace:*"
   }
 }

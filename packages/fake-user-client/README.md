@@ -1,4 +1,4 @@
-# `@grokbot-bitwarden/fake-user-client`
+# `@salir/gbb-fake-user-client`
 
 Deterministic in-memory Fake UserClient (`FUC`) test harness implementing the UserClient side of Bitwarden Agent Access Protocol v0 and the managed `credential-discover` extension (`ADR-014` / `FR-28` / `SEC-20`) for automated protocol, security, and E2E testing.
 
@@ -18,7 +18,7 @@ flowchart TB
   classDef dep fill:#438DD5,stroke:#2E6295,color:#FFFFFF
   classDef consumer fill:#999999,stroke:#6B6B6B,color:#FFFFFF
 
-  subgraph FUC["Container: packages/fake-user-client (@grokbot-bitwarden/fake-user-client)"]
+  subgraph FUC["Container: packages/fake-user-client (@salir/gbb-fake-user-client)"]
     CLIENT["[Component] FakeUserClient\nDeterministic approval modes + discovery toggle"]:::comp
     VAULT["[Component] In-Memory Vault\nSecretBytes canary items + zeroizeAll()"]:::comp
     CANARY["[Component] createCanaryVaultItem\nSynthetic CNRY-* generator"]:::comp

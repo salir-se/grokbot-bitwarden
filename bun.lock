@@ -27,12 +27,23 @@
         "@salir/gbb-common": "workspace:*",
       },
     },
+    "packages/fake-user-client": {
+      "name": "@salir/gbb-fake-user-client",
+      "version": "0.1.0",
+      "dependencies": {
+        "@salir/gbb-common": "workspace:*",
+      },
+    },
     "packages/fill-executor": {
       "name": "@salir/gbb-fill-executor",
       "version": "0.1.0",
       "dependencies": {
         "@salir/gbb-common": "workspace:*",
       },
+    },
+    "packages/login-lab": {
+      "name": "@salir/gbb-login-lab",
+      "version": "0.1.0",
     },
     "packages/mcp-plugin": {
       "name": "@salir/gbb-mcp-plugin",
@@ -49,7 +60,11 @@
 
     "@salir/gbb-e2e-tests": ["@salir/gbb-e2e-tests@workspace:packages/e2e-tests"],
 
+    "@salir/gbb-fake-user-client": ["@salir/gbb-fake-user-client@workspace:packages/fake-user-client"],
+
     "@salir/gbb-fill-executor": ["@salir/gbb-fill-executor@workspace:packages/fill-executor"],
+
+    "@salir/gbb-login-lab": ["@salir/gbb-login-lab@workspace:packages/login-lab"],
 
     "@salir/gbb-mcp-plugin": ["@salir/gbb-mcp-plugin@workspace:packages/mcp-plugin"],
 
