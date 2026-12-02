@@ -9,6 +9,7 @@ import {
   PeerRelayDurableObject,
   type RelayEnv,
 } from "../src/durable-objects.ts";
+import { PresenceBindingDurableObject } from "../src/presence-binding.ts";
 
 export class Socket {
   readyState = 1;
@@ -32,9 +33,11 @@ export class Socket {
   }
 }
 
-export function relayFixture() {
+export function relayFixture(presenceProbeMs?: number) {
   let time = 10_000;
   let sequence = 0;
+  const bindings = new Map<string, PresenceBindingDurableObject>();
+  const bindingContexts = new Map<string, ReturnType<typeof context>>();
   const peers = new Map<
     string,
     { instance: PeerRelayDurableObject; context: ReturnType<typeof context> }
@@ -72,6 +75,24 @@ export function relayFixture() {
 
   const env: RelayEnv = {
     APP_ENV: "local",
+    PRESENCE_BINDING_DO: {
+      idFromName: id,
+      idFromString: id,
+      newUniqueId: () => id("not-used"),
+      get: (identifier) => ({
+        fetch: async (incoming) => {
+          const name = identifier.toString();
+          if (!bindings.has(name)) {
+            const ctx = context(name);
+            bindingContexts.set(name, ctx);
+            bindings.set(name, new PresenceBindingDurableObject(ctx.state, env, () => time));
+          }
+          return bindings
+            .get(name)!
+            .fetch(typeof incoming === "string" ? new Request(incoming) : incoming);
+        },
+      }),
+    },
     PEER_RELAY_DO: {
       idFromName: id,
       idFromString: id,
@@ -82,7 +103,7 @@ export function relayFixture() {
           if (!peers.has(name)) {
             const ctx = context(name);
             peers.set(name, {
-              instance: new PeerRelayDurableObject(ctx.state, env, () => time),
+              instance: new PeerRelayDurableObject(ctx.state, env, () => time, presenceProbeMs),
               context: ctx,
             });
           }
@@ -99,7 +120,12 @@ export function relayFixture() {
         const name = (++sequence).toString(16).padStart(64, "0");
         const ctx = context(name);
         gateways.set(name, {
-          instance: new ConnectionGatewayDurableObject(ctx.state, env, () => time),
+          instance: new ConnectionGatewayDurableObject(
+            ctx.state,
+            env,
+            () => time,
+            presenceProbeMs === undefined ? undefined : presenceProbeMs * 2,
+          ),
           context: ctx,
         });
         return id(name);
@@ -120,6 +146,12 @@ export function relayFixture() {
     peers,
     gateways,
     now: () => time,
+    restoreBinding(name: string) {
+      bindings.set(
+        name,
+        new PresenceBindingDurableObject(bindingContexts.get(name)!.state, env, () => time),
+      );
+    },
     advance: (amount: number) => {
       time += amount;
     },
@@ -140,12 +172,22 @@ export function relayFixture() {
     },
     restoreGateway(name: string) {
       const item = gateways.get(name)!;
-      item.instance = new ConnectionGatewayDurableObject(item.context.state, env, () => time);
+      item.instance = new ConnectionGatewayDurableObject(
+        item.context.state,
+        env,
+        () => time,
+        presenceProbeMs === undefined ? undefined : presenceProbeMs * 2,
+      );
       return item.instance;
     },
     restorePeer(name: string) {
       const item = peers.get(name)!;
-      item.instance = new PeerRelayDurableObject(item.context.state, env, () => time);
+      item.instance = new PeerRelayDurableObject(
+        item.context.state,
+        env,
+        () => time,
+        presenceProbeMs,
+      );
       return item.instance;
     },
   };
