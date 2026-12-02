@@ -123,12 +123,17 @@ The managed relay implements the private controller registration/revocation path
 
 The daily scheduled handler executes one bounded native D1 repository purge for the existing 90-day audit, 30-day terminal-grant and 24-hour retired-connection policies. Its KV time/count record reports retention-job health only, not receiver presence or authorization. Local workerd outcomes use synthetic identities, local D1/KV and an isolated fixture that injects trusted runtime certificate metadata. They do not prove deployed Cloudflare certificate policy, real-client presence interoperability, managed receiver support, load/cost, or native activation. Large controller-owner allowlists, trust-root rotation and 10k regional capacity still require provisioning and deployment validation; no smaller supported capacity is inferred.
 
-
 ## 3.14 PR-08a local receiver capability proof
 
 A project-owned synthetic-only MV3 artifact now runs the pinned Agent Access codec in Chromium without Bun/Node globals, authenticates to the local Worker/DO relay and retains approved sample items in receiver memory behind opaque status handles. One user/connection owns one transport epoch; conversation/agent/browser contexts have independent grants. The proof checks strict commands, shared origin policy, ingress/receipt bounds, expiry, context isolation and forced worker stop/start. Its private host supervisor uses an inherited DevTools pipe and never sends credential values through its command facade.
 
 This is local capability evidence, not production key custody or native autofill. Published fixture keys are receiver-internal test inputs; real PSK ingress/external-authority delivery, artifact/channel attestation, fresh UserClient human approval, Grok Bot installation/coexistence, browser observation isolation and form input remain unavailable/gated. `fillGrantedLogin` and production bootstrap fail closed. See [the proof package](../../packages/browser-receiver/README.md) and [ADR-017](../adr/0017-local-mv3-receiver-capability-proof.md).
+
+## Verified Worker promotion boundary
+
+Operator deployment now builds and verifies the real Worker artifacts without Cloudflare credentials, then validates the fixed files/source/digests in a fresh environment-selected job. Real publication requires reviewed main SHA and manifest digest, safe resource IDs and a required-reviewer rule preventing self-review. Configurations are workflow-owned, Wrangler is pinned and runs `--no-bundle`, and only the final publication step receives the token. Default dry-run is credentialless and runs without a protected deployment environment or its variables; it validates synthetic IDs, not real provisioning. Only publication attaches the chosen protected environment. Remote SQL migration is a separate reviewed operation. This prepares infrastructure promotion, not native activation or a standalone binary release. See the [runbook](../runbooks/verified-worker-promotion.md) and [Proposed ADR-018](../adr/0018-verified-worker-artifact-promotion.md).
+
+The fixed relay template retains all three merged DO classes/migrations, D1/KV and daily retention Cron. Presence authority defaults deny; real promotion may use strictly validated public controller roots and exact HTTPS audience only from the selected environment's variables. Dry-run always emits no presence authority. Neither artifact-provided configuration nor unverified certificate headers supply that authority, and native upgrades remain disabled.
 
 ## Repository secret-scanning safeguards
 

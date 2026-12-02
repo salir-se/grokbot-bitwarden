@@ -185,6 +185,15 @@ The local proof implements a bounded portion of AC-18.1/2/3/5/10: browser-safe c
 - AC-19.7 Given retained D1 metadata, When the actual daily scheduled handler runs, Then it deletes at most 50 selected rows per retained table in one native repository batch, preserves active grants/revocation evidence, cascades outbox cleanup for deleted grants, and writes only retention timestamp/counts to KV with a two-day TTL. Storage/cache failures expose fixed metadata errors, invalidate stale job health where possible, and never leak SQL or bindings. Repeated ticks safely continue remaining batches; this does not implement a 45-second presence cache.
 - AC-19.8 Given production defaults or missing provisioning/activation evidence, When native use is attempted, Then WebSocket upgrades remain disabled and empty controller trust configuration grants no authority. Local synthetic tests are explicitly distinguished from real Cloudflare mTLS deployment and real-vault approval evidence.
 
+## Operator acceptance: verified Worker promotion
+
+- Given the default dry-run, When verification executes, Then no deployment environment, reviewer approval, environment resource variables or Cloudflare token is needed; synthetic IDs do not claim real provisioning.
+- Given reviewed Worker sources, When a dry-run build completes, Then a manifest binds the exact source SHA, two fixed standalone bundles, sizes and SHA-256 digests without deployment credentials.
+- Given tampered, foreign-SHA, extra-file, symlink, escaped-path, duplicate or wrong-size artifacts, When the actual workflow verifier runs, Then it rejects before generating usable promotion configs or receiving a deployment token.
+- Given a real publication request, When main/caller SHA/digest, environment IDs or required-reviewer/self-review protection do not match, Then publication fails closed.
+- Given a verified artifact, When the fresh job publishes, Then it runs no repository install/test/build or artifact-supplied hook, uses pinned Wrangler with workflow-owned configs and `--no-bundle`, retains native activation OFF and performs no implicit remote SQL migration.
+- Given merged managed presence and retention handlers, When trusted promotion configs are generated, Then all three DO classes/migrations, D1/KV and daily Cron are preserved; presence roots default deny and are accepted only from validated selected-environment variables. Incomplete/malformed roots, private-key fields, noncanonical/non-HTTPS audience and duplicate JSON keys are rejected; dry-run always emits no presence authority.
+
 ## Developer workflow — offline secret scanners
 
 As a contributor, I want normal commits and pushes to reject accidental credentials before publication without transmitting or exposing candidates.

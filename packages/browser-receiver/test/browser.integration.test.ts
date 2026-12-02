@@ -317,3 +317,41 @@ test("real MV3 receiver exchanges opaque grants through workerd and fences an ac
     await rm(scratch, { recursive: true, force: true });
   }
 }, 45000);
+
+test("the private driver receives the receiver's bounded bootstrap failure", async () => {
+  // Given: a real receiver connects to a disposable relay that never sends its authentication challenge.
+  const scratch = await mkdtemp(join(tmpdir(), "gbb-bootstrap-deadline-"));
+  const relay = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch(request, server) {
+      if (server.upgrade(request)) return;
+      return new Response(null, { status: 404 });
+    },
+    websocket: { message() {} },
+  });
+  let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
+  try {
+    const extension = await buildReceiver(join(scratch, "extension"));
+    browser = await launchChromium(extension, join(scratch, "profile"));
+    const worker = await browser.worker();
+
+    // When: the receiver's own bootstrap deadline expires before it can establish transport.
+    const result = await browser.dispatch(worker.sessionId, {
+      operation: "bootstrapSynthetic",
+      profile: "local-synthetic-v1",
+      user_id: "owner-a",
+      connection_id: "connection-a",
+      relay_url: `ws://127.0.0.1:${relay.port}/ws`,
+      peer_fingerprint: "a".repeat(64),
+    });
+
+    // Then: the host receives the bounded application error rather than racing an equal CDP timeout.
+    expect(result).toEqual({ ok: false, error: { code: "RELAY_UNAVAILABLE" } });
+  } finally {
+    // And: the disposable browser, relay and profile are removed even if a deadline fails.
+    await browser?.stop();
+    relay.stop(true);
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 20000);

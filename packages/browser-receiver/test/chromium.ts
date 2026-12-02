@@ -83,13 +83,19 @@ export async function launchChromium(extension: string, profile: string) {
       else waiter.resolve(message.result);
     }
   });
-  const call = (method: string, params: object = {}, sessionId?: string): Promise<any> =>
+  const call = (
+    method: string,
+    params: object = {},
+    sessionId?: string,
+    timeoutMs = 5000,
+  ): Promise<any> =>
     new Promise((resolve, reject) => {
       const id = ++sequence;
+      const deadlineError = new Error(`Chromium command deadline (${method})`);
       const timer = setTimeout(() => {
         pending.delete(id);
-        reject(new Error("Chromium command deadline"));
-      }, 5000);
+        reject(deadlineError);
+      }, timeoutMs);
       pending.set(id, { resolve, reject, timer });
       input.write(
         JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + "\0",
@@ -150,10 +156,17 @@ export async function launchChromium(extension: string, profile: string) {
   const dispatch = async (sessionId: string, command: unknown) => {
     // The host adapter has one fixed entrypoint. Commands are JSON data, never caller-selected JS.
     const expression = `globalThis.__gbbReceiverProof.dispatch(JSON.parse(${JSON.stringify(JSON.stringify(command))}))`;
+    const bootstrap =
+      typeof command === "object" &&
+      command !== null &&
+      "operation" in command &&
+      command.operation === "bootstrapSynthetic";
     const result = await call(
       "Runtime.evaluate",
       { expression, awaitPromise: true, returnByValue: true },
       sessionId,
+      // The receiver's five-second bootstrap failure must arrive before the driver's deadline.
+      bootstrap ? 7500 : 5000,
     );
     if (result.exceptionDetails) throw new Error("Receiver worker evaluation failed");
     return result.result.value;

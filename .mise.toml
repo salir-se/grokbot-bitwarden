@@ -11,7 +11,7 @@ lefthook = "2.1.1"
 actionlint = "latest"
 gitleaks = "8.30.1"
 trufflehog = "3.100.1"
-"npm:wrangler" = "latest"
+"npm:wrangler" = "4.170.0"
 
 [env]
 APP_ENV = "local"

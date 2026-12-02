@@ -22,7 +22,8 @@
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "generate:spec": "bun run scripts/generate-spec.ts",
-    "check:spec": "bun run scripts/generate-spec.ts --check"
+    "check:spec": "bun run scripts/generate-spec.ts --check",
+    "build:workers": "bun run scripts/build-worker-artifacts.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261201.1",
