@@ -9,9 +9,11 @@ age = "latest"
 
 [env]
 GROKBOT_ENV = "development"
-# Auto-decrypt SOPS-encrypted secrets into the terminal session for wrangler, tofu, etc.
-# Uses ~/.config/sops/age/keys.txt (or SOPS_AGE_KEY in CI) and redacts values in mise output.
-_.file = { path = "secrets/dev.enc.env", redact = true }
+# Project-unique age private key (stored in git-ignored `.secrets/age.key`, not user/system profile)
+SOPS_AGE_KEY_FILE = "{{config_root}}/.secrets/age.key"
+MISE_SOPS_AGE_KEY_FILE = "{{config_root}}/.secrets/age.key"
+# Auto-decrypt SOPS-encrypted JSON secrets into the terminal session for wrangler, tofu, etc.
+_.file = { path = "secrets/dev.enc.json", redact = true }
 
 [tasks.install]
 description = "Install Bun workspace dependencies and Git hooks (lefthook)"
@@ -66,8 +68,8 @@ description = "Stop local Vaultwarden E2E container"
 run = "docker compose -f infra/compose.local.yaml down"
 
 [tasks."secrets:keygen"]
-description = "Generate a personal age keypair at ~/.config/sops/age/keys.txt (never committed)"
-run = "mkdir -p ~/.config/sops/age && test -f ~/.config/sops/age/keys.txt && echo 'Key already exists at ~/.config/sops/age/keys.txt' || age-keygen -o ~/.config/sops/age/keys.txt && chmod 600 ~/.config/sops/age/keys.txt && age-keygen -y ~/.config/sops/age/keys.txt"
+description = "Generate a project-unique age keypair at .secrets/age.key (git-ignored)"
+run = "mkdir -p .secrets && chmod 700 .secrets && test -f .secrets/age.key && echo 'Project key already exists at .secrets/age.key' || (age-keygen -o .secrets/age.key && chmod 600 .secrets/age.key) && echo 'Public key (add to .sops.yaml):' && age-keygen -y .secrets/age.key"
 
 [tasks."secrets:check"]
 description = "Verify all secret files under secrets/ are SOPS-encrypted"

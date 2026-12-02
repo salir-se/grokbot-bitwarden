@@ -1,8 +1,9 @@
-# SOPS + age encryption rules for repository-stored secrets (Cloudflare tokens, Axiom tokens, CI secrets).
-# Replace the placeholder age recipient(s) below with your team + GitHub Actions public key(s) (`age-keygen -y ~/.config/sops/age/keys.txt`).
-# Private keys MUST NEVER be committed to git; store the CI private key in GitHub Actions secret `SOPS_AGE_KEY`.
+# SOPS + age encryption rules for project-stored encrypted JSON secrets (Cloudflare, Axiom, CI secrets).
+# The age keypair is unique per project and stored locally in `.secrets/age.key` (git-ignored).
+# Run `mise run secrets:keygen` to generate `.secrets/age.key`, then replace the placeholder public key below.
+# In GitHub Actions, set the private key contents in repository secret `SOPS_AGE_KEY`.
 
 creation_rules:
-  - path_regex: ^secrets/.*\.enc\.(yaml|yml|json|env)$
+  - path_regex: ^secrets/.*\.enc\.json$
     age: >-
-      age1replacewithyourpublickey00000000000000000000000000000000000000
+      age1replacewithyourprojectpublickey000000000000000000000000000000

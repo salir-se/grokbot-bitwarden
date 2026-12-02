@@ -1,36 +1,33 @@
-# Encrypted Secrets (`sops` + `age`)
+# Encrypted Project Secrets (`mise` + `sops` + `age`)
 
-All deploy/CI secrets (Cloudflare API tokens, Axiom tokens, OAuth client secrets) stored in this repository live under `secrets/` and **MUST be encrypted with `sops` + `age`** using `.sops.yaml`.
+- **Local private keys & plaintext secrets:** stored strictly inside **`.secrets/`** (git-ignored; never committed).
+- **Project-unique `age` key:** stored at **`.secrets/age.key`** (not shared across user profile or other repos). `mise.toml` sets `SOPS_AGE_KEY_FILE` and `MISE_SOPS_AGE_KEY_FILE` to `{{config_root}}/.secrets/age.key` automatically.
+- **Committed encrypted secrets:** stored as **JSON** under **`secrets/*.enc.json`** (e.g., `secrets/dev.enc.json`, `secrets/prod.enc.json`).
 
-> **Important:** User Bitwarden credentials are **never** stored here (see `SEC-1`..`SEC-4`). This directory is strictly for operator/CI infrastructure secrets (Cloudflare, Axiom, staging/prod deploy tokens).
+> **Important:** End-user Bitwarden credentials are **never** stored here (`SEC-1`..`SEC-4`). This directory is strictly for operator/CI infrastructure secrets (Cloudflare, Axiom, deploy tokens).
 
-## Quick Start (One-Time Setup)
+## Quick Start
 
-1. **Generate your personal `age` keypair** (stored outside the repo at `~/.config/sops/age/keys.txt`):
+1. **Generate the project-unique `age` keypair:**
    ```bash
    mise run secrets:keygen
    ```
-2. **Generate a dedicated CI `age` keypair** and store its private key (`AGE-SECRET-KEY-1...`) as a single GitHub Actions secret named `SOPS_AGE_KEY`.
-3. **Add both public keys (`age1...`)** to [`.sops.yaml`](../.sops.yaml) (comma-separated under `age:`).
-4. **Create and encrypt an environment file** (copy from `example.env`):
+   This creates `.secrets/age.key` (`chmod 600`) and prints the public key (`age1...`).
+2. **Add the public key (`age1...`) to [`.sops.yaml`](../.sops.yaml).**
+3. **Create and encrypt a JSON secrets file** (from `secrets/example.json`):
    ```bash
-   cp secrets/example.env secrets/prod.enc.env
-   # edit secrets/prod.enc.env with real values, then encrypt in-place:
-   sops -e -i secrets/prod.enc.env
+   cp secrets/example.json secrets/dev.enc.json
+   # edit secrets/dev.enc.json with real values, then encrypt in-place:
+   sops -e -i secrets/dev.enc.json
    ```
-5. **Edit encrypted secrets safely:**
+4. **Edit encrypted JSON secrets in-place:**
    ```bash
-   sops secrets/prod.enc.env
+   sops secrets/dev.enc.json
    ```
-6. **Use in GitHub Actions or locally (including native `mise` auto-decryption):**
-   ```bash
-   # One-off command with decrypted env (never writes plaintext to disk):
-   sops exec-env secrets/prod.enc.env 'bunx wrangler deploy'
-
-   # Or auto-load via mise.toml ([env] _.file = "secrets/dev.enc.env") — mise natively
-   # detects SOPS envelopes and decrypts them with your ~/.config/sops/age/keys.txt!
-   ```
+5. **Automatic terminal loading via `mise`:**
+   - `mise.toml` configures `_.file = { path = "secrets/dev.enc.json", redact = true }`, so entering the repo automatically decrypts `secrets/dev.enc.json` into your shell for `wrangler`, `tofu`, etc. while redacting values from `mise` output.
+   - In GitHub Actions, store the private key in repository secret `SOPS_AGE_KEY` and run `sops exec-env secrets/prod.enc.json '<command>'`.
 
 ## Guardrails
-- `lefthook` `pre-commit` automatically runs `scripts/check-sops-secrets.ts` and **blocks committing any unencrypted file under `secrets/`** (except `README.md` and `example.*`).
-- `.gitignore` blocks `*.age`, `age-key*.txt`, and `secrets/*.plain.*` / `secrets/*.decrypted.*`.
+- `.gitignore` excludes `.secrets/` completely.
+- `lefthook` `pre-commit` & `pre-push` run `scripts/check-sops-secrets.ts`, blocking any unencrypted file under `secrets/` (except `README.md` and `example.json`).
