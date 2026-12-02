@@ -32,5 +32,26 @@ services:
       timeout: 3s
       retries: 10
 
+  vaultwarden:
+    image: vaultwarden/server:alpine
+    container_name: grokbot-bitwarden-e2e-vault
+    profiles: ["e2e"]
+    environment:
+      DOMAIN: "http://127.0.0.1:8088"
+      SIGNUPS_ALLOWED: "true"
+      WEBSOCKET_ENABLED: "false"
+      INVITATIONS_ALLOWED: "false"
+      LOG_LEVEL: "warn"
+    ports:
+      - "127.0.0.1:8088:80"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:80/alive"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - vw_data:/data
+
 volumes:
   pg_data:
+  vw_data:

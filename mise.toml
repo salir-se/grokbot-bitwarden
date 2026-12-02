@@ -52,6 +52,10 @@ depends = ["lint", "fmt:check", "typecheck", "test", "check:docs", "check:licens
 description = "Start Tier 1 local-first Docker Compose stack (PostgreSQL 16 + Valkey 8)"
 run = "docker compose -f infra/compose.local.yaml up -d"
 
+[tasks."dev:e2e"]
+description = "Start Tier 1 stack + local self-hosted Bitwarden-compatible Vaultwarden server (127.0.0.1:8088) for E2E"
+run = "docker compose -f infra/compose.local.yaml --profile e2e up -d"
+
 [tasks."dev:down"]
-description = "Stop Tier 1 local-first Docker Compose stack"
-run = "docker compose -f infra/compose.local.yaml down"
+description = "Stop all local Docker Compose services (including E2E profile)"
+run = "docker compose -f infra/compose.local.yaml --profile e2e down"

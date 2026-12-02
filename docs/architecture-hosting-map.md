@@ -180,6 +180,7 @@ flowchart TB
     subgraph TIER1["Tier 1 (Optional): infra/compose.local.yaml (127.0.0.1 only)"]
       PG[("PostgreSQL 16 Alpine\n127.0.0.1:5432")]:::db
       VK[("Valkey 8 Alpine\n127.0.0.1:6379")]:::db
+      VW[("Vaultwarden Alpine (profile: e2e)\nSelf-Hosted Test Vault 127.0.0.1:8088")]:::db
     end
 
     FUC <-->|"Noise_NNpsk2 WS"| RELAY_L
@@ -189,6 +190,7 @@ flowchart TB
     E2E --> FE_L
     FE_L -.-> PG
     RELAY_L -.-> VK
+    FUC -.->|"Real bw CLI E2E (dev:e2e)"| VW
   end
 ```
 
