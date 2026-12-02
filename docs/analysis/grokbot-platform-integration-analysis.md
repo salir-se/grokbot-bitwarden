@@ -1,13 +1,15 @@
 # Grok Bot Platform Integration Analysis (from `Grokbot Application Integration Specification.pdf`)
 
 Date: 2026-12-02.
-Source: `.inbox/Grokbot Application Integration Specification.pdf` (21 pages, Google Docs export, current through December 2026).
+Source: `.inbox/Grokbot Application Integration Specification.pdf` (21 pages, Google Docs export, reporting information through December 2026).
+
+**DRAFT v3 evidence qualification:** This PDF compiles primary and secondary sources; it is not a platform-issued API contract or a partner commitment. The summaries below describe reported behavior (PSRE evidence C unless separately checked against a primary source), not runtime tests or independently confirmed current guarantees. Native access, residency, compatibility, and publication terms must be confirmed by their owners at the relevant release gate.
 
 ---
 
 ## 1. Executive Summary
 
-The platform specification reveals a **fundamental architectural split** in Grok Bot that directly governs what **SpaceXSI (first-party)** vs. **external developers (`salir-se` / community)** can build for Bitwarden:
+The source PDF describes a **fundamental architectural split** in Grok Bot that directly governs what **SpaceXSI (first-party)** vs. **external developers (`salir-se` / community)** can build for Bitwarden:
 
 1. **Privileged First-Party Partner Integrations (1Password for Agents model):**
    - **Not** built on MCP or public plugins.
@@ -19,7 +21,7 @@ The platform specification reveals a **fundamental architectural split** in Grok
    - Built on **Cursor's shared connector backend, OAuth 2.1 plumbing, and per-user US-hosted Firecracker microVM**.
    - Combines a **Remote Streamable HTTP MCP server** (with `elicitation/create` and sandboxed `ui://` Interactive MCP Apps) + a **Plugin bundle** (`.cursor-plugin/plugin.json` or `plugin.json`, `mcp.json`, `skills/<name>/SKILL.md`).
    - Distributable immediately as a custom connector or via `grok.com/marketplace/submit-a-plugin` across Grok Bot, Cursor IDE, and Grok.
-   - **Crucial limitation for Bitwarden:** Public MCP tool results return to the LLM context (violating `SEC-1` zero-plaintext-to-model for passwords), so a public plugin **cannot replicate zero-plaintext browser autofill**—but it **can** deliver a valid **Track 2 companion plugin** (pairing/status `ui://` cards, non-secret vault/org triage, or Secrets Manager metadata/env-injection workflows).
+   - **Crucial limitation for Bitwarden:** Public MCP tool results return to the LLM context (violating `SEC-1` zero-plaintext-to-model for passwords), so a public plugin **cannot replicate zero-plaintext browser autofill**—but it **can** deliver a valid **Track 2 companion plugin** (pairing/status `ui://` cards, non-secret vault/org triage, or Secrets Manager non-secret metadata workflows).
 
 ---
 
@@ -30,7 +32,7 @@ The PDF documents the exact 4-layer architecture of 1Password for Agents (announ
 | Layer | 1Password for Agents (Verified from PDF) | Bitwarden Integration (`docs/spec/` v2) | Competitive / Architectural Delta |
 |-------|------------------------------------------|-----------------------------------------|-----------------------------------|
 | **1. Pairing & Key Splitting** | OAuth 2.0 (RFC 9700); user device generates connection keyset encrypted with integration key; SpaceXSI gets integration key, 1Password servers never possess it. | Agent Access Protocol v0 `Noise_NNpsk2` with 129-char PSK token; KMS envelope-encrypted in SpaceXSI DB (`ADR-003`). | Both keep relay/cloud servers blind to plaintext. |
-| **2. Local Approval** | Unlocked 1Password 8.12.42+ (macOS/Win/Linux/iOS/Android) + Grok Bot Desktop 0.75+ / Mobile 1.16+. **Approvals expire after 30 days.** | `aac listen` CLI TUI today (`#166` open for desktop/mobile). Per-login JIT approval with 300 s (max 900 s) memory TTL (`ADR-004`). | 1Password has far better native UX today; Bitwarden's JIT TTL is tighter than 1Password's 30-day approval window. |
+| **2. Local Approval** | Unlocked 1Password 8.12.42+ (macOS/Win/Linux/iOS/Android) + Grok Bot Desktop 0.75+ / Mobile 1.16+. **Approvals expire after 30 days.** | `aac listen` CLI TUI today (`#166` open for desktop/mobile). Fresh approval is required but stock v0 cannot prove prompt-vs-cache provenance; production is gated (`ADR-004`). Credential memory TTL is 300 s (max 900 s). | The PDF reports broader native approval UI for 1Password. Credential memory TTL and reusable approval lifetime are different measures; the fresh-approval gate must close before a consent comparison is valid. |
 | **3. Vault Scope & Regions** | **Personal / Private vaults ONLY.** Shared vaults, Business/Team accounts, passkeys, SSO, `1password.eu`, and `1password.ca` are **unsupported**. | **Free accounts, US & EU cloud, self-hosted (incl. Vaultwarden), and shared/org vaults ALL work** (`A-4`, `A-9`, `G-03`). | **Major Bitwarden differentiator:** Bitwarden unlocks EU, self-hosted, free-tier, and shared org vaults that 1Password for Agents does not support. |
 | **4. Decryption & Fill** | **AWS Nitro Enclave** (Rust, attested via PCR0/PCR1/PCR2 + Rekor transparency log, `Noise_NX_25519_ChaChaPoly_SHA256`) decrypts item and delivers E2E to **1Password browser extension** inside Grok Bot's hosted Chromium. | Isolated SpaceXAI **Fill Executor** (`ADR-002` F1) drives box browser via isolated host-side CDP (`ADR-008`), with F2 slot for future Bitwarden extension (`#167`). | 1Password achieves true zero-plaintext in Grok Bot infra via Nitro Enclave + partner extension; Bitwarden MVP requires SpaceXAI Fill Executor + strict CDP isolation (`ADR-008`). |
 
@@ -91,11 +93,11 @@ Cross-referencing this PDF against our specification (`docs/spec/`), ADRs (`docs
 3. **Confirms License Compatibility (`ADR-001` & `ADR-007`):**
    - Marketplace terms **strictly ban GPL/AGPL/LGPL**.
    - `bitwarden/agent-access` (including `ap-relay`, `ap-noise`, `ap-client`) is **Apache-2.0** (compliant!).
-   - Any code copied from `bitwarden/clients` or `bitwarden/server` (AGPLv3/GPLv3) is **strictly disqualified** from any Marketplace plugin or SpaceXSI proprietary integration.
+   - Marketplace publication terms and proprietary-integration license obligations are separate gates. Review the license of each exact copied component and current destination terms with the responsible owner; a PDF summary does not establish a blanket prohibition for every source component or distribution model.
 
 4. **Clarifies Two-Track Strategy (First-Party vs. Public Plugin):**
    - **Track 1 (First-Party Native Provider — `docs/spec/`):** Requires SpaceXSI engineering + Bitwarden partnership (cannot be built via public MCP/plugin APIs).
-   - **Track 2 (Optional Public Companion Plugin):** `salir-se` *could* build a public Apache-2.0/MIT Cursor/Grok Bot plugin (Streamable HTTP MCP + `ui://` pairing/audit card + `SKILL.md`) for **non-secret** Bitwarden workflows or Bitwarden Secrets Manager management, **without** ever returning plaintext passwords to the LLM.
+   - **Track 2 (Optional Public Companion Plugin):** `salir-se` *could* build a public Apache-2.0/MIT Cursor/Grok Bot plugin (Streamable HTTP MCP + `ui://` pairing/audit card + `SKILL.md`) for **non-secret** Bitwarden workflows or Bitwarden Secrets Manager metadata. Public MCP does not supply the isolated runner required for secret environment injection; shared-microVM injection is outside this track and remains prohibited.
 
 5. **Runtime Guardrail Alignment (`Auto Review` & Routine Timeouts):**
    - Grok Bot's **Auto Review** inspects every tool call and separates direct user messages from web/email content (reinforcing `SEC-13` prompt-injection resilience).
@@ -104,3 +106,13 @@ Cross-referencing this PDF against our specification (`docs/spec/`), ADRs (`docs
 
 6. **Terminology Note:**
    - The PDF consistently uses **"SpaceXSI"** (and notes OAuth screens identify the app as **Cursor**, routing through `www.cursor.com`). Our spec pack uses "SpaceXAI" — align naming before sending the formal feature request (`10-interim-and-feature-request.md`).
+
+
+## 5. Proposed delivery verification (no activation authorized)
+
+- **Platform-native gate:** Record platform engineering ownership and a confirmed native registration/browser-control interface before integration work depends on those facilities. A mock adapter can verify local contracts first.
+- **Approval gate:** Given stock-client timed auto-approval is enabled, when a second matching request is sent, the acceptance harness must expose the lack of a new human decision and keep real-vault activation disabled. A received `credential-response` is not a fresh-consent attestation.
+- **Companion boundary:** Given a Track 2 MCP connection, when its tools execute, outputs contain metadata only; no vault unlock/session token or machine secret is injected into the shared microVM or returned to the model.
+- **Residency gate:** A regional credential store/relay does not imply regional browser or inference processing; disclose and approve the entire path before any regional residency promise is made.
+
+These are proposed verification obligations, not reports of passing tests. Product scope remains the draft PRD baseline; optional brainstorming recommendations require an explicit accepted decision.

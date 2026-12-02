@@ -2,6 +2,7 @@
 
 **Date**: 2026-12-02
 **Status**: Proposed
+**Revision**: DRAFT v3 alignment; proposed behavior, not an accepted decision or production authorization.
 **Technology Radar**: ADOPT
 **Supersedes**: None
 **Superseded by**: None
@@ -18,14 +19,14 @@ Without isolating the browser's CDP control plane from the agent Shell, ADR-002'
 
 - **Zero Plaintext to Model (D1 / SEC-1 / INV-2)**: Prevent any agent tool (`Shell`, file read, `computerUse`) from intercepting credentials during or prior to `FillCredential`.
 - **Hard Release Gate for ADR-002 (A-1 / G-09)**: ADR-002 F1 cannot ship unless CDP isolation is architecturally enforced and verified by automated penetration tests (`T-SEC-05`, `T-SEC-05b`).
-- **Preserve `computerUse` Functionality**: The `computerUse` subagent must still be able to navigate, click, type non-secret text, and inspect screenshots/DOM snapshots (with fill-window masking per SEC-8 / INV-9).
+- **Preserve `computerUse` Functionality**: The `computerUse` subagent must still be able to navigate, click, type non-secret text, and inspect screenshots/DOM snapshots (with masking activated before input and retained for residual values per SEC-8 / INV-9).
 - **Defense-in-Depth**: Isolate both network/socket reachability (`localhost:9222`) and OS-level process/filesystem access (`/proc/<browser_pid>`, browser profile/cookies).
 - **Minimal Latency Impact (NFR-2)**: Browser control-plane proxying must keep `FillCredential` within p95 <= 4 s.
 
 ## Considered Options
 
 ### Option 1: Host-Isolated Browser & CDP Unix Socket with Filtered `computerUse` Broker (Chosen)
-- **Pros**: Completely removes CDP ports/sockets, browser `/proc`, and browser profile directories from the agent Shell's network, PID, and mount namespaces; Fill Executor connects directly to the host-only CDP Unix domain socket; `computerUse` interacts exclusively through a filtered RPC broker that enforces fill-window masking (INV-9) and blocks `Runtime.evaluate`/listener injection on sensitive inputs; cryptographically and OS-enforced boundary verifiable by `T-SEC-05b`.
+- **Pros**: Completely removes CDP ports/sockets, browser `/proc`, and browser profile directories from the agent Shell's network, PID, and mount namespaces; Fill Executor connects directly to the host-only CDP Unix domain socket; `computerUse` interacts exclusively through a filtered RPC broker that enforces pre-input and residual-value masking (INV-9) and blocks `Runtime.evaluate`/listener injection on sensitive inputs; OS-enforced boundary verifiable by `T-SEC-05b`.
 - **Cons**: Requires container/sandbox orchestration changes in the box runtime (separate network/PID namespace or host-side browser container); adds a thin filtered broker hop for `computerUse` actions.
 
 ### Option 2: Keep Browser Inside Agent Container with CDP Authentication Token
@@ -42,7 +43,7 @@ We will **isolate the box browser and its CDP control plane completely from the 
 
 The sandbox topology enforces three strict boundaries:
 1. **No Agent Reachability to CDP or Browser Process**: The agent Shell container has **zero** route to the CDP port/socket (no `localhost:9222` listener in the agent network namespace), no visibility into the browser's PID namespace (`/proc/<browser_pid>`), and no mount access to the browser's user-data/profile directory.
-2. **Filtered `computerUse` Broker**: The `computerUse` subagent interacts with the browser strictly through a restricted screenshot/input RPC broker that never exposes raw CDP (`Runtime.evaluate`, `Page.addScriptToEvaluateOnNewDocument`, `Debugger`, `Network.getResponseBody`) to the agent and enforces password/username input masking during the `FillCredential` window (SEC-8, INV-9).
+2. **Filtered `computerUse` Broker**: The `computerUse` subagent interacts with the browser strictly through a restricted screenshot/input RPC broker that never exposes raw CDP (`Runtime.evaluate`, `Page.addScriptToEvaluateOnNewDocument`, `Debugger`, `Network.getResponseBody`) to the agent and activates password/username masking before `FillCredential` input and retains it while values remain, including `submit:false` and failed submission. Password/TOTP values are stripped permanently from DOM/accessibility snapshots; post-submit website-reflected usernames follow the explicit G-10 exception. The broker serializes browser-target operations and disallows navigation/focus changes during secret input.
 3. **Mandatory Automated Verification (`T-SEC-05` & `T-SEC-05b`)**: CI and release gating must run automated exploit tests from inside the agent Shell attempting to (a) connect to CDP TCP ports and Unix sockets, (b) read Fill Executor or browser `/proc` memory/env/profile files, and (c) inject DOM input listeners into the active tab prior to `FillCredential`. Every attempt must fail.
 
 ```text
@@ -75,7 +76,7 @@ The sandbox topology enforces three strict boundaries:
 ### Immediate Tasks
 - [ ] Audit current box browser deployment to confirm how CDP and browser processes are currently isolated from the agent Shell (validate A-1).
 - [ ] Move box browser into an isolated PID/network/mount namespace with CDP bound exclusively to a host-only Unix domain socket accessible only by the Fill Executor UID.
-- [ ] Ensure `computerUse` communicates solely through a filtered RPC broker that enforces fill-window masking (SEC-8, INV-9) and blocks raw CDP access.
+- [ ] Ensure `computerUse` communicates solely through a filtered RPC broker that enforces pre-input and residual-value masking (SEC-8, INV-9) and blocks raw CDP access.
 - [ ] Implement and gate CI on security tests `T-SEC-05` (Fill Executor isolation) and `T-SEC-05b` (CDP/browser isolation from agent Shell).
 
 ### Future Considerations
@@ -88,9 +89,9 @@ The sandbox topology enforces three strict boundaries:
 
 ## References
 
-- [Spec Pack: `11-gap-analysis-and-research.md` (G-09: Box Browser CDP Isolation Threat)](../../bitwarden-grokbot/11-gap-analysis-and-research.md)
-- [Spec Pack: `04-requirements.md` (SEC-3, SEC-8) and `07-architecture.md` (INV-2, INV-9)](../../bitwarden-grokbot/07-architecture.md)
-- [Spec Pack: `README.md` (Assumption A-1)](../../bitwarden-grokbot/README.md)
+- [Spec Pack: `11-gap-analysis-and-research.md` (G-09: Box Browser CDP Isolation Threat)](../spec/11-gap-analysis-and-research.md)
+- [Spec Pack: `04-requirements.md` (SEC-3, SEC-8) and `07-architecture.md` (INV-2, INV-9)](../spec/07-architecture.md)
+- [Spec Pack: `README.md` (Assumption A-1)](../spec/README.md)
 
 ---
 

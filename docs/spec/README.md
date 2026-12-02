@@ -1,7 +1,19 @@
 # Bitwarden native credential-provider integration for Grok Bot: spec pack
 
-Status: DRAFT v2 (gap-remediated) for implementation hand-off. Date: 2026-12-02. Owner: Oleksandr Kucherenko.
-Scope: specification only. Nothing in this pack has been implemented, installed, or connected.
+Status: DRAFT v3 (requirements-resolution review). Date: 2026-12-02. Owner: Oleksandr Kucherenko.
+Scope: specification only. No integration has been implemented, installed, or connected. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
+
+## Authority and delivery boundary
+
+This pack specifies a **proposed first-party native provider**, requiring Grok Bot platform engineering and partner access. It is not a public MCP/plugin implementation plan. An optional public companion has a separate, non-secret scope and cannot claim native credential-fill parity.
+
+The user's hard constraints remain binding: no password/TOTP/key exposure to the model, fresh explicit per-item human approval, and no regression of existing 1Password/Vault behavior. The proposed design cannot weaken those constraints. All ADRs remain **Proposed**; no stakeholder approval or production readiness is inferred from this revision.
+
+For implementing and reviewing this draft, `04` defines requirements, `06` defines interfaces, `07` defines lifecycle, and `05`/`09` define verification. They must agree; a conflict is an unresolved defect, not permission to choose the weaker statement. `12` records recommended resolutions, evidence, and remaining gates. `11` preserves historical v1/v2 findings; brainstorming and the platform analysis supply evidence/options, not automatic scope changes. The single-file document is a generated copy of this pack.
+
+The draft baseline retains TOTP and account creation in P2, Secrets Manager in P3, and the existing 10k-connections-per-region capacity target. The technical-CLI onboarding limitation is explicit. Brainstorming proposals to change those phase/capacity decisions remain pending, rather than silently becoming requirements.
+
+**Production activation is blocked** until the three decision bundles in [12 — Requirements resolution](12-requirements-resolution.md) are closed with evidence. In particular, stock Agent Access v0 cannot prove a response followed a fresh human decision instead of the client's approval cache. Documentation, mocks, schema checks, and sample-data isolation experiments can proceed without weakening SEC-2.
 
 ## Files (read in this order)
 
@@ -18,9 +30,10 @@ Scope: specification only. Nothing in this pack has been implemented, installed,
 | 8 | 08-adrs.md | ADR-1..ADR-6 |
 | 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
 | 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
-| 11 | 11-gap-analysis-and-research.md | Full gap analysis (G-01..G-21) and primary-source verification |
+| 11 | 11-gap-analysis-and-research.md | Historical v1/v2 gap analysis (G-01..G-21) and source research |
+| 12 | 12-requirements-resolution.md | v3 resolution ledger, evidence, verification, execution order, and activation gates |
 
-The single-file concatenation of all of these is `bitwarden-grokbot-spec.md`.
+The single-file concatenation of all of these is [bitwarden-grokbot-spec.md](../bitwarden-grokbot-spec.md).
 
 ---
 
@@ -29,8 +42,7 @@ The single-file concatenation of all of these is `bitwarden-grokbot-spec.md`.
 ### Goal
 Add Bitwarden as a second native credential provider in Grok Bot, mirroring the 1Password integration 1:1:
 the user connects Bitwarden once, the agent asks for the logins a task needs, the user approves each one in Bitwarden,
-and the credential is filled and submitted into the sign-in page in the box browser. **The LLM/agent never receives a
-username, password, TOTP value, or any other secret.** It learns only grant ids, states, and whether a form was submitted.
+and the credential is filled and submitted into the sign-in page in the box browser. **Grok Bot-controlled outputs never disclose credential values; passwords, TOTP material, and keys never reach the model.** Destination websites may display the username after submission, as explicitly scoped by SEC-8 and T-SEC-01. The provider tools return only grant metadata, states, and submission outcomes.
 
 ### Constraints (hard)
 1. **Zero secret exposure to the model.** No tool result, log line visible to the agent, error message, chat card, memory entry, or transcript may contain a credential value or pairing/session key. See SEC-1..SEC-12 in `04-requirements.md` and invariants in `07-architecture.md`.
@@ -50,7 +62,7 @@ username, password, TOTP value, or any other secret.** It learns only grant ids,
 - Runbook and feature flag `credential_provider_bitwarden` (default off) in place; rollout checklist in `09-test-plan.md` section 9 satisfied.
 
 ### Out of scope
-- Writing a new Bitwarden client, relay, or protocol. Reuse `bitwarden/agent-access` (Apache-2.0 per Bitwarden blog) as the protocol/SDK.
+- Writing a new vault client or replacing the upstream credential-release protocol. Reuse `bitwarden/agent-access`; the proposed hardened relay build and executor-only presence extension are explicitly scoped by ADR-007 and section 7.8, subject to compatibility verification.
 - Reading or exporting the full vault; listing item titles or sites to the agent.
 - Passkey (WebAuthn) support, SSH keys, cards, identities in MVP (P3 / future).
 - Secrets Manager for website logins (it is a machine-secret product; only ADR-5 touches it, phase P3).
@@ -70,7 +82,7 @@ Evidence tags used throughout:
 | **[D]** | Documented in Grok Bot's own tool schemas or skills (`sign-in`, `vault`), read this session. |
 | **[A]** | Assumption or inference. Must be validated by the implementer or by SpaceXAI/Bitwarden before relying on it. Each has an ID `A-n`. |
 
-Keywords MUST / SHOULD / MAY follow RFC 2119.
+Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EARS (`When`/`While`/`If ... then`, a named responsible component, and `SHALL`). Resolution status and evidence tier appear outside the requirement sentence. `SHALL` expresses draft behavior, not stakeholder approval. `RESOLVED` means the specification ambiguity has a concrete resolution; it does not mean implemented or tested. `PROVISIONAL` identifies a reversible proposed default; `APPROVAL_REQUIRED` and `BLOCKED_SCOPE_ONLY` identify the affected activation boundary. Evidence tiers A/B/C/D are defined in section 12 and are distinct from the historical [A] assumption tag.
 
 ### Assumptions register (validated 2026-12-02; see `11-gap-analysis-and-research.md`)
 
@@ -83,7 +95,7 @@ Keywords MUST / SHOULD / MAY follow RFC 2119.
 | A-5 | 1Password's integration is built on 1Password for Agents with its browser extension filling (Agentic Autofill); Grok Bot wraps it. | **Confirmed [V].** |
 | A-6 | Bitwarden's browser extension has **no public API** for "fill item X into this tab on behalf of a remote agent". | **Confirmed [V] (G-04):** Open issue #167 (2026-11-30). ADR-2 F1 required for MVP; F2 slot retained. |
 | A-7 | Agent Access v0 has no write operations (credential-create/update). | **Confirmed [V]:** Listed under `protocol-v0.md` §5.4 Open items. |
-| A-8 | Headless approval with no human is not possible without a Bitwarden-side policy engine. | **Partially updated [V] (G-04):** `aac listen` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`) in TUI, but no headless/persistent mode yet (#147–#149, #156, #163). Routines remain attended in MVP. |
+| A-8 | Every successful response proves a fresh human approval. | **False / activation gate (RES-01):** `aac listen` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`); protocol v0 does not distinguish cached from fresh approval. A visible chat card, low request rate, or fast/slow response is not proof. Routines remain attended; production activation requires a validated enforcement mechanism preserving SEC-2. |
 | A-9 | Free Bitwarden accounts work with `bw` and thus with Agent Access. | **Confirmed [V] (G-03):** Works for logins AND raw `login.totp` extraction (`bitwarden.rs` uses `bw get item`, not Premium-only `bw get totp`). |
 | A-10 | Bitwarden cloud rate limits are unverified. | **Resolved [V] (G-14):** Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. SpaceXAI must add rate limits to its self-hosted `ap-relay`. |
 

@@ -1,5 +1,7 @@
 # 6. Tool contracts
 
+Status: **DRAFT v3 proposal**. New rules below are proposed contract repairs, not evidence of implementation or approval. Strict SEC-2 remains a release gate; protocol v0 alone does not prove that a response followed a fresh human prompt.
+
 Namespace: `cursor.keychain` (same as 1Password). JSON Schema draft 2020-12. All tool results are JSON objects. Tools mirror 1Password names; new ones are marked **NEW**; changed ones are **EXTENDED** (additive, backward compatible).
 
 | Tool | Status | Mirrors |
@@ -16,20 +18,21 @@ Namespace: `cursor.keychain` (same as 1Password). JSON Schema draft 2020-12. All
 
 Every result is one of:
 
-```json
+```text
 { "ok": true, "...": "tool-specific" }
 { "ok": false, "error": { "code": "APPROVAL_DENIED", "message": "string, no secrets", "retryable": false, "next_action": "use_secure_form" } }
 ```
 
-Schema for the error object (`$id: grokbot:keychain/error`):
+Schema for the error object:
 
 ```json
 {
+  "$id": "grokbot:keychain/error",
   "type": "object",
   "required": ["code", "message", "retryable", "next_action"],
   "additionalProperties": false,
   "properties": {
-    "code": { "$ref": "#/$defs/ErrorCode" },
+    "code": { "$ref": "grokbot:keychain/error-code" },
     "message": { "type": "string", "maxLength": 300 },
     "retryable": { "type": "boolean" },
     "retry_after_s": { "type": "integer", "minimum": 1 },
@@ -63,7 +66,7 @@ Schema for the error object (`$id: grokbot:keychain/error`):
 | `APPROVAL_DENIED` | User rejected | no | use_secure_form |
 | `APPROVAL_TIMEOUT` | No decision within timeout | yes | use_secure_form |
 | `CREDENTIAL_NOT_FOUND` | No matching item | no | use_secure_form |
-| `CREDENTIAL_AMBIGUOUS` | Several matches and no selection possible | yes | retry (with keywords) |
+| `CREDENTIAL_AMBIGUOUS` | Several matches and no selection possible; retry with keywords | yes | retry |
 | `HOST_MISMATCH` | Active page / credential URI origin differs from grant | no | navigate_to_form |
 | `GRANT_GONE` | Unknown, consumed, or executor lost it | no | re_request_logins |
 | `GRANT_EXPIRED` | TTL passed | no | re_request_logins |
@@ -77,6 +80,19 @@ Schema for the error object (`$id: grokbot:keychain/error`):
 | `SIGNUP_ALREADY_COMPLETED` | Regeneration refused after sign-up completed | no | ask_user |
 | `PROTOCOL_ERROR` | Malformed/unknown message, version mismatch | yes | use_secure_form |
 | `INTERNAL` | Unexpected | yes | use_secure_form |
+| `FILL_IN_PROGRESS` | Another operation owns this grant or browser | yes | none |
+| `SUBMISSION_UNKNOWN` | Submission may have happened; automatic replay is unsafe | no | ask_user |
+| `APPROVAL_POLICY_UNVERIFIED` | Fresh per-release human approval cannot be established for the configured client | no | use_secure_form |
+
+### 6.0.1 Authenticated execution context (proposed)
+
+The Tool Service supplies `user_id`, `conversation_id`, `agent_id`, and `browser_id` from the authenticated runtime, never from tool parameters or page content. Grant operations are scoped to that exact tuple; an opaque `entry_id` is not authorization. A grant outside that tuple returns `GRANT_GONE` without host, state, owner, or existence details. A connection outside `user_id` returns `NOT_CONNECTED`. The executor repeats these checks using authenticated backend context. Settings operations require the signed-in connection owner; they are not agent tools. A pending disconnect fences requests and fills with `CONNECTION_REVOKED`; Settings shows cleanup pending and never claims verified erasure until acknowledgment.
+
+Status: **PROVISIONAL** (contract design; validation in the test plan).
+- **CT-AUTH-1:** When a caller supplies a grant outside its authenticated execution context, the Tool Service shall reject the operation with `GRANT_GONE` before issuing a protocol request or browser input.
+- **CT-SECRET-1:** Before returning an executor result, the Fill Executor shall validate its allow-listed metadata against the credential values it holds and replace a rejected result with the constant `INTERNAL` error.
+
+Value-aware filtering runs inside the executor, before zeroization, and includes its errors and callbacks. The backend applies schema/field allow-lists only; no plaintext values or comparison dictionary cross the boundary. This filter is defense in depth, not a promise to detect arbitrary encodings or page-reflected content. Stock v0 clients with unverified approval policy return `APPROVAL_POLICY_UNVERIFIED` for real-vault requests; fake-client/sample-data tests can run with an explicit test fixture policy, never a production bypass.
 
 ## 6.1 GetCredentialProviderStatus (EXTENDED)
 
@@ -109,6 +125,7 @@ Output schema:
           "guidance": { "enum": ["use", "offer_connect", "do_not_offer", "wait_user_client", "reconnect", "unavailable"] },
           "user_client_online": { "type": ["boolean", "null"], "description": "null when relay does not support peer presence (G-01)." },
           "requires_human_approval": { "type": "boolean", "description": "true for Bitwarden MVP; used to warn routine authors (AC-12.4, G-20)." },
+          "paused_until": { "type": ["string", "null"], "format": "date-time", "description": "Denial-protection pause for new requests only; null when inactive." },
           "connections": {
             "type": "array",
             "maxItems": 5,
@@ -137,7 +154,7 @@ Routing algorithm (normative):
 2. Candidates = providers with `guidance == "use"`. If one -> `use_provider:<it>`. If two -> use per-user `preferred_provider` if set, else `onepassword` (existing behaviour), tie-breaker documented in `instructions`.
 3. Else if a provider has `guidance == "offer_connect"` and the user has said they use it (stored per-user flag `uses_<provider>`), -> `offer_connect:<provider>`.
 4. Else `secure_form`.
-`degraded` Bitwarden (UserClient offline) is not a candidate; `instructions` MUST say "Bitwarden is connected but the user's Bitwarden app is offline; ask the user to open it, or use the Secure Form".
+`degraded`, paused, or approval-policy-unverified Bitwarden is not a candidate (`guidance:unavailable` for the latter two). Instructions identify the actual cause: peer offline -> open the UserClient or use Secure Form; relay unavailable -> wait/retry or use Secure Form; denial pause -> owner Settings/remaining pause; unverified approval policy -> Secure Form because the configured client is unsupported. Do not describe a pause or unverified policy as an offline app. Unknown presence on a healthy stock relay is not proof of offline status.
 
 ## 6.2 RequestBitwardenConnect (NEW)
 
@@ -168,10 +185,10 @@ Output:
   }
 }
 ```
-Errors: `FEATURE_DISABLED`, `INVALID_ARGUMENT`, `RATE_LIMITED` (card offered > 1 per conversation).
+Errors: `FEATURE_DISABLED`, `INVALID_ARGUMENT`, `RATE_LIMITED` (card offered > 1 per conversation). An explicit retry after failed pairing reuses the owner-bound `unconnected` metadata row with new keys and pairing generation. MVP permits one active Bitwarden connection per user: a concurrent/repeated Connect reuses the pending card/connection; a degraded connection is repaired or disconnected rather than creating a second pairing. Explicit user retry after a failed card is permitted and does not count as another unsolicited offer. A declined/not-using preference is enforced server-side for unsolicited offers; a direct owner setup request may still open the card.
 Resume event (system message to agent, not a tool result): `{"type":"credential_provider_connected","provider":"bitwarden","connection_id":"bwc_..."}` or `{"type":"credential_provider_connect_failed","provider":"bitwarden","code":"PAIRING_FAILED"}`.
 
-Card content requirements (UI): title "Connect Bitwarden"; steps 1) install/open Bitwarden Agent Access client (`aac listen` today), 2) copy the pairing token it prints, 3) paste into the secure field; disclosure text: "Grok Bot's secure fill component receives a login only after you approve it in Bitwarden, keeps it in memory for up to 5 minutes, and never shows it to the AI."
+Card content requirements (UI): title "Connect Bitwarden"; steps 1) install/open Bitwarden Agent Access client using the exact managed `--relay` endpoint shown in Settings (`aac listen` today for sample-data validation), 2) copy the pairing token it prints, 3) paste into the secure field; disclosure text: "Grok Bot's secure fill component receives a login only after you approve it in Bitwarden, keeps it in memory for up to the displayed credential TTL (5 minutes by default, at most 15 minutes), and never shows it to the AI."
 
 ## 6.3 SetBitwardenPreference (NEW)
 
@@ -237,37 +254,48 @@ Output (immediate):
   }
 }
 ```
+Each valid login binds the authenticated browser and agent context at creation. `website` outputs contain the normalized origin only. Reject userinfo, fragments containing secrets, malformed ports, and forbidden hosts before logging; validate URL semantics beyond the schema pattern.
+
 Partial failure rule: if some logins fail validation (e.g. one host mismatch) the call still returns `ok:true` with those grants in `state:"error"`; if **all** fail return `ok:false` with the first error.
 
-Approval note (asynchronous message delivered to the agent when every grant is terminal, or on each change if the runtime supports streaming; MUST contain no secrets):
+Approval note (mandatory per-grant state-change notification; never wait for the rest of the batch; MUST contain no secrets):
 ```json
 {
   "type": "object",
-  "required": ["type", "provider", "request_id", "results"],
+  "required": ["type", "provider", "request_id", "event_id", "results"],
   "additionalProperties": false,
   "properties": {
     "type": { "const": "credential_approval" },
     "provider": { "const": "bitwarden" },
     "request_id": { "type": "string" },
+    "event_id": { "type": "string", "description": "Opaque durable notification id for delivery deduplication." },
     "results": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["entry_id", "website", "state"],
+        "required": ["entry_id", "website", "state", "revision"],
         "additionalProperties": false,
         "properties": {
           "entry_id": { "type": "string" },
           "website": { "type": "string" },
-          "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "cancelled", "error"] },
+          "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "cancelled", "error", "expired", "revoked", "consumed"] },
+          "revision": { "type": "integer", "minimum": 1 },
+          "expires_at": { "type": "string", "format": "date-time", "description": "Absolute server deadline; required by the behavioral contract when state is granted." },
           "expires_in_s": { "type": "integer", "description": "present when granted" },
-          "error_code": { "$ref": "#/$defs/ErrorCode" }
+          "error_code": { "$ref": "grokbot:keychain/error-code" }
         }
       }
     }
   }
 }
 ```
-Behavioural rules: duplicate websites in one call -> `INVALID_ARGUMENT`. `repick:true` for a website with an existing grant discards it first and **bypasses** the 30 s idempotency window (G-19). Request sending is idempotent per `(conversation_id, website_origin, keywords_hash, 30 s)` window: a repeat call within the window while pending returns the same `entry_id`.
+Notification delivery is at least once. Persist the grant state/revision and metadata-only outbox event in one DB transaction; deliver only to the authenticated originating conversation/agent, deduplicate `event_id`, and ignore lower/equal revisions per grant. Recheck state and absolute expiry before dispatch: replace a stale `granted` event with the current `expired`/`revoked`/`consumed` snapshot at its newer revision; never extend TTL for delivery. A granted result includes `expires_at`; `expires_in_s` is advisory remaining time at dispatch. Immediately before resuming the agent, the trusted receiving runtime rechecks current grant state/expiry against server time and suppresses a stale granted announcement. The model never uses a relative countdown as authorization. On executor restart reconcile in-flight grants with an unresolved persisted submission intent as `consumed` (`SUBMISSION_UNKNOWN`); reconcile other lost granted credentials as `revoked` (`GRANT_GONE`) and abandoned pending requests as `error` (`GRANT_GONE`), then enqueue those updates; do not silently resend. A final batch summary is optional and contains current states only. No notification is sent into an ended conversation; state/audit cleanup still occurs.
+
+A previous `APPROVAL_DENIED` for this origin in the same authenticated task blocks re-request before any protocol send unless the Tool Service has a new direct owner-message authorization for that retry. Agent text, page content, repick and keyword changes do not clear denial.
+
+An `id` query for `repick:false` may reuse a previously approved item only while its credential ID is still inside a live executor grant in this same authenticated context. After consume/expiry/restart, fall back to a new domain/search request and fresh selection; never persist vault item IDs to preserve this optimization.
+
+Behavioural rules: duplicate websites in one call -> `INVALID_ARGUMENT`. `repick:true` only discards matching grants in the same authenticated context before requesting anew and **bypasses** the 30 s idempotency window (G-19). Request sending is idempotent per `(user_id, conversation_id, agent_id, browser_id, connection_id, website_origin, keywords_hash, 30 s)` window: a repeat call within the window while pending returns the same `entry_id`.
 
 ## 6.5 FillCredential (EXTENDED)
 
@@ -284,7 +312,7 @@ Input (new fields optional; defaults reproduce current behaviour):
     "site": { "type": "string", "description": "Exact URL computerUse reports for the open sign-in page." },
     "mode": { "enum": ["auto", "username_only", "password_only", "totp_only", "fill_new_password"], "default": "auto" },
     "submit": { "type": "boolean", "default": true },
-    "complete": { "type": "boolean", "default": true, "description": "Zeroize the credential after this fill. Defaults to true for auto/fill_new_password; ignored (kept granted) for username_only unless explicitly needed. Set true on the final step (password_only/totp_only) to zeroize (G-18)." }
+    "complete": { "type": "boolean", "description": "Effective default: false for username_only, true otherwise. Explicit true consumes even username_only; false retains until TTL. Set false on intermediate password steps before a later TOTP step." }
   }
 }
 ```
@@ -304,15 +332,20 @@ Output:
   }
 }
 ```
-Execution contract (normative):
-1. Resolve grant; `GRANT_GONE` if missing/consumed; `GRANT_EXPIRED` if past TTL; `GRANT_PENDING` if pending. Verify `mode` matches grant `kind` (e.g., `fill_new_password` requires `kind:"new_login"`; mismatch -> `INVALID_ARGUMENT`, G-21). Verify required credential fields exist (e.g., missing `password` in `auto`/`password_only` -> `FILL_FAILED`, G-08).
-2. Read active tab URL via browser hook (not from `site` alone; `site` is a hint/disambiguator). Verify SEC-6 (`HOST_MISMATCH` / `INSECURE_ORIGIN` / `PAGE_NOT_ACTIVE`).
-3. Detect page type; method picker/SSO-only -> `UNSUPPORTED_PAGE`.
-4. Locate fields by autocomplete attributes (`username`, `current-password`, `new-password`, `one-time-code`), input types, labels; top frame (and same-origin iframes) including open Shadow DOM roots (G-12).
-5. Type via CDP `Input.insertText` on focused elements (or native `HTMLInputElement.prototype.value` setter + bubbling `input`/`change` events for React/Vue/Angular controlled inputs, G-12) and submit via submit button, else Enter.
-6. If `complete` is true and `mode` is not `username_only`: zeroize and set `consumed` (G-18).
-7. Mask during fill: set a "fill-in-progress" flag so screenshot/DOM-snapshot hooks blank the form fields for the agent.
-8. Return result with names only.
+Execution contract (proposed normative order; Bitwarden path only):
+1. Authenticate and authorize the context in 6.0.1. Resolve the grant; an owner-authorized grant marked `SUBMISSION_UNKNOWN` returns that same non-retryable error before the generic consumed check, preserving `next_action:ask_user`. Otherwise return `GRANT_GONE` if missing/consumed/revoked, `GRANT_EXPIRED` if expired, `GRANT_PENDING` if pending/pending_creation. Validate mode/kind and required fields before input. Atomically claim the grant operation and acquire exclusive control of its authenticated browser; if either is busy return `FILL_IN_PROGRESS` without typing or queuing. All broker-mediated agent input/navigation in that browser waits or fails while the fill owns control.
+2. Bind the active browser target, frame, and document identity from the trusted browser hook. `site` is a hint, never authority. Verify the grant's browser and exact HTTPS origin; top frame or same-origin frame only. A changed target/document cancels the operation; cross-origin change returns `HOST_MISMATCH`. Revalidate document identity/origin before every credential input and before submission; never type into the newly active document after a navigation.
+3. Activate screenshot, DOM, accessibility-tree, and value-attribute redaction **before** locating or focusing any credential field. Password inputs stay redacted outside fill windows. Keep every field that receives a secret marked sensitive until cleared or its document is destroyed; if redaction cannot be guaranteed, withhold snapshots rather than expose values.
+4. Detect method picker/SSO-only pages (`UNSUPPORTED_PAGE`). Locate fields using autocomplete, types, labels and open Shadow DOM (G-12). Password and confirm-password values may enter only an enabled `input` with computed `type="password"`; reject hidden/readonly/non-password or ambiguous targets without typing that value. Resolve the form's submission target and refuse a cross-origin or non-HTTPS action (`HOST_MISMATCH`/`INSECURE_ORIGIN`) and any GET-method credential submission (`UNSUPPORTED_PAGE`) before typing. Recheck focus on each resolved element.
+5. Type via CDP `Input.insertText` or the native setter plus events. Submit once via the resolved button or Enter only if `submit:true`. Persist metadata marking submission intent and `submission_outcome:pending` before sending the browser submit action; record `acknowledged` on acknowledgment or `not_submitted` on a proven no-submit failure. Retain the intent timestamp for conservative P2 regeneration even after a known outcome. If dispatch may have occurred but acknowledgement is lost, return `SUBMISSION_UNKNOWN`, consume/zeroize the grant, and never retry automatically. `submitted:true` means the browser acknowledged the submission action, never that sign-in succeeded.
+6. If `submit:false` or submission definitely fails, clear credential values before releasing browser control; keep their redaction marks until clearing is confirmed. `submitted:false` is a known no-submit outcome. If cleanup cannot be confirmed, withhold that document's snapshots and return `FILL_FAILED`. Effective `complete` is false for `username_only`, true otherwise when omitted; explicit `complete:true` consumes any mode. False retains executor buffers only until the original TTL, never browser residue.
+7. Filter metadata inside the executor before zeroization; apply TTL/disconnect/conversation-end cancellation before further browser input. Consume/zeroize if complete, uncertain, or the operation became unsafe after input. Release browser/grant ownership in all paths. Return field names only. A pre-input rejection preserves a valid grant; a failure after partial input consumes it unless a completed `complete:false` step explicitly retains it.
+
+Status: **PROVISIONAL** (technical design; no runtime validation claimed).
+- **CT-FILL-1:** While a fill operation owns a browser, the browser broker shall reject competing credential fills with `FILL_IN_PROGRESS` before they emit input.
+- **CT-FILL-2:** If the pinned document changes before credential input, then the Fill Executor shall stop the operation without typing into the replacement document.
+- **CT-SUBMIT-1:** If submission acknowledgement is lost after dispatch may have occurred, then the Fill Executor shall return `SUBMISSION_UNKNOWN` without replaying submission.
+- **CT-NOTIFY-1:** When a grant changes state, the notification service shall enqueue its state and revision without waiting for other grants in the batch.
 
 ## 6.6 RequestBitwardenSaveLogin (NEW, P2; requires D-3)
 
@@ -320,13 +353,16 @@ Input:
 ```json
 {
   "type": "object",
-  "required": ["site", "username"],
+  "oneOf": [
+    { "required": ["site", "username_ref"], "not": { "required": ["regenerate_for"] } },
+    { "required": ["regenerate_for"], "not": { "anyOf": [{ "required": ["site"] }, { "required": ["username_ref"] }, { "required": ["password_rules"] }, { "required": ["title"] }, { "required": ["collection_hint"] }, { "required": ["connection_id"] }] } }
+  ],
   "additionalProperties": false,
   "properties": {
     "site": { "type": "string", "pattern": "^https://", "maxLength": 2083, "description": "The https sign-up page." },
-    "username": { "type": "string", "minLength": 1, "maxLength": 254 },
-    "title": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Defaults to host." },
-    "password": {
+    "username_ref": { "type": "string", "minLength": 1, "description": "Opaque owner/conversation-bound Secure Form field reference, resolved only inside the executor; no username value enters tool arguments. This secure ingress adapter is proposed and requires platform capability validation." },
+    "title": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Non-secret proposed title; defaults to host. Never returned to the model from a vault response." },
+    "password_rules": {
       "type": "object", "additionalProperties": false,
       "properties": {
         "length": { "type": "integer", "minimum": 8, "maximum": 64, "default": 16 },
@@ -337,12 +373,48 @@ Input:
       }
     },
     "collection_hint": { "type": "string", "maxLength": 60, "description": "Shown to the user as a suggestion; user picks in Bitwarden." },
-    "regenerate_for": { "type": "string", "pattern": "^bwg_", "description": "Only when the page rejected the password before the account exists." },
+    "regenerate_for": { "type": "string", "pattern": "^bwg_", "description": "Replacement allowed only before any submission intent exists; otherwise SIGNUP_ALREADY_COMPLETED (conservative, not proof of account creation)." },
     "connection_id": { "type": "string" }
   }
 }
 ```
-Output: `{ "ok": true, "request_id": "bwr_...", "entry_id": "bwg_...", "state": "pending_creation" | "created" }` plus asynchronous note `{"type":"credential_save_result","entry_id","state":"created"|"denied"|"timed_out"|"error","error_code"?}`. Password policy equals the generator semantics at https://bitwarden.com/help/generator/ (length/classes); implemented locally in the executor using a CSPRNG (no agent input of any password).
+Output schema:
+```json
+{
+  "type": "object",
+  "required": ["ok", "request_id", "entry_id", "state"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": { "const": true },
+    "request_id": { "type": "string", "pattern": "^bwr_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "entry_id": { "type": "string", "pattern": "^bwg_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "state": { "const": "pending_creation" }
+  }
+}
+```
+Asynchronous save note schema (delivery/authorization/revision rules in 6.4 apply):
+```json
+{
+  "type": "object",
+  "required": ["type", "provider", "request_id", "event_id", "entry_id", "revision", "state"],
+  "additionalProperties": false,
+  "properties": {
+    "type": { "const": "credential_save_result" },
+    "provider": { "const": "bitwarden" },
+    "request_id": { "type": "string" },
+    "event_id": { "type": "string" },
+    "entry_id": { "type": "string" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "state": { "enum": ["created", "denied", "timed_out", "cancelled", "error"] },
+    "error_code": { "$ref": "grokbot:keychain/error-code" }
+  }
+}
+```
+ The save event uses `created` as a vault-write outcome; the associated `kind:new_login` grant moves `pending_creation -> granted`, so `FillCredential` uses the ordinary granted-state checks. A denial/timeout/error zeroizes the generated value.
+
+`regenerate_for` is an alternative input containing only that field. Authorize the metadata first. If any submission intent is recorded, return `SIGNUP_ALREADY_COMPLETED` before generic consumed/expired handling and ask the user to verify account state. The code means regeneration is unsafe, not that Grok Bot proved account creation. Otherwise resolve the owner-bound site, secure username reference, and generation rules from the still-live unsubmitted grant, never from new model parameters; a consumed/expired/lost grant returns `GRANT_GONE`/`GRANT_EXPIRED`. Replacing an unsubmitted vault item requires a separately approved update/create capability and fresh human approval; if unavailable return `FEATURE_UNAVAILABLE`, retaining the previous item. Never delete or overwrite a usable credential based only on an agent-reported page rejection.
+
+Password policy equals the generator semantics at https://bitwarden.com/help/generator/ (length/classes); implemented locally in the executor using a CSPRNG (no agent input of any password).
 
 ## 6.7 `sign-in` skill change (normative text delta)
 
@@ -350,7 +422,7 @@ Replace step 2 ("1Password") with:
 
 > 2. Password manager: at a username-and-password login that no saved Vault login fits, call `GetCredentialProviderStatus`. Follow its `route`:
 >    - `use_provider:onepassword` -> `RequestOnePasswordLogins` then `FillCredential`.
->    - `use_provider:bitwarden` -> wait for any login redirect to settle on the actual sign-in form URL (G-12), then `RequestBitwardenLogins` then `FillCredential`. Wait for the approval note; do not call `FillCredential` on a pending `entry_id`. On `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, or `CREDENTIAL_NOT_FOUND`, go to step 3.
+>    - `use_provider:bitwarden` -> wait for any login redirect to settle on the actual sign-in form URL (G-12), then `RequestBitwardenLogins` then `FillCredential`. Wait for the approval note; do not call `FillCredential` on a pending `entry_id`. On `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, `CREDENTIAL_NOT_FOUND`, or `APPROVAL_POLICY_UNVERIFIED`, go to step 3. On `FILL_IN_PROGRESS`, await the current fill result rather than issuing another fill; on `SUBMISSION_UNKNOWN`, inspect the page through the redacted browser view and ask the user before starting another sign-in attempt.
 >    - `offer_connect:<provider>` -> offer the matching Connect card once, only if the user told you they use it.
 >    - `secure_form` -> step 3.
 >    Never mention a provider the user has not said they use. To the user say "Bitwarden approved it and Grok Bot filled it".
@@ -363,8 +435,53 @@ One-time codes: add "when Bitwarden filled the code (`mode:totp_only`) you are d
 
 ## 6.8 Settings and card UI contract (non-tool)
 - Settings > Connect apps: row "Bitwarden" with states Not connected / Connected / Reconnect needed; actions Connect, Disconnect; detail pane shows label, paired date, last used, audit list, relay URL (advanced), pairing method. Use plain text "Bitwarden" (never "BitWarden") and a generic vault/key icon until Bitwarden trademark/logo clearance (D-6, G-13) is obtained; include attribution *"Bitwarden is a trademark of Bitwarden, Inc."*
+- Owner-only Settings operation `setPreferredProvider{preferred_provider:null|"onepassword"|"bitwarden"}` atomically clears the user's previous preference and sets at most one new preference. This operation is not exposed as an agent tool. If the preferred provider is unusable, routing still selects another usable candidate. `SetBitwardenPreference` remains limited to declined/uses flags.
+- Denial protection is orthogonal to connection state: `paused_until` prevents new credential requests using `RATE_LIMITED`, `next_action:retry_after`, and `retry_after_s`; existing granted fills retain normal TTL/authorization checks. **PROVISIONAL test/default candidate, owner approval required before activation:** fifth `APPROVAL_DENIED` decision in a sliding 600 s window pauses requests for 600 s. Other failures do not count. Expiry clears the pause; owner Settings Resume clears the window/pause and audits the action. Agent retry never resumes it early.
+- Cancel targets explicit request/grant IDs in the owner's conversation, is idempotent, abandons pending protocol IDs, and locally zeroizes/revokes any still-live granted members of that request. It cannot undo completed submission or a remote vault release. No cancellation protocol message is invented for v0.
 - Deep link `grokbot://app/v1/plugin/native?id=bitwarden`.
 - Chat companion card while pending: "Waiting for your approval in Bitwarden for <host> (reason: <reason>)" with Cancel, timer to timeout. Plain text only (SEC-14).
 
-## 6.9 Shared `$defs`
-`ErrorCode` is the string enum of every code in the table in 6.0 (exactly those strings). IDs are ULID (Crockford base32, 26 chars) with prefixes: `bwc_` connection, `bwr_` request, `bwg_` grant, `bwa_` audit event.
+## 6.9 Shared schemas
+
+Register the two absolute `$id` schemas in 6.0 and below before validating references in other schema blocks. No unresolved local `$defs` reference is implied. `ErrorCode` contains exactly the catalogue strings:
+
+```json
+{
+  "$id": "grokbot:keychain/error-code",
+  "type": "string",
+  "enum": [
+    "FEATURE_DISABLED",
+    "FEATURE_UNAVAILABLE",
+    "INVALID_ARGUMENT",
+    "INSECURE_ORIGIN",
+    "NOT_CONNECTED",
+    "CONNECTION_REVOKED",
+    "CONNECTION_AMBIGUOUS",
+    "PAIRING_FAILED",
+    "RELAY_UNAVAILABLE",
+    "USER_CLIENT_OFFLINE",
+    "USER_CLIENT_LOCKED",
+    "APPROVAL_DENIED",
+    "APPROVAL_TIMEOUT",
+    "CREDENTIAL_NOT_FOUND",
+    "CREDENTIAL_AMBIGUOUS",
+    "HOST_MISMATCH",
+    "GRANT_GONE",
+    "GRANT_EXPIRED",
+    "GRANT_PENDING",
+    "PAGE_NOT_ACTIVE",
+    "UNSUPPORTED_PAGE",
+    "NO_LOGIN_FORM",
+    "FILL_FAILED",
+    "TOTP_UNAVAILABLE",
+    "RATE_LIMITED",
+    "SIGNUP_ALREADY_COMPLETED",
+    "PROTOCOL_ERROR",
+    "INTERNAL",
+    "FILL_IN_PROGRESS",
+    "SUBMISSION_UNKNOWN",
+    "APPROVAL_POLICY_UNVERIFIED"
+  ]
+}
+```
+ IDs are ULID (Crockford base32, 26 chars) with prefixes: `bwc_` connection, `bwr_` request, `bwg_` grant, `bwa_` audit event.

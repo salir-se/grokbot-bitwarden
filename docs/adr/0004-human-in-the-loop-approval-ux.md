@@ -2,6 +2,7 @@
 
 **Date**: 2026-12-02
 **Status**: Proposed
+**Revision**: DRAFT v3 alignment; proposed behavior, not an accepted decision or production authorization.
 **Technology Radar**: TRIAL
 **Supersedes**: None
 **Superseded by**: None
@@ -51,7 +52,7 @@ Specifically:
 ## Consequences
 
 ### Positive Consequences
-- **Strong Out-of-Band Security**: Approval occurs strictly on the device holding the unlocked vault, eliminating in-chat approval spoofing and prompt-injection escalation.
+- **Out-of-Band Decision Boundary**: Decisions occur on the device holding the unlocked vault; satisfying fresh-human consent still requires the release gate below and is not implied by device location.
 - **Compensates for Protocol v0 Gap**: The companion card restores user visibility into *why* an agent is requesting a login before Bitwarden adds native `purpose` metadata.
 - **Predictable Agent Fallback**: Explicit `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, and `cancelled` terminal states drive >= 95% fallback completion via Secure Form.
 
@@ -62,11 +63,12 @@ Specifically:
 
 ### Neutral Consequences
 - **Forward Compatibility with Upstream `purpose` Field**: Once Bitwarden adds `purpose` to `CredentialRequest` (D-3), Grok Bot will populate it directly from the validated `goal`/`reason` fields alongside the companion card.
-- **UserClient-Side `ApprovalCache` Compatibility**: If a user opts into `aac listen`'s local in-memory `AutoApprove { minutes }` in their own TUI, that policy remains strictly UserClient-controlled and transparent to Grok Bot.
+- **UserClient-Side `ApprovalCache` Conflict**: Stock `aac listen` can release a cached approval without a new prompt. This conflicts with SEC-2 even though the cache is user-controlled. Protocol v0 does not carry trustworthy evidence distinguishing a fresh prompt from policy/cache approval. Onboarding instructions, companion cards, rate limits, and quick-response timing cannot prove fresh approval. Production remains disabled until a reviewed UserClient/transport arrangement demonstrably enforces a fresh explicit human decision for each release; sample-only protocol work can proceed.
 
 ## Implementation Requirements
 
 ### Immediate Tasks
+- [ ] Security owner validates a pinned UserClient arrangement that enforces fresh per-request human decisions; record review evidence and negative tests for timed-cache/policy bypass before production activation. No such validation is asserted by this draft.
 - [ ] Build companion approval card UI showing `n of m` progress, plain-text `host`/`reason` (SEC-14), generic icon + "Bitwarden" text (G-13), and Cancel button.
 - [ ] Add `"cancelled"` to the approval note `results[].state` enum (§6.4, G-16) and `"requires_human_approval": true` to `GetCredentialProviderStatus` (§6.1, G-20).
 - [ ] Enforce 180 s Fill Executor approval timer, no auto-retry on deny, and `sign-in` skill fallback routing to Secure Form.
@@ -90,7 +92,7 @@ Specifically:
 - [Bitwarden Agent Access Issue #166: Mobile/web approval without persistent Terminal](https://github.com/bitwarden/agent-access/issues/166)
 - [Bitwarden Agent Access `listen.rs` (`ApprovalCache`)](https://github.com/bitwarden/agent-access/blob/main/crates/ap-cli/src/command/listen.rs)
 - [Bitwarden Brand & Trademark Guidelines](https://bitwarden.com/brand/)
-- [Spec Pack: `08-adrs.md` (ADR-4), `06-tool-contracts.md` (§6.4, §6.8), `11-gap-analysis-and-research.md` (G-04, G-05, G-13, G-16, G-20)](../../bitwarden-grokbot/11-gap-analysis-and-research.md)
+- [Spec Pack: `08-adrs.md` (ADR-4), `06-tool-contracts.md` (§6.4, §6.8), `11-gap-analysis-and-research.md` (G-04, G-05, G-13, G-16, G-20)](../spec/11-gap-analysis-and-research.md)
 
 ---
 

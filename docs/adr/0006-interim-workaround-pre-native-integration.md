@@ -2,6 +2,7 @@
 
 **Date**: 2026-12-02
 **Status**: Proposed
+**Revision**: DRAFT v3 alignment; proposed behavior, not an accepted decision or production authorization.
 **Technology Radar**: ADOPT
 **Supersedes**: None
 **Superseded by**: None
@@ -36,7 +37,7 @@ Currently, `bw` CLI is installed on the box but intentionally unauthenticated, a
 
 ## Decision
 
-We will adopt a **zero-risk interim operating standard** until SpaceXAI ships native Bitwarden support (ADR-001 through ADR-009):
+We will adopt a **bounded interim operating standard** until SpaceXAI ships native Bitwarden support (ADR-001 through ADR-009):
 
 1. **Website Logins & Sign-Ups**: Use Grok Bot Vault (`Vault save kind:"login"` for generated passwords and Vault fill refs) and Secure Form (`RequestUserForm`) per the existing `sign-in` skill. Explicitly prohibit placing Bitwarden master passwords, `BW_SESSION` tokens (guarded by the 88-char Base64 chat redaction heuristic in G-07), or `bw serve` daemons on the agent box.
 2. **Shared Human-Managed Store**: Keep the "Salir bot" Bitwarden organization as the human-managed source of truth, accessed manually via the Bitwarden web vault using Vault fill refs for secret notes, with zero automated CLI unlocking.
@@ -47,7 +48,7 @@ We will adopt a **zero-risk interim operating standard** until SpaceXAI ships na
 ## Consequences
 
 ### Positive Consequences
-- **Zero Expanded Attack Surface**: Preserves all zero-plaintext invariants while native infrastructure is built.
+- **No Unlocked CLI Added to Shared Box**: Keeps the prohibited vault-session shortcut out of the interim workflow; existing Vault/browser controls retain their existing trust assumptions.
 - **Immediate Productivity**: Unblocks Marketing - Distro Bot sign-ups and Salir operations today with zero engineering wait time.
 - **De-Risks Native Implementation**: Local `aac` lab testing surfaces upstream quirks (like G-02 and G-04) before production rollout.
 
@@ -77,11 +78,11 @@ We will adopt a **zero-risk interim operating standard** until SpaceXAI ships na
 
 ## References
 
-- [Spec Pack: `08-adrs.md` (ADR-6)](../../bitwarden-grokbot/08-adrs.md)
-- [Spec Pack: `10-interim-and-feature-request.md`](../../bitwarden-grokbot/10-interim-and-feature-request.md)
-- [Spec Pack: `11-gap-analysis-and-research.md` (G-04, G-07)](../../bitwarden-grokbot/11-gap-analysis-and-research.md)
+- [Spec Pack: `08-adrs.md` (ADR-6)](../spec/08-adrs.md)
+- [Spec Pack: `10-interim-and-feature-request.md`](../spec/10-interim-and-feature-request.md)
+- [Spec Pack: `11-gap-analysis-and-research.md` (G-04, G-07)](../spec/11-gap-analysis-and-research.md)
 - [Bitwarden Agent Access Repository (Alpha Warning)](https://github.com/bitwarden/agent-access)
 
 ---
 
-*Establishes Grok Bot Vault, Secure Form, and non-production local `aac` testing as the mandatory zero-risk interim operating standard until native Bitwarden support ships.*
+*Establishes Grok Bot Vault, Secure Form, and non-production local `aac` testing as the mandatory bounded interim operating standard until native Bitwarden support ships.*

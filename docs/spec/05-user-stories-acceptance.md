@@ -2,21 +2,25 @@
 
 Format: Given / When / Then. IDs `US-n` and `AC-n.m`. Phase in brackets. "Fixture" names are defined in `09-test-plan.md`.
 
+Decision status: **DRAFT v3 — proposed acceptance specification.** These scenarios describe tests to implement; none are claimed executed. Production scenarios assume the SEC-2 approval-profile gate has been satisfied; stock `aac` tests use sample credentials and establish compatibility limitations only.
+
 ## US-1 Connect Bitwarden [M]
 As an owner, I want to connect Bitwarden once so agents can sign in with my approval.
 - AC-1.1 Given Bitwarden is not connected and the user said they use Bitwarden, When the agent calls `RequestBitwardenConnect`, Then a Connect card is shown, the tool returns `{ok:true,status:"card_shown"}` and the turn is NOT ended.
-- AC-1.2 Given the card is shown, When the user starts the UserClient, pastes the PSK token in the secure field and submits, Then the Noise handshake completes, connection state becomes `connected`, the agent is auto-resumed, and `GetCredentialProviderStatus` reports bitwarden `connected` with `user_client_online:true`.
+- AC-1.2 Given the card is shown and the managed relay has a fresh authenticated online presence result, When the user starts the UserClient, pastes the PSK token in the secure field and submits, Then the Noise handshake completes, connection state becomes `connected`, the agent is auto-resumed, and status reports `user_client_online:true`. With a healthy stock relay without presence, pairing still succeeds and status reports `user_client_online:null`; no synchronous presence call is required.
 - AC-1.3 Given a connection already exists in state `connected`, When `RequestBitwardenConnect` is called, Then no card is shown and result is `{ok:true,status:"already_connected"}`.
 - AC-1.4 Given the token is invalid/expired, When submitted, Then card shows an error, state returns to `unconnected`, audit has `connect_failed` with code `PAIRING_FAILED`, and no key material remains.
 - AC-1.5 Given the user pasted the token in chat, Then the message is redacted from transcript, `connect` is not attempted with it, and the agent tells the user to generate a new token and use the card.
 - AC-1.6 Given `declined` preference true, When connect succeeds, Then `declined` becomes false.
+
+- AC-1.7 Given invalid-token pairing left an `unconnected` metadata row, When the owner retries with a new valid token, Then the same owner-bound row is reused with fresh keys/generation, no uniqueness error occurs, and late responses from the abandoned attempt cannot complete pairing.
 
 ## US-2 Status check [M]
 As an agent, I need routing guidance at a sign-in page.
 - AC-2.1 Given bitwarden connected & online, 1Password not connected, When `GetCredentialProviderStatus` is called, Then `route` = `use_provider:bitwarden`.
 - AC-2.2 Given both connected and preferred_provider=bitwarden, Then route = `use_provider:bitwarden`; if preferred is null, Then route = `use_provider:onepassword` (existing behaviour wins).
 - AC-2.3 Given bitwarden connected but UserClient offline, Then bitwarden state `degraded`, guidance `wait_user_client`, route falls to `secure_form` unless 1Password usable.
-- AC-2.4 Given nothing connected and no preference, Then route=`secure_form` and `offer` includes bitwarden only if user previously stated they use Bitwarden.
+- AC-2.4 Given nothing connected and no preference, When status is requested, Then route=`offer_connect:bitwarden` only if the user previously stated they use Bitwarden and did not decline; otherwise route=`secure_form` (there is no separate `offer` field).
 - AC-2.5 The result never contains usernames, titles, sites, fingerprints, tokens (schema test + canary).
 - AC-2.6 Latency p95 <= 300 ms with 1000 concurrent calls.
 
@@ -25,16 +29,18 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-3.2 Given 6 logins, Then `INVALID_ARGUMENT` (max 5) and nothing is sent.
 - AC-3.3 Given a `website` that is not https, Then `INSECURE_ORIGIN`.
 - AC-3.4 Given the active tab host differs from `website` host and was not navigated to in this task, Then `HOST_MISMATCH` (SEC-13).
-- AC-3.5 Given keywords and the responder returns `ambiguous`, Then grant state `error`, code `CREDENTIAL_AMBIGUOUS`, and the agent may retry with keywords producing a `search` query.
+- AC-3.5 Given the Fake UserClient explicitly returns ambiguity, Then grant state `ambiguous`, code `CREDENTIAL_AMBIGUOUS`, and the agent may retry with keywords producing a `search` query. Given stock `aac v0.11.0` returns not-found for multiple matches, Then expose `CREDENTIAL_NOT_FOUND`; the adapter SHALL NOT claim it recovered ambiguity from a collapsed error (G-02).
 - AC-3.6 Given 3 pending requests exist, Then new request returns `RATE_LIMITED` with `retry_after_s`.
 
 ## US-4 Approve / deny in Bitwarden [M]
-- AC-4.1 Given a pending request, When the user approves in the UserClient, Then within NFR-1 the grant becomes `granted`, executor holds credential in memory, and the agent receives an approval note listing `entry_id` + `state:"granted"` only.
+- AC-4.1 Given a pending request, When the user approves in a validated UserClient profile, Then within NFR-1 the grant becomes `granted`, the executor holds the credential in memory, and its metadata-only approval notification is queued immediately without waiting for other grants; fields follow §6.4 and include no credential values.
 - AC-4.2 When the user denies, Then grant `denied`, code `APPROVAL_DENIED`; the agent MUST NOT re-request the same site in the same task without the user asking; audit records `denied`.
 - AC-4.3 When no response in 180 s, Then `timed_out`, code `APPROVAL_TIMEOUT`, request abandoned (new `requestId` needed to retry [V protocol 5.3]).
-- AC-4.4 Given a batch of 3 where user approves 2 and denies 1, Then note lists `granted, granted, denied` and 2 can be filled.
+- AC-4.4 Given a batch of 3 where user approves 2 and denies 1, Then each decision emits its own notification and the approved grants can be filled while others remain pending; a batch summary is optional and cannot delay individual notifications.
 - AC-4.5 Given the item is not found, Then `CREDENTIAL_NOT_FOUND`.
-- AC-4.6 Given UserClient vault locked, Then `USER_CLIENT_LOCKED` and the UserClient prompts the user to unlock (if it supports it); agent falls back.
+- AC-4.6 Given a UserClient explicitly reports locked, Then `USER_CLIENT_LOCKED` and the agent advises the user to unlock or falls back. Given stock `aac v0.11.0` has a cached invalid session and reports not-found, Then `CREDENTIAL_NOT_FOUND`; do not promise an unlock prompt or infer vault state (G-02).
+- AC-4.7 Given an approval timeout of 600 s, When one grant is approved at time 0 and another remains pending, Then the first grant's notification is delivered independently; at its 300 s TTL it expires even though the batch is unfinished, and any delayed notification reports the current expired revision.
+- AC-4.8 Given a notification is delivered twice or an older revision arrives after expiry, When the runtime processes it, Then one logical update is applied and an expired/revoked grant is not presented as usable.
 
 ## US-5 Fill and submit [M]
 - AC-5.1 Given grant `granted`, active tab origin == grant origin, form present, When `FillCredential{entry_id, site}`, Then the form is filled and submitted, result `{ok:true,submitted:true,fields_filled:["username","password"]}` and the result contains no values.
@@ -42,14 +48,18 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-5.3 Given active tab origin != grant origin, Then `HOST_MISMATCH`, nothing typed, grant unchanged.
 - AC-5.4 Given page is a method picker ("Continue with Google"), Then `UNSUPPORTED_PAGE` with `next_action:"request_box_help"`.
 - AC-5.5 Given no password field found within 5 s, Then `NO_LOGIN_FORM`.
-- AC-5.6 Given submit button not found/click fails, Then `ok:true,submitted:false`, fields_filled listed, agent checks page.
+- AC-5.6 Given submission is known not to have been attempted or accepted, When a fill ends with `submitted:false`, Then inserted credential values are cleared before agent inspection resumes, fields_filled names may be listed, and masking still applies to retained values. If an attempted submit has an uncertain outcome, Then return `SUBMISSION_UNKNOWN` and AC-5.10 applies.
 - AC-5.7 Given the sign-in is accepted by the site, the tool still reports only `submitted:true` (not signed-in); agent verifies by page state.
 - AC-5.8 After a successful submit with `complete:true` (default) the credential is zeroized and entry_id becomes `consumed`; a second fill returns `GRANT_GONE`.
+- AC-5.9 Given two simultaneous fills reference one grant or browser target, When the first acquires the operation lock, Then the second returns `FILL_IN_PROGRESS` and only one input/submit sequence occurs; disconnect or expiry during the first prevents subsequent input.
+- AC-5.10 Given the submit action was dispatched and its acknowledgment is lost, When the call times out or the executor fails, Then the grant is consumed and the result/reconciled notification is `SUBMISSION_UNKNOWN`; an owner-authorized repeat call returns the same error with `next_action:ask_user`, not `GRANT_GONE` or a re-request instruction. No automatic submission retry occurs.
+- AC-5.11 Given the page changes document, frame or focused input after validation, When typing would begin, Then the old operation is fenced off and no credential is inserted into the replacement target.
 
 ## US-6 Grant expiry [M]
 - AC-6.1 Given a grant older than TTL, Then `GRANT_EXPIRED`; credential already zeroized (verified by memory-scan test); agent calls `RequestBitwardenLogins` again.
 - AC-6.2 Given executor restarted between grant and fill, Then `GRANT_GONE`.
 - AC-6.3 Given the conversation ended, Then all its grants are zeroized within 60 s.
+- AC-6.4 Given pending and granted metadata existed before an executor restart, When reconciliation runs, Then pending requests become unavailable and granted credentials return `GRANT_GONE`, notifications reflect current state, and no old request is resent.
 
 ## US-7 Disconnect / revoke [M]
 - AC-7.1 Given connected, When the user clicks Disconnect in Settings, Then within 5 s state `disconnected`, keys deleted, grants zeroized, audit `disconnected`, status shows `not_connected`.
@@ -57,10 +67,12 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-7.3 Given revoked, When `RequestBitwardenLogins` is called, Then `CONNECTION_REVOKED`.
 - AC-7.4 Disconnect never requires an agent tool; agents asked to disconnect reply with the settings path (mirrors 1Password).
 
+- AC-7.5 Given the executor is unreachable during Disconnect, When 5 s elapse without verified cleanup, Then requests/fills remain fenced, Settings reports cleanup pending, the missed deadline raises an alert, and no success/verified-erasure result is returned. The operation completes only after acknowledged cleanup; restored records cannot clear the fence implicitly.
+
 ## US-8 Sign-up with generated password saved to Bitwarden [P2]
-- AC-8.1 Given connected, D-3 available, sign-up page `https://shop.example.com/register`, When `RequestBitwardenSaveLogin{site, username, password_rules, collection_hint}`, Then the executor generates a password meeting rules, the UserClient asks the user to approve creating the item, and on approval result `{ok:true, entry_id:"bwg_*", state:"created"}`; the agent never sees the password.
+- AC-8.1 Given connected, D-3 available and a versioned create protocol is approved, When `RequestBitwardenSaveLogin{site, username_ref, password_rules, collection_hint}` is called with an owner-bound Secure Form reference, Then the executor resolves the username and generates a password meeting rules, the UserClient asks the user to approve creating the item, and on confirmed creation a metadata event reports outcome `created` with the grant in state `granted`; tool input/output contains neither credential value.
 - AC-8.2 Then `FillCredential{entry_id, mode:"fill_new_password"}` fills username + password (+ confirm-password field if present) and submits.
-- AC-8.3 Given the page rejects the password before account creation, Then `RequestBitwardenSaveLogin{regenerate_for: entry_id}` creates a replacement under the same rules; given the account was already created, Then the system refuses regeneration (`SIGNUP_ALREADY_COMPLETED`) (mirrors Vault update rule [D]).
+- AC-8.3 Given a generated password has never been submitted, When an authorized regeneration request is made, Then replacement requires the P2 protocol's approved vault-update behavior and a new human approval. Given any submission was attempted, including an uncertain result, Then refuse regeneration with `SIGNUP_ALREADY_COMPLETED` and ask the user to resolve the account state; page text alone cannot prove that no account exists. This code means regeneration is no longer safe, not proof of completed registration.
 - AC-8.4 Given D-3 unavailable, Then `FEATURE_UNAVAILABLE` and `next_action:"use_vault_save_login"`.
 - AC-8.5 Given the user denies the save, nothing is created and no password is typed.
 
@@ -88,6 +100,8 @@ As an agent, I need routing guidance at a sign-in page.
 ## US-13 Preference [M]
 - AC-13.1 When user says "I don't use Bitwarden", agent calls `SetBitwardenPreference{declined:true}`; status then has guidance `do_not_offer`.
 - AC-13.2 Setting is per user across devices.
+- AC-13.3 Given both providers are usable, When the owner selects Bitwarden in Settings, Then exactly one per-user preference is stored and status routes to Bitwarden; clearing the choice restores the existing 1Password tie-breaker. Another user's preference and an agent's tool parameters cannot alter the choice.
+- AC-13.4 Given the provisional SEC-11 policy fixture, When five distinct denials occur in a sliding 600 s window, Then new requests return `RATE_LIMITED` with remaining `retry_after_s` for a 600 s pause and the owner is notified once. Duplicate events do not increment the count; timeout/not-found/locked errors do not count. At expiry or an authenticated owner Resume, the pause and count clear; an agent cannot resume it.
 
 ## US-14 Audit [M]
 - AC-14.1 After a full flow (connect, request, approve, fill, disconnect) the audit log contains exactly the events in `07-architecture.md` 7.6 with no secret fields.
@@ -97,3 +111,9 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-15.1 The canary test (T-SEC-01) shows zero occurrences of canary secrets in agent-visible channels across all flows, including failure and crash paths.
 - AC-15.2 Agent attempts to read executor memory/env via Shell fail (T-SEC-05).
 - AC-15.3 A malicious page that instructs the agent to request a login for another domain is blocked (T-SEC-06).
+- AC-15.4 Given a grant owned by another user, conversation or agent, When fill, repick or cancel references its ID, Then `GRANT_GONE` and no request/input/state change or foreign metadata occurs; an inaccessible connection returns `NOT_CONNECTED`.
+- AC-15.5 Given a credential remains in an input after `submit:false`, failed submission or a fill exception, When screenshots, DOM or accessibility snapshots are requested before/during/after fill, Then values are redacted; if cleanup fails, document inspection remains withheld until the affected document is discarded.
+- AC-15.6 Given a password-like text/search input, textarea, hidden/disabled field or GET-method credential form, When fill is requested, Then `UNSUPPORTED_PAGE` and no credential is typed or sent. A cross-origin form destination returns `HOST_MISMATCH`; a non-HTTPS destination returns `INSECURE_ORIGIN`, also before input. A same-origin HTTPS POST is not rejected merely because its body uses ordinary form encoding.
+- AC-15.7 Given a stock or unknown UserClient profile with timed auto-approval available, When native real-vault activation is evaluated, Then activation remains disabled; a request reaching the unsupported profile returns `APPROVAL_POLICY_UNVERIFIED`. A fake client returning `approved:true` does not prove a fresh human action.
+- AC-15.8 Given output text contains a canary credential value, When the executor serializes metadata, Then it rejects the output locally with fixed error text; backend traffic contains neither the value nor a credential dictionary, and backend allow-list validation rejects an injected extra field.
+- AC-15.9 Given a denial for an origin in the current task, When an agent or page requests it again without fresh direct user authorization, Then no new protocol request is sent; trusted direct user authorization permits a new request ID and approval flow.

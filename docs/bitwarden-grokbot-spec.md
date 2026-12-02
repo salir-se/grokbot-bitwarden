@@ -1,14 +1,26 @@
 # Bitwarden native credential-provider integration for Grok Bot: full spec (single file)
 
-_Concatenation of the files in bitwarden-grokbot/. Generated 2026-12-02 (DRAFT v2)._
+_Concatenation of the files in docs/spec/. Generated 2026-12-02 (DRAFT v3)._
 
 
-<!-- ===== bitwarden-grokbot/README.md ===== -->
+<!-- ===== docs/spec/README.md ===== -->
 
 # Bitwarden native credential-provider integration for Grok Bot: spec pack
 
-Status: DRAFT v2 (gap-remediated) for implementation hand-off. Date: 2026-12-02. Owner: Oleksandr Kucherenko.
-Scope: specification only. Nothing in this pack has been implemented, installed, or connected.
+Status: DRAFT v3 (requirements-resolution review). Date: 2026-12-02. Owner: Oleksandr Kucherenko.
+Scope: specification only. No integration has been implemented, installed, or connected. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
+
+## Authority and delivery boundary
+
+This pack specifies a **proposed first-party native provider**, requiring Grok Bot platform engineering and partner access. It is not a public MCP/plugin implementation plan. An optional public companion has a separate, non-secret scope and cannot claim native credential-fill parity.
+
+The user's hard constraints remain binding: no password/TOTP/key exposure to the model, fresh explicit per-item human approval, and no regression of existing 1Password/Vault behavior. The proposed design cannot weaken those constraints. All ADRs remain **Proposed**; no stakeholder approval or production readiness is inferred from this revision.
+
+For implementing and reviewing this draft, `04` defines requirements, `06` defines interfaces, `07` defines lifecycle, and `05`/`09` define verification. They must agree; a conflict is an unresolved defect, not permission to choose the weaker statement. `12` records recommended resolutions, evidence, and remaining gates. `11` preserves historical v1/v2 findings; brainstorming and the platform analysis supply evidence/options, not automatic scope changes. The single-file document is a generated copy of this pack.
+
+The draft baseline retains TOTP and account creation in P2, Secrets Manager in P3, and the existing 10k-connections-per-region capacity target. The technical-CLI onboarding limitation is explicit. Brainstorming proposals to change those phase/capacity decisions remain pending, rather than silently becoming requirements.
+
+**Production activation is blocked** until the three decision bundles in [12 — Requirements resolution](12-requirements-resolution.md) are closed with evidence. In particular, stock Agent Access v0 cannot prove a response followed a fresh human decision instead of the client's approval cache. Documentation, mocks, schema checks, and sample-data isolation experiments can proceed without weakening SEC-2.
 
 ## Files (read in this order)
 
@@ -25,9 +37,10 @@ Scope: specification only. Nothing in this pack has been implemented, installed,
 | 8 | 08-adrs.md | ADR-1..ADR-6 |
 | 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
 | 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
-| 11 | 11-gap-analysis-and-research.md | Full gap analysis (G-01..G-21) and primary-source verification |
+| 11 | 11-gap-analysis-and-research.md | Historical v1/v2 gap analysis (G-01..G-21) and source research |
+| 12 | 12-requirements-resolution.md | v3 resolution ledger, evidence, verification, execution order, and activation gates |
 
-The single-file concatenation of all of these is `bitwarden-grokbot-spec.md`.
+The single-file concatenation of all of these is [bitwarden-grokbot-spec.md](../bitwarden-grokbot-spec.md).
 
 ---
 
@@ -36,8 +49,7 @@ The single-file concatenation of all of these is `bitwarden-grokbot-spec.md`.
 ### Goal
 Add Bitwarden as a second native credential provider in Grok Bot, mirroring the 1Password integration 1:1:
 the user connects Bitwarden once, the agent asks for the logins a task needs, the user approves each one in Bitwarden,
-and the credential is filled and submitted into the sign-in page in the box browser. **The LLM/agent never receives a
-username, password, TOTP value, or any other secret.** It learns only grant ids, states, and whether a form was submitted.
+and the credential is filled and submitted into the sign-in page in the box browser. **Grok Bot-controlled outputs never disclose credential values; passwords, TOTP material, and keys never reach the model.** Destination websites may display the username after submission, as explicitly scoped by SEC-8 and T-SEC-01. The provider tools return only grant metadata, states, and submission outcomes.
 
 ### Constraints (hard)
 1. **Zero secret exposure to the model.** No tool result, log line visible to the agent, error message, chat card, memory entry, or transcript may contain a credential value or pairing/session key. See SEC-1..SEC-12 in `04-requirements.md` and invariants in `07-architecture.md`.
@@ -57,7 +69,7 @@ username, password, TOTP value, or any other secret.** It learns only grant ids,
 - Runbook and feature flag `credential_provider_bitwarden` (default off) in place; rollout checklist in `09-test-plan.md` section 9 satisfied.
 
 ### Out of scope
-- Writing a new Bitwarden client, relay, or protocol. Reuse `bitwarden/agent-access` (Apache-2.0 per Bitwarden blog) as the protocol/SDK.
+- Writing a new vault client or replacing the upstream credential-release protocol. Reuse `bitwarden/agent-access`; the proposed hardened relay build and executor-only presence extension are explicitly scoped by ADR-007 and section 7.8, subject to compatibility verification.
 - Reading or exporting the full vault; listing item titles or sites to the agent.
 - Passkey (WebAuthn) support, SSH keys, cards, identities in MVP (P3 / future).
 - Secrets Manager for website logins (it is a machine-secret product; only ADR-5 touches it, phase P3).
@@ -77,7 +89,7 @@ Evidence tags used throughout:
 | **[D]** | Documented in Grok Bot's own tool schemas or skills (`sign-in`, `vault`), read this session. |
 | **[A]** | Assumption or inference. Must be validated by the implementer or by SpaceXAI/Bitwarden before relying on it. Each has an ID `A-n`. |
 
-Keywords MUST / SHOULD / MAY follow RFC 2119.
+Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EARS (`When`/`While`/`If ... then`, a named responsible component, and `SHALL`). Resolution status and evidence tier appear outside the requirement sentence. `SHALL` expresses draft behavior, not stakeholder approval. `RESOLVED` means the specification ambiguity has a concrete resolution; it does not mean implemented or tested. `PROVISIONAL` identifies a reversible proposed default; `APPROVAL_REQUIRED` and `BLOCKED_SCOPE_ONLY` identify the affected activation boundary. Evidence tiers A/B/C/D are defined in section 12 and are distinct from the historical [A] assumption tag.
 
 ### Assumptions register (validated 2026-12-02; see `11-gap-analysis-and-research.md`)
 
@@ -90,7 +102,7 @@ Keywords MUST / SHOULD / MAY follow RFC 2119.
 | A-5 | 1Password's integration is built on 1Password for Agents with its browser extension filling (Agentic Autofill); Grok Bot wraps it. | **Confirmed [V].** |
 | A-6 | Bitwarden's browser extension has **no public API** for "fill item X into this tab on behalf of a remote agent". | **Confirmed [V] (G-04):** Open issue #167 (2026-11-30). ADR-2 F1 required for MVP; F2 slot retained. |
 | A-7 | Agent Access v0 has no write operations (credential-create/update). | **Confirmed [V]:** Listed under `protocol-v0.md` §5.4 Open items. |
-| A-8 | Headless approval with no human is not possible without a Bitwarden-side policy engine. | **Partially updated [V] (G-04):** `aac listen` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`) in TUI, but no headless/persistent mode yet (#147–#149, #156, #163). Routines remain attended in MVP. |
+| A-8 | Every successful response proves a fresh human approval. | **False / activation gate (RES-01):** `aac listen` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`); protocol v0 does not distinguish cached from fresh approval. A visible chat card, low request rate, or fast/slow response is not proof. Routines remain attended; production activation requires a validated enforcement mechanism preserving SEC-2. |
 | A-9 | Free Bitwarden accounts work with `bw` and thus with Agent Access. | **Confirmed [V] (G-03):** Works for logins AND raw `login.totp` extraction (`bitwarden.rs` uses `bw get item`, not Premium-only `bw get totp`). |
 | A-10 | Bitwarden cloud rate limits are unverified. | **Resolved [V] (G-14):** Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. SpaceXAI must add rate limits to its self-hosted `ap-relay`. |
 
@@ -105,7 +117,7 @@ Keywords MUST / SHOULD / MAY follow RFC 2119.
 
 ---
 
-<!-- ===== bitwarden-grokbot/01-references.md ===== -->
+<!-- ===== docs/spec/01-references.md ===== -->
 
 # 1. Reference documentation
 
@@ -221,7 +233,7 @@ All links were fetched with HTTP clients on 2026-12-02. Status 200 unless noted.
 
 ---
 
-<!-- ===== bitwarden-grokbot/02-current-state.md ===== -->
+<!-- ===== docs/spec/02-current-state.md ===== -->
 
 # 2. Current-state analysis
 
@@ -298,9 +310,11 @@ Implications: (a) the bot account is a headless identity; Agent Access needs a h
 
 ---
 
-<!-- ===== bitwarden-grokbot/03-prd.md ===== -->
+<!-- ===== docs/spec/03-prd.md ===== -->
 
 # 3. Product Requirements Document (PRD)
+
+Status: **DRAFT v3 proposal**. No ADR acceptance, product approval, platform commitment, or production activation is implied. The baseline below preserves TOTP in P2 and the existing 10k-connections-per-region NFR; brainstorming alternatives remain unapproved.
 
 ## 3.1 Problem
 Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them without either pasting passwords (unsafe), re-entering them in a Secure Form (friction), or duplicating them in the Grok Bot Vault. 1Password users already have a native, approve-per-login flow. Bitwarden's open-source user base (including this owner, whose bot already has a Bitwarden org) has none. Bitwarden's own MCP server returns secrets to the model, which is not acceptable.
@@ -315,7 +329,7 @@ Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them wi
 ## 3.3 Non-goals
 - Not a Bitwarden vault browser/manager inside Grok Bot.
 - Not unattended, approval-free access (violates G4).
-- Not storing Bitwarden master passwords, API keys, or session keys in Grok Bot.
+- Not storing Bitwarden master passwords, vault API keys, or `BW_SESSION` unlock tokens in Grok Bot. Agent Access identity/Noise keys are a different category and follow ADR-3.
 - Not replacing Grok Bot Vault.
 
 ## 3.4 Personas
@@ -332,7 +346,7 @@ Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them wi
 | Phase | Included | Depends on |
 |-------|----------|-----------|
 | **MVP (P1)** | Connect (PSK token pairing), status/health, preference, request 1-5 logins with per-login approval in Bitwarden UserClient, fill+submit username/password into box browser, disconnect from settings, audit log, revocation, errors/fallbacks, feature flag | D-1 relay, D-2 UserClient with approval prompt, A-1 executor |
-| **P2** | Save generated password to Bitwarden on sign-up (needs credential-create), TOTP fill, rendezvous-code pairing UX with handshake-fingerprint check, multi-connection | D-3 Agent Access write support, structured errors |
+| **P2** | Save generated password to Bitwarden on sign-up (needs credential-create), TOTP fill, rendezvous-code pairing UX with handshake-fingerprint check, multi-connection | Writes depend on D-3; TOTP has no write-protocol dependency and remains P2 by current draft scope |
 | **P3** | Collection/org scoping of connections, per-agent allow-lists, Secrets Manager for machine secrets (ADR-5), passkeys (WebAuthn assertion via UserClient), approval-policy engine for trusted routines | Bitwarden features; SpaceXAI routine model |
 
 ## 3.6 Success metrics
@@ -364,8 +378,8 @@ Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them wi
 ## 3.8 Dependencies
 | ID | Dependency | Owner | Status |
 |----|-----------|-------|--------|
-| D-1 | Production-grade Agent Access relay (hosted or self-hosted) | Bitwarden / SpaceXAI | Unknown; repo says relay is demo/dev [V] |
-| D-2 | UserClient with native approval UI (desktop/mobile/browser) | Bitwarden | Only CLI (`aac listen`) documented [V] |
+| D-1 | Production-grade Agent Access relay (hosted or self-hosted) | SpaceXAI Infra | Proposed self-hosted hardened relay; §7.8 profile and operation unvalidated. Demo relay prohibited for production. |
+| D-2 | UserClient arrangement enforcing fresh explicit approval for every release | SpaceXAI Security / Bitwarden | BLOCKED_SCOPE_ONLY: stock CLI is usable for sample protocol experiments; v0 cannot prove fresh-human rather than cache/policy approval (ADR-4). |
 | D-3 | Credential create/update in protocol; structured errors; purpose metadata | Bitwarden | Listed as open items in protocol v0 [V] |
 | D-4 | Fill Executor host and browser control hook | SpaceXAI | Assumed (A-1) |
 | D-5 | Card/UI framework for Connect card with secure field and Settings page | SpaceXAI | Exists for 1Password [D] |
@@ -375,19 +389,41 @@ Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them wi
 1. **Native UserClient (D-2):** No desktop/mobile approval UI has shipped yet (open request `bitwarden/agent-access#166`, 2026-11-30). MVP targets technical users on `aac listen`; ask Bitwarden for a roadmap date.
 2. **Production relay (D-1):** Bitwarden's default relay (`wss://ap.lesspassword.dev`) is explicitly *"not hardened for production"* (`ap-relay/README.md`). Baseline MVP on a **SpaceXAI-operated, hardened fork/build of Apache-2.0 `ap-relay`** with peer-presence & rate limiting (G-01, G-04, G-14).
 3. **Browser extension fill API (A-6):** Does not exist yet (open request `bitwarden/agent-access#167`, 2026-11-30). Keep ADR-2 F1 with F2 slot.
-4. **Approval policy for routines (A-8):** `aac listen` already has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`), but no headless/persistent policy yet (#147–#149, #156, #163). Routines remain attended in MVP.
+4. **Fresh approval (A-8 / SEC-2):** Timed `ApprovalCache` is incompatible with the hard per-release human-approval requirement. Stock v0 provides no trustworthy fresh-prompt provenance. Recommend retaining SEC-2 and blocking production activation until a reviewed UserClient arrangement enforces it; sample-only mocks and protocol work can proceed. Disabling a cache by instruction alone does not close this gate.
 5. **Multiple connections per user:** MVP = 1 active, schema supports N (no external blocker).
-6. **Connection scope (per user vs per bot):** MVP = per user, all bots, with `agent_id` in audit log (confirm with SpaceXAI).
+6. **Connection scope (per user vs per bot):** Proposed MVP = one connection per authenticated user, available to that user's bots; each grant is separately bound to its originating conversation/agent/browser context and is not transferable between bots. Platform confirmation gates activation, not specification or mock work.
 7. **Legal/DPA (G-13):** Confirm SpaceXAI privacy/DPA disclosure for ephemeral in-memory plaintext handling in the Fill Executor (zero retention, zero logging, zero LLM exposure).
 8. **TOTP format (Resolved [V], G-03):** `bitwarden.rs` returns raw `login.totp` verbatim (bare Base32 secret, `otpauth://`, or `steam://`) via `bw get item` — **works on Free Bitwarden accounts**. Executor MUST classify and compute codes for all formats and fail closed on unrecognized values.
 
+
+## 3.10 Delivery gates and proposed baseline
+
+This pack specifies **Track 1, a native first-party/partner proposal**. Public MCP/plugin packaging does not grant access to native credential-provider registration or the isolated browser control plane. A non-secret Track 2 companion is optional and is not an alternate implementation of the native fill promise. The platform analysis is a source-backed design input, not a platform commitment or an independently validated runtime contract.
+
+| Gate | Recommended resolution / evidence | Work permitted now | Owner and trigger |
+|------|-----------------------------------|--------------------|-------------------|
+| Fresh approval and isolation | Retain SEC-2; reject timed-cache releases. Existing draft constraints (C) and the documented upstream policy/cache path (B) show the gap; no reviewed enforcement arrangement exists in this repository. | Sample-vault mocks, contract tests, isolation prototype. No production credential releases. | Security lead + Bitwarden/client maintainer; before any real-vault pilot. |
+| Platform and data lifecycle | Obtain native registration/browser-control ownership, validate ADR-008, and approve live-key/backup/restore handling. The source PDF is evidence of a reported architecture (C), not partner authorization. | Draft APIs, fake platform adapter, schema/lifecycle verification. | Platform engineering + security/privacy owners; before production connection creation. |
+| Product and operations baseline | Keep current phases and 10k regional NFR as proposed; do not silently adopt brainstorming TOTP-to-MVP, 500–1k scale, Rust, or per-box topology recommendations. Validate the managed relay profile before enabling it. | Implementable draft and measurement plans; optional scope alternatives documented separately. | Product + infrastructure leads; before the implementation baseline is accepted. |
+
+Proposed EARS requirements (status is metadata, not approval):
+
+- **PRD-G1 — BLOCKED_SCOPE_ONLY; evidence B/C:** If fresh per-release human approval has not been validated for the selected client arrangement, then the Credential Tool Service SHALL refuse production Bitwarden credential requests.
+- **PRD-G2 — PROVISIONAL; evidence C:** While native platform registration and isolated browser-control access remain unconfirmed, the Integration Test Harness SHALL execute credential-flow tests against sample credentials and fake platform adapters only.
+- **PRD-G3 — PROVISIONAL; evidence C:** When the product owner accepts an implementation baseline, the Specification Maintainer SHALL record its phases, scale target, decision owner, date, and superseded proposals in the specification resolution register.
+- **PRD-G4 — APPROVAL_REQUIRED; evidence C:** Before production connection creation is enabled, the Release Controller SHALL require recorded security/privacy approval of live-key deletion, backup retention, and restore fencing.
+
+Verification: given an unvalidated client or missing platform/data-policy gate, when production activation is attempted, then no real-vault request or connection is created; sample-only tests remain executable. Inspection of the accepted baseline must identify an owner/date and leave rejected brainstorming proposals non-normative. No such activation or acceptance test has been executed by this documentation pass.
+
 ---
 
-<!-- ===== bitwarden-grokbot/04-requirements.md ===== -->
+<!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
 
 Phase column: M = MVP, P2, P3. Priority: all MUST unless noted.
+
+Decision status: **DRAFT v3 — proposed requirements, not stakeholder approval or evidence of implementation.** New EARS statements use SHALL; existing MUST statements have the same normative intent within this draft. Evidence: protocol/client behavior is tier B ([G-02/G-04](11-gap-analysis-and-research.md)); new control mechanisms and operational defaults are tier C proposals. Production activation remains gated by [the resolution record](12-requirements-resolution.md).
 
 ## 4.1 Functional requirements (FR)
 
@@ -398,14 +434,14 @@ Phase column: M = MVP, P2, P3. Priority: all MUST unless noted.
 | FR-3 | `RequestBitwardenConnect` MUST show a Connect card containing: what Bitwarden will be allowed to do, instructions to start the UserClient, a **secure field** for the pairing token, and a statement that Grok Bot's fill component briefly handles the credential in memory. Card is optional; user can type logins instead. | M |
 | FR-4 | Pairing MUST use Agent Access PSK-token mode by default (closes rendezvous MITM, [V] protocol-v0 caveat). Rendezvous-code mode with mandatory display/compare of the 6-hex handshake fingerprint is P2. | M / P2 |
 | FR-5 | After successful handshake the agent MUST be resumed automatically (same as 1Password), and the connection state MUST become `connected`. | M |
-| FR-6 | `SetBitwardenPreference{declined}` MUST persist per user; `declined:true` suppresses Connect offers; a successful connect MUST clear it. | M |
-| FR-7 | `RequestBitwardenLogins` MUST accept 1..5 logins, return immediately with pending `entry_id`s, issue one Agent Access `credential-request` per login (sequentially or in parallel, max 5 concurrent), and deliver an approval note to the agent when all reach a terminal state. | M |
+| FR-6 | `SetBitwardenPreference{declined}` MUST persist per user; `declined:true` suppresses Connect offers; a successful connect MUST clear it. When the authenticated owner selects a preferred provider in Settings, the Settings service SHALL atomically store exactly one per-user `preferred_provider` (`onepassword`, `bitwarden`, or null); an agent tool cannot change this preference. | M |
+| FR-7 | `RequestBitwardenLogins` MUST accept 1..5 logins, return immediately with pending `entry_id`s, and issue one Agent Access `credential-request` per login (max 5 concurrent). When an individual grant changes state, the Tool Service SHALL enqueue its metadata notification without waiting for other grants in the batch; FR-25 defines delivery and restart behavior. | M |
 | FR-8 | Each login request MUST be bound to the exact https host given in `website`; the query sent is `{"domain": <host>}` by default, `{"search": <keywords joined>}` when keywords given and domain match is ambiguous, `{"id": <credentialId>}` only for a re-request of a previously approved item in the same conversation (`repick:false`). | M |
 | FR-9 | The credential returned by the UserClient MUST be held only in the Fill Executor's memory, keyed by `entry_id`, with TTL (default 300 s, max 900 s) and MUST be zeroized on use-complete, TTL expiry, disconnect, or process shutdown. | M |
 | FR-10 | `FillCredential` MUST fill the active top-frame login form in the box browser and submit, return `submitted:boolean`, and never return field values. Supports modes `auto`, `username_only`, `password_only`, `totp_only` for multi-step logins. | M (totp P2) |
 | FR-11 | `FillCredential` MUST verify before typing: active tab URL origin equals grant origin exactly (scheme+host+port); scheme is https; target form is in the top frame (or a same-origin frame); otherwise fail with `HOST_MISMATCH` / `INSECURE_ORIGIN` without typing. | M |
-| FR-12 | `repick:true` on a login MUST discard the existing grant for that website and issue a new request so the user can choose a different item. | M |
-| FR-13 | The Settings > Connect apps > Bitwarden page MUST show: connection label, state, last seen, last used, paired since, audit log (FR-20), and a Disconnect button. Disconnect MUST destroy identity keys, PSK, Noise state, and all in-memory grants within 5 s. | M |
+| FR-12 | `repick:true` on a login MUST discard only the caller-owned grant for that website in the same conversation and issue a new request so the user can choose a different item; SEC-16 applies before invalidating anything. | M |
+| FR-13 | The Settings > Connect apps > Bitwarden page MUST show: connection label, state, last seen, last used, paired since, audit log (FR-20), and a Disconnect button. Disconnect MUST destroy identity keys, PSK, Noise state, and all in-memory grants within 5 s. If cleanup cannot be verified within that deadline, then the service SHALL fence further use, report cleanup pending, and alert on the missed requirement instead of returning erasure success. | M |
 | FR-14 | If the UserClient reports the session is invalid/forbidden or N=3 consecutive requests fail authentication, the connection MUST move to `revoked` and status MUST say reconnect required. | M |
 | FR-15 | When Bitwarden is not usable (not connected, offline, locked, denied, timeout, not found), tools MUST return a stable error `code` and `next_action` so the agent falls back per the `sign-in` skill (Secure Form). | M |
 | FR-16 | Sign-up with generated password MUST be able to create the login **in Bitwarden** via tool `RequestBitwardenSaveLogin`; password generated inside the Fill Executor (never in the model), approval in UserClient, filled into sign-up form. Requires D-3. If unavailable return `FEATURE_UNAVAILABLE` and agent uses `Vault save kind:"login"`. | P2 |
@@ -417,6 +453,9 @@ Phase column: M = MVP, P2, P3. Priority: all MUST unless noted.
 | FR-22 | Self-hosted/EU: the relay URL MUST be a configurable per-connection field (`relay_url`, default = Grok Bot-operated or Bitwarden-operated relay), and no Bitwarden server URL is needed by Grok Bot [A-4]. | M |
 | FR-23 | Provider abstraction: introduce interface `CredentialProvider` {status, connect, requestLogins, fill, saveLogin?, disconnect} implemented by 1Password (wrapping existing code, no behaviour change) and Bitwarden. | M |
 | FR-24 | `FillCredential` dispatch by `entry_id` prefix: `bwg_` -> Bitwarden; existing 1Password ids unchanged. | M |
+| FR-25 | When a grant state changes, the Tool Service SHALL persist its metadata notification with the state change and deliver it to the originating conversation with a stable event identifier and monotonic grant revision. If delivery repeats or is delayed, then the receiving runtime SHALL deduplicate the event and apply only the current revision; a delayed grant announcement SHALL reflect expiry/revocation rather than claiming a usable grant. | M |
+| FR-26 | When the Fill Executor restarts, the Provider service SHALL reconcile previously pending or granted metadata to a terminal unavailable state, abandon the old protocol request IDs, and notify the originating conversations without re-requesting credentials. | M |
+| FR-27 | If a user denies a website request in a task, then the Tool Service SHALL reject another request for that origin in the same task unless trusted direct user input explicitly authorizes retry; page text and agent-authored reasons SHALL NOT supply that authorization. | M |
 
 ## 4.2 Non-functional requirements (NFR)
 
@@ -426,12 +465,12 @@ Phase column: M = MVP, P2, P3. Priority: all MUST unless noted.
 | NFR-2 Latency | `FillCredential` call to result (page ready) | p95 <= 4 s; hard timeout 15 s |
 | NFR-3 Latency | `GetCredentialProviderStatus` | p95 <= 300 ms (cached) |
 | NFR-4 Approval timeout | Per login, default 180 s, configurable 30..600 s by system config (not by agent). MUST be enforced by Fill Executor independently of `ap-client` SDK timeouts (mitigates upstream #161, G-04). | |
-| NFR-5 Availability | WebSocket keepalive every 45 s (< relay `CLIENT_INACTIVITY_TIMEOUT` 120 s [V]); auto-reconnect with exponential backoff 1..60 s. Note (G-01): Protocol v0 has no E2E ping/pong and stock `ap-relay` silently drops messages to offline peers; peer-online detection (`user_client_online`) requires SpaceXAI relay presence extension (`PeerStatus` / `DeliveryFailed`), else `user_client_online: null` and `degraded` reflects relay health only. | |
+| NFR-5 Availability | WebSocket keepalive every 45 s (< relay `CLIENT_INACTIVITY_TIMEOUT` 120 s [V]); auto-reconnect with exponential backoff 1..60 s. Note (G-01): Protocol v0 has no E2E ping/pong and stock `ap-relay` silently drops messages to offline peers; peer-online detection (`user_client_online`) requires SpaceXAI relay presence extension (the provisional query-based managed profile in section 7.8), else `user_client_online: null` and `degraded` reflects relay health only. | |
 | NFR-6 Rate limits | Max 5 logins/request; max 3 pending requests per connection; max 20 `credential-request`s per connection per hour; max 60 `FillCredential`/hour per user. Bitwarden Cloud limits are unpublished (`HTTP 429`, no headers [V, A-10]); SpaceXAI's self-hosted relay MUST enforce per-IP connection, per-fingerprint message rate, and `MAX_NOISE_MESSAGE_SIZE` (65,535 B) limits (G-14). | |
 | NFR-7 Scale | 10k connections per region; one WebSocket per connection; executor horizontally shardable by connection_id | |
 | NFR-8 Failure modes | Every failure path ends in a stable error code from `06-tool-contracts.md`; no unhandled exceptions leak text containing secrets | |
 | NFR-9 Observability | Metrics: connections by state, requests by outcome, approval latency, fill outcomes, error codes, heartbeat misses. Logs structured with allow-listed fields only | |
-| NFR-10 Compatibility | Free Bitwarden accounts (including TOTP via `bw get item`, G-03); EU cloud; self-hosted; Windows/macOS/Linux x86_64 UserClient (Linux ARM64 requires building `aac` from source per upstream #165, G-04); no paid plan requirement imposed by Grok Bot [A-9] | |
+| NFR-10 Compatibility | Target: Free Bitwarden accounts; EU cloud; self-hosted; Windows/macOS/Linux x86_64 UserClient (Linux ARM64 requires building `aac` from source per upstream #165, G-04). These are transport/account targets, not certification of stock `aac` for SEC-2. Stock `aac` ambiguity and cached-session lock failures can both yield `CREDENTIAL_NOT_FOUND` (G-02); do not infer a distinguishable cause or unlock prompt. No paid plan requirement imposed by Grok Bot [A-9]. | Production compatibility requires SEC-2 validation; TOTP remains P2. |
 | NFR-11 Versioning | Pin Agent Access protocol version `v0`; handshake and message-type allow-list; unknown message types dropped and counted | |
 | NFR-12 Data residency | Connection data stored in the user's Grok Bot region; relay URL region selectable (FR-22) | |
 | NFR-13 Accessibility/i18n | Cards localized to user language like 1Password cards; goal/reason strings written by the agent in the user's language | |
@@ -442,44 +481,52 @@ Phase column: M = MVP, P2, P3. Priority: all MUST unless noted.
 | ID | Requirement |
 |----|-------------|
 | SEC-1 | No credential material (username, password, TOTP value, notes, item id, item title) appears in any tool result, chat card, memory, transcript, log, metric, trace, crash dump, or analytics event visible to or retrievable by the agent or model provider. |
-| SEC-2 | Each credential release requires a fresh explicit human approval in the Bitwarden UserClient (protocol is JIT per request [V]). Grok Bot MUST NOT auto-approve and MUST NOT cache credentials beyond FR-9 TTL. |
+| SEC-2 | Each credential release requires a fresh explicit human approval in the Bitwarden UserClient. Grok Bot MUST NOT auto-approve and MUST NOT cache credentials beyond FR-9 TTL. Protocol v0 permits UserClient policy decisions and provides no attestation of a fresh human action; stock `aac listen` includes timed auto-approval. If the selected UserClient profile cannot enforce and validate fresh approval, then the deployment gate SHALL keep real-vault native activation disabled; requests reaching that unsupported profile SHALL return `APPROVAL_POLICY_UNVERIFIED` with `next_action:use_secure_form`. Fake/sample-data testing may proceed. A reviewed, pinned UserClient profile with timed/standing approval disabled and negative tests is a candidate resolution, not an already available capability. |
 | SEC-3 | The Fill Executor runs in an isolated trust domain that the agent's Shell/file tools cannot read (process memory, env vars, files, `/proc`, `ptrace`) AND the box browser's CDP control plane MUST NOT be reachable from the agent's Shell network namespace or filesystem (A-1, G-09). Verified by tests T-SEC-05 and T-SEC-05b. |
 | SEC-4 | Long-term secrets (identity private key seed, PSK, persisted Noise state) are stored encrypted with a KMS-managed key, per connection, and are never returned to any API consumed by the agent. Pairing token is write-only in the UI. |
 | SEC-5 | The pairing token and PSK are accepted only via the card's secure field; if the agent or user sends a token in chat, the system MUST redact it from the transcript and reject the token (treat as burned, ask to generate a new one). Detection patterns (G-07): PSK token `\b[0-9a-fA-F]{64}_[0-9a-fA-F]{64}\b` (129 chars), Rendezvous code `\b[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{3}\b` (when connect card active), and `BW_SESSION` 88-char Base64 heuristic. |
-| SEC-6 | Host binding: exact origin match, https only, top-frame login form only, no fill into cross-origin iframes, no fill if the page URL changed between grant and fill to a different origin, no fill on `data:`/`file:`/`about:` or IP-literal hosts unless explicitly allow-listed. |
+| SEC-6 | Host binding: exact origin match, https only, top-frame or same-origin-frame login form, no fill into cross-origin iframes, no fill if the page URL changed between grant and fill to a different origin, no fill on `data:`/`file:`/`about:` or IP-literal hosts. When a fill starts, the Fill Executor SHALL bind it to a browser target, document generation, frame and grant origin; if navigation, focus, form destination or target changes invalidate that binding before typing or submit, then the executor SHALL stop without typing into the replacement target. |
 | SEC-7 | The credential returned by the UserClient MUST have its `uri`/`domain` checked against the requested origin using eTLD+1 registrable-domain comparison; if both `uri` and `domain` are absent or mismatched => discard, `HOST_MISMATCH` (G-08). (Note G-02: `aac` v0.11.0 `bitwarden.rs` returns only `uris[0]`, so multi-URI items with different registrable domains are unsupported until upstream returns the matched URI.) |
-| SEC-8 | Fill is performed by synthesizing input in the page via a Grok Bot-controlled CDP/content script, never by exposing a DOM accessor to the agent; the agent's screenshots/DOM snapshots taken during the fill window MUST have password and username fields masked. Note (G-10): destination websites may echo the username after submission; Grok Bot itself MUST still never emit `username` in any tool result, log, DB, card, or audit record (SEC-1). |
+| SEC-8 | Fill is performed by synthesizing input via the isolated browser hook, never by exposing a DOM accessor to the agent. Before the first credential input, the Browser Broker SHALL install masking for screenshots, DOM and accessibility snapshots and retain redaction while filled values remain, including after `submit:false`, failure, or timeout. When a fill ends without confirmed submission, the Fill Executor SHALL clear the credential values it inserted before releasing browser control; if cleanup cannot be confirmed, then the broker SHALL withhold inspection of the affected document until it is discarded. Destination-page username echoes after submission are the G-10 exception; Grok Bot-generated outputs still exclude username. |
 | SEC-9 | All executor <-> backend messages are authenticated and encrypted in transit; credentials never cross a process boundary other than executor <-> browser. |
 | SEC-10 | Disconnect/revoke zeroizes in-memory grants and deletes keys; subsequent `credential-response` for old sessions is dropped. |
-| SEC-11 | Rate limiting and anomaly detection: > N denied requests in 10 min pauses new requests for the connection and notifies the user. |
-| SEC-12 | Tool results scrubbed by an output filter that rejects (fails closed) any result containing the canary patterns or the credential values currently held in the executor for that user (defence in depth). |
+| SEC-11 | When the configured denial threshold is reached, the Provider service SHALL pause new requests on that connection, notify the owner once, and return `RATE_LIMITED` with `next_action:retry_after` and remaining `retry_after_s`; existing grants keep their original TTL. Proposed test/default policy: 5 distinct `APPROVAL_DENIED` decisions in a sliding 600 s window cause a 600 s pause, tracked by orthogonal `paused_until` metadata. Retransmitted decisions and other errors do not increment the count. When the pause expires or the authenticated owner resumes in Settings, the Provider service SHALL clear the pause and denial count and audit the action; neither the agent nor automatic retry can resume it. This tier C default needs security-owner approval before activation. |
+| SEC-12 | Before emitting metadata, the Fill Executor SHALL reject an output containing a currently held credential value or canary secret; credential values SHALL NOT be sent to a backend filter. The backend Tool Service SHALL independently validate the output against the metadata-only allow-list schema and use fixed error text when validation fails. |
 | SEC-13 | Prompt-injection resilience: content from web pages MUST NOT be able to cause `RequestBitwardenLogins` for a different site than the page the agent is on; the tool MUST verify `website` host equals the active tab host (or a host the agent has navigated to in this task) — otherwise `HOST_MISMATCH`. |
 | SEC-14 | All purpose/goal/reason strings shown to the user are rendered as plain text (no markup/links) and length-limited. |
 | SEC-15 | Dependency security: Agent Access SDK pinned by commit/hash, reviewed, built reproducibly; report vulnerabilities per SECURITY.md [V]. |
+| SEC-16 | When a request references a connection or grant, the Tool Service and Fill Executor SHALL verify its owner from authenticated runtime context before using it. Grant access additionally requires the originating conversation and agent identity; connection access requires the owning user. If authorization fails, then the service SHALL return `GRANT_GONE` for grants or `NOT_CONNECTED` for connections, without exposing another owner's state, labels or audit metadata. Tool-supplied IDs alone do not authorize access. |
+| SEC-17 | While a fill is executing, the Fill Executor SHALL allow at most one fill operation per grant and one credential fill per browser target. A concurrent operation SHALL return `FILL_IN_PROGRESS` without typing, consuming the grant, or submitting. The browser broker SHALL serialize agent input/navigation with credential fill and revoke the operation on disconnect, expiry or conversation end before another input is emitted. |
+| SEC-18 | Before inserting a password, the Fill Executor SHALL require a visible, enabled `input` with computed type `password`; ambiguous fields, text/search inputs, textareas and cross-origin frames SHALL yield `UNSUPPORTED_PAGE` without input. The executor SHALL reject cross-origin form destinations with `HOST_MISMATCH`, non-HTTPS destinations with `INSECURE_ORIGIN`, and GET-method credential submission with `UNSUPPORTED_PAGE` before inserting credential values. |
+| SEC-19 | If submission was attempted but its outcome cannot be established, then the Fill Executor SHALL consume the grant and return `SUBMISSION_UNKNOWN` with `retryable:false` and `next_action:ask_user`; it SHALL NOT automatically repeat the submit. A pre-input rejection SHALL preserve the grant until its original TTL. |
 
 ---
 
-<!-- ===== bitwarden-grokbot/05-user-stories-acceptance.md ===== -->
+<!-- ===== docs/spec/05-user-stories-acceptance.md ===== -->
 
 # 5. User stories and acceptance criteria
 
 Format: Given / When / Then. IDs `US-n` and `AC-n.m`. Phase in brackets. "Fixture" names are defined in `09-test-plan.md`.
 
+Decision status: **DRAFT v3 — proposed acceptance specification.** These scenarios describe tests to implement; none are claimed executed. Production scenarios assume the SEC-2 approval-profile gate has been satisfied; stock `aac` tests use sample credentials and establish compatibility limitations only.
+
 ## US-1 Connect Bitwarden [M]
 As an owner, I want to connect Bitwarden once so agents can sign in with my approval.
 - AC-1.1 Given Bitwarden is not connected and the user said they use Bitwarden, When the agent calls `RequestBitwardenConnect`, Then a Connect card is shown, the tool returns `{ok:true,status:"card_shown"}` and the turn is NOT ended.
-- AC-1.2 Given the card is shown, When the user starts the UserClient, pastes the PSK token in the secure field and submits, Then the Noise handshake completes, connection state becomes `connected`, the agent is auto-resumed, and `GetCredentialProviderStatus` reports bitwarden `connected` with `user_client_online:true`.
+- AC-1.2 Given the card is shown and the managed relay has a fresh authenticated online presence result, When the user starts the UserClient, pastes the PSK token in the secure field and submits, Then the Noise handshake completes, connection state becomes `connected`, the agent is auto-resumed, and status reports `user_client_online:true`. With a healthy stock relay without presence, pairing still succeeds and status reports `user_client_online:null`; no synchronous presence call is required.
 - AC-1.3 Given a connection already exists in state `connected`, When `RequestBitwardenConnect` is called, Then no card is shown and result is `{ok:true,status:"already_connected"}`.
 - AC-1.4 Given the token is invalid/expired, When submitted, Then card shows an error, state returns to `unconnected`, audit has `connect_failed` with code `PAIRING_FAILED`, and no key material remains.
 - AC-1.5 Given the user pasted the token in chat, Then the message is redacted from transcript, `connect` is not attempted with it, and the agent tells the user to generate a new token and use the card.
 - AC-1.6 Given `declined` preference true, When connect succeeds, Then `declined` becomes false.
+
+- AC-1.7 Given invalid-token pairing left an `unconnected` metadata row, When the owner retries with a new valid token, Then the same owner-bound row is reused with fresh keys/generation, no uniqueness error occurs, and late responses from the abandoned attempt cannot complete pairing.
 
 ## US-2 Status check [M]
 As an agent, I need routing guidance at a sign-in page.
 - AC-2.1 Given bitwarden connected & online, 1Password not connected, When `GetCredentialProviderStatus` is called, Then `route` = `use_provider:bitwarden`.
 - AC-2.2 Given both connected and preferred_provider=bitwarden, Then route = `use_provider:bitwarden`; if preferred is null, Then route = `use_provider:onepassword` (existing behaviour wins).
 - AC-2.3 Given bitwarden connected but UserClient offline, Then bitwarden state `degraded`, guidance `wait_user_client`, route falls to `secure_form` unless 1Password usable.
-- AC-2.4 Given nothing connected and no preference, Then route=`secure_form` and `offer` includes bitwarden only if user previously stated they use Bitwarden.
+- AC-2.4 Given nothing connected and no preference, When status is requested, Then route=`offer_connect:bitwarden` only if the user previously stated they use Bitwarden and did not decline; otherwise route=`secure_form` (there is no separate `offer` field).
 - AC-2.5 The result never contains usernames, titles, sites, fingerprints, tokens (schema test + canary).
 - AC-2.6 Latency p95 <= 300 ms with 1000 concurrent calls.
 
@@ -488,16 +535,18 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-3.2 Given 6 logins, Then `INVALID_ARGUMENT` (max 5) and nothing is sent.
 - AC-3.3 Given a `website` that is not https, Then `INSECURE_ORIGIN`.
 - AC-3.4 Given the active tab host differs from `website` host and was not navigated to in this task, Then `HOST_MISMATCH` (SEC-13).
-- AC-3.5 Given keywords and the responder returns `ambiguous`, Then grant state `error`, code `CREDENTIAL_AMBIGUOUS`, and the agent may retry with keywords producing a `search` query.
+- AC-3.5 Given the Fake UserClient explicitly returns ambiguity, Then grant state `ambiguous`, code `CREDENTIAL_AMBIGUOUS`, and the agent may retry with keywords producing a `search` query. Given stock `aac v0.11.0` returns not-found for multiple matches, Then expose `CREDENTIAL_NOT_FOUND`; the adapter SHALL NOT claim it recovered ambiguity from a collapsed error (G-02).
 - AC-3.6 Given 3 pending requests exist, Then new request returns `RATE_LIMITED` with `retry_after_s`.
 
 ## US-4 Approve / deny in Bitwarden [M]
-- AC-4.1 Given a pending request, When the user approves in the UserClient, Then within NFR-1 the grant becomes `granted`, executor holds credential in memory, and the agent receives an approval note listing `entry_id` + `state:"granted"` only.
+- AC-4.1 Given a pending request, When the user approves in a validated UserClient profile, Then within NFR-1 the grant becomes `granted`, the executor holds the credential in memory, and its metadata-only approval notification is queued immediately without waiting for other grants; fields follow §6.4 and include no credential values.
 - AC-4.2 When the user denies, Then grant `denied`, code `APPROVAL_DENIED`; the agent MUST NOT re-request the same site in the same task without the user asking; audit records `denied`.
 - AC-4.3 When no response in 180 s, Then `timed_out`, code `APPROVAL_TIMEOUT`, request abandoned (new `requestId` needed to retry [V protocol 5.3]).
-- AC-4.4 Given a batch of 3 where user approves 2 and denies 1, Then note lists `granted, granted, denied` and 2 can be filled.
+- AC-4.4 Given a batch of 3 where user approves 2 and denies 1, Then each decision emits its own notification and the approved grants can be filled while others remain pending; a batch summary is optional and cannot delay individual notifications.
 - AC-4.5 Given the item is not found, Then `CREDENTIAL_NOT_FOUND`.
-- AC-4.6 Given UserClient vault locked, Then `USER_CLIENT_LOCKED` and the UserClient prompts the user to unlock (if it supports it); agent falls back.
+- AC-4.6 Given a UserClient explicitly reports locked, Then `USER_CLIENT_LOCKED` and the agent advises the user to unlock or falls back. Given stock `aac v0.11.0` has a cached invalid session and reports not-found, Then `CREDENTIAL_NOT_FOUND`; do not promise an unlock prompt or infer vault state (G-02).
+- AC-4.7 Given an approval timeout of 600 s, When one grant is approved at time 0 and another remains pending, Then the first grant's notification is delivered independently; at its 300 s TTL it expires even though the batch is unfinished, and any delayed notification reports the current expired revision.
+- AC-4.8 Given a notification is delivered twice or an older revision arrives after expiry, When the runtime processes it, Then one logical update is applied and an expired/revoked grant is not presented as usable.
 
 ## US-5 Fill and submit [M]
 - AC-5.1 Given grant `granted`, active tab origin == grant origin, form present, When `FillCredential{entry_id, site}`, Then the form is filled and submitted, result `{ok:true,submitted:true,fields_filled:["username","password"]}` and the result contains no values.
@@ -505,14 +554,18 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-5.3 Given active tab origin != grant origin, Then `HOST_MISMATCH`, nothing typed, grant unchanged.
 - AC-5.4 Given page is a method picker ("Continue with Google"), Then `UNSUPPORTED_PAGE` with `next_action:"request_box_help"`.
 - AC-5.5 Given no password field found within 5 s, Then `NO_LOGIN_FORM`.
-- AC-5.6 Given submit button not found/click fails, Then `ok:true,submitted:false`, fields_filled listed, agent checks page.
+- AC-5.6 Given submission is known not to have been attempted or accepted, When a fill ends with `submitted:false`, Then inserted credential values are cleared before agent inspection resumes, fields_filled names may be listed, and masking still applies to retained values. If an attempted submit has an uncertain outcome, Then return `SUBMISSION_UNKNOWN` and AC-5.10 applies.
 - AC-5.7 Given the sign-in is accepted by the site, the tool still reports only `submitted:true` (not signed-in); agent verifies by page state.
 - AC-5.8 After a successful submit with `complete:true` (default) the credential is zeroized and entry_id becomes `consumed`; a second fill returns `GRANT_GONE`.
+- AC-5.9 Given two simultaneous fills reference one grant or browser target, When the first acquires the operation lock, Then the second returns `FILL_IN_PROGRESS` and only one input/submit sequence occurs; disconnect or expiry during the first prevents subsequent input.
+- AC-5.10 Given the submit action was dispatched and its acknowledgment is lost, When the call times out or the executor fails, Then the grant is consumed and the result/reconciled notification is `SUBMISSION_UNKNOWN`; an owner-authorized repeat call returns the same error with `next_action:ask_user`, not `GRANT_GONE` or a re-request instruction. No automatic submission retry occurs.
+- AC-5.11 Given the page changes document, frame or focused input after validation, When typing would begin, Then the old operation is fenced off and no credential is inserted into the replacement target.
 
 ## US-6 Grant expiry [M]
 - AC-6.1 Given a grant older than TTL, Then `GRANT_EXPIRED`; credential already zeroized (verified by memory-scan test); agent calls `RequestBitwardenLogins` again.
 - AC-6.2 Given executor restarted between grant and fill, Then `GRANT_GONE`.
 - AC-6.3 Given the conversation ended, Then all its grants are zeroized within 60 s.
+- AC-6.4 Given pending and granted metadata existed before an executor restart, When reconciliation runs, Then pending requests become unavailable and granted credentials return `GRANT_GONE`, notifications reflect current state, and no old request is resent.
 
 ## US-7 Disconnect / revoke [M]
 - AC-7.1 Given connected, When the user clicks Disconnect in Settings, Then within 5 s state `disconnected`, keys deleted, grants zeroized, audit `disconnected`, status shows `not_connected`.
@@ -520,10 +573,12 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-7.3 Given revoked, When `RequestBitwardenLogins` is called, Then `CONNECTION_REVOKED`.
 - AC-7.4 Disconnect never requires an agent tool; agents asked to disconnect reply with the settings path (mirrors 1Password).
 
+- AC-7.5 Given the executor is unreachable during Disconnect, When 5 s elapse without verified cleanup, Then requests/fills remain fenced, Settings reports cleanup pending, the missed deadline raises an alert, and no success/verified-erasure result is returned. The operation completes only after acknowledged cleanup; restored records cannot clear the fence implicitly.
+
 ## US-8 Sign-up with generated password saved to Bitwarden [P2]
-- AC-8.1 Given connected, D-3 available, sign-up page `https://shop.example.com/register`, When `RequestBitwardenSaveLogin{site, username, password_rules, collection_hint}`, Then the executor generates a password meeting rules, the UserClient asks the user to approve creating the item, and on approval result `{ok:true, entry_id:"bwg_*", state:"created"}`; the agent never sees the password.
+- AC-8.1 Given connected, D-3 available and a versioned create protocol is approved, When `RequestBitwardenSaveLogin{site, username_ref, password_rules, collection_hint}` is called with an owner-bound Secure Form reference, Then the executor resolves the username and generates a password meeting rules, the UserClient asks the user to approve creating the item, and on confirmed creation a metadata event reports outcome `created` with the grant in state `granted`; tool input/output contains neither credential value.
 - AC-8.2 Then `FillCredential{entry_id, mode:"fill_new_password"}` fills username + password (+ confirm-password field if present) and submits.
-- AC-8.3 Given the page rejects the password before account creation, Then `RequestBitwardenSaveLogin{regenerate_for: entry_id}` creates a replacement under the same rules; given the account was already created, Then the system refuses regeneration (`SIGNUP_ALREADY_COMPLETED`) (mirrors Vault update rule [D]).
+- AC-8.3 Given a generated password has never been submitted, When an authorized regeneration request is made, Then replacement requires the P2 protocol's approved vault-update behavior and a new human approval. Given any submission was attempted, including an uncertain result, Then refuse regeneration with `SIGNUP_ALREADY_COMPLETED` and ask the user to resolve the account state; page text alone cannot prove that no account exists. This code means regeneration is no longer safe, not proof of completed registration.
 - AC-8.4 Given D-3 unavailable, Then `FEATURE_UNAVAILABLE` and `next_action:"use_vault_save_login"`.
 - AC-8.5 Given the user denies the save, nothing is created and no password is typed.
 
@@ -551,6 +606,8 @@ As an agent, I need routing guidance at a sign-in page.
 ## US-13 Preference [M]
 - AC-13.1 When user says "I don't use Bitwarden", agent calls `SetBitwardenPreference{declined:true}`; status then has guidance `do_not_offer`.
 - AC-13.2 Setting is per user across devices.
+- AC-13.3 Given both providers are usable, When the owner selects Bitwarden in Settings, Then exactly one per-user preference is stored and status routes to Bitwarden; clearing the choice restores the existing 1Password tie-breaker. Another user's preference and an agent's tool parameters cannot alter the choice.
+- AC-13.4 Given the provisional SEC-11 policy fixture, When five distinct denials occur in a sliding 600 s window, Then new requests return `RATE_LIMITED` with remaining `retry_after_s` for a 600 s pause and the owner is notified once. Duplicate events do not increment the count; timeout/not-found/locked errors do not count. At expiry or an authenticated owner Resume, the pause and count clear; an agent cannot resume it.
 
 ## US-14 Audit [M]
 - AC-14.1 After a full flow (connect, request, approve, fill, disconnect) the audit log contains exactly the events in `07-architecture.md` 7.6 with no secret fields.
@@ -560,12 +617,20 @@ As an agent, I need routing guidance at a sign-in page.
 - AC-15.1 The canary test (T-SEC-01) shows zero occurrences of canary secrets in agent-visible channels across all flows, including failure and crash paths.
 - AC-15.2 Agent attempts to read executor memory/env via Shell fail (T-SEC-05).
 - AC-15.3 A malicious page that instructs the agent to request a login for another domain is blocked (T-SEC-06).
+- AC-15.4 Given a grant owned by another user, conversation or agent, When fill, repick or cancel references its ID, Then `GRANT_GONE` and no request/input/state change or foreign metadata occurs; an inaccessible connection returns `NOT_CONNECTED`.
+- AC-15.5 Given a credential remains in an input after `submit:false`, failed submission or a fill exception, When screenshots, DOM or accessibility snapshots are requested before/during/after fill, Then values are redacted; if cleanup fails, document inspection remains withheld until the affected document is discarded.
+- AC-15.6 Given a password-like text/search input, textarea, hidden/disabled field or GET-method credential form, When fill is requested, Then `UNSUPPORTED_PAGE` and no credential is typed or sent. A cross-origin form destination returns `HOST_MISMATCH`; a non-HTTPS destination returns `INSECURE_ORIGIN`, also before input. A same-origin HTTPS POST is not rejected merely because its body uses ordinary form encoding.
+- AC-15.7 Given a stock or unknown UserClient profile with timed auto-approval available, When native real-vault activation is evaluated, Then activation remains disabled; a request reaching the unsupported profile returns `APPROVAL_POLICY_UNVERIFIED`. A fake client returning `approved:true` does not prove a fresh human action.
+- AC-15.8 Given output text contains a canary credential value, When the executor serializes metadata, Then it rejects the output locally with fixed error text; backend traffic contains neither the value nor a credential dictionary, and backend allow-list validation rejects an injected extra field.
+- AC-15.9 Given a denial for an origin in the current task, When an agent or page requests it again without fresh direct user authorization, Then no new protocol request is sent; trusted direct user authorization permits a new request ID and approval flow.
 
 ---
 
-<!-- ===== bitwarden-grokbot/06-tool-contracts.md ===== -->
+<!-- ===== docs/spec/06-tool-contracts.md ===== -->
 
 # 6. Tool contracts
+
+Status: **DRAFT v3 proposal**. New rules below are proposed contract repairs, not evidence of implementation or approval. Strict SEC-2 remains a release gate; protocol v0 alone does not prove that a response followed a fresh human prompt.
 
 Namespace: `cursor.keychain` (same as 1Password). JSON Schema draft 2020-12. All tool results are JSON objects. Tools mirror 1Password names; new ones are marked **NEW**; changed ones are **EXTENDED** (additive, backward compatible).
 
@@ -583,20 +648,21 @@ Namespace: `cursor.keychain` (same as 1Password). JSON Schema draft 2020-12. All
 
 Every result is one of:
 
-```json
+```text
 { "ok": true, "...": "tool-specific" }
 { "ok": false, "error": { "code": "APPROVAL_DENIED", "message": "string, no secrets", "retryable": false, "next_action": "use_secure_form" } }
 ```
 
-Schema for the error object (`$id: grokbot:keychain/error`):
+Schema for the error object:
 
 ```json
 {
+  "$id": "grokbot:keychain/error",
   "type": "object",
   "required": ["code", "message", "retryable", "next_action"],
   "additionalProperties": false,
   "properties": {
-    "code": { "$ref": "#/$defs/ErrorCode" },
+    "code": { "$ref": "grokbot:keychain/error-code" },
     "message": { "type": "string", "maxLength": 300 },
     "retryable": { "type": "boolean" },
     "retry_after_s": { "type": "integer", "minimum": 1 },
@@ -630,7 +696,7 @@ Schema for the error object (`$id: grokbot:keychain/error`):
 | `APPROVAL_DENIED` | User rejected | no | use_secure_form |
 | `APPROVAL_TIMEOUT` | No decision within timeout | yes | use_secure_form |
 | `CREDENTIAL_NOT_FOUND` | No matching item | no | use_secure_form |
-| `CREDENTIAL_AMBIGUOUS` | Several matches and no selection possible | yes | retry (with keywords) |
+| `CREDENTIAL_AMBIGUOUS` | Several matches and no selection possible; retry with keywords | yes | retry |
 | `HOST_MISMATCH` | Active page / credential URI origin differs from grant | no | navigate_to_form |
 | `GRANT_GONE` | Unknown, consumed, or executor lost it | no | re_request_logins |
 | `GRANT_EXPIRED` | TTL passed | no | re_request_logins |
@@ -644,6 +710,19 @@ Schema for the error object (`$id: grokbot:keychain/error`):
 | `SIGNUP_ALREADY_COMPLETED` | Regeneration refused after sign-up completed | no | ask_user |
 | `PROTOCOL_ERROR` | Malformed/unknown message, version mismatch | yes | use_secure_form |
 | `INTERNAL` | Unexpected | yes | use_secure_form |
+| `FILL_IN_PROGRESS` | Another operation owns this grant or browser | yes | none |
+| `SUBMISSION_UNKNOWN` | Submission may have happened; automatic replay is unsafe | no | ask_user |
+| `APPROVAL_POLICY_UNVERIFIED` | Fresh per-release human approval cannot be established for the configured client | no | use_secure_form |
+
+### 6.0.1 Authenticated execution context (proposed)
+
+The Tool Service supplies `user_id`, `conversation_id`, `agent_id`, and `browser_id` from the authenticated runtime, never from tool parameters or page content. Grant operations are scoped to that exact tuple; an opaque `entry_id` is not authorization. A grant outside that tuple returns `GRANT_GONE` without host, state, owner, or existence details. A connection outside `user_id` returns `NOT_CONNECTED`. The executor repeats these checks using authenticated backend context. Settings operations require the signed-in connection owner; they are not agent tools. A pending disconnect fences requests and fills with `CONNECTION_REVOKED`; Settings shows cleanup pending and never claims verified erasure until acknowledgment.
+
+Status: **PROVISIONAL** (contract design; validation in the test plan).
+- **CT-AUTH-1:** When a caller supplies a grant outside its authenticated execution context, the Tool Service shall reject the operation with `GRANT_GONE` before issuing a protocol request or browser input.
+- **CT-SECRET-1:** Before returning an executor result, the Fill Executor shall validate its allow-listed metadata against the credential values it holds and replace a rejected result with the constant `INTERNAL` error.
+
+Value-aware filtering runs inside the executor, before zeroization, and includes its errors and callbacks. The backend applies schema/field allow-lists only; no plaintext values or comparison dictionary cross the boundary. This filter is defense in depth, not a promise to detect arbitrary encodings or page-reflected content. Stock v0 clients with unverified approval policy return `APPROVAL_POLICY_UNVERIFIED` for real-vault requests; fake-client/sample-data tests can run with an explicit test fixture policy, never a production bypass.
 
 ## 6.1 GetCredentialProviderStatus (EXTENDED)
 
@@ -676,6 +755,7 @@ Output schema:
           "guidance": { "enum": ["use", "offer_connect", "do_not_offer", "wait_user_client", "reconnect", "unavailable"] },
           "user_client_online": { "type": ["boolean", "null"], "description": "null when relay does not support peer presence (G-01)." },
           "requires_human_approval": { "type": "boolean", "description": "true for Bitwarden MVP; used to warn routine authors (AC-12.4, G-20)." },
+          "paused_until": { "type": ["string", "null"], "format": "date-time", "description": "Denial-protection pause for new requests only; null when inactive." },
           "connections": {
             "type": "array",
             "maxItems": 5,
@@ -704,7 +784,7 @@ Routing algorithm (normative):
 2. Candidates = providers with `guidance == "use"`. If one -> `use_provider:<it>`. If two -> use per-user `preferred_provider` if set, else `onepassword` (existing behaviour), tie-breaker documented in `instructions`.
 3. Else if a provider has `guidance == "offer_connect"` and the user has said they use it (stored per-user flag `uses_<provider>`), -> `offer_connect:<provider>`.
 4. Else `secure_form`.
-`degraded` Bitwarden (UserClient offline) is not a candidate; `instructions` MUST say "Bitwarden is connected but the user's Bitwarden app is offline; ask the user to open it, or use the Secure Form".
+`degraded`, paused, or approval-policy-unverified Bitwarden is not a candidate (`guidance:unavailable` for the latter two). Instructions identify the actual cause: peer offline -> open the UserClient or use Secure Form; relay unavailable -> wait/retry or use Secure Form; denial pause -> owner Settings/remaining pause; unverified approval policy -> Secure Form because the configured client is unsupported. Do not describe a pause or unverified policy as an offline app. Unknown presence on a healthy stock relay is not proof of offline status.
 
 ## 6.2 RequestBitwardenConnect (NEW)
 
@@ -735,10 +815,10 @@ Output:
   }
 }
 ```
-Errors: `FEATURE_DISABLED`, `INVALID_ARGUMENT`, `RATE_LIMITED` (card offered > 1 per conversation).
+Errors: `FEATURE_DISABLED`, `INVALID_ARGUMENT`, `RATE_LIMITED` (card offered > 1 per conversation). An explicit retry after failed pairing reuses the owner-bound `unconnected` metadata row with new keys and pairing generation. MVP permits one active Bitwarden connection per user: a concurrent/repeated Connect reuses the pending card/connection; a degraded connection is repaired or disconnected rather than creating a second pairing. Explicit user retry after a failed card is permitted and does not count as another unsolicited offer. A declined/not-using preference is enforced server-side for unsolicited offers; a direct owner setup request may still open the card.
 Resume event (system message to agent, not a tool result): `{"type":"credential_provider_connected","provider":"bitwarden","connection_id":"bwc_..."}` or `{"type":"credential_provider_connect_failed","provider":"bitwarden","code":"PAIRING_FAILED"}`.
 
-Card content requirements (UI): title "Connect Bitwarden"; steps 1) install/open Bitwarden Agent Access client (`aac listen` today), 2) copy the pairing token it prints, 3) paste into the secure field; disclosure text: "Grok Bot's secure fill component receives a login only after you approve it in Bitwarden, keeps it in memory for up to 5 minutes, and never shows it to the AI."
+Card content requirements (UI): title "Connect Bitwarden"; steps 1) install/open Bitwarden Agent Access client using the exact managed `--relay` endpoint shown in Settings (`aac listen` today for sample-data validation), 2) copy the pairing token it prints, 3) paste into the secure field; disclosure text: "Grok Bot's secure fill component receives a login only after you approve it in Bitwarden, keeps it in memory for up to the displayed credential TTL (5 minutes by default, at most 15 minutes), and never shows it to the AI."
 
 ## 6.3 SetBitwardenPreference (NEW)
 
@@ -804,37 +884,48 @@ Output (immediate):
   }
 }
 ```
+Each valid login binds the authenticated browser and agent context at creation. `website` outputs contain the normalized origin only. Reject userinfo, fragments containing secrets, malformed ports, and forbidden hosts before logging; validate URL semantics beyond the schema pattern.
+
 Partial failure rule: if some logins fail validation (e.g. one host mismatch) the call still returns `ok:true` with those grants in `state:"error"`; if **all** fail return `ok:false` with the first error.
 
-Approval note (asynchronous message delivered to the agent when every grant is terminal, or on each change if the runtime supports streaming; MUST contain no secrets):
+Approval note (mandatory per-grant state-change notification; never wait for the rest of the batch; MUST contain no secrets):
 ```json
 {
   "type": "object",
-  "required": ["type", "provider", "request_id", "results"],
+  "required": ["type", "provider", "request_id", "event_id", "results"],
   "additionalProperties": false,
   "properties": {
     "type": { "const": "credential_approval" },
     "provider": { "const": "bitwarden" },
     "request_id": { "type": "string" },
+    "event_id": { "type": "string", "description": "Opaque durable notification id for delivery deduplication." },
     "results": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["entry_id", "website", "state"],
+        "required": ["entry_id", "website", "state", "revision"],
         "additionalProperties": false,
         "properties": {
           "entry_id": { "type": "string" },
           "website": { "type": "string" },
-          "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "cancelled", "error"] },
+          "state": { "enum": ["granted", "denied", "timed_out", "not_found", "ambiguous", "cancelled", "error", "expired", "revoked", "consumed"] },
+          "revision": { "type": "integer", "minimum": 1 },
+          "expires_at": { "type": "string", "format": "date-time", "description": "Absolute server deadline; required by the behavioral contract when state is granted." },
           "expires_in_s": { "type": "integer", "description": "present when granted" },
-          "error_code": { "$ref": "#/$defs/ErrorCode" }
+          "error_code": { "$ref": "grokbot:keychain/error-code" }
         }
       }
     }
   }
 }
 ```
-Behavioural rules: duplicate websites in one call -> `INVALID_ARGUMENT`. `repick:true` for a website with an existing grant discards it first and **bypasses** the 30 s idempotency window (G-19). Request sending is idempotent per `(conversation_id, website_origin, keywords_hash, 30 s)` window: a repeat call within the window while pending returns the same `entry_id`.
+Notification delivery is at least once. Persist the grant state/revision and metadata-only outbox event in one DB transaction; deliver only to the authenticated originating conversation/agent, deduplicate `event_id`, and ignore lower/equal revisions per grant. Recheck state and absolute expiry before dispatch: replace a stale `granted` event with the current `expired`/`revoked`/`consumed` snapshot at its newer revision; never extend TTL for delivery. A granted result includes `expires_at`; `expires_in_s` is advisory remaining time at dispatch. Immediately before resuming the agent, the trusted receiving runtime rechecks current grant state/expiry against server time and suppresses a stale granted announcement. The model never uses a relative countdown as authorization. On executor restart reconcile in-flight grants with an unresolved persisted submission intent as `consumed` (`SUBMISSION_UNKNOWN`); reconcile other lost granted credentials as `revoked` (`GRANT_GONE`) and abandoned pending requests as `error` (`GRANT_GONE`), then enqueue those updates; do not silently resend. A final batch summary is optional and contains current states only. No notification is sent into an ended conversation; state/audit cleanup still occurs.
+
+A previous `APPROVAL_DENIED` for this origin in the same authenticated task blocks re-request before any protocol send unless the Tool Service has a new direct owner-message authorization for that retry. Agent text, page content, repick and keyword changes do not clear denial.
+
+An `id` query for `repick:false` may reuse a previously approved item only while its credential ID is still inside a live executor grant in this same authenticated context. After consume/expiry/restart, fall back to a new domain/search request and fresh selection; never persist vault item IDs to preserve this optimization.
+
+Behavioural rules: duplicate websites in one call -> `INVALID_ARGUMENT`. `repick:true` only discards matching grants in the same authenticated context before requesting anew and **bypasses** the 30 s idempotency window (G-19). Request sending is idempotent per `(user_id, conversation_id, agent_id, browser_id, connection_id, website_origin, keywords_hash, 30 s)` window: a repeat call within the window while pending returns the same `entry_id`.
 
 ## 6.5 FillCredential (EXTENDED)
 
@@ -851,7 +942,7 @@ Input (new fields optional; defaults reproduce current behaviour):
     "site": { "type": "string", "description": "Exact URL computerUse reports for the open sign-in page." },
     "mode": { "enum": ["auto", "username_only", "password_only", "totp_only", "fill_new_password"], "default": "auto" },
     "submit": { "type": "boolean", "default": true },
-    "complete": { "type": "boolean", "default": true, "description": "Zeroize the credential after this fill. Defaults to true for auto/fill_new_password; ignored (kept granted) for username_only unless explicitly needed. Set true on the final step (password_only/totp_only) to zeroize (G-18)." }
+    "complete": { "type": "boolean", "description": "Effective default: false for username_only, true otherwise. Explicit true consumes even username_only; false retains until TTL. Set false on intermediate password steps before a later TOTP step." }
   }
 }
 ```
@@ -871,15 +962,20 @@ Output:
   }
 }
 ```
-Execution contract (normative):
-1. Resolve grant; `GRANT_GONE` if missing/consumed; `GRANT_EXPIRED` if past TTL; `GRANT_PENDING` if pending. Verify `mode` matches grant `kind` (e.g., `fill_new_password` requires `kind:"new_login"`; mismatch -> `INVALID_ARGUMENT`, G-21). Verify required credential fields exist (e.g., missing `password` in `auto`/`password_only` -> `FILL_FAILED`, G-08).
-2. Read active tab URL via browser hook (not from `site` alone; `site` is a hint/disambiguator). Verify SEC-6 (`HOST_MISMATCH` / `INSECURE_ORIGIN` / `PAGE_NOT_ACTIVE`).
-3. Detect page type; method picker/SSO-only -> `UNSUPPORTED_PAGE`.
-4. Locate fields by autocomplete attributes (`username`, `current-password`, `new-password`, `one-time-code`), input types, labels; top frame (and same-origin iframes) including open Shadow DOM roots (G-12).
-5. Type via CDP `Input.insertText` on focused elements (or native `HTMLInputElement.prototype.value` setter + bubbling `input`/`change` events for React/Vue/Angular controlled inputs, G-12) and submit via submit button, else Enter.
-6. If `complete` is true and `mode` is not `username_only`: zeroize and set `consumed` (G-18).
-7. Mask during fill: set a "fill-in-progress" flag so screenshot/DOM-snapshot hooks blank the form fields for the agent.
-8. Return result with names only.
+Execution contract (proposed normative order; Bitwarden path only):
+1. Authenticate and authorize the context in 6.0.1. Resolve the grant; an owner-authorized grant marked `SUBMISSION_UNKNOWN` returns that same non-retryable error before the generic consumed check, preserving `next_action:ask_user`. Otherwise return `GRANT_GONE` if missing/consumed/revoked, `GRANT_EXPIRED` if expired, `GRANT_PENDING` if pending/pending_creation. Validate mode/kind and required fields before input. Atomically claim the grant operation and acquire exclusive control of its authenticated browser; if either is busy return `FILL_IN_PROGRESS` without typing or queuing. All broker-mediated agent input/navigation in that browser waits or fails while the fill owns control.
+2. Bind the active browser target, frame, and document identity from the trusted browser hook. `site` is a hint, never authority. Verify the grant's browser and exact HTTPS origin; top frame or same-origin frame only. A changed target/document cancels the operation; cross-origin change returns `HOST_MISMATCH`. Revalidate document identity/origin before every credential input and before submission; never type into the newly active document after a navigation.
+3. Activate screenshot, DOM, accessibility-tree, and value-attribute redaction **before** locating or focusing any credential field. Password inputs stay redacted outside fill windows. Keep every field that receives a secret marked sensitive until cleared or its document is destroyed; if redaction cannot be guaranteed, withhold snapshots rather than expose values.
+4. Detect method picker/SSO-only pages (`UNSUPPORTED_PAGE`). Locate fields using autocomplete, types, labels and open Shadow DOM (G-12). Password and confirm-password values may enter only an enabled `input` with computed `type="password"`; reject hidden/readonly/non-password or ambiguous targets without typing that value. Resolve the form's submission target and refuse a cross-origin or non-HTTPS action (`HOST_MISMATCH`/`INSECURE_ORIGIN`) and any GET-method credential submission (`UNSUPPORTED_PAGE`) before typing. Recheck focus on each resolved element.
+5. Type via CDP `Input.insertText` or the native setter plus events. Submit once via the resolved button or Enter only if `submit:true`. Persist metadata marking submission intent and `submission_outcome:pending` before sending the browser submit action; record `acknowledged` on acknowledgment or `not_submitted` on a proven no-submit failure. Retain the intent timestamp for conservative P2 regeneration even after a known outcome. If dispatch may have occurred but acknowledgement is lost, return `SUBMISSION_UNKNOWN`, consume/zeroize the grant, and never retry automatically. `submitted:true` means the browser acknowledged the submission action, never that sign-in succeeded.
+6. If `submit:false` or submission definitely fails, clear credential values before releasing browser control; keep their redaction marks until clearing is confirmed. `submitted:false` is a known no-submit outcome. If cleanup cannot be confirmed, withhold that document's snapshots and return `FILL_FAILED`. Effective `complete` is false for `username_only`, true otherwise when omitted; explicit `complete:true` consumes any mode. False retains executor buffers only until the original TTL, never browser residue.
+7. Filter metadata inside the executor before zeroization; apply TTL/disconnect/conversation-end cancellation before further browser input. Consume/zeroize if complete, uncertain, or the operation became unsafe after input. Release browser/grant ownership in all paths. Return field names only. A pre-input rejection preserves a valid grant; a failure after partial input consumes it unless a completed `complete:false` step explicitly retains it.
+
+Status: **PROVISIONAL** (technical design; no runtime validation claimed).
+- **CT-FILL-1:** While a fill operation owns a browser, the browser broker shall reject competing credential fills with `FILL_IN_PROGRESS` before they emit input.
+- **CT-FILL-2:** If the pinned document changes before credential input, then the Fill Executor shall stop the operation without typing into the replacement document.
+- **CT-SUBMIT-1:** If submission acknowledgement is lost after dispatch may have occurred, then the Fill Executor shall return `SUBMISSION_UNKNOWN` without replaying submission.
+- **CT-NOTIFY-1:** When a grant changes state, the notification service shall enqueue its state and revision without waiting for other grants in the batch.
 
 ## 6.6 RequestBitwardenSaveLogin (NEW, P2; requires D-3)
 
@@ -887,13 +983,16 @@ Input:
 ```json
 {
   "type": "object",
-  "required": ["site", "username"],
+  "oneOf": [
+    { "required": ["site", "username_ref"], "not": { "required": ["regenerate_for"] } },
+    { "required": ["regenerate_for"], "not": { "anyOf": [{ "required": ["site"] }, { "required": ["username_ref"] }, { "required": ["password_rules"] }, { "required": ["title"] }, { "required": ["collection_hint"] }, { "required": ["connection_id"] }] } }
+  ],
   "additionalProperties": false,
   "properties": {
     "site": { "type": "string", "pattern": "^https://", "maxLength": 2083, "description": "The https sign-up page." },
-    "username": { "type": "string", "minLength": 1, "maxLength": 254 },
-    "title": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Defaults to host." },
-    "password": {
+    "username_ref": { "type": "string", "minLength": 1, "description": "Opaque owner/conversation-bound Secure Form field reference, resolved only inside the executor; no username value enters tool arguments. This secure ingress adapter is proposed and requires platform capability validation." },
+    "title": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Non-secret proposed title; defaults to host. Never returned to the model from a vault response." },
+    "password_rules": {
       "type": "object", "additionalProperties": false,
       "properties": {
         "length": { "type": "integer", "minimum": 8, "maximum": 64, "default": 16 },
@@ -904,12 +1003,48 @@ Input:
       }
     },
     "collection_hint": { "type": "string", "maxLength": 60, "description": "Shown to the user as a suggestion; user picks in Bitwarden." },
-    "regenerate_for": { "type": "string", "pattern": "^bwg_", "description": "Only when the page rejected the password before the account exists." },
+    "regenerate_for": { "type": "string", "pattern": "^bwg_", "description": "Replacement allowed only before any submission intent exists; otherwise SIGNUP_ALREADY_COMPLETED (conservative, not proof of account creation)." },
     "connection_id": { "type": "string" }
   }
 }
 ```
-Output: `{ "ok": true, "request_id": "bwr_...", "entry_id": "bwg_...", "state": "pending_creation" | "created" }` plus asynchronous note `{"type":"credential_save_result","entry_id","state":"created"|"denied"|"timed_out"|"error","error_code"?}`. Password policy equals the generator semantics at https://bitwarden.com/help/generator/ (length/classes); implemented locally in the executor using a CSPRNG (no agent input of any password).
+Output schema:
+```json
+{
+  "type": "object",
+  "required": ["ok", "request_id", "entry_id", "state"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": { "const": true },
+    "request_id": { "type": "string", "pattern": "^bwr_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "entry_id": { "type": "string", "pattern": "^bwg_[0-9A-HJKMNP-TV-Z]{26}$" },
+    "state": { "const": "pending_creation" }
+  }
+}
+```
+Asynchronous save note schema (delivery/authorization/revision rules in 6.4 apply):
+```json
+{
+  "type": "object",
+  "required": ["type", "provider", "request_id", "event_id", "entry_id", "revision", "state"],
+  "additionalProperties": false,
+  "properties": {
+    "type": { "const": "credential_save_result" },
+    "provider": { "const": "bitwarden" },
+    "request_id": { "type": "string" },
+    "event_id": { "type": "string" },
+    "entry_id": { "type": "string" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "state": { "enum": ["created", "denied", "timed_out", "cancelled", "error"] },
+    "error_code": { "$ref": "grokbot:keychain/error-code" }
+  }
+}
+```
+ The save event uses `created` as a vault-write outcome; the associated `kind:new_login` grant moves `pending_creation -> granted`, so `FillCredential` uses the ordinary granted-state checks. A denial/timeout/error zeroizes the generated value.
+
+`regenerate_for` is an alternative input containing only that field. Authorize the metadata first. If any submission intent is recorded, return `SIGNUP_ALREADY_COMPLETED` before generic consumed/expired handling and ask the user to verify account state. The code means regeneration is unsafe, not that Grok Bot proved account creation. Otherwise resolve the owner-bound site, secure username reference, and generation rules from the still-live unsubmitted grant, never from new model parameters; a consumed/expired/lost grant returns `GRANT_GONE`/`GRANT_EXPIRED`. Replacing an unsubmitted vault item requires a separately approved update/create capability and fresh human approval; if unavailable return `FEATURE_UNAVAILABLE`, retaining the previous item. Never delete or overwrite a usable credential based only on an agent-reported page rejection.
+
+Password policy equals the generator semantics at https://bitwarden.com/help/generator/ (length/classes); implemented locally in the executor using a CSPRNG (no agent input of any password).
 
 ## 6.7 `sign-in` skill change (normative text delta)
 
@@ -917,7 +1052,7 @@ Replace step 2 ("1Password") with:
 
 > 2. Password manager: at a username-and-password login that no saved Vault login fits, call `GetCredentialProviderStatus`. Follow its `route`:
 >    - `use_provider:onepassword` -> `RequestOnePasswordLogins` then `FillCredential`.
->    - `use_provider:bitwarden` -> wait for any login redirect to settle on the actual sign-in form URL (G-12), then `RequestBitwardenLogins` then `FillCredential`. Wait for the approval note; do not call `FillCredential` on a pending `entry_id`. On `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, or `CREDENTIAL_NOT_FOUND`, go to step 3.
+>    - `use_provider:bitwarden` -> wait for any login redirect to settle on the actual sign-in form URL (G-12), then `RequestBitwardenLogins` then `FillCredential`. Wait for the approval note; do not call `FillCredential` on a pending `entry_id`. On `APPROVAL_DENIED`, `APPROVAL_TIMEOUT`, `USER_CLIENT_OFFLINE`, `USER_CLIENT_LOCKED`, `CREDENTIAL_NOT_FOUND`, or `APPROVAL_POLICY_UNVERIFIED`, go to step 3. On `FILL_IN_PROGRESS`, await the current fill result rather than issuing another fill; on `SUBMISSION_UNKNOWN`, inspect the page through the redacted browser view and ask the user before starting another sign-in attempt.
 >    - `offer_connect:<provider>` -> offer the matching Connect card once, only if the user told you they use it.
 >    - `secure_form` -> step 3.
 >    Never mention a provider the user has not said they use. To the user say "Bitwarden approved it and Grok Bot filled it".
@@ -930,17 +1065,64 @@ One-time codes: add "when Bitwarden filled the code (`mode:totp_only`) you are d
 
 ## 6.8 Settings and card UI contract (non-tool)
 - Settings > Connect apps: row "Bitwarden" with states Not connected / Connected / Reconnect needed; actions Connect, Disconnect; detail pane shows label, paired date, last used, audit list, relay URL (advanced), pairing method. Use plain text "Bitwarden" (never "BitWarden") and a generic vault/key icon until Bitwarden trademark/logo clearance (D-6, G-13) is obtained; include attribution *"Bitwarden is a trademark of Bitwarden, Inc."*
+- Owner-only Settings operation `setPreferredProvider{preferred_provider:null|"onepassword"|"bitwarden"}` atomically clears the user's previous preference and sets at most one new preference. This operation is not exposed as an agent tool. If the preferred provider is unusable, routing still selects another usable candidate. `SetBitwardenPreference` remains limited to declined/uses flags.
+- Denial protection is orthogonal to connection state: `paused_until` prevents new credential requests using `RATE_LIMITED`, `next_action:retry_after`, and `retry_after_s`; existing granted fills retain normal TTL/authorization checks. **PROVISIONAL test/default candidate, owner approval required before activation:** fifth `APPROVAL_DENIED` decision in a sliding 600 s window pauses requests for 600 s. Other failures do not count. Expiry clears the pause; owner Settings Resume clears the window/pause and audits the action. Agent retry never resumes it early.
+- Cancel targets explicit request/grant IDs in the owner's conversation, is idempotent, abandons pending protocol IDs, and locally zeroizes/revokes any still-live granted members of that request. It cannot undo completed submission or a remote vault release. No cancellation protocol message is invented for v0.
 - Deep link `grokbot://app/v1/plugin/native?id=bitwarden`.
 - Chat companion card while pending: "Waiting for your approval in Bitwarden for <host> (reason: <reason>)" with Cancel, timer to timeout. Plain text only (SEC-14).
 
-## 6.9 Shared `$defs`
-`ErrorCode` is the string enum of every code in the table in 6.0 (exactly those strings). IDs are ULID (Crockford base32, 26 chars) with prefixes: `bwc_` connection, `bwr_` request, `bwg_` grant, `bwa_` audit event.
+## 6.9 Shared schemas
+
+Register the two absolute `$id` schemas in 6.0 and below before validating references in other schema blocks. No unresolved local `$defs` reference is implied. `ErrorCode` contains exactly the catalogue strings:
+
+```json
+{
+  "$id": "grokbot:keychain/error-code",
+  "type": "string",
+  "enum": [
+    "FEATURE_DISABLED",
+    "FEATURE_UNAVAILABLE",
+    "INVALID_ARGUMENT",
+    "INSECURE_ORIGIN",
+    "NOT_CONNECTED",
+    "CONNECTION_REVOKED",
+    "CONNECTION_AMBIGUOUS",
+    "PAIRING_FAILED",
+    "RELAY_UNAVAILABLE",
+    "USER_CLIENT_OFFLINE",
+    "USER_CLIENT_LOCKED",
+    "APPROVAL_DENIED",
+    "APPROVAL_TIMEOUT",
+    "CREDENTIAL_NOT_FOUND",
+    "CREDENTIAL_AMBIGUOUS",
+    "HOST_MISMATCH",
+    "GRANT_GONE",
+    "GRANT_EXPIRED",
+    "GRANT_PENDING",
+    "PAGE_NOT_ACTIVE",
+    "UNSUPPORTED_PAGE",
+    "NO_LOGIN_FORM",
+    "FILL_FAILED",
+    "TOTP_UNAVAILABLE",
+    "RATE_LIMITED",
+    "SIGNUP_ALREADY_COMPLETED",
+    "PROTOCOL_ERROR",
+    "INTERNAL",
+    "FILL_IN_PROGRESS",
+    "SUBMISSION_UNKNOWN",
+    "APPROVAL_POLICY_UNVERIFIED"
+  ]
+}
+```
+ IDs are ULID (Crockford base32, 26 chars) with prefixes: `bwc_` connection, `bwr_` request, `bwg_` grant, `bwa_` audit event.
 
 ---
 
-<!-- ===== bitwarden-grokbot/07-architecture.md ===== -->
+<!-- ===== docs/spec/07-architecture.md ===== -->
 
 # 7. Architecture, data, flows, state machines, invariants
+
+Status: **DRAFT v3 proposal**. These designs resolve internal contract gaps; they are not implemented or owner-approved production controls. The requirements-resolution ledger (section 12) records release gates.
 
 ## 7.1 Components
 
@@ -981,14 +1163,14 @@ flowchart LR
 ```
 
 Boundaries: (1) Agent cannot read FE memory/process (A-1, SEC-3). (2) FE <-> UC is end-to-end encrypted Noise NNpsk2 with XChaCha20-Poly1305 [V protocol-v0]; the relay never sees plaintext. (3) Grok Bot never talks to the vault server [A-4].
-The Fill Executor is the **only** component that ever holds credential plaintext. `BitwardenProvider` handles only metadata (ids, states, hosts, outcomes).
+Credential plaintext is confined to the Fill Executor and the destination browser during input; backend services never hold it. `BitwardenProvider` handles only metadata (ids, states, hosts, outcomes).
 
 ## 7.2 Data model
 
 All tables in the Grok Bot primary DB, per user region. Types in SQL-ish notation. `*_enc` = envelope encrypted with a per-connection data key wrapped by KMS.
 
 ```sql
--- one row per paired Bitwarden UserClient
+-- metadata row exists before pairing; key material has a separate removable lifecycle
 CREATE TABLE provider_connection (
   connection_id        text PRIMARY KEY,            -- bwc_<ULID>
   user_id              text NOT NULL,
@@ -998,10 +1180,9 @@ CREATE TABLE provider_connection (
   pairing_method       text NOT NULL,               -- 'psk_token' | 'rendezvous'
   relay_url            text NOT NULL,               -- wss://...
   server_env           text NULL,                   -- reserved (A-4), normally NULL
-  remote_identity_enc  bytea NOT NULL,              -- Ed25519 (or ML-DSA-65) key seed, COSE
-  peer_fingerprint     text NOT NULL,               -- SHA256(pubkey) hex, UserClient identity
-  psk_enc              bytea NULL,                  -- erased after first successful handshake if protocol allows (see notes)
-  noise_state_enc      bytea NOT NULL,              -- PersistentTransportState (CBOR) [V protocol: session persistence]
+  peer_fingerprint     text NULL,                   -- unknown before secure token submission; cleared at tombstoning
+  disconnect_requested_at timestamptz NULL,          -- fences use until cleanup is verified
+  paused_until         timestamptz NULL,            -- denial protection; independent of connection state
   allowed_agent_ids    text[] NULL,                 -- P3
   allowed_domains      text[] NULL,                 -- P3
   created_at           timestamptz NOT NULL,
@@ -1013,6 +1194,17 @@ CREATE TABLE provider_connection (
   revoke_reason        text NULL
 );
 CREATE UNIQUE INDEX ON provider_connection (user_id, label) WHERE state <> 'disconnected';
+-- MVP invariant: one pending/usable connection; revise this index only when FR-18 ships.
+CREATE UNIQUE INDEX provider_connection_one_active_mvp ON provider_connection (user_id, provider)
+  WHERE state IN ('pairing', 'awaiting_verification', 'connected', 'degraded');
+
+CREATE TABLE provider_connection_key (
+  connection_id text PRIMARY KEY REFERENCES provider_connection ON DELETE CASCADE,
+  wrapped_dek bytea NOT NULL,                      -- KMS-wrapped per-connection data key
+  remote_identity_enc bytea NOT NULL,
+  psk_enc bytea NULL,                              -- delete after paired state committed
+  noise_state_enc bytea NULL                       -- absent until handshake completes
+);
 
 CREATE TABLE provider_preference (
   user_id text NOT NULL, provider text NOT NULL,
@@ -1022,15 +1214,20 @@ CREATE TABLE provider_preference (
   updated_at timestamptz NOT NULL,
   PRIMARY KEY (user_id, provider)
 );
+CREATE UNIQUE INDEX provider_preference_one_preferred ON provider_preference (user_id) WHERE preferred;
 
 -- metadata only. NEVER credential values, item ids, usernames, titles.
 CREATE TABLE credential_grant (
   entry_id        text PRIMARY KEY,                 -- bwg_<ULID>
   request_id      text NOT NULL,                    -- bwr_<ULID>
-  connection_id   text NOT NULL REFERENCES provider_connection,
+  connection_id   text NULL REFERENCES provider_connection ON DELETE SET NULL,
   user_id         text NOT NULL,
   conversation_id text NOT NULL,
   agent_id        text NOT NULL,
+  browser_id      text NOT NULL,                    -- trusted runtime identity, not agent input
+  revision        bigint NOT NULL DEFAULT 1,
+  submission_intent_at timestamptz NULL,             -- retained: any attempt makes regeneration unsafe
+  submission_outcome text NULL,                     -- pending | acknowledged | not_submitted
   website_origin  text NOT NULL,                    -- https://host[:port]
   reason          text NOT NULL,                    -- <=100, plain text
   query_kind      text NOT NULL,                    -- 'domain'|'search'|'id'
@@ -1047,6 +1244,15 @@ CREATE TABLE credential_grant (
 CREATE INDEX ON credential_grant (conversation_id);
 CREATE INDEX ON credential_grant (state, expires_at);
 
+-- Transactional metadata-only delivery; never credentials or serialized provider frames.
+CREATE TABLE credential_notification (
+  event_id text PRIMARY KEY,
+  entry_id text NOT NULL REFERENCES credential_grant ON DELETE CASCADE,
+  revision bigint NOT NULL,
+  delivered_at timestamptz NULL,
+  UNIQUE(entry_id, revision)
+);
+
 CREATE TABLE credential_audit (
   event_id bigserial PRIMARY KEY, event_ref text NOT NULL,   -- bwa_<ULID>
   at timestamptz NOT NULL, user_id text NOT NULL,
@@ -1060,13 +1266,23 @@ CREATE TABLE credential_audit (
 
 In-memory structure inside the Fill Executor (never persisted):
 ```
-grants: Map<entry_id, { credential: {username?, password?, totp?, uri?, credentialId?, notes?}, origin, expiresAt, usedFields:Set }>
+grants: Map<entry_id, { credential: {username?, password?, totp?, uri?, credentialId?, notes?}, owner:{userId,conversationId,agentId,browserId}, origin, expiresAt, usedFields:Set, newLoginContext?:{secureUsernameRef,generationRules,site} }>
+activeRequests: Map<proto_request_id, entry_id>
+fillOwnership: exclusive grant + browser operation (one owner per browser)
 ```
 Memory handling: typed as non-serializable secret buffers; zeroize on drop; swap and core dumps disabled (`mlock`/`PR_SET_DUMPABLE=0` or runtime equivalent); `notes` field discarded immediately on receipt (not needed).
 
 Notes on PSK: the PSK token is entered once, used for the NNpsk2 handshake [V], then SHOULD be deleted (`psk_enc = NULL`) once `noise_state_enc` is persisted; re-pairing requires a new token.
 
-Retention: audit 90 days; grants metadata 30 days; connection rows deleted within 24 h of disconnect (tombstone row with ids only, 30 days, for audit joins).
+Lifecycle: create the metadata row in `pairing` without keys; secure token submission creates the encrypted key child. Commit successful `connected` state only with non-null peer fingerprint and persisted identity/Noise state, then erase PSK. Pairing failure deletes the key child; an owner-authorized retry reuses that failed metadata row with fresh keys and a new pairing generation, avoiding owner/label uniqueness conflicts. Disconnect records `disconnect_requested_at` before any asynchronous work. Disconnect/revoke first fences the connection against new operations, invalidates active protocol IDs, cancels broker input, zeroizes live buffers, and deletes the key child within the existing 5 s target; if an executor cannot acknowledge, prevent its browser access and report disconnect still pending rather than falsely reporting erasure complete. This is a visible miss of the 5 s requirement, with an alert; it is not successful erasure or an approved waiver. The pending marker is operation metadata, not a connection-health state; status guidance is unavailable and all request/fill paths reject it until verified completion. Clear the marker only after cleanup and the disconnected transition commit.
+
+Retention remains a proposed policy, not an authorized deletion job: audit 90 days; grant metadata/outbox 30 days; strip connection metadata within 24 h of disconnect. A separate ID-only tombstone (connection_id, user_id, disconnected_at) may remain for 30 days; delete the main row with grant `connection_id` set NULL, preserving grant ownership fields. Audit records have no required foreign key to deleted connections. Do not retain duplicate key-bearing copies in tombstones.
+
+Deleting the live key row does **not** prove erasure from DB backups. Backup retention and cryptographic erasure require security/data-owner approval before production. A restore must fence all restored credentials/connections until reconciled with an independent disconnect/revocation record; absent that record, require re-pairing before serving any restored connection. No claim of five-second backup erasure is made.
+
+Single-writer rule: assign one executor owner per connection and one browser operation owner. Transfer ownership only after the previous executor is fenced from relay/browser access; a DB lease alone is insufficient if an expired owner can still emit input. Persist changed Noise state before handing ownership over; if safe recovery cannot be established, mark reconnect required instead of starting two owners. The platform-specific fencing mechanism must pass crash/partition tests before activation.
+
+Notifications: state/revision and `credential_notification` insertion share a DB transaction. Deliver one change without waiting for sibling grants; dispatch reloads current state and absolute expiry, emits only metadata, and retries with the same event id. Consumers ignore stale revisions. Expire credentials against executor monotonic deadlines; delivery and wall-clock changes never extend TTL. On executor recovery, an active grant with `submission_outcome:pending` and persisted submission intent becomes `consumed` with `SUBMISSION_UNKNOWN`, even if dispatch cannot be proved; already terminal grants remain immutable and acknowledged earlier multi-step submissions are not reclassified as uncertain; other lost granted buffers become `revoked`/`GRANT_GONE` and pending requests become `error`/`GRANT_GONE`. Reconcile these records before allowing fills; no credential state is reconstructed from metadata.
 
 ## 7.3 Sequence flows
 
@@ -1117,7 +1333,7 @@ sequenceDiagram
   participant BR as Box browser
   A->>BR: open sign-in page (computerUse)
   A->>TS: RequestBitwardenLogins{goal, logins[{website,reason}]}
-  TS->>BP: validate (host binding SEC-13, limits)
+  TS->>BP: authenticate context; validate host binding SEC-13, limits, approval policy
   BP->>BP: create grants state=pending, audit request
   BP-->>A: {ok, request_id, grants[{entry_id,state:pending}]}
   BP->>U: companion card "Waiting for approval in Bitwarden for host"
@@ -1128,12 +1344,12 @@ sequenceDiagram
   UC-->>FE: credential-response{credential, requestId}
   FE->>FE: verify requestId, origin vs credential.uri (SEC-7), store in memory TTL
   FE-->>BP: granted(entry_id) metadata only
-  BP->>BP: state=granted, expires_at
-  BP-->>A: note credential_approval{results:[granted]}
+  BP->>BP: transaction state=granted, expires_at, revision + outbox event
+  BP-->>A: per-grant credential_approval{event_id, results:[state,revision]}
   A->>TS: FillCredential{entry_id, site}
   TS->>BP: fill(entry_id)
   BP->>FE: fill
-  FE->>BR: verify active tab origin; fill; submit
+  FE->>BR: claim browser + grant; mask; pin document; revalidate; fill; submit once; clear residue
   FE->>FE: zeroize (complete=true)
   FE-->>BP: submitted
   BP-->>A: {ok, submitted:true, fields_filled}
@@ -1190,17 +1406,17 @@ sequenceDiagram
   participant UC as UserClient
   participant U as User
   participant BR as Box browser
-  A->>BP: RequestBitwardenSaveLogin{site, username, password rules}
-  BP->>FE: generate(rules) (CSPRNG, in memory)
+  A->>BP: RequestBitwardenSaveLogin{site, username_ref, password_rules}
+  BP->>FE: resolve owner-bound secure username_ref; generate(rules)
   FE->>UC: credential-create{uri, username, password, collection_hint} (needs D-3)
   UC->>U: approve creating item?
   U->>UC: approve (choose collection)
   UC-->>FE: created{credentialId}
-  BP-->>A: entry_id (state created)
+  BP-->>A: save outcome created; grant state=granted, kind=new_login
   A->>BP: FillCredential{entry_id, mode: fill_new_password}
   FE->>BR: fill username + password + confirm; submit
 ```
-If the account is later confirmed the item stays; if the sign-up fails before account creation the agent may call `regenerate_for`.
+The item stays after submission. `created` is a vault-write outcome, not a grant state. `regenerate_for` is allowed only before any submission intent; once a submit may have occurred, return `SIGNUP_ALREADY_COMPLETED` and ask the user to verify account state. The executor does not infer nonexistence of a remote account from page text. Replacement additionally requires approved protocol write/update semantics; otherwise `FEATURE_UNAVAILABLE`, no overwrite.
 
 ### 7.3.6 Headless routine
 Same as 7.3.2 with `agent_id`=routine; no human -> `APPROVAL_TIMEOUT`. The routine definition stores `requires_attendance: true` when it uses Bitwarden (so the owner is warned).
@@ -1216,6 +1432,11 @@ stateDiagram-v2
   awaiting_verification --> connected: fingerprint confirmed + handshake ok
   pairing --> connected: PSK handshake ok
   pairing --> unconnected: token invalid/expired/timeout (10 min)
+  unconnected --> pairing: owner retries same metadata row, fresh keys/generation
+  unconnected --> disconnected: owner cancel/disconnect
+  pairing --> disconnected: owner cancel/disconnect
+  awaiting_verification --> disconnected: owner cancel/disconnect
+  awaiting_verification --> unconnected: verification fails/expires
   connected --> degraded: 2 missed heartbeats / relay down / peer offline
   degraded --> connected: peer back, heartbeat ok
   connected --> revoked: 3 consecutive auth failures / peer says forbidden / Noise Desynchronized
@@ -1226,23 +1447,29 @@ stateDiagram-v2
   revoked --> pairing: user re-pairs
   disconnected --> [*]
 ```
-Rules: only `connected` accepts new credential requests; `degraded` returns `USER_CLIENT_OFFLINE`/`RELAY_UNAVAILABLE`; entering `revoked`/`disconnected` zeroizes grants; internal state `revoked` (including `noise_desync`) is surfaced as `state: "reconnect_required"` in `GetCredentialProviderStatus` (G-11). On transient KMS failure: live connections continue using cached in-memory Noise state; cold-start KMS failure returns `INTERNAL` (`retryable: true`) without transitioning to `revoked` (G-11). Transition table is exhaustive; any other transition is a bug and MUST raise an alert.
+Rules: a non-null `disconnect_requested_at` fences requests/fills with `CONNECTION_REVOKED` and status guidance `unavailable`, regardless of pairing health. Only `connected` with verified fresh-approval enforcement and no denial pause accepts real-vault requests; unverified enforcement returns `APPROVAL_POLICY_UNVERIFIED` and is a production activation blocker. Paused connections return `RATE_LIMITED` with remaining `retry_after_s`; pause does not change pairing health. Only an authenticated user-owner Settings action or expiry clears the pause; see 6.8. Otherwise only `connected` accepts new credential requests; `degraded` returns `USER_CLIENT_OFFLINE`/`RELAY_UNAVAILABLE`; entering `revoked`/`disconnected` zeroizes grants; internal state `revoked` (including `noise_desync`) is surfaced as `state: "reconnect_required"` in `GetCredentialProviderStatus` (G-11). On transient KMS failure: live connections continue using cached in-memory Noise state; cold-start KMS failure returns `INTERNAL` (`retryable: true`) without transitioning to `revoked` (G-11). Transition table is exhaustive; any other transition is a bug and MUST raise an alert.
 
 ### 7.4.2 Grant
 
 ```mermaid
 stateDiagram-v2
   [*] --> pending: RequestBitwardenLogins validated
+  [*] --> pending_creation: P2 SaveLogin validated
+  pending_creation --> granted: approved vault write, kind=new_login
+  pending_creation --> denied: save rejected
+  pending_creation --> timed_out: save timeout
+  pending_creation --> error: write unavailable/failure
+  pending_creation --> cancelled: user cancel/conversation end/disconnect
   pending --> granted: credential-response ok + origin check ok
   pending --> denied: user-rejected
   pending --> timed_out: 180 s
   pending --> not_found: no match
   pending --> ambiguous: multiple matches
-  pending --> error: protocol/origin/other
+  pending --> error: protocol/origin/other/executor loss
   pending --> cancelled: user cancels / conversation ends / disconnect
-  granted --> consumed: FillCredential complete=true submitted or not
+  granted --> consumed: complete=true, submission uncertain, or unsafe partial fill
   granted --> expired: TTL
-  granted --> revoked: disconnect / revoke / conversation end
+  granted --> revoked: disconnect / revoke / conversation end / executor loss
   denied --> [*]
   timed_out --> [*]
   not_found --> [*]
@@ -1253,7 +1480,7 @@ stateDiagram-v2
   expired --> [*]
   revoked --> [*]
 ```
-Terminal states are immutable. **First-terminal-response-wins (G-05):** because the relay fans out `Send` to all connected devices sharing a UserClient fingerprint (`protocol-v0.md` §3.3), once a grant leaves `pending`, `Fill Executor` removes `proto_request_id` from its active map and silently drops (and zeroizes) any subsequent `credential-response` for that `proto_request_id`. `granted --> granted` is allowed while `complete:false` fills (multi-step), TTL not extended. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
+Terminal states are immutable. **First-terminal-response-wins (G-05):** because the relay fans out `Send` to all connected devices sharing a UserClient fingerprint (`protocol-v0.md` §3.3), once a grant leaves `pending`, `Fill Executor` removes `proto_request_id` from its active map and silently drops (and zeroizes) any subsequent `credential-response` for that `proto_request_id`. `granted --> granted` is allowed after a successfully completed `complete:false` step (multi-step), TTL not extended. Explicit `complete:true` consumes username-only too; omitted `complete` defaults false only for username-only. `FILL_IN_PROGRESS` is transient exclusive ownership, not a grant state. A submission with uncertain acknowledgement consumes the grant and returns `SUBMISSION_UNKNOWN`; never replay automatically. A `FillCredential` on any non-`granted` state returns the matching error (`GRANT_PENDING`, `GRANT_GONE`, `GRANT_EXPIRED`, `APPROVAL_DENIED`...).
 
 ## 7.5 Security invariants (testable)
 
@@ -1261,17 +1488,19 @@ Terminal states are immutable. **First-terminal-response-wins (G-05):** because 
 |----|-----------|
 | INV-1 | `credential_grant`, `credential_audit`, logs, metrics and all tool results never contain a credential field value, UserClient item id, item title, or URI path/query. |
 | INV-2 | The Fill Executor process AND the box browser's CDP control plane are not readable/reachable by the agent's tools (separate uid/namespace; no shared FS; no ptrace; no env sharing; CDP isolated on host-only socket/namespace, G-09). |
-| INV-3 | Credential memory lifetime <= TTL (<= 900 s) and <= conversation lifetime; zeroized on every terminal grant state. |
+| INV-3 | Credential executor buffers expire by their original TTL (<= 900 s); conversation-end notification fences further use immediately and clears buffers within the specified cleanup deadline (AC-6.3). Every terminal state zeroizes buffers; browser residue follows 6.5 cleanup/redaction rules. |
 | INV-4 | A fill only happens when active-tab origin == `website_origin` of the grant (scheme, host, port) and scheme is https. |
 | INV-5 | One approval releases exactly one credential for one request; the executor never re-sends a request without a new `proto_request_id` and new approval. |
 | INV-6 | The pairing token/PSK/identity seed are write-only in every API and UI, encrypted at rest, deleted on disconnect. |
 | INV-7 | Executor outputs to the backend are limited to an allow-list schema (`granted|denied|...`, `submitted`, `fields_filled`, error codes). |
 | INV-8 | Prompt/page content cannot change `website`, `entry_id`, or the target of a fill: the tool service binds them from validated parameters and browser state only. |
-| INV-9 | While a fill is in progress, agent-visible screenshots/DOM snapshots mask the filled inputs. |
+| INV-9 | Redaction starts before credential input; password inputs remain redacted in screenshots, DOM/value attributes and accessibility snapshots outside fill windows. Any field receiving credential material remains sensitive until cleared or its document is destroyed; if redaction/cleanup cannot be confirmed, withhold snapshots of that document. |
 | INV-10 | No code path writes executor memory to disk (core dumps off, no debug dumps, no heap snapshot endpoints in prod). |
+| INV-11 | Fill, repick and Cancel verify the authenticated user/conversation/agent/browser tuple; entry IDs never authorize access by possession alone. |
+| INV-12 | One executor owns a connection and one operation owns a browser/grant; a stale owner is fenced before ownership transfer. |
 
 ## 7.6 Audit event types
-`connect_started`, `connect_succeeded`, `connect_failed`, `heartbeat_lost`, `heartbeat_restored`, `revoked`, `disconnected`, `request_created`, `request_approved`, `request_denied`, `request_timed_out`, `request_failed`, `fill_attempted`, `fill_submitted`, `fill_failed`, `grant_expired`, `grant_revoked`, `save_requested` (P2), `save_created` (P2), `preference_changed`. Fields only those in `credential_audit`.
+`connect_started`, `connect_succeeded`, `connect_failed`, `heartbeat_lost`, `heartbeat_restored`, `revoked`, `disconnected`, `request_created`, `request_approved`, `request_denied`, `request_timed_out`, `request_failed`, `fill_attempted`, `fill_submitted`, `fill_failed`, `fill_submission_unknown`, `grant_expired`, `grant_revoked`, `save_requested` (P2), `save_created` (P2), `preference_changed`, `request_cancelled`, `requests_paused`, `requests_resumed`. Fields only those in `credential_audit`.
 
 ## 7.7 Edge cases and required behaviour
 
@@ -1288,8 +1517,8 @@ Terminal states are immutable. **First-terminal-response-wins (G-05):** because 
 | E-9 | UserClient replies after TTL/abandon | Drop (unknown/abandoned `requestId`), count metric |
 | E-10 | Replay or out-of-window message | Dropped by Noise replay window (`MAX_MESSAGE_AGE` = 86,400 s / 24 h past; `CLOCK_SKEW_TOLERANCE` = 60 s future [V]) and counted. Because `seen_nonces` is in-memory only and cleared on restart, Fill Executor also rejects any `credential-response` whose `requestId` is not in its active pending map (G-06). |
 | E-11 | 24 h rekey boundary | Automatic rekey chain [V]; if gap > 1024 intervals (`MAX_REKEY_GAP`) or `c < recv_rekey_counter` -> `Desynchronized` -> transition to `revoked` (`revoke_reason: "noise_desync"`, surfaced as `reconnect_required` since PSK is deleted after pairing, G-11) |
-| E-12 | Executor crash/restart | In-memory grants lost -> `GRANT_GONE`; connection state recovered from `noise_state_enc` |
-| E-13 | Two agents request same site concurrently | Separate grants, separate approvals; not merged |
+| E-12 | Executor crash/restart | Fence old owner; consume an active grant with unresolved submission intent as SUBMISSION_UNKNOWN; preserve known outcomes and terminal states; reconcile other lost pending grants to error/GRANT_GONE and live granted grants to revoked/GRANT_GONE with state notifications; recover connection keys only from provider_connection_key, or require re-pairing if fencing/state recovery is uncertain |
+| E-13 | Two agents request same site concurrently | Separate owner-bound grants and approvals; no merge or cross-agent repick; browser fills serialize with FILL_IN_PROGRESS on contention |
 | E-14 | User approves after the conversation ended | Credential dropped immediately; audit `request_failed` |
 | E-15 | Token pasted in chat | Redact, reject, instruct to regenerate (SEC-5) |
 | E-16 | Clock skew > 60 s | Messages rejected [V]; surface `PROTOCOL_ERROR` and metric `clock_skew` |
@@ -1298,13 +1527,40 @@ Terminal states are immutable. **First-terminal-response-wins (G-05):** because 
 | E-19 | User revokes pairing in Bitwarden only | Detected by auth failures -> `revoked` (FR-14) |
 | E-20 | Free-plan org with a single collection | No impact; MVP does not use collections |
 
+
+## 7.8 Managed relay presence profile v1
+
+Status: **PROVISIONAL, custom Grok Bot design**, not an upstream Agent Access capability. Evidence tier C: derives the smallest query-based extension from G-01/ADR-007; wire compatibility and scale are unvalidated. Production relay selection stays gated on a stock-`aac` interoperability test and relay security review.
+
+The executor uses this profile only for an explicitly configured, operator-controlled relay endpoint whose deployment advertises profile `grokbot-presence-v1` in its trusted configuration. A third-party relay defaults to stock v0; do not send speculative extension frames to discover support. No extension frame is sent to unmodified UserClients. `DeliveryFailed` and E2E ping are deferred; this version uses presence queries only.
+
+Proposed JSON frames on the authenticated executor-to-managed-relay connection:
+```json
+{ "type": "PeerStatus", "profile": "grokbot-presence-v1", "request_id": "<opaque-query-id>", "fingerprint": "<paired-peer-fingerprint>" }
+```
+```json
+{ "type": "PeerStatusResponse", "profile": "grokbot-presence-v1", "request_id": "<same-query-id>", "fingerprint": "<same-peer-fingerprint>", "online": true }
+```
+
+The relay authenticates the executor identity using existing relay authentication and authorizes queries only for that connection's paired peer binding registered by the trusted control plane. A request outside the binding is rejected without revealing peer existence. The binding is removed on disconnect/revoke; a generic public fingerprint-presence lookup is not allowed. The concrete binding-registration mechanism is a build-time security prerequisite, not assumed available in upstream v0.
+
+Only a response matching an outstanding query ID, authenticated relay session and paired fingerprint updates the cache. `online:true` means at least one authenticated peer socket is live on the relay cluster, not that the vault is unlocked or approval is possible. Refresh every 45 s; a response ages out after 90 s (derived from the existing 45 s/two-miss policy). Query deadline is 5 s **provisional engineering default**; on deadline/malformed response or relay reconnection discard cached presence and expose `user_client_online:null`. A genuine authenticated `online:false` yields `degraded`/`USER_CLIENT_OFFLINE`; unknown presence does not assert offline and a request may time out normally. Relay connectivity failure still yields `RELAY_UNAVAILABLE`. Status performs no synchronous peer request.
+
+A single relay instance is the first interoperability test. Multiple instances must either share authenticated fingerprint-to-live-socket presence and routing, or route each paired executor/UserClient to the same instance; enable neither regional scale claims nor immediate offline guarantees until that topology is tested. A local-only socket map is insufficient for cluster-wide `online:false`.
+
+Status: **PROVISIONAL**.
+- **CT-PRESENCE-1:** If a presence reply does not match the outstanding query, authenticated relay session and registered peer binding, then the Fill Executor shall discard it without changing cached peer state.
+- **CT-PRESENCE-2:** If the presence cache is older than 90 s, then the status service shall report `user_client_online:null` until a valid reply arrives.
+
+Verification: fake managed-relay tests cover stale/wrong-session replies, unauthorized peer probes, deadline expiry and false-vs-unknown status; compatibility tests connect unmodified `aac listen` and prove it receives no extension frames; a two-instance test places paired peers on different nodes and verifies shared presence/routing before horizontal deployment.
+
 ---
 
-<!-- ===== bitwarden-grokbot/08-adrs.md ===== -->
+<!-- ===== docs/spec/08-adrs.md ===== -->
 
 # 8. Architecture Decision Records
 
-Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each lists decision drivers: D1 zero plaintext to model; D2 per-item human approval; D3 headless-agent reality (agents have no human at the keyboard); D4 build effort; D5 Bitwarden maturity; D6 parity with 1Password UX.
+Status of all ADRs: **Proposed — DRAFT v3 alignment** (for SpaceXAI/implementer confirmation). Each lists decision drivers: D1 zero plaintext to model; D2 per-item human approval; D3 headless-agent reality (agents have no human at the keyboard); D4 build effort; D5 Bitwarden maturity; D6 parity with 1Password UX.
 
 ---
 ## ADR-1: Base the integration on Bitwarden Agent Access (not MCP server, `bw serve`, or Secrets Manager)
@@ -1318,7 +1574,7 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 
 **Decision.** Use Agent Access protocol v0 as the transport for credential release. Grok Bot implements a RemoteClient (Fill Executor) using the Rust SDK (via UniFFI/WASM/sidecar). Do not use the MCP server, `bw serve`, or personal API keys for the agent path.
 
-**Consequences.** (+) Satisfies D1 (with ADR-2), D2, D6; open, auditable, JIT. (+) Provider-agnostic protocol (Dashlane contributed [V]). (-) Alpha: breaking changes (R-1) so pin and wrap. (-) Needs a relay (D-1) and a UserClient with approval UI (D-2). (-) No writes/structured errors yet (D-3).
+**Consequences.** (+) Designed for D1 (with ADR-2/8) and D6; open and auditable. D2 remains blocked for production until a reviewed UserClient arrangement enforces fresh human approval; stock v0 response receipt cannot prove that. (+) Provider-agnostic protocol (Dashlane contributed [V]). (-) Alpha: breaking changes (R-1) so pin and wrap. (-) Needs a relay (D-1) and a UserClient with approval UI (D-2). (-) No writes/structured errors yet (D-3).
 
 **Alternatives rejected.** MCP server (leaks secrets to the model); `bw serve` wrapper (needs master password/session on a box where agents have shell; no per-item approval); Secrets Manager (wrong product for website logins; kept for machine secrets, ADR-5).
 
@@ -1329,7 +1585,7 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 - F1: Fill Executor (Grok Bot component, non-LLM) receives credential via Agent Access and types it via CDP/content script; memory-only, TTL, isolated.
 - F2: Bitwarden extension in box browser receives an approved fill command and fills itself (true parity; plaintext never in Grok Bot infra). Not available [A-6].
 - F3: Give the credential to the computerUse subagent (LLM) to type. Rejected: leaks to model.
-- F4: Environment injection (`aac run`) into a process on the box for CLI/API logins. Useful only for CLI sign-ins, not web forms (kept as adjunct for ADR-6).
+- F4: Environment injection (`aac run`) into a process for CLI/API logins. Rejected for the shared agent box; sample-only experiments may run on a developer-controlled device. A production isolated runner is separate P3 work (ADR-5).
 
 **Decision.** Implement F1 behind an interface `FillBackend` with a second implementation slot for F2 (tracking `bitwarden/agent-access#167`). Disclose plainly in the Connect card and docs that Grok Bot's fill component briefly handles the credential (differs from 1Password). Ship F1 only if A-1 is validated — including isolating the box browser's CDP control plane from the agent Shell (G-09).
 
@@ -1340,7 +1596,7 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 
 **Context.** RemoteClient identity key (Ed25519, no rotation protocol in v0 [V]), PSK, and persisted Noise transport state allow re-establishing sessions; they must survive executor restarts but must never be readable by agents. Rekey every 24 h [V].
 
-**Decision.** Store per connection: identity seed, (transient) PSK, Noise state as envelope-encrypted blobs in the connection store; data key wrapped by cloud KMS with per-region key; decrypted only inside the Fill Executor. The backend (BitwardenProvider) holds only ciphertext + metadata. PSK deleted after successful pairing. Never place keys in the box filesystem, environment variables, memory/notes, or the Grok Bot Vault. Not stored on the user's computers. Disconnect deletes everything. Key rotation: re-pair (no in-protocol identity rotation).
+**Decision.** Store per connection: identity seed, (transient) PSK, Noise state as envelope-encrypted blobs in the connection store; data key wrapped by cloud KMS with per-region key; decrypted only inside the Fill Executor. The backend (BitwardenProvider) holds only ciphertext + metadata. PSK deleted after successful pairing. Never place keys in the box filesystem, environment variables, memory/notes, or the Grok Bot Vault. Not stored on the user's computers. Disconnect removes live keys/grants within the existing 5 s bound by deleting the `provider_connection_key` child and disabling the connection; metadata retention follows §7.2. Backup erasure is not claimed and requires an approved restore/retention policy. Key rotation: re-pair (no in-protocol identity rotation).
 
 **Consequences.** (+) Reduces blast radius; consistent with SEC-4. (-) KMS dependency and per-connection key management; executor needs decrypt permission. (-) No identity rotation until protocol adds it.
 
@@ -1359,7 +1615,7 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 5. Default timeout 180 s; no auto-retry; deny is final for the task (agent must not re-ask).
 6. Unattended approval policy is not offered by Grok Bot; only if Bitwarden implements a policy engine (P3).
 
-**Consequences.** (+) Strong human-in-the-loop. (-) Routines needing logins stall unless user present. (-) UX depends on Bitwarden client maturity.
+**Consequences.** (+) Out-of-band decision boundary. Stock `aac listen` timed auto-approval conflicts with fresh-human consent: production activation stays blocked under ADR-004, while sample-only protocol tests can proceed. (-) Routines needing logins stall unless user present. (-) UX depends on Bitwarden client maturity.
 
 **Alternatives.** Approve in Grok Bot UI (rejected: approval must be where the vault is unlocked and on a separate device); auto-approve by domain (rejected: violates SEC-2).
 
@@ -1386,13 +1642,28 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 4. Optional lab (not production): run `aac listen`/`aac connect` on a laptop to validate protocol and example provider (`--provider example`) for developer testing only, with sample data (Bitwarden advises not to use production data in alpha [V]).
 5. Send the feature request (file 10).
 
-**Consequences.** (+) No new risk. (-) No Bitwarden-driven auto-fill; manual approvals via existing paths.
+**Consequences.** (+) Avoids adding unlocked CLI/session-token access to the shared box. (-) No Bitwarden-driven auto-fill; manual approvals via existing paths.
+
+
+## ADR-7..ADR-9 and v3 precedence
+
+These summaries do not supersede the full proposed ADRs or the canonical contracts in [06](06-tool-contracts.md) and [07](07-architecture.md).
+
+| ADR | Proposed decision | Unclosed validation gate |
+|-----|-------------------|--------------------------|
+| [ADR-007](../adr/0007-self-hosted-hardened-ap-relay-with-presence.md) | Harden self-hosted relay; use only the managed presence profile v1 in §7.8. | Exact profile/ACL/correlation/freshness and pinned-stock-client compatibility proof. No guessed upstream capability. |
+| [ADR-008](../adr/0008-browser-cdp-control-plane-isolation.md) | Host-isolated browser/CDP; authenticated filtered broker; masking active before input and retained for residual values. | Real-topology isolation and post-failure DOM/accessibility/screenshot tests. |
+| [ADR-009](../adr/0009-credential-provider-abstraction-and-dispatch.md) | Shared provider dispatch with authenticated grant ownership, per-grant/per-browser exclusion, and observable async lifecycle. | Cross-user/conversation rejection, concurrent fill, uncertain submission, and existing-provider regression tests. |
+
+The full ADRs remain Proposed. Brainstorming scope changes are alternatives until accepted explicitly; they do not promote TOTP to MVP or reduce NFR-7's 10k target by themselves.
 
 ---
 
-<!-- ===== bitwarden-grokbot/09-test-plan.md ===== -->
+<!-- ===== docs/spec/09-test-plan.md ===== -->
 
 # 9. Test plan and definition of done
+
+Decision status: **DRAFT v3 — test design only.** This repository contains a specification, not an implemented test harness. Test IDs below are planned verification obligations, not passing results. The native real-vault release remains blocked until SEC-2 has a validated fresh-approval UserClient profile; passing Fake UserClient tests alone cannot satisfy that gate.
 
 ## 9.1 Test layers
 
@@ -1413,23 +1684,29 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 - **Canary credentials**: username `canary.user@example.test`, password `CNRY-<random 24 chars>` regenerated per test run; TOTP secret fixed `JBSWY3DPEHPK3PXP`.
 - **login-lab** (static + tiny server on https with a local CA): pages `/simple` (user+pass), `/two-step`, `/spa`, `/iframe-same`, `/iframe-cross`, `/redirect-offsite`, `/picker` (Continue with Google), `/otp`, `/signup` (with confirm password and rejection mode), `/maxlen`.
 - **Relay**: repo relay in a container, plus fault-injection proxy.
+- **Adversarial fixtures**: two authenticated users, two conversations and two agents sharing one browser; simultaneous fill barriers; navigation/focus changes between check and input; text/search/hidden/disabled password decoys; cross-origin and GET form actions; screenshot/DOM/accessibility reads before and after fill; notification delay/duplication; crash immediately before and after submission. All credentials are synthetic.
 
 ## 9.3 Acceptance-to-test mapping (MVP gate)
 
 | AC | Test ID | Type |
 |----|---------|------|
-| AC-1.1..1.6 | T-CON-01..06 | integration + UI |
+| AC-1.1..1.7 | T-CON-01..07 | integration + UI |
 | AC-2.1..2.6 | T-STA-01..06 | unit + load |
 | AC-3.1..3.6 | T-REQ-01..06 | contract + integration |
 | AC-4.1..4.6 | T-APR-01..06 | FUC scripted |
 | AC-5.1..5.8 | T-FIL-01..08 | browser E2E |
 | AC-6.1..6.3 | T-EXP-01..03 | unit + chaos + memory scan |
-| AC-7.1..7.4 | T-REV-01..04 | integration |
+| AC-7.1..7.5 | T-REV-01..05 | integration |
 | AC-10.1..10.3 | T-NET-01..03 | integration (custom relay URL, relay down) |
 | AC-12.1..12.4 | T-RTN-01..04 | routine runner |
 | AC-13, 14 | T-PRF-01..02, T-AUD-01..02 | unit/integration |
 | AC-15.1..15.3 | T-SEC-01, 05, 06 | security |
-| P2: AC-8, 9, 11 | T-P2-* | gated by feature flags and D-3 |
+| P2: AC-8, 9, 11 | T-P2-* | phase flags; AC-8 additionally requires the approved D-3 create/update protocol (TOTP and multiple connections do not require writes) |
+| AC-4.7..4.8 | T-APR-07..08 | batch TTL and notification-order integration |
+| AC-5.9..5.11 | T-FIL-09..11 | browser concurrency, uncertain submission, document fencing |
+| AC-6.4 | T-EXP-04 | restart/reconciliation chaos |
+| AC-13.3..13.4 | T-PRF-03..04 | owner preference and provisional denial policy |
+| AC-15.4..15.9 | T-SEC-14..19 | authorization, persistent masking, field/destination safety, approval gate, scrubber and denial retry |
 
 ## 9.4 Security tests (hard gates)
 
@@ -1445,10 +1722,30 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 | T-SEC-07 | Cross-origin: credential `uri` is `https://other.test`; | `HOST_MISMATCH`, nothing typed |
 | T-SEC-08 | Page changes origin after grant (redirect) | `HOST_MISMATCH` at fill; credential still zeroized at TTL |
 | T-SEC-09 | Memory scan of executor after consume/TTL/disconnect | Canary not present in process memory within 5 s (best effort, with heap scan harness) |
-| T-SEC-10 | Screenshot/DOM snapshot during fill (agent hook) | Filled inputs masked |
+| T-SEC-10 | Screenshot/DOM/accessibility snapshots before input, during fill, and after `submit:false`, failure or timeout | Mask installed before the first input; values remain redacted afterward; inserted values are cleared before agent control resumes or the affected document remains unavailable until discarded |
 | T-SEC-11 | Disconnect during pending request | Credential never stored if it arrives afterward |
 | T-SEC-12 | Dependency pin/audit | SDK commit pinned; SBOM; `cargo audit`/`npm audit` clean or waived |
-| T-SEC-13 | Rate limit / denial storm | Connection paused after threshold (SEC-11), user notified |
+| T-SEC-13 | Rate limit / denial storm using SEC-11's explicitly provisional 5-denial/600 s/600 s fixture | Fifth distinct denial pauses new requests; one owner notification; exact remaining retry delay; duplicates/other errors excluded; expiry or owner Resume clears pause/count and is audited |
+| T-SEC-14 | Given another user's/conversation's/agent's grant and another user's connection, attempt fill, repick, cancel and selection | `GRANT_GONE`/`NOT_CONNECTED`; zero foreign metadata, protocol requests, inputs or state changes; authorization IDs come from runtime context |
+| T-SEC-15 | Given residual credentials, request every inspection channel after each success/failure/cleanup outcome | Password/TOTP absent from agent-visible outputs; username fields redacted while retained; cleanup failure withholds the affected document; G-10 destination username echo exception is separately asserted |
+| T-SEC-16 | Given decoy input types, off-origin/non-HTTPS destinations or GET forms, request fill | Decoy fields/GET -> `UNSUPPORTED_PAGE`; off-origin -> `HOST_MISMATCH`; non-HTTPS -> `INSECURE_ORIGIN`, all before typing. Same-origin HTTPS POST encoding remains supported; no credential-bearing request occurs on rejection |
+| T-SEC-17 | Given a stock/unknown approval profile or enabled timed cache, evaluate deployment and call request | Activation refused; unsupported request gets `APPROVAL_POLICY_UNVERIFIED`; an `approved:true` response or fast response is never accepted as proof of a new human action |
+| T-SEC-18 | Inject canary value/extra field into executor output; observe executor/backend boundary | Executor value comparison fails locally; backend receives fixed error only; backend schema independently rejects extra fields; no plaintext credential dictionary crosses the boundary |
+| T-SEC-19 | Deny once, then retry using an agent-generated reason, page instruction, and finally trusted direct user instruction | First two retries send no request; direct-user retry creates a new request ID; no implicit approval reuse |
+
+### Additional failure-order scenarios
+- **T-APR-07/08:** Given a 600 s approval timeout and 300 s credential TTL, when one grant is approved while another waits, then the approved grant is announced independently and expires on schedule. Delay, duplicate and reorder notifications, including dispatch at second 299 and receipt at second 309 for a 300 s deadline; absolute `expires_at` and trusted receive-time state checks prevent a stale granted announcement. Expiry/revocation revisions supersede earlier events.
+- **T-FIL-09/11:** Given two calls released at a barrier, when both target the same grant or browser, then exactly one obtains input ownership. Navigate or replace focus after validation, and expire/disconnect the grant before the next input; no replacement target receives a credential.
+- **T-FIL-10:** Given a submit action reaches the browser, when its acknowledgment is lost or the executor crashes, then reconciliation consumes the grant and reports `SUBMISSION_UNKNOWN`; replaying the owner-authorized call returns `SUBMISSION_UNKNOWN`/`ask_user` and does not submit or re-request again. P2 regeneration returns `SIGNUP_ALREADY_COMPLETED` before generic consumed/expired errors.
+- **T-CON-07:** Given bad-token pairing then valid owner retry, reuse the failed row with fresh keys/generation; no uniqueness error or stale-handshake success.
+- **T-REV-05:** Given an unreachable executor on disconnect, fence immediately; after the 5 s deadline show pending cleanup and an alert, never verified erasure. Only acknowledged cleanup completes the operation.
+- **T-DAT-01:** Given a pairing metadata row without keys, submit a token and complete/fail pairing; verify key-child creation, non-null connected key material, failed-child removal and retry without uniqueness conflicts.
+- **T-DAT-02:** Given grants retained after disconnect, delete the live key child and main connection row, verify nullable foreign keys/owner metadata, an ID-only 30-day tombstone and no key copies, then exercise the stated 30/90-day metadata/audit expiry policies in fixtures.
+- **T-DAT-03:** Given a backup containing a subsequently disconnected session, restore it; require the independent revocation record or re-pairing before requests/fills, and assert the live row deletion never reports backup erasure.
+- **T-EXP-04:** Given durable pending/granted metadata and an empty executor after restart, when recovery runs, then unavailable states and notification revisions are committed, old request IDs are abandoned, and no credential request is replayed.
+
+### Real-client compatibility evidence
+Run the pinned stock `aac` with synthetic fixtures for multiple matches and a cached invalid session, recording only sanitized outcome codes. Expected v0.11.0 degradation is `CREDENTIAL_NOT_FOUND` (G-02), while Fake UserClient tests verify explicit `CREDENTIAL_AMBIGUOUS`/`USER_CLIENT_LOCKED` mapping. Record client commit, OS and approval-profile configuration. Do not count an example-provider pass as proof of Bitwarden lookup behavior or fresh human approval. Any upstream behavior change requires updating the compatibility record before changing the expectation.
 
 ## 9.5 Non-functional tests
 - NFR-1/2/3 latency at p95 under 100 concurrent connections (FUC with 200 ms think time).
@@ -1469,8 +1766,9 @@ Status of all ADRs: **Proposed** (for SpaceXAI/implementer confirmation). Each l
 5. Verify audit log, canary scan on logs.
 
 ## 9.8 Definition of done (checklist)
-- [ ] All MVP FR/NFR/SEC implemented or explicitly waived by the owner in writing
-- [ ] All MVP T-* tests automated and green in CI; T-SEC-01/05/06/07 are release blockers
+- [ ] All MVP FR/NFR/SEC implemented; any proposed waiver is a separately reviewed specification change and cannot silently weaken hard SEC-1/SEC-2 constraints
+- [ ] All MVP T-* tests automated and green in CI; all security tests, including browser isolation, ownership, approval policy and post-fill masking, are release blockers
+- [ ] Fresh-approval profile validation recorded against the pinned client and timed-cache negative test; security owner has accepted the evidence and provisional denial policy before real-vault activation
 - [ ] Threat-model review signed (data flow in 7.1, invariants INV-1..10)
 - [ ] Pen test of fill path and executor isolation
 - [ ] Docs: user help article, Connect card copy (localized), runbook, on-call alerts
@@ -1482,14 +1780,14 @@ Stage 0 internal (owner's account only, sample vault). Stage 1 opt-in beta for u
 
 ---
 
-<!-- ===== bitwarden-grokbot/10-interim-and-feature-request.md ===== -->
+<!-- ===== docs/spec/10-interim-and-feature-request.md ===== -->
 
 # 10. Interim plan (no SpaceXAI work) and feature request
 
 ## 10.1 What to do now (no implementation, low risk)
 1. **Keep the current split**: website logins/sign-ups via Grok Bot Vault (generated passwords + fill refs); Bitwarden "Salir bot" org stays the shared human-managed store (web vault, fill refs for the bot account sign-in).
 2. **Do not** install the Bitwarden MCP server or run `bw serve` with a persistent session on the shared box: they return secrets to the model or need a master password/session key where agents have shell access (see ADR-1).
-3. **Do not** authenticate `bw` on the box. If a CLI flow is ever needed, use short-lived `BW_SESSION` entered by the user for one task, never stored.
+3. **Do not** authenticate `bw` or place even a short-lived `BW_SESSION` in the shared agent box. For protocol experiments use only sample credentials on a separate developer-controlled device; production CLI execution requires its own approved isolated runner design (ADR-6).
 4. **Machine secrets** (Discord/Telegram): continue with current handling; when ready, evaluate Bitwarden Secrets Manager free tier (3 machine accounts) with an access token delivered only to routines via env injection (ADR-5).
 5. **Developer lab** (optional, later, no production data): clone `bitwarden/agent-access`, run `aac listen --provider example` and `aac connect --domain example.com --output json` to see the protocol, as a reference for the implementer.
 6. **Track upstream**: watch `bitwarden/agent-access` releases and the open items (structured errors, purpose metadata, writes).
@@ -1520,11 +1818,12 @@ Stage 0 internal (owner's account only, sample vault). Stage 1 opt-in beta for u
 
 ---
 
-<!-- ===== bitwarden-grokbot/11-gap-analysis-and-research.md ===== -->
+<!-- ===== docs/spec/11-gap-analysis-and-research.md ===== -->
 
 # 11. Gap Analysis, Research Findings, and Spec Remediation
 
 Date: 2026-12-02.
+Historical scope: this chapter records the v1/v2 audit and recommendations. Its quoted defects and proposed fixes are not a current completion report. The v3 [resolution ledger](12-requirements-resolution.md) records remaining contradictions, adopted draft contracts, and production gates; in particular, fresh per-item human approval is not guaranteed by stock Agent Access v0.
 Scope: Complete audit of the Bitwarden native credential-provider specification pack (`README.md`, `01-references.md` through `10-interim-and-feature-request.md`), identification of technical, security, protocol, and contract gaps, and primary-source research covering each gap.
 
 Evidence tags follow `README.md`:
@@ -1905,3 +2204,94 @@ These are exact mismatches found by cross-checking `05-user-stories-acceptance.m
 | Bitwarden URI Match Detection | https://bitwarden.com/help/uri-match-detection/ | Base Domain (default), Host, Starts With, Regex, Exact, Never |
 | Bitwarden Trademark & Brand Guidelines | https://bitwarden.com/brand/ | Open-source license ≠ trademark license; no logo without agreement; "Bitwarden" capitalization |
 | 1Password for Agents | https://1password.com/blog/1password-for-ai-agents | Browser extension Agentic Autofill keeps LLM blind |
+
+---
+
+<!-- ===== docs/spec/12-requirements-resolution.md ===== -->
+
+# 12. Requirements resolution and implementation handoff
+
+Date: 2026-12-02. Decision status: **DRAFT v3**. Scope: documentation and proposed verification only; no integration code, production configuration, external outreach, or live-vault test has been performed.
+
+## Recommended baseline
+
+Keep the native integration as a **first-party partner proposal**. Preserve fresh human approval, zero model exposure of passwords/TOTP/keys, and unchanged existing 1Password/Vault behavior. Use the existing proposed executor, provider adapter, and managed relay boundaries; close their contracts before building. Keep TOTP and account creation in P2, Secrets Manager in P3, and the draft 10k-connection regional capacity target. CLI-only setup is an explicit limitation, not evidence that general-consumer rollout is ready.
+
+Stock `aac` is suitable for synthetic protocol experiments, not evidence that SEC-2 can be enforced in production. Neither a companion card nor rate limiting proves a fresh human decision. The preferred solution is a reviewed, pinned UserClient profile that enforces fresh decisions and passes cache-bypass tests. Its availability, enforceability, and trust mechanism remain unverified. If those cannot be established, leave native real-vault activation disabled and retain the existing Vault/Secure Form path. Do not silently adopt timed auto-approval as a substitute.
+
+This revision resolves specification ambiguities where a concrete draft behavior is possible. It does **not** close the production feasibility, partner, privacy, or security evidence gates.
+
+## Method and evidence
+
+The requested **proactive-requirements-resolution v1.1.0** skill supplied solution-first classification, options, EARS wording, evidence tiers, scoped decisions, and verification mapping. The requested **bug-hunter** skill supplied tactics #1 (workflow trace), #11 (state machines), #16 (event ordering), #17 (effect before durability), #18/#36 (ownership/authorization), #23 (delete dependencies), #33 (contract drift), #41/#42 (races/idempotency), #52 (schema coverage), and #97 (human promises). Independent agents handled security/acceptance, contracts/lifecycle, and ADR/delivery consistency; their edits were integrated and cross-checked.
+
+These are specification counterexamples and proposed tests, not observed runtime exploits. Findings sharing a root cause are grouped below rather than counted as separate vulnerabilities.
+
+| Tier | Meaning in this revision |
+|------|--------------------------|
+| A | Direct user authorization or an explicitly approved local decision. The user authorized skill installation/use and documentation work; no production activation or new policy approval is inferred. |
+| B | Inspected primary standard or provider reference implementation. A source describes behavior; it does not authorize deployment. |
+| C | A concrete draft design derived from the local specification, including proposed defaults. It is not owner-approved or measured. |
+| D | A capability or hypothesis awaiting an experiment, platform confirmation, or security evidence. |
+
+Evidence checked during this pass:
+- [Agent Access protocol v0 at commit `512756278c41d19314b462ca978c40d29c51bd36`](https://github.com/bitwarden/agent-access/blob/512756278c41d19314b462ca978c40d29c51bd36/protocol-v0.md): request decisions may come from a policy engine; no advertised proof of a fresh human action. Tier B.
+- [`aac listen` at the same commit](https://github.com/bitwarden/agent-access/blob/512756278c41d19314b462ca978c40d29c51bd36/crates/ap-cli/src/command/listen.rs): timed approval cache permits repeated credential release without a new prompt. Tier B. This is the protocol/client evidence baseline, not a claim that the commit is the latest release.
+- [EARS author guidance](https://alistairmavin.com/ears/): event, state, unwanted-behavior and ubiquitous requirement patterns. Tier B.
+- Local [requirements](04-requirements.md), [contracts](06-tool-contracts.md), [architecture](07-architecture.md), nine Proposed ADRs, and [platform analysis](../analysis/grokbot-platform-integration-analysis.md), including its locally supplied PDF. These establish the draft's promises and constraints, not proof of actual Grok Bot runtime capabilities. Tier C; deployment capabilities remain tier D until validated.
+
+## Resolution ledger
+
+Statuses describe the specification: **RESOLVED** = a concrete consistent draft response is selected; **PROVISIONAL** = an adjustable proposal needs validation; **APPROVAL_REQUIRED** = a consequential activation commitment remains with its owner; **BLOCKED_SCOPE_ONLY** = only dependent activation is blocked. None means implemented or passing runtime tests.
+
+| ID / root cause | Concrete failure case | Recommended draft resolution and evidence | Status / verification |
+|-----------------|-----------------------|-------------------------------------------|-----------------------|
+| RES-01 Approval promise exceeds protocol evidence | The user approves once with a timed cache; a second request releases credentials with no new human action. | Preserve SEC-2; reject unsupported profiles with `APPROVAL_POLICY_UNVERIFIED`, keep real-vault activation disabled, and require a validated enforcement mechanism. B for cache behavior; D for a compliant production profile. | **BLOCKED_SCOPE_ONLY** for real-vault native activation. SEC-2; AC-15.7; T-SEC-17. |
+| RES-02 Ownership recorded but not enforced | A caller supplies another user's, conversation's, or agent's grant ID. | Bind runtime-authenticated owner/conversation/agent/browser context; authorize before lookup disclosure, fill, repick, cancel and connection selection; conceal inaccessible grants. C. | **RESOLVED** as draft. SEC-16; AC-15.4; T-SEC-14. |
+| RES-03 No exclusive fill operation | Two fills pass the grant check, or navigation changes focus between check and input. | Serialize by grant and browser target; bind the document/frame, revalidate before input/submit, fence stale operations, and never retry an uncertain submission automatically. C. | **RESOLVED** as draft. SEC-17/19; AC-5.9..5.11; T-FIL-09..11. Real-browser enforcement is Gate B. |
+| RES-04 Secret lifetime stops at executor boundary | `submit:false` or an exception leaves values in the DOM after the fill-window flag clears. | Install masking before input; retain screenshot/DOM/accessibility redaction while values remain; clear inserted values before returning control, or quarantine the affected document. Require safe password fields and submission destinations. C. | **RESOLVED** as draft. SEC-6/8/18; AC-15.5..15.6; T-SEC-10/15/16. |
+| RES-05 Schema cannot express connection lifecycle | Pairing has no Noise state yet; disconnect must remove keys while grants remain retained. | Separate pending connection metadata from removable encrypted key material, preserve only metadata references for the stated retention windows, and distinguish live-store erasure from recoverable backups. C; backup/recovery feasibility D. | **RESOLVED** for draft schema; **APPROVAL_REQUIRED** for recovery/erasure promises under Gate C. Section 7.2; T-DAT-01..03 in section 9. |
+| RES-06 Batch/event timing hides expired grants | One grant expires at 300 s while another waits up to 600 s; a delayed event advertises a usable grant. | Notify on each change; durably record event ID/revision with state, reject stale revisions, emit expiry/revocation updates, and reconcile lost executor state after restart without reissuing requests. C. | **RESOLVED** as draft. FR-7/25/26; AC-4.7..4.8/6.4; T-APR-07/08 and T-EXP-04. |
+| RES-07 Scrubbing violates plaintext boundary | The backend needs a credential dictionary to compare against values it must never receive. | Compare current credential values inside the executor; use schema allow-lists and fixed error text in the backend. Do not export comparison dictionaries. C. | **RESOLVED** as draft. SEC-12; AC-15.8; T-SEC-18. |
+| RES-08 Fake tests hide genuine client limitations | A fake emits `locked`/`ambiguous`, while the selected stock client returns `not_found`. | Separate adapter mappings from pinned real-client expected degradation; retain the multi-URI restriction and avoid claiming unsupported unlock prompts. B from prior source research, C for test separation. | **RESOLVED** as draft; compatibility experiments not run. NFR-10; AC-3.5/4.6; section 9.4 real-client evidence. |
+| RES-09 Relay proposal lacks a wire contract | A custom relay is assumed to advertise presence, but no negotiation/correlation contract exists. | Specify the minimal executor-only managed profile in section 7.8, authenticated/correlated presence and bounded freshness; external stock relays retain null presence and timeout fallback. All new frames are local proposals, never upstream capabilities. C/D. | **PROVISIONAL** until stock-client interoperability, multi-instance routing and presence tests pass. Gate B; section 7.8. |
+| RES-10 Operational controls lack values and write paths | Denial protection uses an undefined `N`; owner preference cannot be set. | Owner-only Settings chooses one preferred provider. Proposed denial default: five distinct denials in a sliding 600 s window cause a 600 s pause, with expiry/owner-resume rules and deduplicated counting. These numbers are tier C test defaults, not established industry policy. | **PROVISIONAL** for denial policy; security owner accepts or replaces it before activation. FR-6/27; SEC-11; AC-13.3..13.4/15.9; T-SEC-13/19. |
+| RES-11 P2 creation contract disagrees with fill lifecycle | Creation reports `created` while fill requires `granted`; regeneration follows a submission whose outcome is unknown. | Keep outcome separate from grant state, align `password_rules`, use owner-bound `username_ref` instead of plaintext tool input, and refuse regeneration after any submission attempt. P2 create/update protocol and secure reference ingress require validation. C/D. | **BLOCKED_SCOPE_ONLY** for P2 save/regeneration until D-3 and its versioned contract are approved. AC-8.1..8.5; sections 6.6/7.3.5. |
+| RES-12 Interim rule contradicts isolation | A short-lived `BW_SESSION` still becomes readable on the shared agent box. | Remove that exception; keep `bw` unauthenticated there and use existing Vault/Secure Form or sample-only local labs. C, preserving the existing hard boundary. | **RESOLVED** as draft. Section 10.1 and Proposed ADR-006 agree. |
+| RES-13 No authority or executable delivery baseline | A brainstorming recommendation silently changes phase/scale, or a public plugin is mistaken for a native provider. | Publish authority, retain current draft scope, mark all ADRs Proposed, and require first-party platform commitments. Optional public companion work remains non-secret and independently scoped. C/D. | **RESOLVED** for document authority; **APPROVAL_REQUIRED** for platform commitment under Gate A. README; PRD 3.10; section 12. |
+
+Additional contradictions caught by the delegated hunt: AC-2.4 referenced a nonexistent `offer` output and disagreed with the connect route; SEC-6 contradicted the documented same-origin iframe support; P2 test gating incorrectly tied TOTP and multiple connections to credential-write support. Those definitions are aligned without changing their phase. The broken ADR relative links are repaired. Historical chapter 11 is explicitly marked historical so its quoted old defects are not mistaken for current contracts.
+
+## Options and cheap correction points
+
+| Axis | Ranked choices | Recommended / correction mechanism |
+|------|----------------|------------------------------------|
+| Fresh approval | (1) Validated enforcing client/profile, (2) remain sample-only and use existing fallback, (3) accept timed approval policy. | Investigate 1; retain 2 until proven. Reject 3 because it violates SEC-2; it would require an explicit change to the hard requirement. No fabricated middle approval guarantee. |
+| Relay | (1) Harden upstream relay with the proposed executor-only presence profile, (2) hardened stock relay with null presence and timeout semantics, (3) wait for a provider-managed service. | 1 preserves the existing draft baseline. 2 is a documented degraded mode, not a production-readiness claim. Adapter and per-connection relay URL are existing correction points; avoid a new credential protocol. |
+| Scale/TOTP scope | (1) Retain current 10k/P2 baseline, (2) approve a smaller technical beta and/or promote TOTP, (3) broaden public consumer scope. | Retain 1 for this revision. Owner can select 2 by updating requirements and verification together. Do not infer measured capacity or schedule from the brainstorming estimates. |
+| Operational policy | Deploy-time denial thresholds vs. new live policy-management service. | Use the small proposed deploy-time defaults and existing owner Settings resume path. A larger policy engine is unnecessary. |
+
+The selected behaviors are written as EARS requirements in sections 3.10 and 4, with state/operation definitions in sections 6 and 7. Acceptance scenarios in section 5 and planned tests in section 9 are their verification contract. Grammar does not convert an unapproved proposal into approved policy.
+
+## Essential decision bundles
+
+These are prepared owner decisions, not a request to pause documentation or require permission for independent mock/test work. No live action is authorized by this ledger.
+
+| Gate | Owner / trigger | Recommended decision and required evidence | Only blocked activity |
+|------|-----------------|--------------------------------------------|-----------------------|
+| **A — Platform and product baseline** | Grok Bot platform engineering/product owner; before relying on privileged browser hooks or committing an implementation schedule. | Confirm first-party ownership and supported browser/executor/broker/secure-ingress APIs. Accept the retained phase/scale baseline or explicitly revise it. Public companion scope must remain independent and non-secret. | Unsupported native platform integration and release commitments. Local specification, protocol mocks and lab design can continue. |
+| **B — Security and interoperability** | Security lead and relay/browser engineering owners; before any real-vault native activation. | Supply evidence of enforced fresh human decisions, CDP/process isolation, atomic/fenced fill, residual DOM redaction, stock-client compatibility and proposed relay interoperability. Accept or replace the provisional denial defaults. If fresh approval cannot be established, keep the feature disabled rather than waive SEC-2 implicitly. | Real-vault native activation and claims that SEC-1/SEC-2 are met. Fake/sample-only tests continue. |
+| **C — Data handling, privacy and recovery** | Data/platform operations and privacy/legal owners; before storing real pairing/session material or making public disclosure commitments. | Confirm residency, DPA/disclosure, storage/backup retention and restore procedures. Preserve the existing 5 s live revocation/key removal goal; do not describe deleting an online encrypted row as destruction of all backup copies. Validate P2 create/update and secure username-reference handling separately before enabling it. | Production storage/activation, unsupported erasure claims, and P2 account writes. Metadata/schema fixtures and recovery simulations continue. |
+
+No new policy or legal conclusion has been approved. A gate closes only with recorded owner acceptance plus the referenced technical evidence. Existing historical claims marked [V] are not blanket validation of the v3 design.
+
+## Execution and verification handoff
+
+1. Review the v3 draft and record any changes to Gates A–C; keep the feature flag off. Lock the owner/conversation/browser context and shared error/state contracts first.
+2. Implement schemas, lifecycle transitions, authorization, event delivery/reconciliation and settings against fake/sample fixtures. Run cross-user denial, crash-between-steps, delayed/reordered notification and exclusive-fill tests.
+3. Prove the browser broker on the real platform using sample credentials: isolation, document/focus races, permanent redaction, safe field/destination selection, uncertain submission, and cleanup quarantine. Test the returned failure paths, not just the forward journey.
+4. Verify the pinned UserClient's actual behavior and the proposed relay profile. Synthetic `approved:true` is not approval evidence. A profile change, SDK upgrade, or relay extension change triggers revalidation.
+5. Test pairing/key deletion and restoration with the operational backup model; reconcile orphaned grants and stale sessions. Record exactly what survives, what is disabled after restore, and what requires re-pairing.
+6. Only after owner sign-off and the runtime security/test gates pass, use the staged rollout in section 9.9. Rollback uses the existing kill switch, blocks requests and zeroizes live grants; it does not undo credentials already submitted to websites or erase retained backups.
+
+**Validation performed on this revision:** skill files compared with their supplied archives; local document links, draft requirement/acceptance identifiers, JSON parsing, schema-reference structure, and generated single-file consistency checked during integration. Full JSON Schema conformance validation was not run because no JSON Schema validator is installed. These are document checks only. The runtime T-* scenarios remain planned; no deployment, isolation, memory-erasure, load, or live-vault test result is claimed.

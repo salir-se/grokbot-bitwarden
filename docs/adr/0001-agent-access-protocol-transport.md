@@ -2,6 +2,7 @@
 
 **Date**: 2026-12-02
 **Status**: Proposed
+**Revision**: DRAFT v3 alignment; proposed behavior, not an accepted decision or production authorization.
 **Technology Radar**: TRIAL
 **Supersedes**: None
 **Superseded by**: None
@@ -26,7 +27,7 @@ However, Agent Access protocol v0 is an early alpha with concrete operational an
 ## Considered Options
 
 ### Option 1: Bitwarden Agent Access Protocol v0 via Pinned Rust SDK (Chosen)
-- **Pros**: End-to-end encrypted Noise NNpsk2 tunnel between RemoteClient and UserClient; native JIT per-item human approval; Grok Bot never contacts the user's vault server (works automatically for US/EU/self-hosted and Free accounts); Apache-2.0 open-source protocol with multi-vendor interest (Dashlane contributor).
+- **Pros**: End-to-end encrypted Noise NNpsk2 tunnel between RemoteClient and UserClient; UserClient-side approval decision (fresh human interaction requires the ADR-004 release gate); Grok Bot never contacts the user's vault server (works automatically for US/EU/self-hosted and Free accounts); Apache-2.0 open-source protocol with multi-vendor interest (Dashlane contributor).
 - **Cons**: Early alpha (`v0.11.0`, stalled >3 months); lacks write operations (`credential-create`), structured error enums, and purpose metadata; `aac listen` has `uris[0]` and `NotFound` mapping quirks (G-02); requires a production-hardened relay (ADR-007) and a Grok Bot-side Fill Executor (ADR-002).
 
 ### Option 2: Official Bitwarden MCP Server (`bitwarden/mcp-server`)
@@ -51,7 +52,7 @@ To contain protocol v0 alpha limitations and the gaps verified in primary-source
 3. **First-Terminal-Response-Wins Deduplication (G-05)**: Because the relay fans out `Send` frames to all UserClient devices sharing a fingerprint, remove `proto_request_id` from the active pending map on the first terminal response and immediately zeroize/drop any subsequent duplicate frames.
 4. **Application-Layer Replay Guard (G-06)**: Because `seen_nonces` is in-memory only and `MAX_MESSAGE_AGE` is 86,400 s (24 h past; `CLOCK_SKEW_TOLERANCE` is 60 s future), reject and zeroize any `credential-response` whose `requestId` is not in the live in-memory pending map (closing post-restart replay).
 5. **Fail-Closed Optional Fields & Error Mapping (G-08, §7.3.3)**: Tolerate any subset of optional `CredentialResponse` fields, but fail closed (`HOST_MISMATCH`) if both `uri` and `domain` are absent, and fail closed (`FILL_FAILED`) if `password` is null in `auto`/`password_only` mode. Map v0 free-form error strings via deterministic substring rules until Bitwarden ships structured error enums.
-6. **Free-Account TOTP Support (G-03, FR-17)**: Because `bitwarden.rs` returns raw `login.totp` from `bw get item` (working on Free accounts), classify and compute RFC 6238 codes in the Fill Executor for `otpauth://`, bare Base32 secrets, 6–8 digit codes, and `steam://`, failing closed with `TOTP_UNAVAILABLE` on unrecognized strings.
+6. **P2 Free-Account TOTP Support (G-03, FR-17)**: Because `bitwarden.rs` returns raw `login.totp` from `bw get item` (working on Free accounts), classify and compute RFC 6238 codes in the Fill Executor for `otpauth://`, bare Base32 secrets, 6–8 digit codes, and `steam://`, failing closed with `TOTP_UNAVAILABLE` on unrecognized strings.
 
 ```rust
 // Conceptual boundary isolating upstream bitwarden/agent-access alpha churn
@@ -70,7 +71,7 @@ pub trait AgentAccessTransport: Send + Sync {
 ## Consequences
 
 ### Positive Consequences
-- **Satisfies Zero-Plaintext & JIT Approval**: Achieves D1 (combined with ADR-002 and ADR-008) and D2 with E2E Noise NNpsk2 encryption; Grok Bot never handles master passwords or vault-server credentials.
+- **Conditional Security Fit**: D1 depends on verified ADR-002/008 isolation. D2 remains a release gate under ADR-004: stock protocol v0 permits UserClient policy decisions and does not prove a fresh human prompt. Encryption alone does not establish approval provenance.
 - **Universal Bitwarden Compatibility**: Works across US cloud, EU cloud, self-hosted Bitwarden/Vaultwarden, and Free accounts (including TOTP extraction per G-03) with zero server-URL configuration in Grok Bot.
 - **Future Multi-Provider Leverage**: Protocol v0 is open and Apache-2.0 licensed with Dashlane participation, aligning with ADR-009's provider abstraction.
 - **Zero Cost for Protocol/SDK**: Apache-2.0 license permits embedding and self-hosting without licensing fees.
@@ -116,7 +117,7 @@ pub trait AgentAccessTransport: Send + Sync {
 - [Introducing Bitwarden Agent Access SDK (2026-03-24)](https://bitwarden.com/blog/introducing-agent-access-sdk/)
 - [Bitwarden Official MCP Server](https://github.com/bitwarden/mcp-server)
 - [Bitwarden CLI & `bw serve`](https://bitwarden.com/help/cli/)
-- [Spec Pack: `08-adrs.md` (ADR-1) and `11-gap-analysis-and-research.md` (G-02..G-08)](../../bitwarden-grokbot/11-gap-analysis-and-research.md)
+- [Spec Pack: `08-adrs.md` (ADR-1) and `11-gap-analysis-and-research.md` (G-02..G-08)](../spec/11-gap-analysis-and-research.md)
 
 ---
 

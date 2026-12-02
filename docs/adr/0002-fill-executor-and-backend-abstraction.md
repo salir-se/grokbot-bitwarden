@@ -2,6 +2,7 @@
 
 **Date**: 2026-12-02
 **Status**: Proposed
+**Revision**: DRAFT v3 alignment; proposed behavior, not an accepted decision or production authorization.
 **Technology Radar**: TRIAL
 **Supersedes**: None
 **Superseded by**: None
@@ -49,9 +50,10 @@ The Fill Executor is a privileged, non-LLM service running in an isolated trust 
 
 Key execution rules enforced by the Fill Executor:
 - **In-Memory Vault & Zeroization (FR-9, INV-3)**: Store granted credentials in an in-memory map keyed by `entry_id` (`bwg_<ULID>`), immediately discard `notes`, and zeroize buffers on `complete: true`, TTL expiry (default 300 s, max 900 s), conversation end, disconnect, or process exit.
+- **Operation Binding**: Resolve grant ownership from authenticated server context; bind the fill to its user, conversation, agent, browser target, and document. Serialize fills per grant and browser target; revalidate origin/document/focus immediately before input. Use the complete authorization and retry rules in `../spec/06-tool-contracts.md`; uncertain submission is never retried automatically.
 - **Origin & Frame Verification (FR-11, SEC-6, SEC-7)**: Verify active-tab origin == grant `website_origin` (exact scheme+host+port, HTTPS only, no `data:`/`file:`/`about:` or unapproved IP literals), top-frame or same-origin iframe only, and `eTLD+1` match against `credential.uri`/`domain` (fail closed if absent, G-08).
 - **SPA & Shadow DOM Fill Mechanics (G-12)**: Wait up to 5 s via `MutationObserver` for late-rendering forms; focus target inputs and prefer CDP `Input.insertText` (triggers native events across React/Vue/Angular and Shadow DOM), falling back to `HTMLInputElement.prototype` native value setter + bubbling `input`/`change` events with recursive open-Shadow-DOM traversal.
-- **Masking & Post-Fill Scope (SEC-8, INV-9, G-10)**: Mask filled password and username inputs in agent-visible screenshots/DOM snapshots during the fill window. Recognize that destination websites may echo usernames after form submission (G-10), while maintaining strict zero-leakage of `username` across all Grok Bot-controlled outputs and strict zero-leakage of `password`/`totp`/keys everywhere (T-SEC-01).
+- **Masking & Post-Fill Scope (SEC-8, INV-9, G-10)**: Activate masking before any secret input and retain masking for residual filled values after submit failure or `submit:false`; permanently remove password/TOTP field values from DOM/accessibility snapshots. Clear residual fields when the operation completes or aborts, and fail closed if masking cannot be verified. Recognize that destination websites may echo usernames after form submission (G-10), while maintaining strict zero-leakage of `username` across all Grok Bot-controlled outputs and strict zero-leakage of `password`/`totp`/keys everywhere (T-SEC-01).
 - **Transparent Disclosure (FR-3, G-13)**: Explicitly disclose in the Connect card and SpaceXAI privacy/DPA documentation that Grok Bot's fill component briefly handles the credential in memory (zero retention, zero logging, zero LLM exposure).
 
 ```typescript
@@ -81,7 +83,7 @@ export interface FillBackend {
 - **Crash Volatility (E-12)**: An executor restart drops all in-memory grants (`GRANT_GONE`), requiring the user to re-approve active logins.
 
 ### Neutral Consequences
-- **Output Scrubber Defense-in-Depth (SEC-12)**: The backend tool layer applies a fail-closed output filter checking against currently held credential values for that user as a second safety net.
+- **Output Scrubber Defense-in-Depth (SEC-12)**: The Fill Executor performs value-aware output checks before emitting metadata and before zeroizing its buffers. The backend performs schema/allow-list validation only; it receives neither credential values nor a value-matching oracle. This check is defense in depth and does not replace browser-output isolation.
 - **Trademark Compliance (G-13)**: Connect card uses plain text "Bitwarden" and a generic key/vault icon (no Bitwarden shield logo) unless written partner approval (D-6) is obtained.
 
 ## Implementation Requirements
@@ -89,7 +91,7 @@ export interface FillBackend {
 ### Immediate Tasks
 - [ ] Define `FillBackend` interface and allow-listed `FillOutcome` schema (INV-7).
 - [ ] Build isolated Fill Executor service with zeroizing secret buffers, `PR_SET_DUMPABLE=0`, TTL reaper, and `notes` discard.
-- [ ] Implement CDP `Input.insertText` + native-setter fallback, open-Shadow-DOM traversal, `MutationObserver` 5 s wait, and fill-window masking (SEC-8, G-12).
+- [ ] Implement CDP `Input.insertText` + native-setter fallback, open-Shadow-DOM traversal, `MutationObserver` 5 s wait, and pre-input/residual-value masking (SEC-8, G-12).
 - [ ] Implement `T-SEC-01` canary leakage suite and `login-lab` form test matrix (standard, 2-step, React SPA, Shadow DOM, cross-origin iframe, `maxlength`).
 - [ ] Complete SpaceXAI legal/DPA review for ephemeral in-memory plaintext handling (G-13).
 
@@ -101,7 +103,7 @@ export interface FillBackend {
 
 - **ADR-001**: Base Credential Release on Bitwarden Agent Access Protocol v0 - Supplies the encrypted credential stream consumed by the Fill Executor.
 - **ADR-003**: KMS Envelope Encryption for Pairing and Noise Session Keys - Grants the Fill Executor exclusive decrypt capability for persisted Noise session state.
-- **ADR-004**: Human-in-the-Loop Approval UX - Ensures every credential entering the Fill Executor has fresh human approval.
+- **ADR-004**: Human-in-the-Loop Approval UX - Defines the fresh-human-approval release gate; stock v0 response receipt is not evidence that the gate is satisfied.
 - **ADR-008**: Box Browser CDP Control-Plane Isolation - Mandatory security prerequisite preventing the agent Shell from intercepting F1 fills via CDP.
 - **ADR-009**: Multi-Provider `CredentialProvider` Abstraction - Routes `FillCredential` calls with `bwg_` prefixes to `BitwardenProvider` and its `FillBackend`.
 
@@ -111,7 +113,7 @@ export interface FillBackend {
 - [Bitwarden Browser Auto-Fill Documentation](https://bitwarden.com/help/auto-fill-browser/)
 - [1Password for Agents (Agentic Autofill Contrast)](https://1password.com/blog/1password-for-ai-agents)
 - [Bitwarden Brand & Trademark Guidelines](https://bitwarden.com/brand/)
-- [Spec Pack: `07-architecture.md` (§7.5 Invariants), `08-adrs.md` (ADR-2), `11-gap-analysis-and-research.md` (G-09, G-10, G-12, G-13)](../../bitwarden-grokbot/11-gap-analysis-and-research.md)
+- [Spec Pack: `07-architecture.md` (§7.5 Invariants), `08-adrs.md` (ADR-2), `11-gap-analysis-and-research.md` (G-09, G-10, G-12, G-13)](../spec/11-gap-analysis-and-research.md)
 
 ---
 

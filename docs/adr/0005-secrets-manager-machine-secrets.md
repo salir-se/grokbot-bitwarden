@@ -2,6 +2,7 @@
 
 **Date**: 2026-12-02
 **Status**: Proposed
+**Revision**: DRAFT v3 alignment; proposed behavior, not an accepted decision or production authorization.
 **Technology Radar**: ASSESS
 **Supersedes**: None
 **Superseded by**: None
@@ -39,6 +40,8 @@ Bitwarden offers a separate product — **Bitwarden Secrets Manager** (`bws` CLI
 We will defer headless machine-secret support to **Phase 3 (P3)** as a separate provider facet, **`SecretsManagerProvider`**, completely decoupled from the Agent Access website-login pipeline (ADR-001).
 
 In P3, `SecretsManagerProvider` will expose a narrow tool surface (`GetMachineSecretRef`) that resolves opaque secret references and injects values directly into approved routine process environments (`bws run`-style) inside the isolated execution boundary, never returning secret values to the LLM. The organization's `BWS_ACCESS_TOKEN` will be stored using the same regional cloud KMS envelope encryption pattern established in ADR-003, with explicit UI controls for token rotation and revocation.
+
+This remains a proposed isolated-runner design, not a property of public MCP or the shared agent microVM. Env injection is prohibited into agent-readable or agent-modifiable processes. The runner must use operator-controlled approved executables, isolated PID/mount namespaces, designated service egress, and allow-listed metadata output; shared-shell env inspection or arbitrary script execution cannot satisfy zero model exposure. Validate this runner boundary before any real secret injection.
 
 ```typescript
 // P3 boundary — strictly separate from Agent Access website login grants
@@ -90,7 +93,7 @@ export interface SecretsManagerProvider {
 - [Bitwarden Secrets Manager Plans & Limits](https://bitwarden.com/help/secrets-manager-plans/)
 - [Bitwarden Machine Accounts & Access Tokens](https://bitwarden.com/help/access-tokens/)
 - [Bitwarden Secrets Manager SDK (`bitwarden/sdk-sm`)](https://github.com/bitwarden/sdk-sm)
-- [Spec Pack: `08-adrs.md` (ADR-5) and `03-prd.md` (§3.5 Phase P3)](../../bitwarden-grokbot/08-adrs.md)
+- [Spec Pack: `08-adrs.md` (ADR-5) and `03-prd.md` (§3.5 Phase P3)](../spec/08-adrs.md)
 
 ---
 
