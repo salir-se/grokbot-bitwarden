@@ -140,6 +140,12 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
       "https://example.com./login",
       "https://co.uk/login",
       "https://example.com/login\nSet-Cookie: a=b",
+      "https:example.com",
+      "https:@example.com",
+      "https:\\example.com",
+      "https://example.com\\evil.com",
+      "\nhttps://example.com\n",
+      " https://example.com ",
     ];
 
     // When
@@ -156,7 +162,7 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
 });
 
 describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () => {
-  test("extracts eTLD+1 for standard TLDs and multi-part public suffixes", () => {
+  test("extracts eTLD+1 for standard TLDs, multi-part public suffixes, and Unicode IDNs", () => {
     // Given
     const cases: ReadonlyArray<readonly [string, string]> = [
       ["example.com", "example.com"],
@@ -169,21 +175,57 @@ describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () 
       ["id.agency.gov.uk", "agency.gov.uk"],
       ["mail.uni.ac.uk", "uni.ac.uk"],
       ["app.shop.com.br", "shop.com.br"],
+      ["münchen.de", "xn--mnchen-3ya.de"],
+      ["sub.münchen.de", "xn--mnchen-3ya.de"],
     ];
 
     // When & Then
     for (const [hostname, expected] of cases) {
       expect(extractRegistrableDomain(hostname)).toBe(expected);
     }
+
+    const idnUrl = normalizeHttpsOrigin("https://sub.münchen.de/login");
+    expect(idnUrl.ok).toBe(true);
+    if (idnUrl.ok) {
+      expect(idnUrl.registrableDomain).toBe("xn--mnchen-3ya.de");
+    }
   });
 
-  test("returns null for bare public suffixes, IPs, localhost, and malformed hostnames", () => {
+  test("isolates multi-tenant shared-hosting public suffixes so sibling tenants never match", () => {
+    // Given
+    const sharedHosts = [
+      "github.io",
+      "gitlab.io",
+      "pages.dev",
+      "workers.dev",
+      "vercel.app",
+      "netlify.app",
+      "herokuapp.com",
+      "appspot.com",
+      "azurewebsites.net",
+      "fly.dev",
+      "onrender.com",
+      "s3.amazonaws.com",
+    ];
+
+    // When & Then
+    for (const suffix of sharedHosts) {
+      expect(extractRegistrableDomain(suffix)).toBeNull();
+      expect(extractRegistrableDomain(`attacker.${suffix}`)).toBe(`attacker.${suffix}`);
+      expect(isSameRegistrableDomain(`attacker.${suffix}`, `victim.${suffix}`)).toBe(false);
+      expect(isSameRegistrableDomain(`sub.tenant.${suffix}`, `tenant.${suffix}`)).toBe(true);
+    }
+  });
+
+  test("returns null for bare public suffixes, IPs (including hex/numeric), delimiters, localhost, and malformed hostnames", () => {
     // Given
     const invalidHosts = [
       "",
       "localhost",
       "sub.localhost",
       "127.0.0.1",
+      "0x7f.0x0.0x0.0x1",
+      "2130706433",
       "[::1]",
       "co.uk",
       "com.au",
@@ -194,6 +236,10 @@ describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () 
       "bad-.example.com",
       "host_with_underscore.com",
       "example.123",
+      "example.com/path",
+      "user@example.com",
+      "example.com:443",
+      "example.com\\evil",
       `${"a".repeat(64)}.com`,
     ];
 

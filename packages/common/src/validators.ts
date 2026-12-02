@@ -51,6 +51,7 @@ const FILL_MODES = new Set<FillCredentialMode>(["login", "totp_only", "fill_new_
 
 const LINE_BREAK_OR_TAB_RE = /[\r\n\t\u0085\u2028\u2029]+/g;
 const DISALLOWED_CONTROL_RE = /[\p{Cc}\p{Cf}]+/gu;
+const HAS_DISALLOWED_CONTROL_RE = /[\p{Cc}\p{Cf}]/u;
 const MULTI_SPACE_RE = / {2,}/g;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -93,6 +94,10 @@ export function validateSearchBitwardenItemsInput(
 
   if (rawQuery.length < 2 || rawQuery.length > 80) {
     return invalid("query must be between 2 and 80 characters");
+  }
+
+  if (HAS_DISALLOWED_CONTROL_RE.test(rawQuery)) {
+    return invalid("query must not contain control or invisible format characters");
   }
 
   if (rawQuery.trim().length < 2) {
@@ -157,6 +162,10 @@ function validateRequestedLoginItem(raw: unknown): ValidationResult<RequestedLog
     return originCheck;
   }
 
+  if (!raw.website.startsWith("https://")) {
+    return invalid("website must start with lowercase https://");
+  }
+
   if (
     typeof raw.reason !== "string" ||
     raw.reason.length < 1 ||
@@ -203,7 +212,7 @@ function validateRequestedLoginItem(raw: unknown): ValidationResult<RequestedLog
   }
 
   const value: RequestedLoginInput = {
-    website: raw.website.trim(),
+    website: raw.website,
     reason: raw.reason,
     ...(itemRef !== undefined ? { item_ref: itemRef } : {}),
     ...(keywords !== undefined ? { keywords } : {}),
@@ -297,6 +306,10 @@ export function validateFillCredentialInput(input: unknown): ValidationResult<Fi
     return originCheck;
   }
 
+  if (!input.site.startsWith("https://")) {
+    return invalid("site must start with lowercase https://");
+  }
+
   let mode: FillCredentialMode = "login";
   if (input.mode !== undefined) {
     if (typeof input.mode !== "string" || !FILL_MODES.has(input.mode as FillCredentialMode)) {
@@ -319,7 +332,7 @@ export function validateFillCredentialInput(input: unknown): ValidationResult<Fi
     ok: true,
     value: {
       entry_id: input.entry_id,
-      site: input.site.trim(),
+      site: input.site,
       mode,
       submit,
     },

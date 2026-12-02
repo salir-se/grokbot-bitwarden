@@ -78,6 +78,23 @@ describe("parseTotpInput (RFC 6238, G-03, SEC-1)", () => {
     parsedSha512.secret.zeroize();
   });
 
+  test("rejects pre-computed numeric TOTP codes, short raw Base32 seeds, and spaces/+ in otpauth secret", () => {
+    // Given
+    const invalidCases = [
+      "234567",
+      "12345678",
+      "234 567",
+      "JBSWY3DP",
+      "otpauth://totp/Example:alice@example.com?secret=JBSWY3DP+EHPK3PXP",
+      "otpauth://totp/Example:alice@example.com?secret=JBSWY3DP%20EHPK3PXP",
+    ];
+
+    // When & Then
+    for (const bad of invalidCases) {
+      expect(() => parseTotpInput(bad)).toThrow();
+    }
+  });
+
   test("rejects unsupported otpauth types, invalid parameters, and malformed Base32 without leaking the secret", () => {
     // Given
     const canarySeed = "CNRYSEED234567";
@@ -201,8 +218,12 @@ describe("generateTotpCode (RFC 6238 Appendix B official test vectors)", () => {
       await expect(generateTotpCode(wiped)).rejects.toThrow("zeroized");
       await expect(generateTotpCode(empty)).rejects.toThrow("empty");
       await expect(generateTotpCode(valid, { timestampMs: -1 })).rejects.toThrow("timestampMs");
+      await expect(generateTotpCode(valid, { timestampMs: 1e25 })).rejects.toThrow("timestampMs");
       await expect(generateTotpCode(valid, { periodSec: 0 })).rejects.toThrow("periodSec");
       await expect(generateTotpCode(valid, { digits: 7 as 6 })).rejects.toThrow("digits");
+      expect(await generateTotpCode(valid, { timestampMs: Number.MAX_SAFE_INTEGER })).toMatch(
+        /^\d{6}$/,
+      );
     } finally {
       empty.zeroize();
       valid.zeroize();

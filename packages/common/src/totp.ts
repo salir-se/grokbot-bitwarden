@@ -25,16 +25,27 @@ export interface TotpGenerateOptions {
 }
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const MIN_RAW_BASE32_LENGTH = 16;
+const PRECOMPUTED_TOTP_CODE_RE = /^[0-9]{6,8}$/;
 const MIN_PERIOD_SEC = 1;
 const MAX_PERIOD_SEC = 300;
+const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
 
-function decodeBase32ToSecretBytes(rawBase32: string): SecretBytes {
-  const cleaned = rawBase32
-    .replace(/[\s-]+/g, "")
-    .replace(/=+$/g, "")
-    .toUpperCase();
+interface DecodeBase32Options {
+  readonly strict: boolean;
+  readonly minLength: number;
+}
+
+function decodeBase32ToSecretBytes(rawBase32: string, options: DecodeBase32Options): SecretBytes {
+  const stripped = options.strict ? rawBase32 : rawBase32.replace(/[\s-]+/g, "");
+  const cleaned = stripped.replace(/=+$/g, "").toUpperCase();
+
   if (cleaned.length === 0) {
     throw new Error("TOTP secret must not be empty");
+  }
+
+  if (cleaned.length < options.minLength) {
+    throw new Error("TOTP secret is too short to be a valid Base32 seed");
   }
 
   const out = new Uint8Array(Math.floor((cleaned.length * 5) / 8));
@@ -148,7 +159,7 @@ function parseTotpString(trimmed: string): ParsedTotpConfig {
     const algorithm = parseAlgorithmParam(uri.searchParams.get("algorithm"));
     const digits = parseDigitsParam(uri.searchParams.get("digits"));
     const periodSec = parsePeriodParam(uri.searchParams.get("period"));
-    const secret = decodeBase32ToSecretBytes(secretParam);
+    const secret = decodeBase32ToSecretBytes(secretParam, { strict: true, minLength: 1 });
 
     return {
       kind: "otpauth_uri",
@@ -159,7 +170,15 @@ function parseTotpString(trimmed: string): ParsedTotpConfig {
     };
   }
 
-  const secret = decodeBase32ToSecretBytes(trimmed);
+  const compact = trimmed.replace(/[\s-]+/g, "");
+  if (PRECOMPUTED_TOTP_CODE_RE.test(compact)) {
+    throw new Error("Pre-computed numeric TOTP codes are not valid TOTP seeds");
+  }
+
+  const secret = decodeBase32ToSecretBytes(trimmed, {
+    strict: false,
+    minLength: MIN_RAW_BASE32_LENGTH,
+  });
 
   return {
     kind: "raw_base32",
@@ -187,8 +206,10 @@ export async function generateTotpCode(
   const digits = options?.digits ?? 6;
   const algorithm = options?.algorithm ?? "SHA-1";
 
-  if (!Number.isFinite(timestampMs) || timestampMs < 0) {
-    throw new Error("timestampMs must be a non-negative finite number");
+  if (!Number.isFinite(timestampMs) || timestampMs < 0 || timestampMs > Number.MAX_SAFE_INTEGER) {
+    throw new Error(
+      "timestampMs must be a finite integer-range value between 0 and MAX_SAFE_INTEGER",
+    );
   }
 
   if (!Number.isInteger(periodSec) || periodSec < MIN_PERIOD_SEC || periodSec > MAX_PERIOD_SEC) {
@@ -207,6 +228,11 @@ export async function generateTotpCode(
     throw new Error("TOTP secret must not be empty");
   }
 
+  const counter = BigInt(Math.floor(timestampMs / 1000)) / BigInt(periodSec);
+  if (counter > MAX_UINT64) {
+    throw new Error("TOTP counter exceeds 64-bit unsigned integer range");
+  }
+
   const keyCopy = secret.expose((bytes) => {
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
@@ -215,7 +241,6 @@ export async function generateTotpCode(
 
   const counterBuffer = new ArrayBuffer(8);
   const counterView = new DataView(counterBuffer);
-  const counter = BigInt(Math.floor(timestampMs / 1000 / periodSec));
   counterView.setBigUint64(0, counter, false);
 
   let macBytes: Uint8Array | undefined;

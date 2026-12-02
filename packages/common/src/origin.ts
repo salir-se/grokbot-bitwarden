@@ -109,24 +109,31 @@ const MULTI_PART_PUBLIC_SUFFIXES = new Set<string>([
   "com.pl",
   "org.pl",
   "gov.pl",
+  // Common multi-tenant shared-hosting public suffixes (PSL private section)
+  "github.io",
+  "gitlab.io",
+  "pages.dev",
+  "workers.dev",
+  "vercel.app",
+  "netlify.app",
+  "herokuapp.com",
+  "appspot.com",
+  "azurewebsites.net",
+  "fly.dev",
+  "onrender.com",
+  "s3.amazonaws.com",
 ]);
 
 const CONTROL_OR_WHITESPACE_RE = /[\u0000-\u0020\u007F]/;
+const HOST_DELIMITER_RE = /[/?#@:\\]/;
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const NUMERIC_ONLY_RE = /^\d+$/;
 
-function hasEmbeddedAtInAuthority(rawUrl: string): boolean {
-  const schemeEnd = rawUrl.indexOf("://");
-  if (schemeEnd === -1) {
-    return false;
-  }
-
-  const afterScheme = rawUrl.slice(schemeEnd + 3);
+function extractAuthoritySlice(rawUrl: string): string {
+  const afterScheme = rawUrl.slice("https://".length);
   const authorityEnd = afterScheme.search(/[/?#]/);
-  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
-
-  return authority.includes("@");
+  return authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
 }
 
 function isIpLiteral(hostname: string): boolean {
@@ -144,6 +151,7 @@ export function extractRegistrableDomain(hostname: string): string | null {
     normalized.length === 0 ||
     normalized.length > 253 ||
     CONTROL_OR_WHITESPACE_RE.test(normalized) ||
+    HOST_DELIMITER_RE.test(normalized) ||
     normalized.startsWith(".") ||
     normalized.endsWith(".") ||
     normalized.includes("..")
@@ -151,11 +159,23 @@ export function extractRegistrableDomain(hostname: string): string | null {
     return null;
   }
 
-  if (isIpLiteral(normalized) || isLocalOrBareHost(normalized)) {
+  let canonical: string;
+  try {
+    canonical = new URL(`https://${normalized}`).hostname.toLowerCase();
+  } catch {
     return null;
   }
 
-  const labels = normalized.split(".");
+  if (
+    canonical.length === 0 ||
+    canonical.length > 253 ||
+    isIpLiteral(canonical) ||
+    isLocalOrBareHost(canonical)
+  ) {
+    return null;
+  }
+
+  const labels = canonical.split(".");
   if (labels.length < 2) {
     return null;
   }
@@ -171,6 +191,17 @@ export function extractRegistrableDomain(hostname: string): string | null {
     return null;
   }
 
+  if (labels.length >= 3) {
+    const lastThree = labels.slice(-3).join(".");
+    if (MULTI_PART_PUBLIC_SUFFIXES.has(lastThree)) {
+      if (labels.length < 4) {
+        return null;
+      }
+
+      return labels.slice(-4).join(".");
+    }
+  }
+
   const lastTwo = `${labels[labels.length - 2] ?? ""}.${tld}`;
   if (MULTI_PART_PUBLIC_SUFFIXES.has(lastTwo)) {
     if (labels.length < 3) {
@@ -184,18 +215,17 @@ export function extractRegistrableDomain(hostname: string): string | null {
 }
 
 export function normalizeHttpsOrigin(rawUrl: string): OriginNormalizationResult {
-  const trimmed = rawUrl.trim();
-  if (trimmed.length === 0 || CONTROL_OR_WHITESPACE_RE.test(trimmed)) {
+  if (rawUrl.length === 0 || CONTROL_OR_WHITESPACE_RE.test(rawUrl)) {
     return {
       ok: false,
       code: "INVALID_ARGUMENT",
-      message: "URL must be a non-empty string without control characters or embedded whitespace",
+      message: "URL must be a non-empty string without control characters or whitespace",
     };
   }
 
   let parsed: URL;
   try {
-    parsed = new URL(trimmed);
+    parsed = new URL(rawUrl);
   } catch {
     return {
       ok: false,
@@ -212,7 +242,24 @@ export function normalizeHttpsOrigin(rawUrl: string): OriginNormalizationResult 
     };
   }
 
-  if (parsed.username !== "" || parsed.password !== "" || hasEmbeddedAtInAuthority(trimmed)) {
+  if (!rawUrl.toLowerCase().startsWith("https://")) {
+    return {
+      ok: false,
+      code: "INVALID_ARGUMENT",
+      message: "URL must start with https://",
+    };
+  }
+
+  const authority = extractAuthoritySlice(rawUrl);
+  if (authority.includes("\\")) {
+    return {
+      ok: false,
+      code: "INVALID_ARGUMENT",
+      message: "URL authority must not contain backslashes",
+    };
+  }
+
+  if (parsed.username !== "" || parsed.password !== "" || authority.includes("@")) {
     return {
       ok: false,
       code: "INSECURE_ORIGIN",
