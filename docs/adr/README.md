@@ -23,8 +23,6 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | [ADR-013](./0013-cloudflare-first-production-infrastructure.md) | Cloudflare-First Production Infrastructure (Workers, Durable Objects WebSocket Hibernation, D1, KV) | Accepted | 2026-12-02 | Primary Cloud Infrastructure |
 | [ADR-014](./0014-metadata-discovery-vs-permission-gated-secret-release.md) | Two-Stage Metadata Discovery (`SearchBitwardenItems`) vs. Permission-Gated Secret Release (`SEC-2` / `US-16`) | Accepted | 2026-12-02 | Discovery & Permission Boundary |
 | [ADR-015](./0015-authenticated-relay-connection-gateways.md) | Hibernating Connection Gateways Before Fingerprint Routing | Proposed | 2026-12-02 | Relay protocol compatibility and socket ownership |
-
-| ADR-015 (reserved in [PR #11](https://github.com/salir-se/grokbot-bitwarden/pull/11)) | Authenticated relay connection gateways | Proposed, open PR | 2026-12-02 | Relay topology; no local file until integration |
 | [ADR-016](0016-extension-backed-approved-item-autofill.md) | Extension-backed approved-item autofill with an opaque host controller | Proposed, requested direction | 2026-12-02 | Receiver secret ownership and delivery revision |
 
 ## 2. Technology Radar Summary
@@ -85,4 +83,4 @@ ADR-012 CI/hooks, ADR-013 Cloudflare, ADR-014 metadata permission boundary.
 ADR-016 on acceptance supersedes only their specifically affected clauses.
 ```
 
-Next available ADR number: **ADR-017**. ADR-015 is reserved by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
+Next available ADR number: **ADR-017**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
