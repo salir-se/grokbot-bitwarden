@@ -1,0 +1,164 @@
+# Grok Bot × Bitwarden (`grokbot-bitwarden`)
+
+[![CI](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/ci.yml/badge.svg)](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/ci.yml)
+[![E2E](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/e2e.yml/badge.svg)](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/e2e.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
+**Zero-plaintext-to-LLM, per-login human-approved Bitwarden credential access for Grok Bot** — built on the open [Bitwarden Agent Access Protocol v0](https://github.com/bitwarden/agent-access), a **100% Bun + TypeScript** local-first monorepo, and **Cloudflare-first** edge infrastructure.
+
+---
+
+## Why This Project Exists
+
+Grok Bot users who store logins in **Bitwarden** (including **Free accounts, EU cloud, self-hosted / Vaultwarden servers, and shared organization vaults**) have no native, approval-gated way to let agents sign into websites without pasting passwords into chat or duplicating them into Grok Bot Vault.
+
+This repository provides:
+
+- **Complete engineering specification (DRAFT v3)**, 13 Architecture Decision Records (`ADR-001..013`), a 6-pillar Well-Architected Framework review, C4 hosting maps, and org-wide security/testing/migration standards.
+- **Reusable, Apache-2.0 Bun + TypeScript monorepo** designed to run end-to-end on a single developer laptop (with zero cloud accounts) and deploy cleanly to Cloudflare Workers, Durable Objects, D1, and KV.
+
+### Delivery Tracks & Current Status
+
+| Track                                     | Scope                                                                                                                                                                  | Hosting                                                                            | Status                                                                                                                                                                             |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Track 1 — First-Party Native Provider** | Native `bitwarden` provider in `cursor.keychain`, hardened `ap-relay` (Cloudflare Durable Objects), and isolated host-side `fill-executor` (`ADR-001..009`, `ADR-013`) | Cloudflare Edge (`ap-relay` + D1/KV) + SpaceXSI Firecracker Host (`fill-executor`) | **DRAFT v3 Spec + Core Foundation** (Production activation requires SpaceXSI & Security Gates A–C; see [`12-requirements-resolution.md`](docs/spec/12-requirements-resolution.md)) |
+| **Track 2 — Public MCP Companion Plugin** | Open-source Streamable HTTP MCP + `ui://` companion plugin for non-secret Bitwarden workflows (`plugin.json`, `mcp.json`, `SKILL.md`)                                  | Cloudflare Workers (`salir-se`)                                                    | **Planned** (Apache-2.0 Marketplace-compliant; never exposes passwords to the LLM)                                                                                                 |
+
+---
+
+## High-Level Architecture (C4 System Context)
+
+```mermaid
+flowchart TB
+  classDef person fill:#08427B,stroke:#052E56,color:#FFFFFF
+  classDef our_sys fill:#1168BD,stroke:#0B4884,color:#FFFFFF
+  classDef ext_sys fill:#999999,stroke:#6B6B6B,color:#FFFFFF
+
+  OWNER["[Person] Vault Owner\nApproves each login in Bitwarden, manages Settings"]:::person
+  AGENT["[External System] Grok Bot Agent (LLM + computerUse)\nHosted by SpaceXSI; sees opaque bwg_ grant IDs only"]:::ext_sys
+  OUR_SYS["[Software System] grokbot-bitwarden\nOUR CODE: Cloudflare ap-relay + Isolated Fill Executor + Track 2 MCP"]:::our_sys
+  BW_CLIENT["[External System] Bitwarden UserClient (aac listen + bw)\nRuns on User Device; unlocks vault & prompts human"]:::ext_sys
+  BW_VAULT["[External System] Bitwarden Vault Server\nUS / EU Cloud or User Self-Hosted"]:::ext_sys
+  TARGET["[External System] Target Sign-In Website\nHTTPS login form in Managed Chromium"]:::ext_sys
+
+  OWNER -->|"Pairs once & reviews audit (HTTPS)"| OUR_SYS
+  OWNER -->|"Approves/denies each login"| BW_CLIENT
+  AGENT -->|"Tool calls (entry_id only)"| OUR_SYS
+  OUR_SYS <-->|"Noise_NNpsk2 E2E ciphertext (WSS)"| BW_CLIENT
+  BW_CLIENT <-->|"Encrypted vault sync"| BW_VAULT
+  OUR_SYS -->|"Isolated host-only CDP fill + submit"| TARGET
+```
+
+See [docs/architecture-hosting-map.md](docs/architecture-hosting-map.md) for the full **C4 Level 1–3 + Local-First Deployment** diagrams and hosting ownership matrix.
+
+---
+
+## Core Security Invariants
+
+- **Zero plaintext to the model (`SEC-1`, `INV-1`):** Usernames, passwords, TOTP seeds/codes, pairing tokens, and Bitwarden item IDs never appear in tool results, LLM transcripts, logs, metrics, DB rows, or audit records.
+- **Per-login human approval (`SEC-2`, `INV-5`):** Every credential release is user-mediated out of band in Bitwarden.
+- **Host-side isolation (`ADR-008`, `INV-2`):** The Fill Executor and Chromium's Unix-socket CDP control plane are isolated from the shared Firecracker microVM agent Shell (`T-SEC-05`, `T-SEC-05b`).
+- **Ephemeral memory-only secrets (`INV-3`, `ADR-010`):** Granted credentials live strictly in non-serializable `SecretBytes` (`Uint8Array` wiped via `.zeroize()`) with a hard TTL (`<= 300 s`, max `900 s`).
+- **Exact-origin + eTLD+1 binding (`SEC-6`, `SEC-7`):** `https://` only, exact active-tab origin verification before typing, and `submitted` is never conflated with `signed in`.
+- **Permissive-license supply chain (`WA-SEC-06`):** Strictly Apache-2.0 / MIT / BSD dependencies (zero GPL/AGPL/LGPL), enforced on every commit and PR by `scripts/check-licenses.ts`.
+
+---
+
+## Quick Start (Local-First — Single Laptop, Zero Cloud Required)
+
+Prerequisites: [`mise`](https://mise.jdx.dev/) (automatically provisions pinned `bun`, `lefthook`, `sops`, and `age` from [`.mise.toml`](.mise.toml)). Docker is **not** required for default development — only for the optional self-hosted Vaultwarden E2E container.
+
+```bash
+# 1. Clone and trust the project toolchain
+git clone git@github.com:salir-se/grokbot-bitwarden.git
+cd grokbot-bitwarden
+mise trust .mise.toml && mise install
+
+# 2. Install workspace dependencies and Git hooks (lefthook)
+mise run install
+
+# 3. Run the full quality gate locally (~55 ms: bun fmt, bun check, bun test, docs, licenses, SOPS)
+mise run check
+```
+
+### Optional Real-Vault E2E (Local Self-Hosted Vaultwarden)
+
+```bash
+# Start a disposable local Bitwarden-compatible Vaultwarden server (~20 MB RAM, 127.0.0.1:8088)
+mise run dev:e2e
+
+# Run the E2E suite against it
+mise run test:e2e
+
+# Tear down the E2E container
+mise run dev:down
+```
+
+### Encrypted Operator Secrets (`mise` + `sops` + `age`)
+
+Operator infrastructure secrets (Cloudflare API tokens, Axiom OTLP tokens) use a **project-unique `age` key** stored in git-ignored `.secrets/age.key` and encrypted JSON files under `secrets/*.enc.json`. See [`secrets/README.md`](secrets/README.md) and [`docs/architecture/environment-and-secrets.md`](docs/architecture/environment-and-secrets.md).
+
+---
+
+## Tech Stack
+
+| Concern                                        | Choice                                                                                    | Notes                                                                                                                                                                                        |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Runtime, Formatter, Typecheck, Test, Audit** | **100% Native Bun (`1.4.5`)**                                                             | `bun fmt`, `bun check`, `bun test`, `bun audit` configured via [`.bunfig.toml`](.bunfig.toml) — zero Biome, Prettier, or `tsc`                                                               |
+| **Toolchain & Task Runner**                    | **`mise`** ([`.mise.toml`](.mise.toml))                                                   | Pins `bun`, `lefthook`, `sops`, `age` and auto-decrypts `secrets/dev.enc.json` with `redact = true`                                                                                          |
+| **Git Hooks**                                  | **`lefthook`** ([`.lefthook.yml`](.lefthook.yml))                                         | Parallel `pre-commit` (`~40 ms`) and `pre-push` quality & security gates                                                                                                                     |
+| **Primary Cloud Infra**                        | **Cloudflare** ([`ADR-013`](docs/adr/0013-cloudflare-first-production-infrastructure.md)) | Workers, Durable Objects (WebSocket Hibernation), D1 (SQLite), KV, Workers Observability + optional Axiom OTLP                                                                               |
+| **Browser E2E**                                | **Flashwright** + local **Vaultwarden**                                                   | Fast Chromium CDP E2E against `login-lab` and disposable self-hosted test vaults                                                                                                             |
+| **CI/CD & Releases**                           | **GitHub Actions** + **`release-please`**                                                 | Path-filtered PR CI ([`ci.yml`](.github/workflows/ci.yml)), E2E ([`e2e.yml`](.github/workflows/e2e.yml)), automated SemVer & `CHANGELOG.md` ([`release.yml`](.github/workflows/release.yml)) |
+
+---
+
+## Repository Layout
+
+```text
+.
+├── .bunfig.toml               # Native Bun formatter & runtime config
+├── .env.example               # Configuration registry index (.env.example.d/*.env)
+├── .github/workflows/         # Path-filtered CI, Vaultwarden E2E, and release-please
+├── .lefthook.yml              # Pre-commit & pre-push automated gates
+├── .mise.toml                 # Pinned toolchain, tasks, and SOPS env loader
+├── .sops.yaml                 # SOPS + age encryption rules for secrets/*.enc.json
+├── docs/                      # Full documentation hub (see below)
+├── infra/                     # Optional local Vaultwarden E2E compose file
+├── packages/
+│   ├── common/                # Shared ULIDs, ErrorCode, SecretBytes, token redactor (with C4 README)
+│   └── e2e-tests/             # E2E & canary test suite (with C4 README)
+├── scripts/                   # Docs/README link check, permissive-license audit, SOPS guard
+└── secrets/                   # Encrypted operator JSON secrets & non-secret template
+```
+
+Every package in `packages/*` ships its own `README.md` with responsibilities, C4 architecture diagram, and test commands (enforced automatically in CI).
+
+---
+
+## Documentation Hub
+
+- **[Documentation Index](docs/README.md)** — Complete map of all specifications, ADRs, and reviews
+- **[Project Vocabulary](docs/vocabulary.md)** — Canonical naming authority, topic shards, and collision map
+- **[C4 Architecture & Hosting Map](docs/architecture-hosting-map.md)** — L1–L3 + Local-First Deployment diagrams
+- **[Engineering & Security Standards](docs/architecture/security-principles.md)** — OWASP ASVS 5.0 / CASA Tier 2, 190-principle catalogue, environment config, secrets runbook, D1/SQLite migrations, and testing strategy
+- **[Specification Pack (DRAFT v3)](docs/spec/README.md)** — PRD, requirements (`FR`/`NFR`/`SEC`), user stories, JSON Schema tool contracts, architecture, test plan, gap analysis, and requirements resolution ([single-file v3](docs/bitwarden-grokbot-spec.md))
+- **[Architecture Decision Records (`ADR-001..013`)](docs/adr/README.md)** — Technology Radar, Y-statements, and dependency graph
+- **[Well-Architected 6-Pillar Review](docs/well-architected/README.md)** — 43 identified design gaps and cross-pillar trade-offs
+
+---
+
+## Contributing & Releases
+
+1. Follow **Conventional Commits** (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `test:`) so `release-please` generates accurate SemVer bumps and `CHANGELOG.md` entries.
+2. Every new workspace package under `packages/*` must include a `README.md` (responsibilities, C4 Mermaid diagram, test commands) and follow [`docs/architecture/testing-strategy.md`](docs/architecture/testing-strategy.md).
+3. All dependencies must use permissive open-source licenses (Apache-2.0, MIT, BSD).
+4. **Security issues:** Never open a public issue with real credentials or exploitable vulnerabilities; report privately to the repository maintainers (or Bitwarden via `bitwarden/agent-access` `SECURITY.md` for upstream protocol flaws).
+
+---
+
+## License & Trademark Notice
+
+Licensed under the **[Apache License 2.0](LICENSE)**.
+
+_Bitwarden is a trademark or registered trademark of Bitwarden, Inc. in the United States and/or other countries. This project is an independent open-source integration specification and toolkit compatible with the open Bitwarden Agent Access protocol and is not officially affiliated with or endorsed by Bitwarden, Inc. or SpaceXSI._
