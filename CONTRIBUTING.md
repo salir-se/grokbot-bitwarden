@@ -14,11 +14,11 @@ Thank you for your interest in contributing! Please read [`AGENTS.md`](AGENTS.md
 
 ## Local Verification (Required Before Opening a PR)
 
-Run the full quality, security, and documentation gate:
+Run the full quality, security, and documentation gate directly via `bun` (`mise` guarantees the pinned toolchain is installed):
 
 ```bash
-mise run fmt
-mise run check
+bun run format
+bun run verify
 ```
 
 This runs (in `< 300 ms`):

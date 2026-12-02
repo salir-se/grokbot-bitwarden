@@ -59,9 +59,9 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
       - name: Install dependencies (frozen lockfile)
-        run: mise run install:ci
+        run: bun install --frozen-lockfile
       - name: Check local Markdown links, Mermaid diagrams (pele) & package READMEs
-        run: mise run check:docs
+        run: bun run check:docs
 
   code-check:
     name: Bun fmt, check, test, audit, license & SOPS gate
@@ -81,16 +81,16 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
       - name: Install dependencies (frozen lockfile)
-        run: mise run install:ci
+        run: bun install --frozen-lockfile
       - name: Format check (native bun fmt)
-        run: mise run fmt:check
+        run: bun run format:check
       - name: TypeScript typecheck (native bun check)
-        run: mise run typecheck
+        run: bun run typecheck
       - name: Run unit & security tests with coverage floor
-        run: mise run test
+        run: bun run test
       - name: Dependency vulnerability gate
-        run: mise run audit
+        run: bun run audit
       - name: Permissive-license gate (no GPL/AGPL/LGPL)
-        run: mise run check:licenses
+        run: bun run check:licenses
       - name: SOPS encrypted secrets gate
-        run: mise run secrets:check
+        run: bun run check:secrets

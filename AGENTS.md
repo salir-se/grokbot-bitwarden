@@ -50,30 +50,30 @@ This file defines the non-negotiable engineering, testing, security, and communi
    - First explain in plain language **what the rule states and why it matters** for the decision in front of the reader so they can decide without opening another document; **then** give the identifier and clickable link as the reference.
 
 10. **Test Locally First**
-    - Always run formatting, typechecking, unit/contract/migration tests, doc/Mermaid validation, license checks, and SOPS checks locally (`mise run fmt && mise run check`) **before** pushing to a PR or remote branch. Never use CI as your first test runner.
+    - Always run formatting, typechecking, unit/contract/migration tests (with coverage), doc/Mermaid validation, license checks, and SOPS checks locally (`bun run format && bun run verify`) **before** pushing to a PR or remote branch. Never use CI as your first test runner.
 
 ---
 
 ## 2. Project-Specific Guardrails
 
 - **Zero Plaintext Secrets to the LLM & Mandatory Human Approval:** Passwords, TOTP seeds, notes, raw Bitwarden item IDs, and session keys must never appear in tool results, logs, traces, transcripts, or diagnostics; every credential release requires fresh explicit human approval in Bitwarden ([`docs/spec/04-requirements.md`](docs/spec/04-requirements.md)).
-- **100% Native Bun + `mise` Task Runner:** Always invoke project tools, checks, and scripts through `mise run <task>` (e.g., `mise run fmt`, `mise run test`, `mise run check`, `mise run audit`, `mise run check:docs`) — do not invoke `bun` directly for project tasks. Under the hood, `mise` uses native Bun (`fmt`, `check`, `test --coverage`, `audit`) with zero Biome, Prettier, ESLint, or `tsc`.
+- **`mise` for Toolchain Guarantee + Direct `bun` as Main Executable:** `mise` automatically installs and activates all pinned tools (`bun`, `sops`, `age`, `lefthook`, `wrangler`) and environment variables on folder enter/trust and in CI (`jdx/mise-action`). Use **direct `bun` calls** (`bun run format`, `bun run verify`, `bun run test`, `bun run audit`) as the primary executable; reserve `mise run <task>` for non-Bun tool/infra orchestration (`mise run hooks:install`, `mise run secrets:keygen`, `mise run dev:e2e`). Do not introduce Biome, Prettier, ESLint, or `tsc`.
 - **Cloudflare-First + Host-Side Fill Executor Boundary:** `ap-relay` (Workers + Durable Objects WebSocket Hibernation), D1/KV metadata, and Track 2 `mcp-plugin` run on Cloudflare; Track 1 `fill-executor` stays host-side on the Firecracker host for browser CDP isolation ([`docs/adr/0013-cloudflare-first-production-infrastructure.md`](docs/adr/0013-cloudflare-first-production-infrastructure.md), [`docs/adr/0008-browser-cdp-control-plane-isolation.md`](docs/adr/0008-browser-cdp-control-plane-isolation.md)).
 - **Secrets & Licenses:** Never commit `.secrets/age.key` or plaintext secrets; operator secrets live in SOPS-encrypted `secrets/*.enc.json` ([`docs/architecture/environment-and-secrets.md`](docs/architecture/environment-and-secrets.md)). Only permissive licenses (Apache-2.0, MIT, BSD, ISC) are allowed in repository dependencies.
 - **Canonical Vocabulary & Naming:** Read [`docs/vocabulary.md`](docs/vocabulary.md) before modifying specs, schemas, UI copy, or code (always capitalize `Bitwarden`, `SpaceXSI`, `Cursor`; never equate `submitted` with `signed in`).
-- **Mermaid Diagrams:** Validate every Mermaid diagram locally with `pele` via `mise run check:docs` before committing.
+- **Mermaid Diagrams:** Validate every Mermaid diagram locally with `pele` via `bun run check:docs` before committing.
 
 ---
 
 ## 3. Quick Local Verification Checklist
 
 ```bash
-# 1. Format with native Bun formatter via mise
-mise run fmt
+# 1. Format with native Bun formatter
+bun run format
 
-# 2. Run full local gate (fmt:check, typecheck, test [--coverage >= 85%], check:docs [pele], check:licenses, secrets:check)
-mise run check
+# 2. Run full local gate (format:check, typecheck, test [--coverage >= 85%], check:docs [pele], check:licenses, check:secrets)
+bun run verify
 
-# 3. Run dependency vulnerability audit via mise
-mise run audit
+# 3. Run dependency vulnerability audit
+bun run audit
 ```

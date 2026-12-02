@@ -44,10 +44,10 @@ jobs:
             bun-${{ runner.os }}-
 
       - name: Install dependencies (frozen lockfile)
-        run: mise run install:ci
+        run: bun install --frozen-lockfile
 
       - name: Run full verification gate before deploy
-        run: mise run check
+        run: bun run verify
 
       - name: Bundle & deploy ap-relay (Cloudflare Workers + Durable Objects)
         env:

@@ -1,38 +1,38 @@
 # Automated Git hooks managed by lefthook (installed via `mise run hooks:install`)
-# Always invokes project tasks via `mise run <task>` rather than calling `bun` directly.
+# mise guarantees pinned tools are on PATH; hooks execute direct `bun` calls.
 
 pre-commit:
   parallel: true
   commands:
-    fmt:
+    bun-fmt:
       glob: "*.{ts,tsx,js,jsx,json,jsonc}"
-      run: mise run fmt
+      run: bun --config=.bunfig.toml fmt --no-script --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
     typecheck:
       glob: "*.{ts,tsx}"
-      run: mise run typecheck
+      run: bun run typecheck
     test:
       glob: "*.{ts,tsx}"
-      run: mise run test
+      run: bun run test
     docs-links:
       glob: "{docs,packages}/**/*.md"
-      run: mise run check:docs
+      run: bun run check:docs
     sops-guard:
       glob: "secrets/**/*"
-      run: mise run secrets:check
+      run: bun run check:secrets
 
 pre-push:
   parallel: true
   commands:
     fmt-check:
-      run: mise run fmt:check
+      run: bun run format:check
     typecheck:
-      run: mise run typecheck
+      run: bun run typecheck
     test:
-      run: mise run test
+      run: bun run test
     docs-links:
-      run: mise run check:docs
+      run: bun run check:docs
     licenses:
-      run: mise run check:licenses
+      run: bun run check:licenses
     sops-guard:
-      run: mise run secrets:check
+      run: bun run check:secrets

@@ -1,81 +1,32 @@
-# Pinned project toolchain & task runner (ADR-010, ADR-011, ADR-012)
-# Run `mise install` to provision exact tool versions locally and in CI.
+# Managed toolchain & environment configuration (ADR-010, ADR-011, ADR-013)
+# Role of mise: install & activate pinned tools + environment variables on folder enter/trust
+# and in CI (`jdx/mise-action`). Direct `bun` calls are the main executable for JS/TS scripts;
+# mise tasks below wrap non-Bun operational tools (lefthook, age/sops, docker compose).
 
 [tools]
 bun = "1.4.5"
-lefthook = "latest"
 sops = "latest"
 age = "latest"
-
-[settings.sops]
-rops = false
-strict = false
+lefthook = "latest"
+"npm:wrangler" = "latest"
 
 [env]
 APP_ENV = "local"
 CONFIG_PROFILE = "local"
-GROKBOT_ENV = "development"
-# Project-unique age private key (stored in git-ignored `.secrets/age.key`, not user/system profile)
 SOPS_AGE_KEY_FILE = "{{config_root}}/.secrets/age.key"
-MISE_SOPS_AGE_KEY_FILE = "{{config_root}}/.secrets/age.key"
-# Auto-decrypt SOPS-encrypted JSON secrets into the terminal session for wrangler, tofu, etc.
-_.file = { path = "secrets/dev.enc.json", redact = true }
+SOPS_CONFIG = "{{config_root}}/.sops.yaml"
+LEFTHOOK_CONFIG = "{{config_root}}/.lefthook.yml"
+_.file = [".env.example", { path = ".env", redact = true }]
 
-[tasks.install]
-description = "Install Bun workspace dependencies and Git hooks (lefthook)"
-run = "bun install && lefthook install"
+# --- Non-Bun tool & infrastructure tasks ---
 
 [tasks."hooks:install"]
-description = "Install lefthook Git hooks"
+description = "Install automated git hooks (pre-commit + pre-push) via lefthook"
 run = "lefthook install"
-
-[tasks.fmt]
-description = "Format codebase natively with Bun (`bun --config=.bunfig.toml fmt`)"
-run = "bun --config=.bunfig.toml fmt --no-script"
-
-[tasks."fmt:check"]
-description = "Check formatting natively with Bun (`bun --config=.bunfig.toml fmt --check`)"
-run = "bun --config=.bunfig.toml fmt --no-script --check"
-
-[tasks.typecheck]
-description = "Run native multi-threaded TypeScript typechecks (`bun --config=.bunfig.toml check`)"
-run = "bun --config=.bunfig.toml check --no-script"
-
-[tasks.test]
-description = "Run Bun unit & security test suite across all workspaces with >= 85% coverage floor"
-run = "bun --config=.bunfig.toml test --coverage"
-
-[tasks.audit]
-description = "Run dependency vulnerability audit (fails on critical advisories)"
-run = "bun audit --audit-level=critical"
-
-[tasks."install:ci"]
-description = "Install workspace dependencies strictly from frozen lockfile"
-run = "bun install --frozen-lockfile"
-
-[tasks."test:e2e"]
-description = "Run E2E test suite against local self-hosted Vaultwarden (requires `mise run dev:e2e`)"
-run = "E2E_VAULTWARDEN_URL=http://127.0.0.1:8088 bun test packages/e2e-tests"
-
-[tasks."check:docs"]
-description = "Verify zero broken local links in docs/ and README.md presence in every workspace package"
-run = "bun run scripts/check-docs-links.ts"
-
-[tasks."check:licenses"]
-description = "Verify zero GPL/AGPL/LGPL dependencies (permissive licenses only)"
-run = "bun run scripts/check-licenses.ts"
 
 [tasks."secrets:keygen"]
 description = "Generate a project-unique age keypair at .secrets/age.key (git-ignored)"
 run = "mkdir -p .secrets && chmod 700 .secrets && test -f .secrets/age.key && echo 'Project key already exists at .secrets/age.key' || (age-keygen -o .secrets/age.key && chmod 600 .secrets/age.key) && echo 'Public key (add to .sops.yaml):' && age-keygen -y .secrets/age.key"
-
-[tasks."secrets:check"]
-description = "Verify all secret files under secrets/ are SOPS-encrypted JSON"
-run = "bun run scripts/check-sops-secrets.ts"
-
-[tasks.check]
-description = "Run full PR quality gate locally (native Bun fmt:check, typecheck, test, docs, licenses, secrets)"
-depends = ["fmt:check", "typecheck", "test", "check:docs", "check:licenses", "secrets:check"]
 
 [tasks."dev:e2e"]
 description = "Start optional local self-hosted Bitwarden-compatible Vaultwarden server (127.0.0.1:8088) for real-vault E2E"

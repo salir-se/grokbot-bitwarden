@@ -45,13 +45,13 @@ jobs:
             bun-${{ runner.os }}-
 
       - name: Install dependencies (frozen lockfile)
-        run: mise run install:ci
+        run: bun install --frozen-lockfile
 
       - name: Start local self-hosted Vaultwarden E2E server
         run: docker compose -f infra/compose.local.yaml up -d --wait
 
       - name: Run E2E test suite
-        run: mise run test:e2e
+        run: bun run test:e2e
 
       - name: Tear down E2E containers
         if: always()
