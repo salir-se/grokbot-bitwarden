@@ -1,0 +1,90 @@
+# Architecture Decision Records (ADRs)
+
+This directory contains the Architecture Decision Records for the **Bitwarden Native Credential-Provider Integration for Grok Bot** (v2 gap-remediated specification). Each ADR captures the architectural forces, considered alternatives, chosen decision, honest trade-offs, and implementation tasks behind the system's design.
+
+## 1. ADR Index
+
+| ADR | Title | Status | Date | Scope |
+|-----|-------|--------|------|-------|
+| [ADR-001](./0001-agent-access-protocol-transport.md) | Base Credential Release on Bitwarden Agent Access Protocol v0 | Proposed | 2026-12-02 | Core Transport & Security |
+| [ADR-002](./0002-fill-executor-and-backend-abstraction.md) | Isolated Fill Executor Behind FillBackend Interface with F2 Extension Migration Path | Proposed | 2026-12-02 | Browser Fill & Trust Boundary |
+| [ADR-003](./0003-kms-envelope-encryption-pairing-session-keys.md) | KMS Envelope Encryption for Pairing and Noise Session Keys | Proposed | 2026-12-02 | Key Management & Resilience |
+| [ADR-004](./0004-human-in-the-loop-approval-ux.md) | Human-in-the-Loop Approval UX via Bitwarden UserClient and Companion Card | Proposed | 2026-12-02 | Approval UX & Routines |
+| [ADR-005](./0005-secrets-manager-machine-secrets.md) | Bitwarden Secrets Manager for Headless Machine Secrets (P3) | Proposed | 2026-12-02 | P3 Machine Secrets |
+| [ADR-006](./0006-interim-workaround-pre-native-integration.md) | Interim Credential Handling Strategy Prior to Native Bitwarden Support | Proposed | 2026-12-02 | Interim Operations |
+| [ADR-007](./0007-self-hosted-hardened-ap-relay-with-presence.md) | Self-Hosted Hardened `ap-relay` with Peer-Presence Extension and Rate Limiting | Proposed | 2026-12-02 | Relay Infrastructure (G-01/G-04/G-14) |
+| [ADR-008](./0008-browser-cdp-control-plane-isolation.md) | Box Browser CDP Control-Plane Isolation from Agent Shell | Proposed | 2026-12-02 | Sandbox Security Gate (G-09) |
+| [ADR-009](./0009-credential-provider-abstraction-and-dispatch.md) | Multi-Provider `CredentialProvider` Abstraction and `entry_id` Prefix Dispatch | Proposed | 2026-12-02 | Tool Service & Extensibility |
+
+## 2. Technology Radar Summary
+
+| ADR | Technology / Pattern | Ring | Notes / Watch Items |
+|-----|----------------------|------|---------------------|
+| ADR-001 | Bitwarden Agent Access Protocol v0 & Rust SDK (`v0.11.0`, Apache-2.0) | **TRIAL** | Pin by commit hash; wrap behind `AgentAccessTransport`; track `bitwarden.rs` fixes & v1 protocol. (`@bitwarden/mcp-server` & `bw serve` for agent path are **HOLD**.) |
+| ADR-002 | Isolated Fill Executor (F1) + `FillBackend` Interface (CDP `Input.insertText`) | **TRIAL** | Hard-gated on ADR-008 CDP isolation & DPA review; migrate to Bitwarden extension fill (F2, `#167`) when available. |
+| ADR-003 | Regional Cloud KMS Envelope Encryption + PostgreSQL | **ADOPT** | Proven production pattern; delete `psk_enc` post-handshake; cache Noise state in RAM across transient KMS faults. |
+| ADR-004 | Bitwarden `UserClient` Out-of-Band Approval + Plain-Text Companion Card | **TRIAL** | MVP relies on `aac listen` CLI TUI; track native desktop/mobile UI (`#166`) and upstream `purpose` metadata. |
+| ADR-005 | Bitwarden Secrets Manager (`bws` / `bitwarden/sdk-sm`) | **ASSESS** | Deferred to P3; evaluate free tier (2 users / 3 projects / 3 machine accounts) with Salir bot first. |
+| ADR-006 | Grok Bot Vault (`Vault save kind:"login"`) + Web Vault Fill Refs | **ADOPT** | Interim zero-risk standard until P1/P2 GA. (`BW_SESSION` on box is **HOLD**.) |
+| ADR-007 | Self-Hosted Hardened `ap-relay` (Apache-2.0) + `PeerStatus`/`DeliveryFailed` | **TRIAL** | Baseline MVP relay; adds presence & rate limiting. (Stock `wss://ap.lesspassword.dev` demo relay is **HOLD**.) |
+| ADR-008 | Host-Isolated Browser Namespace + Filtered `computerUse` RPC Broker | **ADOPT** | Mandatory security gate (`T-SEC-05b`) for ADR-002 F1. (Agent-reachable `localhost:9222` CDP is **HOLD**.) |
+| ADR-009 | `CredentialProvider` Registry + `bwg_` `entry_id` Prefix Dispatch | **ADOPT** | Backward-compatible multi-provider boundary mirroring 1Password and supporting future providers (e.g., Dashlane). |
+
+## 3. Y-Statement Summaries
+
+- **ADR-001**: In the context of enabling Grok Bot agents to sign into websites using Bitwarden logins, facing strict zero-plaintext-to-model and per-item human approval requirements, we decided for **Bitwarden Agent Access protocol v0 behind a pinned `AgentAccessTransport` wrapper** to achieve E2E-encrypted, vault-server-agnostic JIT credential release (working on Free/EU/self-hosted accounts), accepting alpha protocol churn and `aac` v0.11.0 edge-case limitations.
+- **ADR-002**: In the context of injecting approved Bitwarden credentials into the box browser without exposing secrets to the LLM, facing the absence of a Bitwarden browser-extension remote-fill API (`#167`), we decided for an **isolated, memory-only Fill Executor (F1) behind a `FillBackend` interface** to unblock MVP delivery with a zero-contract-change migration path to F2, accepting an expanded Grok Bot trust surface, DPA disclosure requirements, and SPA form-heuristic maintenance.
+- **ADR-003**: In the context of persisting Agent Access Ed25519 identity keys, transient PSKs, and 24-hour rekeying Noise transport state across executor restarts, facing zero-agent-exposure and regional residency constraints, we decided for **per-connection regional cloud KMS envelope encryption decrypted solely inside the Fill Executor** to achieve restart durability with minimal blast radius and <= 5 s revocation, accepting a KMS dependency and manual re-pairing on Noise desynchronization after PSK deletion.
+- **ADR-004**: In the context of authorizing each credential release without protocol v0 `purpose` metadata or native mobile/desktop Bitwarden approval apps (`#166`), facing strict out-of-band human-in-the-loop security requirements, we decided for **Bitwarden UserClient approval paired with a plain-text Grok Bot companion card** to preserve tamper-resistant human consent and task visibility, accepting CLI-only (`aac listen`) MVP friction and attended-only routines.
+- **ADR-005**: In the context of supplying Telegram/Discord tokens and service credentials to unattended headless routines, facing Agent Access's mandatory human-approval model, we decided for a **decoupled P3 `SecretsManagerProvider` facet using Bitwarden Secrets Manager (`bws run`-style env injection)** to achieve revocable, project-scoped headless automation without LLM exposure, accepting a separate Bitwarden product activation, free-tier caps, and deferral until P3.
+- **ADR-006**: In the context of supporting active bots (Marketing - Distro Bot, Salir) before native Bitwarden integration ships, facing the security risk of placing `BW_SESSION` or `@bitwarden/mcp-server` on the agent box, we decided for **Grok Bot Vault logins, manual web-vault fill refs, and non-production local `aac` labs** to maintain immediate operational continuity with zero new security risk, accepting temporary credential duplication and manual shared-note access.
+- **ADR-007**: In the context of routing Agent Access traffic reliably while supporting cached `user_client_online` status and immediate `USER_CLIENT_OFFLINE` errors, facing a non-production default demo relay (`wss://ap.lesspassword.dev`) that lacks rate limiting and silently drops offline-peer frames (G-01/G-04/G-14), we decided for a **SpaceXAI-operated, hardened Apache-2.0 `ap-relay` with backwards-compatible `PeerStatus`/`DeliveryFailed` extensions** to achieve production availability, abuse protection, and immediate offline detection without forking `aac listen`, accepting relay operational ownership and an extra `--relay` CLI flag for MVP users.
+- **ADR-008**: In the context of executing CDP-based credential fills from the isolated Fill Executor (ADR-002), facing the critical threat that an agent Shell in the same container could attach to `localhost:9222` and intercept plaintext passwords (G-09), we decided for **strict namespace and host-only Unix socket isolation of the box browser's CDP control plane with a filtered `computerUse` RPC broker** to enforce INV-2 end-to-end and gate release on `T-SEC-05b`, accepting sandbox runtime refactoring and reduced in-container debugging convenience.
+- **ADR-009**: In the context of adding Bitwarden alongside 1Password in `cursor.keychain` without regressing existing tools or skills, facing multi-provider routing ambiguity and future provider extensibility (e.g., Dashlane), we decided for a **`CredentialProvider` registry interface, `bwg_` `entry_id` prefix dispatch in `FillCredential`, and deterministic status routing** to achieve zero-regression 1Password parity and clean extensibility, accepting provider-specific `Request<Provider>*` tool names and strict prefix discipline.
+
+## 4. ADR Dependency Graph
+
+```text
+ADR-001 (Agent Access Protocol v0 Transport)
+│   Core protocol foundation for Bitwarden credential release
+│
+├──→ ADR-002 (Isolated Fill Executor & FillBackend Interface)
+│    ├── Hard-gated by: ADR-008 (Box Browser CDP Control-Plane Isolation)
+│    ├── Decrypts via:  ADR-003 (KMS Envelope Encryption)
+│    ├── Authorized by: ADR-004 (Human-in-the-Loop Approval UX)
+│    └── Dispatched by: ADR-009 (CredentialProvider Registry & bwg_ Prefix)
+│
+├──→ ADR-003 (KMS Envelope Encryption for Pairing & Noise Keys)
+│    ├── Used by: ADR-002 (Fill Executor exclusive decrypt + RAM cache)
+│    ├── Auth to: ADR-007 (Self-Hosted ap-relay Ed25519 auth)
+│    └── Reused:  ADR-005 (P3 Secrets Manager BWS_ACCESS_TOKEN)
+│
+├──→ ADR-004 (Human-in-the-Loop Approval UX)
+│    ├── Enforced by: ADR-002 (180 s timer & zeroization on cancel/deny)
+│    ├── Presence by: ADR-007 (ap-relay PeerStatus / DeliveryFailed)
+│    ├── Surfaced by: ADR-009 (requires_human_approval & cancelled state)
+│    └── Bridged by:  ADR-006 (Interim strategy until native UI #166)
+│
+├──→ ADR-005 (Bitwarden Secrets Manager for Machine Secrets — P3)
+│    ├── Key storage: ADR-003 (KMS envelope encryption)
+│    └── Interim via: ADR-006 (Current Telegram/Discord handling)
+│
+├──→ ADR-006 (Interim Credential Handling Strategy)
+│    └── Superseded upon GA of: ADR-001, ADR-004, ADR-005
+│
+├──→ ADR-007 (Self-Hosted Hardened ap-relay with Peer-Presence)
+│    ├── Carries:     ADR-001 (Noise NNpsk2 ciphertext frames)
+│    ├── Auth key:    ADR-003 (Ed25519 identity)
+│    ├── Feeds UX:    ADR-004 (USER_CLIENT_OFFLINE feedback)
+│    └── Reports to:  ADR-009 (GetCredentialProviderStatus user_client_online)
+│
+└──→ ADR-009 (CredentialProvider Abstraction & entry_id Dispatch)
+     ├── Registers:   ADR-001 / BitwardenProvider + OnePasswordProvider
+     ├── Calls:       ADR-002 (FillBackend via bwg_ prefix)
+     ├── Exposes:     ADR-004 & ADR-007 (status, approval notes, presence)
+     └── Protected:   ADR-008 (CDP isolation across all providers)
+```
+
+---
+
+*Next available ADR number: **ADR-010**. Follow the [`adr-architect`](../../.agents/skills/adr-architect/SKILL.md) skill conventions when adding or superseding records.*
