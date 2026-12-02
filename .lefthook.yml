@@ -2,42 +2,65 @@
 # mise guarantees pinned tools are on PATH; hooks execute direct `bun` calls.
 
 pre-commit:
-  parallel: true
+  # Private staged formatting must finish before the index is snapshotted for scanning.
+  parallel: false
+  piped: true
   commands:
+    secret-scanners:
+      priority: 2
+      run: bun run scripts/scan-secrets.ts pre-commit
     bun-fmt:
+      priority: 1
       glob: "*.{ts,tsx,js,jsx,json,jsonc}"
-      run: bun --config=.bunfig.toml fmt --no-script --no-error-on-unmatched-pattern {staged_files}
-      stage_fixed: true
+      run: bun run scripts/format-staged.ts
     typecheck:
+      priority: 3
       glob: "*.{ts,tsx}"
-      run: bun run typecheck
+      run: bun run scripts/run-private-hook-check.ts typecheck
     test:
+      priority: 4
       glob: "*.{ts,tsx}"
-      run: bun run test
+      run: bun run scripts/run-private-hook-check.ts test
     docs-links:
+      priority: 5
       glob: "*.md"
-      run: bun run check:docs
+      run: bun run scripts/run-private-hook-check.ts docs-links
     sops-guard:
+      priority: 6
       glob: "secrets/**/*"
-      run: bun run check:secrets
+      run: bun run scripts/run-private-hook-check.ts sops-guard
     actionlint:
+      priority: 7
       glob: ".github/workflows/*.{yml,yaml}"
-      run: actionlint {staged_files}
+      run: bun run scripts/run-private-hook-check.ts actionlint
 
 pre-push:
-  parallel: true
+  # Reject outgoing credentials before application checks can print candidate-bearing failures.
+  parallel: false
+  piped: true
   commands:
+    secret-scanners:
+      priority: 1
+      run: bun run scripts/scan-secrets.ts pre-push
+      use_stdin: true
     fmt-check:
-      run: bun run format:check
+      priority: 2
+      run: bun run scripts/run-private-hook-check.ts fmt-check
     typecheck:
-      run: bun run typecheck
+      priority: 3
+      run: bun run scripts/run-private-hook-check.ts typecheck
     test:
-      run: bun run test
+      priority: 4
+      run: bun run scripts/run-private-hook-check.ts test
     docs-links:
-      run: bun run check:docs
+      priority: 5
+      run: bun run scripts/run-private-hook-check.ts docs-links
     licenses:
-      run: bun run check:licenses
+      priority: 6
+      run: bun run scripts/run-private-hook-check.ts licenses
     sops-guard:
-      run: bun run check:secrets
+      priority: 7
+      run: bun run scripts/run-private-hook-check.ts sops-guard
     actionlint:
-      run: actionlint
+      priority: 8
+      run: bun run scripts/run-private-hook-check.ts actionlint
