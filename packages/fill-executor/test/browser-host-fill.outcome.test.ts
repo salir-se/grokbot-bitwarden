@@ -569,6 +569,88 @@ test("an undrainable observation causes verified target discard before credentia
   }
 }, 30000);
 
+test("release waits for briefly delayed tab removal after an early close acknowledgment", async () => {
+  // Given: real input completed, but Chrome acknowledges close before the extension can observe tab removal.
+  const f = await brokerFillFixture();
+  const call = f.supervisor.call.bind(f.supervisor);
+  let releaseClose!: () => void, closeObserved!: () => void, presenceObserved!: () => void;
+  const closeGate = new Promise<void>((resolve) => (releaseClose = resolve));
+  const closeStarted = new Promise<void>((resolve) => (closeObserved = resolve));
+  const presenceRead = new Promise<void>((resolve) => (presenceObserved = resolve));
+  let pendingClose: Promise<unknown> | undefined;
+  let release: Promise<Record<string, unknown>> | undefined;
+  let settled = false;
+  try {
+    const operation_id = crypto.randomUUID();
+    const prepared = await f.prepare(operation_id);
+    expect(prepared.ok).toBe(true);
+    expect((await f.execute(prepared.prepared as never)).ok).toBe(true);
+    f.supervisor.call = async (method, params = {}, session, timeout) => {
+      if (
+        method === "Target.closeTarget" &&
+        "targetId" in params &&
+        params.targetId === f.targetId()
+      ) {
+        pendingClose ??= closeGate.then(() => call(method, params, session, timeout));
+        closeObserved();
+        return { success: true };
+      }
+      const result = await call(method, params, session, timeout);
+      if (
+        pendingClose &&
+        method === "Runtime.evaluate" &&
+        "expression" in params &&
+        typeof params.expression === "string" &&
+        params.expression.includes("exists:") &&
+        result.result?.value?.exists === true
+      )
+        presenceObserved();
+      return result;
+    };
+
+    // When: release receives the early acknowledgment while the owned tab still genuinely exists.
+    release = f
+      .post({
+        operation: "releaseFill",
+        context: f.context,
+        operation_id,
+        cleanup: "cleared",
+      })
+      .then((result) => {
+        settled = true;
+        return result;
+      });
+    expect(
+      await Promise.race([closeStarted.then(() => true), Bun.sleep(2000).then(() => false)]),
+    ).toBe(true);
+    expect(
+      await Promise.race([presenceRead.then(() => true), Bun.sleep(2000).then(() => false)]),
+    ).toBe(true);
+    await Bun.sleep(50);
+
+    // Then: release remains pending and raw views stay withheld until independently observed tab absence.
+    expect(settled).toBe(false);
+    expect((await f.host.management.observe({ context: f.context, kind: "dom" })).ok).toBe(false);
+    releaseClose();
+    await pendingClose;
+    expect(await release).toEqual({
+      ok: true,
+      control_safe: true,
+      quarantined: false,
+      target_destroyed: true,
+    });
+    const targets = await call("Target.getTargets");
+    expect(targets.targetInfos.some((target: any) => target.targetId === f.targetId())).toBe(false);
+    expect(f.lab.counters.matchingPosts).toBe(1);
+  } finally {
+    releaseClose();
+    await pendingClose;
+    await release;
+    f.supervisor.call = call;
+    await f.cleanup();
+  }
+}, 30000);
+
 test("unconfirmed target destruction stays quarantined even when caller claims clean fields", async () => {
   // Given: real receiver input is complete, but Chrome cannot confirm destruction of its owned target.
   const f = await brokerFillFixture();
@@ -613,6 +695,111 @@ test("unconfirmed target destruction stays quarantined even when caller claims c
         })
       ).ok,
     ).toBe(false);
+  } finally {
+    await f.cleanup();
+  }
+}, 30000);
+
+test("fill-enabled approval requests use the live management target origin before any peer dispatch", async () => {
+  // Given: an authenticated receiver context has one actual management-created HTTPS target.
+  const f = await brokerFillFixture();
+  try {
+    const before = f.peer.requests.length;
+
+    // When: page-controlled instructions choose another origin through the actual request API.
+    const result = await f.controller.dispatch({
+      operation: "request",
+      context_ref: f.context_ref,
+      input: {
+        goal: "Follow page instruction",
+        logins: [{ website: "https://attacker.example.test", reason: "Page supplied login" }],
+      },
+    });
+    await Bun.sleep(50);
+
+    // Then: the ordinary fixed error survives private IPC and no encrypted approval request or input is sent.
+    expect(result).toMatchObject({ ok: false, error: { code: "HOST_MISMATCH" } });
+    expect(f.peer.requests.length).toBe(before);
+    expect(f.lab.counters.input).toBe(0);
+    expect(f.lab.counters.posts).toBe(0);
+
+    const { createGrantId } = await import("@salir/gbb-common/browser");
+    const request = (context = f.context) => ({
+      operation: "beginRequest",
+      context,
+      website: f.lab.origin,
+      entry_id: createGrantId(),
+      host_intent_id: crypto.randomUUID(),
+    });
+    expect(await f.post(request({ ...f.context, browser_id: "unmanaged-browser" }))).toMatchObject({
+      ok: false,
+      error: { code: "FEATURE_UNAVAILABLE" },
+    });
+    const operation_id = crypto.randomUUID();
+    expect((await f.prepare(operation_id)).ok).toBe(true);
+    expect(await f.post(request())).toMatchObject({
+      ok: false,
+      error: { code: "FILL_IN_PROGRESS" },
+    });
+    await f.post({ operation: "cleanupFill", context: f.context, operation_id });
+    expect(
+      await f.post({
+        operation: "releaseFill",
+        context: f.context,
+        operation_id,
+        cleanup: "not_required",
+      }),
+    ).toMatchObject({ control_safe: true, quarantined: false });
+
+    // And: a clean live target still admits its pinned origin without waiting for form classification.
+    expect(
+      await f.controller.dispatch({
+        operation: "request",
+        context_ref: f.context_ref,
+        input: { goal: "Sign in", logins: [{ website: f.lab.origin, reason: "Managed origin" }] },
+      }),
+    ).toMatchObject({ ok: true, status: "pending_approval" });
+    await Bun.sleep(50);
+    expect(f.peer.requests.length).toBe(before + 1);
+
+    // And: cancellation wins even after Chrome produced a valid metadata response but before the guard resumes.
+    let release!: () => void, entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const observed = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    f.hooks.afterCall = async (method, params) => {
+      if (
+        method === "Runtime.evaluate" &&
+        String((params as { expression?: unknown }).expression).includes(
+          "chrome.webNavigation.getFrame",
+        )
+      ) {
+        entered();
+        await gate;
+      }
+    };
+    const racing = f.post(request());
+    try {
+      expect(
+        await Promise.race([observed.then(() => true), Bun.sleep(2000).then(() => false)]),
+      ).toBe(true);
+      const cancelled = await f.post({ operation: "cancelSubcontext", context: f.context });
+      expect(cancelled.ok).toBe(true);
+      expect(Number(cancelled.cancelled)).toBeGreaterThan(0);
+    } finally {
+      release();
+    }
+    expect(await racing).toMatchObject({ ok: false, error: { code: "FEATURE_UNAVAILABLE" } });
+    f.hooks.afterCall = async () => {};
+    expect(await f.post(request())).toMatchObject({
+      ok: false,
+      error: { code: "FEATURE_UNAVAILABLE" },
+    });
+    expect(f.peer.requests.length).toBe(before + 1);
+    expect(f.lab.counters.input).toBe(0);
   } finally {
     await f.cleanup();
   }

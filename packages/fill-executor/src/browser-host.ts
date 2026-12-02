@@ -494,7 +494,7 @@ export async function startBrowserHost(options: BrowserHostOptions) {
         if (!identifier(value[name])) fail();
       return Object.freeze({ ...value }) as unknown as FillContext;
     };
-    const workerMetadata = async (expression: string) => {
+    const workerMetadata = async (expression: string, timeout?: number) => {
       const result = await transport.call(
         "Runtime.evaluate",
         {
@@ -503,6 +503,7 @@ export async function startBrowserHost(options: BrowserHostOptions) {
           returnByValue: true,
         },
         worker.sessionId,
+        timeout,
       );
       if (stopped || result.exceptionDetails || !result.result || result.result.subtype === "error")
         fail();
@@ -716,20 +717,65 @@ export async function startBrowserHost(options: BrowserHostOptions) {
       }) as unknown as FillTarget;
       return { ...record.target };
     };
+    const requestTargetAdmission = async (
+      command: Record<string, unknown>,
+      active: () => boolean,
+    ): Promise<() => string | null> => {
+      const context = checkedContext(command.context),
+        key = contextKey(context);
+      const record = targets.get(key);
+      const unavailable = () =>
+        !active() ||
+        stopped ||
+        epoch !== context.receiver_epoch ||
+        !record ||
+        targets.get(key) !== record ||
+        record.closed ||
+        record.poisoned;
+      const withheld = () =>
+        record &&
+        (record.activeOperation ||
+          record.tainted ||
+          record.genericClosed ||
+          record.observationClosed);
+      if (unavailable()) return () => "FEATURE_UNAVAILABLE";
+      if (withheld()) return () => "FILL_IN_PROGRESS";
+      if (typeof command.website !== "string") return () => "INVALID_ARGUMENT";
+      const origin = normalizeHttpsOrigin(command.website);
+      if (!origin.ok) return () => origin.code;
+      try {
+        await refreshTarget(record!);
+      } catch {
+        return () => "FEATURE_UNAVAILABLE";
+      }
+      // The caller runs this synchronously after its final await. Cancellation,
+      // target retirement or a new fill may win even after this helper resolves.
+      return () => {
+        if (unavailable()) return "FEATURE_UNAVAILABLE";
+        if (withheld()) return "FILL_IN_PROGRESS";
+        return origin.origin === record!.target.origin ? null : "HOST_MISMATCH";
+      };
+    };
     const destroyTarget = async (record: ManagedTarget) => {
       record.observationClosed = true;
       record.genericClosed = true;
       if (record.closed) return true;
       await transport.call("Target.closeTarget", { targetId: record.targetId }).catch(() => {});
+      const deadline = performance.now() + 1000;
       try {
-        // Chrome evaluates URL-bearing tab metadata only in the trusted receiver process.
-        const status = await workerMetadata(
-          `(async()=>({exists:(await chrome.tabs.query({})).some(tab=>tab.id===${record.target.tab_id})}))()`,
-        );
-        exact(status, ["exists"]);
-        if (status.exists === false) {
-          record.closed = true;
-          return true;
+        // Close acknowledgment can precede tab removal; confirm absence within the existing command budget.
+        while (!stopped && performance.now() < deadline) {
+          const status = await workerMetadata(
+            `(async()=>({exists:(await chrome.tabs.query({})).some(tab=>tab.id===${record.target.tab_id})}))()`,
+            Math.max(1, Math.ceil(deadline - performance.now())),
+          );
+          exact(status, ["exists"]);
+          if (status.exists === false) {
+            record.closed = true;
+            return true;
+          }
+          if (status.exists !== true) fail();
+          await Bun.sleep(Math.max(0, Math.min(20, deadline - performance.now())));
         }
       } catch {
         /* An uncertain close keeps all observation and input admission withheld. */
@@ -1269,6 +1315,11 @@ export async function startBrowserHost(options: BrowserHostOptions) {
             if (operation === "beginRequest" && !uuid(command.host_intent_id))
               return rejection(403);
             if (!active) return rejection(503);
+            if (verifiedArtifact.fill && operation === "beginRequest") {
+              const admission = await requestTargetAdmission(command, () => active);
+              const code = admission();
+              if (code) return Response.json(fillError(code));
+            }
             if (
               [
                 "acquireFill",

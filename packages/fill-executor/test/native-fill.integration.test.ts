@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { createConnectionId } from "@salir/gbb-common";
+import { createConnectionId, ERROR_CODES } from "@salir/gbb-common";
 
 import { startLocalWrangler } from "../../../scripts/test/wrangler-harness.ts";
 import { buildReceiver } from "../../browser-receiver/build.ts";
@@ -34,6 +34,14 @@ async function shutdown(child: ReturnType<typeof managedProcess>) {
   }
   await child.stop();
 }
+const fixedError = (value: unknown) =>
+  value === undefined || value === null
+    ? "none"
+    : ERROR_CODES.some((code) => code === value)
+      ? value
+      : "OTHER";
+const fixedEnum = (value: unknown, allowed: string[]) =>
+  typeof value === "string" && allowed.includes(value) ? value : "none-or-invalid";
 
 test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms without a credential-bearing host API", async () => {
   // Given: three standalone roles, a real local Worker relay, a TLS-verified managed browser and randomized test-only logins.
@@ -45,6 +53,14 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
   let peer: Awaited<ReturnType<typeof startWirePeer>> | undefined;
   let faultProxy: ReturnType<typeof Bun.serve> | undefined;
   const hostWire: string[] = [];
+  const fillTrace: Array<Record<string, unknown>> = [];
+  const requireSuccessfulFill = (outcome: any, scenario: string) => {
+    if (outcome.ok !== true)
+      throw new Error(
+        "NATIVE_FILL_REFUSED " +
+          JSON.stringify({ scenario, code: fixedError(outcome.error?.code), phases: fillTrace }),
+      );
+  };
   try {
     const runtime = join(root, "empty-cwd");
     await mkdir(runtime, { mode: 0o700 });
@@ -177,6 +193,40 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
           const body = await response.text();
           hostWire.push(body);
           if (
+            [
+              "acquireFill",
+              "prepareFill",
+              "fillGrantedLogin",
+              "cleanupFill",
+              "releaseFill",
+            ].includes(String(envelope.command.operation))
+          ) {
+            const value = JSON.parse(body),
+              receipt = value.receipt?.body;
+            // Only fixed metadata enters failure diagnostics, never the body, target or page values.
+            fillTrace.push({
+              operation: envelope.command.operation,
+              ok: value.ok === true,
+              code: fixedError(value.error?.code),
+              cleanup: fixedEnum(receipt?.cleanup, [
+                "not_required",
+                "cleared",
+                "document_destroyed",
+                "unconfirmed",
+              ]),
+              submission: fixedEnum(receipt?.submission, [
+                "not_attempted",
+                "acknowledged",
+                "unknown",
+              ]),
+              receipt_code: fixedError(receipt?.error_code),
+              control_safe: value.control_safe === true,
+              quarantined: value.quarantined === true,
+              target_destroyed: value.target_destroyed === true,
+            });
+            if (fillTrace.length > 16) fillTrace.shift();
+          }
+          if (
             dropReceipts &&
             ["fillGrantedLogin", "cleanupFill"].includes(String(envelope.command.operation))
           )
@@ -286,7 +336,9 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
             ...(path === "attribute" ? { submit: false } : {}),
           },
         });
+      fillTrace.length = 0;
       const outcome = await fill();
+      requireSuccessfulFill(outcome, path);
 
       // Then: public output remains canonical and actual same-origin server counters witness the native/AJAX actions.
       expect(outcome).toEqual({
@@ -297,7 +349,10 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
       if (path === "attribute") expect(lab.counters.posts).toBe(postsBefore);
       else expect(lab.counters.posts).toBe(postsBefore + 1);
       if (path === "username") {
-        expect(await fill()).toEqual({ ok: true, submitted: true, fields_filled: ["password"] });
+        fillTrace.length = 0;
+        const passwordOutcome = await fill();
+        requireSuccessfulFill(passwordOutcome, "username-password-continuation");
+        expect(passwordOutcome).toEqual({ ok: true, submitted: true, fields_filled: ["password"] });
         const status = await command({ operation: "status", context_ref, entry_id });
         expect(status).toMatchObject({ state: "consumed", expires_at: granted.expires_at });
       }
