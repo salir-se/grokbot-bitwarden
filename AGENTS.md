@@ -57,7 +57,7 @@ This file defines the non-negotiable engineering, testing, security, and communi
 ## 2. Project-Specific Guardrails
 
 - **Zero Plaintext Secrets to the LLM & Mandatory Human Approval:** Passwords, TOTP seeds, notes, raw Bitwarden item IDs, and session keys must never appear in tool results, logs, traces, transcripts, or diagnostics; every credential release requires fresh explicit human approval in Bitwarden ([`docs/spec/04-requirements.md`](docs/spec/04-requirements.md)).
-- **100% Native Bun + `mise` Toolchain:** Use `bun --config=.bunfig.toml fmt --no-script`, `bun --config=.bunfig.toml check --no-script`, `bun test`, and `bun audit`. Do not introduce Biome, Prettier, ESLint, or `tsc`.
+- **100% Native Bun + `mise` Task Runner:** Always invoke project tools, checks, and scripts through `mise run <task>` (e.g., `mise run fmt`, `mise run test`, `mise run check`, `mise run audit`, `mise run check:docs`) — do not invoke `bun` directly for project tasks. Under the hood, `mise` uses native Bun (`fmt`, `check`, `test --coverage`, `audit`) with zero Biome, Prettier, ESLint, or `tsc`.
 - **Cloudflare-First + Host-Side Fill Executor Boundary:** `ap-relay` (Workers + Durable Objects WebSocket Hibernation), D1/KV metadata, and Track 2 `mcp-plugin` run on Cloudflare; Track 1 `fill-executor` stays host-side on the Firecracker host for browser CDP isolation ([`docs/adr/0013-cloudflare-first-production-infrastructure.md`](docs/adr/0013-cloudflare-first-production-infrastructure.md), [`docs/adr/0008-browser-cdp-control-plane-isolation.md`](docs/adr/0008-browser-cdp-control-plane-isolation.md)).
 - **Secrets & Licenses:** Never commit `.secrets/age.key` or plaintext secrets; operator secrets live in SOPS-encrypted `secrets/*.enc.json` ([`docs/architecture/environment-and-secrets.md`](docs/architecture/environment-and-secrets.md)). Only permissive licenses (Apache-2.0, MIT, BSD, ISC) are allowed in repository dependencies.
 - **Canonical Vocabulary & Naming:** Read [`docs/vocabulary.md`](docs/vocabulary.md) before modifying specs, schemas, UI copy, or code (always capitalize `Bitwarden`, `SpaceXSI`, `Cursor`; never equate `submitted` with `signed in`).
@@ -68,12 +68,12 @@ This file defines the non-negotiable engineering, testing, security, and communi
 ## 3. Quick Local Verification Checklist
 
 ```bash
-# 1. Format with native Bun formatter
+# 1. Format with native Bun formatter via mise
 mise run fmt
 
-# 2. Run full local gate (fmt:check, typecheck, test, check:docs [pele], check:licenses, secrets:check)
+# 2. Run full local gate (fmt:check, typecheck, test [--coverage >= 85%], check:docs [pele], check:licenses, secrets:check)
 mise run check
 
-# 3. Verify code coverage meets >= 85% floor (target >= 95%)
-bun --config=.bunfig.toml test --coverage
+# 3. Run dependency vulnerability audit via mise
+mise run audit
 ```

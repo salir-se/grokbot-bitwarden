@@ -1,38 +1,38 @@
-# Automated Git hooks managed by lefthook (installed via `mise install && lefthook install`)
-# Uses 100% native Bun commands (`bun fmt`, `bun check`, `bun test`) — zero Biome/tsc dependencies.
+# Automated Git hooks managed by lefthook (installed via `mise run hooks:install`)
+# Always invokes project tasks via `mise run <task>` rather than calling `bun` directly.
 
 pre-commit:
   parallel: true
   commands:
-    bun-fmt:
+    fmt:
       glob: "*.{ts,tsx,js,jsx,json,jsonc}"
-      run: bun --config=.bunfig.toml fmt --no-script --no-error-on-unmatched-pattern {staged_files}
+      run: mise run fmt
       stage_fixed: true
     typecheck:
       glob: "*.{ts,tsx}"
-      run: bun --config=.bunfig.toml check --no-script
-    test-affected:
+      run: mise run typecheck
+    test:
       glob: "*.{ts,tsx}"
-      run: bun test
+      run: mise run test
     docs-links:
       glob: "{docs,packages}/**/*.md"
-      run: bun run check:docs
+      run: mise run check:docs
     sops-guard:
       glob: "secrets/**/*"
-      run: bun run scripts/check-sops-secrets.ts
+      run: mise run secrets:check
 
 pre-push:
   parallel: true
   commands:
     fmt-check:
-      run: bun --config=.bunfig.toml fmt --no-script --check
+      run: mise run fmt:check
     typecheck:
-      run: bun --config=.bunfig.toml check --no-script
+      run: mise run typecheck
     test:
-      run: bun test
+      run: mise run test
     docs-links:
-      run: bun run check:docs
+      run: mise run check:docs
     licenses:
-      run: bun run check:licenses
+      run: mise run check:licenses
     sops-guard:
-      run: bun run scripts/check-sops-secrets.ts
+      run: mise run secrets:check

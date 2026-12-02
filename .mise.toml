@@ -45,6 +45,14 @@ run = "bun --config=.bunfig.toml check --no-script"
 description = "Run Bun unit & security test suite across all workspaces with >= 85% coverage floor"
 run = "bun --config=.bunfig.toml test --coverage"
 
+[tasks.audit]
+description = "Run dependency vulnerability audit (fails on critical advisories)"
+run = "bun audit --audit-level=critical"
+
+[tasks."install:ci"]
+description = "Install workspace dependencies strictly from frozen lockfile"
+run = "bun install --frozen-lockfile"
+
 [tasks."test:e2e"]
 description = "Run E2E test suite against local self-hosted Vaultwarden (requires `mise run dev:e2e`)"
 run = "E2E_VAULTWARDEN_URL=http://127.0.0.1:8088 bun test packages/e2e-tests"

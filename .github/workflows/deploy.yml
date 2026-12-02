@@ -44,7 +44,7 @@ jobs:
             bun-${{ runner.os }}-
 
       - name: Install dependencies (frozen lockfile)
-        run: bun install --frozen-lockfile
+        run: mise run install:ci
 
       - name: Run full verification gate before deploy
         run: mise run check
