@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "codedb": {
+      "type": "stdio",
+      "command": "codedb",
+      "args": ["mcp"],
+      "env": {
+        "CODEDB_TOOLS_PROFILE": "full"
+      }
+    }
+  }
+}

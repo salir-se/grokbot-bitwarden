@@ -8,6 +8,7 @@ bun = "1.4.5"
 sops = "latest"
 age = "latest"
 lefthook = "latest"
+actionlint = "latest"
 "npm:wrangler" = "latest"
 
 [env]
@@ -16,6 +17,7 @@ CONFIG_PROFILE = "local"
 SOPS_AGE_KEY_FILE = "{{config_root}}/.secrets/age.key"
 SOPS_CONFIG = "{{config_root}}/.sops.yaml"
 LEFTHOOK_CONFIG = "{{config_root}}/.lefthook.yml"
+CODEDB_NO_TELEMETRY = 1
 _.file = [".env.example", { path = ".env", redact = true }]
 
 # --- Non-Bun tool & infrastructure tasks ---
@@ -35,3 +37,7 @@ run = "docker compose -f infra/compose.local.yaml up -d"
 [tasks."dev:down"]
 description = "Stop local Vaultwarden E2E container"
 run = "docker compose -f infra/compose.local.yaml down"
+
+[tasks."codedb:index"]
+description = "Build or refresh the local codedb search index (fails soft if codedb is not installed)"
+run = "command -v codedb >/dev/null 2>&1 && codedb index || echo 'codedb not installed; skipping index'"

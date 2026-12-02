@@ -20,6 +20,9 @@ pre-commit:
     sops-guard:
       glob: "secrets/**/*"
       run: bun run check:secrets
+    actionlint:
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: actionlint {staged_files}
 
 pre-push:
   parallel: true
@@ -36,3 +39,5 @@ pre-push:
       run: bun run check:licenses
     sops-guard:
       run: bun run check:secrets
+    actionlint:
+      run: actionlint
