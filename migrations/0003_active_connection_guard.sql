@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `idx_provider_connection_one_active_mvp` ON `provider_connection` (`user_id`,`provider`) WHERE "provider_connection"."state" IN ('pairing', 'awaiting_verification', 'connected', 'degraded');

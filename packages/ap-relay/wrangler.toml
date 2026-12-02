@@ -1,6 +1,6 @@
 name = "grokbot-bitwarden-ap-relay"
-main = "src/index.ts"
-compatibility_date = "2026-12-01"
+main = "src/worker.ts"
+compatibility_date = "2025-07-01"
 compatibility_flags = ["nodejs_compat"]
 
 [observability]
@@ -27,3 +27,14 @@ id = "00000000000000000000000000000000"
 [triggers]
 # Daily batched retention purge (90d audit, 30d grants — docs/architecture/database-migrations.md)
 crons = ["0 4 * * *"]
+
+[[durable_objects.bindings]]
+name = "CONNECTION_GATEWAY_DO"
+class_name = "ConnectionGatewayDurableObject"
+
+[[migrations]]
+tag = "v2-connection-gateway"
+new_sqlite_classes = ["ConnectionGatewayDurableObject"]
+
+[vars]
+APP_ENV = "production"

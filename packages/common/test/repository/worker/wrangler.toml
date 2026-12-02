@@ -1,0 +1,8 @@
+name = "gbb-repository-integration"
+main = "index.ts"
+compatibility_date = "2025-07-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gbb-repository-integration"
+database_id = "00000000-0000-0000-0000-000000000003"

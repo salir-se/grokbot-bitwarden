@@ -22,6 +22,7 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | [ADR-012](./0012-github-actions-cicd-and-release-cycle.md) | Optimal-Speed GitHub Actions CI/CD and Clean Release Cycle | Accepted | 2026-12-02 | CI/CD, Security Gates & Releases |
 | [ADR-013](./0013-cloudflare-first-production-infrastructure.md) | Cloudflare-First Production Infrastructure (Workers, Durable Objects WebSocket Hibernation, D1, KV) | Accepted | 2026-12-02 | Primary Cloud Infrastructure |
 | [ADR-014](./0014-metadata-discovery-vs-permission-gated-secret-release.md) | Two-Stage Metadata Discovery (`SearchBitwardenItems`) vs. Permission-Gated Secret Release (`SEC-2` / `US-16`) | Accepted | 2026-12-02 | Discovery & Permission Boundary |
+| [ADR-015](./0015-authenticated-relay-connection-gateways.md) | Hibernating Connection Gateways Before Fingerprint Routing | Proposed | 2026-12-02 | Relay protocol compatibility and socket ownership |
 
 | ADR-015 (reserved in [PR #11](https://github.com/salir-se/grokbot-bitwarden/pull/11)) | Authenticated relay connection gateways | Proposed, open PR | 2026-12-02 | Relay topology; no local file until integration |
 | [ADR-016](0016-extension-backed-approved-item-autofill.md) | Extension-backed approved-item autofill with an opaque host controller | Proposed, requested direction | 2026-12-02 | Receiver secret ownership and delivery revision |
@@ -65,6 +66,8 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 - **ADR-014:** To allow bounded opted-in item discovery without releasing secrets, retain the two-stage permission boundary; target raw mapping custody moves to the receiver.
 - **ADR-015:** To preserve shared upstream WebSocket URLs and verified fingerprint routing, the merged relay PR proposes per-connection gateways and fingerprint coordinators, accepting extra routing work.
 - **ADR-016:** To follow the reviewed request/approval/status/grant/extension-fill control flow, make the restricted receiver the secret owner and keep the host opaque, accepting capability/key-bootstrap gates and no automatic F1 fallback.
+
+- **ADR-015**: In the context of authenticating standard relay URLs before a fingerprint is known, we propose hibernating connection gateways plus fingerprint coordinators to preserve released-client compatibility, accepting additional actors and forwarding hops. ADR-015 refines ADR-013 and depends on ADR-007 transport hardening.
 
 ## 4. ADR Dependency Graph
 

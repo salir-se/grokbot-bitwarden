@@ -331,6 +331,8 @@ Implications: (a) the bot account is a headless identity; Agent Access needs a h
 
 Status: **DRAFT v4 target proposal**. No ADR acceptance, product approval, platform commitment, or production activation is implied. The baseline below preserves TOTP in P2 and the existing 10k-connections-per-region NFR; brainstorming alternatives remain unapproved.
 
+Relay reliability correction: the local relay enforces its original five-second authentication deadline through admission, proof verification and registration; a disconnected session cannot be revived by a late completion. Coordinator outages fail the upgrade safely, and at most 16 pending client messages are retained per connection before a fixed policy close. This resource bound is provisional; native production activation remains gated.
+
 ## 3.1 Problem
 Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them without either pasting passwords (unsafe), re-entering them in a Secure Form (friction), or duplicating them in the Grok Bot Vault. 1Password users have an approval-gated native extension fill flow; its reusable approvals are not the fresh-per-release policy required here. Bitwarden's open-source user base (including this owner, whose bot already has a Bitwarden org) has none. Bitwarden's own MCP server returns secrets to the model, which is not acceptable.
 
@@ -434,7 +436,13 @@ Proposed EARS requirements (status is metadata, not approval):
 
 Verification: given an unvalidated client or missing platform/data-policy gate, when production activation is attempted, then no real-vault request or connection is created; sample-only tests remain executable. Inspection of the accepted baseline must identify an owner/date and leave rejected brainstorming proposals non-normative. No such activation or acceptance test has been executed by this documentation pass.
 
-## 3.11 Extension-backed delivery direction
+## 3.11 PR-04 local relay delivery
+
+The local Track 1 relay now accepts the released client's shared WebSocket URL, verifies its signed challenge response and forwards opaque payloads across per-fingerprint coordinators. A hibernating per-connection gateway is necessary because the peer identity is unknown when the socket opens; [the proposed gateway refinement](adr/0015-authenticated-relay-connection-gateways.md) preserves the accepted fingerprint topology.
+
+Local limits distinguish the 65,535-byte decoded Noise payload from its JSON envelope. The implementation enforces five sockets/fingerprint and twenty/IP, plus explicitly provisional per-minute abuse budgets documented in the package README. These controls do not establish fresh human approval, private presence, production scale or resistance to malicious Cloudflare account administrators. Production upgrades remain disabled. Local Wrangler/workerd outcomes cover real handler wiring, payload preservation and fan-out limits; actual host idle eviction/resumption remains a deployment validation task.
+
+## 3.12 Extension-backed delivery direction
 
 The requested target follows 1Password/Bell orchestration while keeping Bitwarden PSK/Noise and fresh user approval: request → approval → opaque grant → restricted extension fill → bounded receipt → separate website verification. The host `fill-executor` package becomes an opaque Fill Controller; approved payloads and raw item mappings belong in the receiver. [Profile 13](spec/13-extension-autofill-profile.md) and [ADR-016](adr/0016-extension-backed-approved-item-autofill.md) define the target, failure cases and capability gate. Existing plaintext-argument stubs and raw-CDP plans are implementation debt, not a permitted fallback or evidence of completion.
 
@@ -538,6 +546,12 @@ Format: Given / When / Then. IDs `US-n` and `AC-n.m`. Phase in brackets. "Fixtur
 - Given a public MCP request, when its streamed body crosses 65,536 UTF-8 bytes, then the Worker cancels reading and returns a fixed HTTP 413 error without echoing any request field, even when Content-Length is absent or understated. A valid request exactly at the limit succeeds, including a multibyte character split across chunks; an unreadable or invalid UTF-8 body receives a fixed HTTP 400 error.
 
 Decision status: **DRAFT v4 — proposed acceptance specification.** These scenarios describe tests to implement; none are claimed executed. Production scenarios assume the SEC-2 approval-profile gate has been satisfied; stock `aac` tests use sample credentials and establish compatibility limitations only. Native scenarios use the [receiver-owned credential and opaque-controller profile](spec/13-extension-autofill-profile.md); current plaintext runtime stubs do not implement it.
+
+### Relay lifecycle regression acceptance
+
+- Given verification or registration is pending, When the socket closes or its original authentication deadline expires, Then late completions cannot reopen it or retain a fingerprint reservation.
+- Given IP admission fails after a socket is accepted, When the upgrade finishes, Then the socket is closed and the caller receives a fixed unavailable response.
+- Given a coordinator call is stalled, When more than 16 client messages are pending on one connection, Then the relay closes that connection before retaining another frame; internal delivery remains reentrant.
 
 ## US-1 Connect Bitwarden [M]
 As an owner, I want to connect Bitwarden once so agents can sign in with my approval.
@@ -660,13 +674,22 @@ As a Grok Bot user, I want to ask Grok Bot to find a matching login in my Bitwar
 - AC-16.1 Given a connection with default settings (`allow_item_name_discovery: false`), When the agent calls `SearchBitwardenItems`, Then the Tool Service returns `FEATURE_DISABLED` without querying the UserClient.
 - AC-16.2 Given `allow_item_name_discovery: true` on a connection paired with a UserClient that supports `credential-discover`, When the agent calls `SearchBitwardenItems{query:"acme"}`, Then the response contains at most 10 items, each strictly shaped as `{ item_ref: "bwi_<ULID>", name, hosts[] }` with zero usernames, passwords, TOTP, notes, URI paths/queries, or raw Bitwarden `credentialId` (verified by T-SEC-01 canary test).
 - AC-16.3 Given `allow_item_name_discovery: true` on a stock Protocol v0 UserClient (`aac listen` v0.11.0 without `credential-discover`), When the agent calls `SearchBitwardenItems`, Then the Tool Service returns `FEATURE_UNAVAILABLE` and the agent falls back to `RequestBitwardenLogins` using `website` and `keywords`.
-- AC-16.4 Given an `item_ref` returned by `SearchBitwardenItems`, When the agent navigates to the target web page and calls `RequestBitwardenLogins` with `{ website, reason, item_ref }`, Then the receiver resolves `item_ref` internally to the target item, requests fresh explicit human approval in Bitwarden (`SEC-2`), and upon approval issues a single-use short-lived Grant (`bwg_<ULID>`, `<= 300 s`) that `FillCredential` fills and zeroizes.
+- AC-16.4 Given an `item_ref` returned by `SearchBitwardenItems`, When the agent navigates to the target web page and calls `RequestBitwardenLogins` with `{ website, reason, item_ref }`, Then the receiver resolves `item_ref` internally to the target item, requests fresh explicit human approval in Bitwarden (`SEC-2`), and upon approval issues a workflow-bound Grant (`bwg_<ULID>`, default 300 s, maximum 900 s original absolute TTL); `FillCredential` clears DOM residue after each step and discards the receiver item on completion or expiry.
 - AC-16.5 Given an `item_ref` from another user, conversation, or agent, or an expired `item_ref` (`> 300 s`), When passed to `RequestBitwardenLogins`, Then the Tool Service rejects the item without leaking existence or metadata; and if `website` fails `SEC-6`/`SEC-7` origin validation, the receiver discards the credential with `HOST_MISMATCH` even when `item_ref` matched.
+
+## US-17 Local authenticated relay [M / PR-04]
+- AC-17.1 Given two synthetic Ed25519 peers using the unchanged `/ws` URL, When each signs its own relay challenge and sends an opaque message, Then the recipient receives the exact payload and verified sender fingerprint across the real Worker and fingerprint coordinators; a supplied source field does not override authentication.
+- AC-17.2 Given a decoded payload of 65,535 bytes, When it is carried in the larger upstream JSON envelope, Then it is forwarded intact; malformed byte values, oversized payloads, oversized envelopes and pre-authentication sends close the session without reflecting input into diagnostics.
+- AC-17.3 Given five live authenticated sockets for one fingerprint, When a sixth authenticates, Then it is closed; after a prior socket closes, a replacement can register. The independent IP admission actor counts unverified sockets toward the twenty/IP cap.
+- AC-17.4 Given saved socket attachments and coordinator budgets, When gateway/coordinator instances are reconstructed, Then authentication and rate usage remain enforced. This scenario verifies state restoration; deployed host eviction requires a separate run before any production hibernation claim.
+- AC-17.5 Given a timed-out challenge, replayed proof or unauthenticated Send, When its gateway handles the event/alarm, Then it closes without creating a verified fingerprint registration. Alarm diagnostics contain only the stable event name and active-socket count.
+- AC-17.6 Given one temporarily unreachable fan-out target, When another healthy socket shares the destination fingerprint, Then the healthy socket still receives the payload and uncertain reachability does not free an active slot. Confirmed dead sockets are removed, including failed socket sends and abnormal closes.
+- AC-17.7 Given default or production relay configuration, When a WebSocket upgrade is requested, Then the router returns 503; explicit local configuration enables synthetic relay testing only. Public requests cannot reach internal admission, registration or delivery routes.
 
 ## US-18 Extension-owned approved-item autofill [M; TOTP/create/discovery remain P2]
 As an owner, I want my approved Bitwarden login filled by a restricted browser receiver while the agent and host controller receive only bounded metadata.
 
-These scenarios implement [the proposed extension profile](spec/13-extension-autofill-profile.md#134-requirements-and-acceptance-mapping). They are planned acceptance obligations, not executed results; US-17 remains reserved for the relay slice.
+These scenarios implement [the proposed extension profile](spec/13-extension-autofill-profile.md#134-requirements-and-acceptance-mapping). They are planned acceptance obligations, not executed results; US-17 covers the merged relay slice.
 
 - AC-18.1 Given a missing, wrong-build, incompatible or failed-initialization receiver, When a new credential request or live fill dispatch is attempted, Then `FEATURE_UNAVAILABLE` is returned before credential release/input, and no raw-CDP, CLI-output or full-vault extension fallback starts. A repeated call for durable submission uncertainty follows AC-5.12 before this capability gate.
 - AC-18.2 Given two agents of one owner with distinct authenticated conversation/browser contexts and a reviewed multiplexing capability, When they request through the user's single connection, Then one authoritative user/connection transport/key epoch serves independent isolated receiver subcontexts and grants with no copied Noise state or implicit ownership transfer. Each request/fill checks its full owner tuple and subcontext; model-chosen contexts, substituted artifacts and stale epochs fail closed. Actual managed-browser multiplexing, key bootstrap and private-channel/tab/observation isolation require recorded evidence; absence returns `FEATURE_UNAVAILABLE`, not a per-bot connection or silently serialized MVP.
