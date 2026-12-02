@@ -24,6 +24,7 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | [ADR-014](./0014-metadata-discovery-vs-permission-gated-secret-release.md) | Two-Stage Metadata Discovery (`SearchBitwardenItems`) vs. Permission-Gated Secret Release (`SEC-2` / `US-16`) | Accepted | 2026-12-02 | Discovery & Permission Boundary |
 | [ADR-015](./0015-authenticated-relay-connection-gateways.md) | Hibernating Connection Gateways Before Fingerprint Routing | Proposed | 2026-12-02 | Relay protocol compatibility and socket ownership |
 | [ADR-016](0016-extension-backed-approved-item-autofill.md) | Extension-backed approved-item autofill with an opaque host controller | Proposed, requested direction | 2026-12-02 | Receiver secret ownership and delivery revision |
+| [ADR-017](./0017-local-mv3-receiver-capability-proof.md) | Local MV3 Receiver Capability Proof Before Production Bootstrap | Proposed | 2026-12-02 | Browser-safe protocol, private proof channel and explicit unavailable production capabilities |
 
 ## 2. Technology Radar Summary
 
@@ -45,6 +46,7 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 | 014 | Opt-in metadata before approval / TRIAL | Preserve bounded disclosure; v4 target keeps raw mappings in receiver. |
 | 015 | Hibernating gateway/coordinator topology / TRIAL | Proposed record delivered in PR #11; independent of extension secret placement. |
 | 016 | Extension-backed approved-item target / TRIAL | Capability, fresh approval, key custody and observation evidence required before activation. |
+| 017 | Local synthetic MV3 capability proof / TRIAL | Browser execution and forced restart evidence do not activate production bootstrap or filling. |
 
 ## 3. Y-Statement Summaries
 
@@ -65,6 +67,8 @@ Accepted bodies remain immutable. On acceptance, ADR-016 supersedes only affecte
 - **ADR-015:** To preserve shared upstream WebSocket URLs and verified fingerprint routing, the merged relay PR proposes per-connection gateways and fingerprint coordinators, accepting extra routing work.
 - **ADR-016:** To follow the reviewed request/approval/status/grant/extension-fill control flow, make the restricted receiver the secret owner and keep the host opaque, accepting capability/key-bootstrap gates and no automatic F1 fallback.
 
+- **ADR-017:** To qualify browser-safe protocol and worker lifecycle before real credential access, add a restricted synthetic receiver and private test pipe, accepting unavailable production bootstrap/fill and later host-isolation evidence.
+
 - **ADR-015**: In the context of authenticating standard relay URLs before a fingerprint is known, we propose hibernating connection gateways plus fingerprint coordinators to preserve released-client compatibility, accepting additional actors and forwarding hops. ADR-015 refines ADR-013 and depends on ADR-007 transport hardening.
 
 ## 4. ADR Dependency Graph
@@ -83,4 +87,4 @@ ADR-012 CI/hooks, ADR-013 Cloudflare, ADR-014 metadata permission boundary.
 ADR-016 on acceptance supersedes only their specifically affected clauses.
 ```
 
-Next available ADR number: **ADR-017**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
+Next available ADR number: **ADR-018**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.

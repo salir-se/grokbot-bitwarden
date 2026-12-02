@@ -10,7 +10,8 @@
     "./repository/schema": "./src/repository/schema.ts",
     "./repository/sqlite": "./src/repository/sqlite.ts",
     "./repository/sqlite-migrations": "./src/repository/sqlite-migrations.ts",
-    "./repository/d1": "./src/repository/d1.ts"
+    "./repository/d1": "./src/repository/d1.ts",
+    "./browser": "./src/browser.ts"
   },
   "dependencies": {
     "@noble/ciphers": "2.4.0",

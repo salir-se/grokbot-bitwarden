@@ -100,3 +100,7 @@ Missing evidence fails closed"]
 ```
 
 Storage integration tests live in `test/repository/`. They run one contract against SQLite and real local Wrangler/workerd D1 bindings, exercise real snapshot restoration, and verify immutable migrations, indexes and retention. These tests use synthetic encrypted bytes only; no live vault or Cloudflare account is required.
+
+## Browser protocol subpath
+
+`@salir/gbb-common/browser` exports the pinned protocol/CBOR/Noise, owned secret buffers, opaque IDs and shared origin checks without host repository adapters or Bun/Node imports. Encoding uses browser APIs and audited noble utilities. The original host entrypoints and wire bytes are unchanged. `test/browser.test.ts` builds the subpath for a browser and checks independent vectors with Bun, Buffer and process absent; the managed [receiver proof](../browser-receiver/README.md) additionally runs it in real Chromium. This does not certify a production browser receiver or fresh human approval.

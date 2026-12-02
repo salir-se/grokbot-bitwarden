@@ -452,6 +452,13 @@ The managed relay implements the private controller registration/revocation path
 
 The daily scheduled handler executes one bounded native D1 repository purge for the existing 90-day audit, 30-day terminal-grant and 24-hour retired-connection policies. Its KV time/count record reports retention-job health only, not receiver presence or authorization. Local workerd outcomes use synthetic identities, local D1/KV and an isolated fixture that injects trusted runtime certificate metadata. They do not prove deployed Cloudflare certificate policy, real-client presence interoperability, managed receiver support, load/cost, or native activation. Large controller-owner allowlists, trust-root rotation and 10k regional capacity still require provisioning and deployment validation; no smaller supported capacity is inferred.
 
+
+## 3.14 PR-08a local receiver capability proof
+
+A project-owned synthetic-only MV3 artifact now runs the pinned Agent Access codec in Chromium without Bun/Node globals, authenticates to the local Worker/DO relay and retains approved sample items in receiver memory behind opaque status handles. One user/connection owns one transport epoch; conversation/agent/browser contexts have independent grants. The proof checks strict commands, shared origin policy, ingress/receipt bounds, expiry, context isolation and forced worker stop/start. Its private host supervisor uses an inherited DevTools pipe and never sends credential values through its command facade.
+
+This is local capability evidence, not production key custody or native autofill. Published fixture keys are receiver-internal test inputs; real PSK ingress/external-authority delivery, artifact/channel attestation, fresh UserClient human approval, Grok Bot installation/coexistence, browser observation isolation and form input remain unavailable/gated. `fillGrantedLogin` and production bootstrap fail closed. See [the proof package](../packages/browser-receiver/README.md) and [ADR-017](adr/0017-local-mv3-receiver-capability-proof.md).
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -709,6 +716,11 @@ These scenarios implement [the proposed extension profile](spec/13-extension-aut
 - AC-18.10 Given two live receiver subcontexts, When one completes, expires, is cancelled, ends its conversation or loses only its operation context/browser, Then only its items/references/request IDs are invalidated and the other subcontext's grants, transport ownership and observation fences remain independent. When whole-connection disconnect/revoke or authoritative receiver transport/controller restart occurs, Then every subcontext in that epoch is fenced before further work. No plaintext is restored from storage; remote cleanup uncertainty retains only minimal encrypted recovery material and never reports verified erasure.
 - AC-18.11 Given a receiver receipt reporting submission, When the Tool Service returns the result, Then only allow-listed outcomes are returned and neither receipt nor `submitted:true` claims sign-in; a subsequent site-specific check verifies authentication after cleanup.
 - AC-18.12 Given metadata discovery enabled under its existing P2 capability, When an item is found/selected, Then raw mappings remain receiver-only, existing opt-in/10-item/30-query-hour/300-second ownership rules apply, and selection bypasses neither fresh approval nor origin checks.
+
+
+## PR-08a qualification evidence for US-18
+
+The local proof implements a bounded portion of AC-18.1/2/3/5/10: browser-safe codec execution, explicit unsupported capabilities, strict opaque commands, per-grant context checks, transient sample-item receipt and forced authoritative worker restart. It also distinguishes a real numeric Chrome tab ID from its CDP target string. It does **not** close production capability/approval/bootstrap gates or AC-18.6..9/11's actual fill, observation exclusion, durable submission and cleanup requirements. Its synthetic grant state is not evidence of a human decision. Required automated local outcome: two encrypted sample requests across actual MV3 stop/start, old epoch/handle rejected, separate contexts isolated, and zero canary credential values in controller receipts. Tests require Chromium and fail rather than silently skip when it is missing.
 
 ## US-19 Managed presence and bounded retention [M]
 
@@ -2029,6 +2041,11 @@ Run the pinned stock `aac` with synthetic fixtures for multiple matches and a ca
 ## 9.9 Rollout and rollback
 Stage 0 internal (owner's account only, sample vault). Stage 1 opt-in beta for users who said they use Bitwarden. Kill switch fences new requests/operations, invalidates receiver grants and discards or quarantines affected browser contexts; connections remain paired unless the user disconnects. Rollback = flag off with cleanup/revocation reconciliation; it never enables raw-CDP password typing or a full-vault extension fallback. Implementation PRs must supply any additive metadata/interface migration and recovery path before rollout.
 
+
+## 9.10 PR-08a executable qualification
+
+`packages/common/test/browser.test.ts` builds the browser subpath and checks independent pinned vectors with only Web globals. `packages/browser-receiver/test/receiver.test.ts` checks command/profile/context refusals, shared origin classification, bounded terminal receipts and ingress, duplicate/late IDs, expiry and receiver teardown. `browser.integration.test.ts` is a required local integration lane with an explicit 45 s budget: build/load the actual MV3 artifact, run the real local Worker/DO relay, exchange encrypted synthetic items, map numeric Chrome tab identity, terminate/start the actual worker and perform another encrypted request under a new epoch. Missing Chromium fails; it is not an implicit skip. These checks cover only the local evidence listed in 13.6, not all T-EXT obligations or real-vault approval/fill. A DevTools attachment may alter natural idle lifetime; forced stop/start is reported separately.
+
 <!-- ===== docs/spec/10-interim-and-feature-request.md ===== -->
 
 # 10. Interim plan and native extension-flow feature request
@@ -2665,3 +2682,21 @@ The existing 300 s default / 900 s maximum credential lifetime, 180 s approval t
 The [revised PR train](plan/pr-train-roadmap.md) puts a bounded capability/protocol proof before implementing the receiver and extension fill. Keep completed/open core PRs; their primitives remain useful. Build sample fixtures and contract tests now. A supported upstream API and a reviewed project-owned receiver are alternatives; lack of an upstream delivery date must not cause undocumented fallback or prevent sample-only development.
 
 Gate A needs real hosted-browser installation, coexistence with required agent extensions, private worker control, update/restart behavior and platform-owned integration access. Gate B needs fresh approval enforcement, artifact/channel identity, canary and race/observation tests. Gate C needs external key authority, revocation/recovery, region and privacy/retention evidence. None is closed by binary inspection, Bell's tests, an extension upload ID, a local synthetic extension or the current MCP companion.
+
+
+## 13.6 PR-08a capability evidence and unavailable production surfaces
+
+The [local MV3 proof](../packages/browser-receiver/README.md) supplies a browser-safe shared-codec subpath and a buildable synthetic-only receiver. Its private operations are proof-scoped implementations of request/status/revoke, not stock Bitwarden extension APIs or model-facing schema additions. One user/connection owns the transport epoch; per-request conversation/agent/browser contexts are independent. Terminal receipt history is bounded and reclaimed without consuming live grants; unknown or evicted handles expose no metadata.
+
+| Capability | Local proof evidence | Still unavailable / required |
+| --- | --- | --- |
+| Browser runtime | Real Chromium service worker runs pinned Noise/CBOR without Bun, Buffer or process. | Managed Grok Bot runtime/install/update/coexistence and complete browser engine compatibility. |
+| Opaque request/status | Real relay Worker/DO plus synthetic UserClient exchange encrypted sample items; controller receives handles/state/expiry only. | Fresh human approval in a real UserClient, production request policies, full provider orchestration and revision/outbox integration. |
+| Ownership and lifetime | User/connection transport, independent conversation/agent/browser grants, absolute TTL, replay/late-response and stale-epoch guards. | Production lease/partition and subcontext recovery integrated with host metadata authority. |
+| Worker replacement | Actual ServiceWorker stop/start invalidates old handles/epoch, followed by a fresh encrypted request. | Natural idle suspension, managed update/recovery and deployed runtime assurance. |
+| Tab identity | Owned extension page's numeric Chrome tab ID is observed through Chrome APIs and differs from its CDP target ID. | Real form document/frame binding and browser observation exclusion. |
+| Key/bootstrap profile | Published synthetic keys are created inside receiver/fake UserClient, never accepted as controller command arguments. Production profile always refused. | Reviewed external-authority key-delivery protocol, secure real PSK ingress and receiver-bound custody. Public fixtures are not secrets or authority. |
+| Channel/artifact | Local build receipt and private inherited DevTools pipe with a fixed JSON command facade. | Signed/managed artifact attestation and host/agent namespace isolation. Trusted host DevTools power remains; this is not cryptographic confidentiality from that host. |
+| Fill and discovery | Both explicitly unavailable. | PR-09 input/cleanup/observation proof; P2 discovery/create/TOTP capabilities remain in their original phases. |
+
+No existing activation gate is closed solely by this proof. Real credentials cannot be supplied through the proof command contract, and no raw host typing/full-vault fallback is enabled. The next protocol qualification is a reviewed external-authority receiver bootstrap in PR-08, followed by observation-safe input in PR-09; [ADR-017](adr/0017-local-mv3-receiver-capability-proof.md) records the bounded choice.

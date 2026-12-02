@@ -1,5 +1,6 @@
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 
 import {
   cborMap,
@@ -112,7 +113,7 @@ function base64(value: unknown): string {
     !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
   )
     protocolFailure();
-  if (Buffer.from(value, "base64").toString("base64") !== value) protocolFailure();
+  if (btoa(atob(value)) !== value) protocolFailure();
   return value;
 }
 
@@ -186,7 +187,7 @@ export function parsePskToken(token: SecretBytes): {
         fingerprint[i] = (nibble(data[65 + i * 2]!) << 4) | nibble(data[66 + i * 2]!);
       }
       const psk = SecretBytes.fromBytes(key);
-      const pskId = Buffer.from(sha256(key).subarray(0, 8)).toString("hex");
+      const pskId = bytesToHex(sha256(key).subarray(0, 8));
       return { psk, fingerprint, pskId };
     } finally {
       key.fill(0);
