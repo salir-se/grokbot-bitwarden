@@ -2,6 +2,14 @@
 
 Format: Given / When / Then. IDs `US-n` and `AC-n.m`. Phase in brackets. "Fixture" names are defined in `09-test-plan.md`.
 
+### Track 2 companion connection clarification (2026-12-02)
+
+- Given the configured MCP Worker entry, when the local Cloudflare runtime starts, then `/health`, MCP initialization, tool discovery, and a synthetic companion tool call succeed without invalid service-export errors.
+- Given a hosted endpoint or a developer's HTTPS tunnel, when the user adds its full `/mcp` URL as a Grok Bot custom connector, then in-app tool discovery and invocation are the required connection evidence; a health check alone is insufficient. **In-app validation remains pending.**
+- Given only the companion connector, when the user reads setup instructions, then they are told that no archive upload, native Bitwarden Settings entry, secure pairing card, or native browser autofill is supplied by this connection. The current unauthenticated endpoint accepts only synthetic non-secret demonstrations.
+- Given either pairing guidance or a caller-supplied connection state, when the companion returns its result, then it marks the response as guidance only, native autofill unavailable, and any supplied state as unverified rather than reporting a live vault connection.
+- Given a public MCP request, when its streamed body crosses 65,536 UTF-8 bytes, then the Worker cancels reading and returns a fixed HTTP 413 error without echoing any request field, even when Content-Length is absent or understated. A valid request exactly at the limit succeeds, including a multibyte character split across chunks; an unreadable or invalid UTF-8 body receives a fixed HTTP 400 error.
+
 Decision status: **DRAFT v3 — proposed acceptance specification.** These scenarios describe tests to implement; none are claimed executed. Production scenarios assume the SEC-2 approval-profile gate has been satisfied; stock `aac` tests use sample credentials and establish compatibility limitations only.
 
 ### Relay lifecycle regression acceptance

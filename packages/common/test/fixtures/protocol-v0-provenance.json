@@ -1,0 +1,21 @@
+{
+  "upstreamCommit": "3b000d15af71be5ddcf8893b099f3a66d386be9d",
+  "upstreamTag": "v0.11.0",
+  "oracleRuntime": {
+    "node": "v26.2.0",
+    "openssl": "3.5.6"
+  },
+  "generatorSha256": "db8218b58d89499e57bdcbfffe3944d932cb90dfe040b0bb939bdc669a803f44",
+  "vectorsSha256": "9fb2e41a5117c565f43f841db6bb501866d0e05814b435cd866db497830e2d69",
+  "sourceSha256": {
+    "Cargo.lock": "21e18fa2c2d5f2d3ae8a95db0289449a9e53909024316fb269d9e94c987708d4",
+    "crates/ap-noise/src/handshake.rs": "c24e85ec3aa1863440a5f7efbdd61ae218cef2496ffad8fe3b38b0d349239eaa",
+    "crates/ap-noise/src/ciphersuite.rs": "2d8dc333575366caa3a589c4c9c31c31625835145c35866dd150a109ee13bbd7",
+    "crates/ap-noise/src/packet.rs": "3e2bffbec59fe05bb6253c3982f2f02dca9cde8397573447a5aee88bcdfa4172",
+    "crates/ap-noise/src/transport.rs": "b95cde1f0f83093f84144eacaf60ba049c47b017bd269a93eaff9e25fdf4d7e3",
+    "crates/ap-noise/src/persistence.rs": "22ee3368d83fec555ab40a3c2b8a0f7056b0be458a59d6362c6a55cfddf04eb2",
+    "crates/ap-proxy-protocol/src/auth.rs": "8f807ac516d8390f50c734206a3a08d883c167a8eae2267108a7086e8411c1a1",
+    "crates/ap-proxy-protocol/src/messages.rs": "5785f0046233f522d874afff52ab54b0125e23899ac0da3799d872e90b7640a5"
+  },
+  "scope": "Independent algorithm/source-derived vectors, not aac-exported vectors or a completed real-aac interoperability result."
+}
