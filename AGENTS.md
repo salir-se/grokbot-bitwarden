@@ -8,7 +8,7 @@ This file defines the non-negotiable engineering, testing, security, and communi
 
 1. **Strong TDD with BDD-Oriented Tests**
    - Write failing tests first, implement the smallest passing change, then refactor.
-   - Structure every test around observable behavior using explicit `// Given`, `// When`, and `// Then` comments.
+   - Structure every test around observable behavior using explicit Cucumber-style business-language comments: `// Given: {description}`, `// When: {description}`, `// Then: {description}`, and `// And: {description}` (describing the scenario at a high level in business language, not low-level implementation details).
    - Keep code and tests human-readable: use blank lines to separate logical steps (setup, action, assertion; validation, state transition, output) instead of dense walls of code.
 
 2. **High Code Coverage (>= 85% Hard Floor, >= 95% Target)**
