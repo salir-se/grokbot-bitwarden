@@ -26,6 +26,26 @@ function postMcp(body: unknown): Promise<Response> {
 }
 
 describe("@salir/gbb-mcp-plugin", () => {
+  test("companion guidance never reports verified native availability or live connection state", () => {
+    // Given: a caller requests setup guidance or supplies a paired example state.
+    for (const [name, args] of [
+      ["bitwarden_pairing_guide", {}],
+      ["bitwarden_connection_status", { connectionState: "paired" }],
+    ] as const) {
+      // When: the non-secret companion generates its response without querying a vault.
+      const outcome = executeToolCall(name, args);
+      if (!outcome.ok) throw new Error("Expected companion guidance");
+      const payload = JSON.parse(outcome.result.content[0]!.text);
+
+      // Then: both consumers and people see that native integration remains unavailable.
+      expect(payload.guidanceOnly).toBe(true);
+      expect(payload.nativeAutofillAvailable).toBe(false);
+      expect(payload.availabilityNotice).toContain("unavailable");
+      if (name === "bitwarden_connection_status")
+        expect(payload.availabilityNotice).toContain("not queried");
+    }
+  });
+
   describe("HTTP routing and /health", () => {
     test("serves /health endpoint declaring non-secret Track 2 scope", async () => {
       // Given: an operator checks whether the public MCP companion service is healthy

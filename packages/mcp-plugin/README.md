@@ -2,6 +2,8 @@
 
 Track 2 **Public Streamable HTTP MCP Companion** hosted on **Cloudflare Workers** ([`ADR-013`](../../docs/adr/0013-cloudflare-first-production-infrastructure.md), [`docs/analysis/grokbot-platform-integration-analysis.md`](../../docs/analysis/grokbot-platform-integration-analysis.md)).
 
+Add the Worker's HTTPS `/mcp` URL as a Grok Bot custom connector; there is no plugin archive or live service URL supplied here. For a laptop instance, use an HTTPS tunnel. See the [connection guide](../../docs/grokbot-connection-guide.md) for setup, hosting, publication, and the native-provider boundary. The current endpoint has no authentication, OAuth service, interactive Connect Card, or live-vault status lookup; use synthetic non-secret inputs only.
+
 ## Responsibilities
 
 1. **Strictly Non-Secret Companion Scope**: Provides Bitwarden onboarding guidance, pairing status checks, and diagnostic log scrubbing for public Grok Bot / Cursor MCP clients.
