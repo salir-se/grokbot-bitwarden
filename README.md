@@ -102,7 +102,7 @@ See [docs/architecture-hosting-map.md](docs/architecture-hosting-map.md) for the
 
 ## Local Development Quick Start (Single Laptop, Zero Cloud Required)
 
-Prerequisites: [`mise`](https://mise.jdx.dev/) automatically installs and activates the pinned toolchain (`bun`, `wrangler`, `lefthook`, `sops`, `age`) from [`.mise.toml`](.mise.toml) on folder enter/trust. Direct **`bun` (`package.json` scripts)** is the primary task runner. Docker is **not** required for default development — only for the optional self-hosted Vaultwarden E2E container.
+Prerequisites: [`mise`](https://mise.jdx.dev/) automatically installs and activates the toolchain (`bun`, `wrangler`, `lefthook`, `sops`, `age`, Gitleaks 8.30.1 and TruffleHog 3.100.1) from [`.mise.toml`](.mise.toml) on folder enter/trust. Direct **`bun` (`package.json` scripts)** is the primary task runner. Docker is **not** required for default development — only for the optional self-hosted Vaultwarden E2E container.
 
 ```bash
 # 1. Clone and trust the project toolchain (mise installs pinned bun, wrangler, lefthook, sops, age)
@@ -197,7 +197,7 @@ Every package in `packages/*` ships its own `README.md` with responsibilities, C
 
 ## Contributing & Releases
 
-Git hooks check changed Markdown at the repository root and in documentation and package directories. Install them with `mise run hooks:install`; normal pushes run the full configured quality gate.
+Install Git hooks with `mise run hooks:install`. Normal commits run formatting/restaging before both offline secret scanners inspect the final added/modified staged file blobs. Normal pushes run the full configured quality gate and scan outgoing historical blobs plus commit messages, including new branches and merges. Missing/erroring scanners block; no credential verification or update check runs. Hook output includes only fixed status/counts. See [recovery, public fixture allowances and the external-development-only TruffleHog license exception](docs/architecture/environment-and-secrets.md#offline-secret-scanning-in-git-hooks). Application dependency licensing remains permissive-only.
 
 1. Follow **Conventional Commits** (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `test:`) so `release-please` generates accurate SemVer bumps and `CHANGELOG.md` entries.
 2. Every new workspace package under `packages/*` must include a `README.md` (responsibilities, C4 Mermaid diagram, test commands) and follow [`docs/architecture/testing-strategy.md`](docs/architecture/testing-strategy.md).

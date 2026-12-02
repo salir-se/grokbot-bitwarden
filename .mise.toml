@@ -9,6 +9,8 @@ sops = "latest"
 age = "latest"
 lefthook = "latest"
 actionlint = "latest"
+gitleaks = "8.30.1"
+trufflehog = "3.100.1"
 "npm:wrangler" = "latest"
 
 [env]

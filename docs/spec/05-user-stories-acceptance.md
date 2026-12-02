@@ -168,3 +168,14 @@ These scenarios implement [the proposed extension profile](13-extension-autofill
 - AC-18.10 Given two live receiver subcontexts, When one completes, expires, is cancelled, ends its conversation or loses only its operation context/browser, Then only its items/references/request IDs are invalidated and the other subcontext's grants, transport ownership and observation fences remain independent. When whole-connection disconnect/revoke or authoritative receiver transport/controller restart occurs, Then every subcontext in that epoch is fenced before further work. No plaintext is restored from storage; remote cleanup uncertainty retains only minimal encrypted recovery material and never reports verified erasure.
 - AC-18.11 Given a receiver receipt reporting submission, When the Tool Service returns the result, Then only allow-listed outcomes are returned and neither receipt nor `submitted:true` claims sign-in; a subsequent site-specific check verifies authentication after cleanup.
 - AC-18.12 Given metadata discovery enabled under its existing P2 capability, When an item is found/selected, Then raw mappings remain receiver-only, existing opt-in/10-item/30-query-hour/300-second ownership rules apply, and selection bypasses neither fresh approval nor origin checks.
+
+## Developer workflow — offline secret scanners
+
+As a contributor, I want normal commits and pushes to reject accidental credentials before publication without transmitting or exposing candidates.
+
+- Given a synthetic credential staged in Git, including a formatter-restaged file, When normal pre-commit runs, Then both real pinned scanners block it and output contains no candidate or candidate-bearing filename. Untracked content and unstaged working-tree bytes are excluded by the scanner.
+- Given a credential in an outgoing intermediate commit, merge-only change or commit message, When pre-push runs with actual Git ref stdin, Then it blocks even if the current tree is clean; new branches scan all reachable history, while deleted refs add no content.
+- Given unavailable tools, malformed reports, unknown remote ancestry or a scanner error, When a hook runs, Then it fails closed with fixed status/counts and no raw diagnostics.
+- Given a published fixture allowance, When its rule, path or candidate value changes, Then the changed finding blocks. A staged symlink is scanned as target text without reading its external target. Private TMPDIR scratch state is cleaned after each run.
+
+Evidence is the installed-hook and real-scanner outcomes plus failure/allowance tests; see [scanner architecture and limitations](../adr/0019-offline-secret-scanners-in-git-hooks.md). These checks do not replace fresh human approval or runtime canary gates.

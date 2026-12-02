@@ -2,9 +2,14 @@
 # mise guarantees pinned tools are on PATH; hooks execute direct `bun` calls.
 
 pre-commit:
-  parallel: true
+  # Stage-fixed formatting must finish before the index is snapshotted for scanning.
+  parallel: false
   commands:
+    secret-scanners:
+      priority: 2
+      run: bun run scripts/scan-secrets.ts pre-commit
     bun-fmt:
+      priority: 1
       glob: "*.{ts,tsx,js,jsx,json,jsonc}"
       run: bun --config=.bunfig.toml fmt --no-script --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
@@ -27,6 +32,9 @@ pre-commit:
 pre-push:
   parallel: true
   commands:
+    secret-scanners:
+      run: bun run scripts/scan-secrets.ts pre-push
+      use_stdin: true
     fmt-check:
       run: bun run format:check
     typecheck:

@@ -17,6 +17,20 @@ JSON secrets automatically using a project-unique `age` keypair.
 
 ## Secret Files & Layout
 
+### Offline secret scanning in Git hooks
+
+Run `mise install` then `mise run hooks:install` to install/activate Gitleaks 8.30.1, TruffleHog 3.100.1 and the normal Lefthook hooks. The owner explicitly requested both scanners. [The proposed development-tool decision](../adr/0019-offline-secret-scanners-in-git-hooks.md) records why TruffleHog is a narrowly scoped, external AGPL-3.0 executable: never import, bundle or redistribute it with the application/extension; the permissive dependency gate is unchanged.
+
+Pre-commit runs sequentially: the existing Bun formatter completes its restaging before `bun run scripts/scan-secrets.ts pre-commit` snapshots only added, copied, modified or type-changed staged paths from the index. The scanner excludes unchanged tracked files, deletions, untracked files and unstaged bytes and never changes the index. Renames scan as additions; an initial unborn branch is supported. The formatter retains its existing automatic staging behavior for selected files; review partial staging before committing. Pre-push passes Git's real ref-update stdin to `bun run scripts/scan-secrets.ts pre-push`; every changed blob in all outgoing commits, merge-parent comparisons and commit messages/tag annotations is scanned. New branches scan all reachable history. Deleted refs add no content; unavailable remote commit objects require an explicit fetch before retrying. Submodules, conflicted indexes, shallow history and tags targeting non-commit objects fail closed; fetch complete history before retrying.
+
+Both scanners keep provider detection rules and disregard inline/repository ignore shortcuts. TruffleHog receives `--no-verification --no-update --no-verification-cache`; unverified and unknown findings block alongside verified results. No hook checks a candidate against a provider. Candidate-bearing scanner stdout/stderr is captured privately and never forwarded. Only fixed clean/blocked/error status, file count and scanner counts are printed, so even a credential in a filename or commit subject cannot leak through diagnostics.
+
+Snapshots are private directories under `TMPDIR` (system temporary-directory fallback), cleaned on every exit. Git symlinks are scanned as regular target-text blobs rather than followed. Reviewed allowances in [`scripts/secret-scanner-allowlist.json`](../../scripts/secret-scanner-allowlist.json) require exact scanner + rule + repository path + candidate digest. They cover only public upstream hashes, published deterministic crypto vectors and explicit userinfo rejection examples; no directory or arbitrary test-file exemption exists. Historical paths are explicit. Changes need fresh provenance review.
+
+If blocked, inspect your index/outgoing history privately, without copying candidate values into logs, chat, issues or PRs. Rotate/revoke any real credential first. Remove it from the staged content and each outgoing commit before retrying; a later deletion does not remove a historical exposure. If the remote object is missing, fetch the remote explicitly and retry the normal hook. Install the exact pinned scanners if missing/mismatched; scanner/tool failures must be corrected rather than bypassed. A public fixture allowance requires evidence that the exact value is already public or synthetic, followed by review of its narrow rule/path/digest entry.
+
+The existing SOPS guard continues validating encrypted infrastructure files. Scanner success does not replace SOPS, runtime redaction, canary checks or fresh Bitwarden approval.
+
 All committed encrypted secret files live under `secrets/` as SOPS-encrypted JSON (`secrets/*.enc.json`),
 governed by [`.sops.yaml`](../../.sops.yaml) and guarded by `mise run secrets:check`
 (`scripts/check-sops-secrets.ts` in `lefthook` `pre-commit`/`pre-push` and CI). See
