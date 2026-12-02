@@ -1,0 +1,1520 @@
+{
+  "format_version": 1,
+  "kind": "candidate inventory and inspected inputs",
+  "verified_on": "2026-12-02",
+  "scope": "Pinned Bun 1.4.5 Linux GNU x64 and arm64 source/build-plan evidence",
+  "is_complete_sbom": false,
+  "proves_binary_retention": false,
+  "bun": {
+    "version": "1.4.5",
+    "source_pin": "a7733435cf40429e3b35c36072769df2052b80f1",
+    "license_inventory_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/LICENSE.md"
+  },
+  "classifications": {
+    "source": "Complete source/build definition or patch was inspected; only metadata is committed",
+    "source_header": "Complete implementation file inspected for its copyright/license header; no implementation is copied here",
+    "complete_text": "Complete upstream legal/notice file or extracted package copyright was retained, not an assurance of complete artifact attribution",
+    "notice_inventory": "Upstream component inventory; Bun's root file is not every component's full legal text",
+    "reference": "Symlink payload or pointer, not a complete license text"
+  },
+  "native_candidates": [
+    {
+      "name": "boringssl",
+      "repo": "oven-sh/boringssl",
+      "pin": "fe703e9faa3bfd22b04eb192066856557b7e015c",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/boringssl.ts",
+      "declared_conditions": [],
+      "license_route": "Pinned aggregate includes Apache-2.0 and Go Authors BSD terms; preserve complete file",
+      "bun_patch_paths": []
+    },
+    {
+      "name": "brotli",
+      "repo": "google/brotli",
+      "pin": "db24a98aed38a16de78cc05ca15cdd8dc2a0d92d",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/brotli.ts",
+      "declared_conditions": [],
+      "license_route": "MIT",
+      "bun_patch_paths": []
+    },
+    {
+      "name": "cares",
+      "repo": "c-ares/c-ares",
+      "pin": "0b88066f79ac9745d6819899f1794df91b73c873",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/cares.ts",
+      "declared_conditions": [],
+      "license_route": "MIT",
+      "bun_patch_paths": []
+    },
+    {
+      "name": "hdrhistogram",
+      "repo": "HdrHistogram/HdrHistogram_c",
+      "pin": "18c7a324383dded1451d15621cd018b0048057d0",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/hdrhistogram.ts",
+      "declared_conditions": [],
+      "license_route": "CC0-1.0 OR BSD-2-Clause; BSD alternative available",
+      "bun_patch_paths": [
+        "patches/hdrhistogram/bitscan-type.patch",
+        "patches/hdrhistogram/no-avx2-dispatch.patch"
+      ]
+    },
+    {
+      "name": "highway",
+      "repo": "google/highway",
+      "pin": "2607d3b5b0113992fe84d3848859eae13b3b52c1",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/highway.ts",
+      "declared_conditions": [],
+      "license_route": "Apache-2.0",
+      "bun_patch_paths": [
+        "patches/highway/silence-warnings.patch",
+        "patches/highway/sve2-requires-sve.patch"
+      ]
+    },
+    {
+      "name": "libarchive",
+      "repo": "libarchive/libarchive",
+      "pin": "27cbc7827172698143e440801fc0ba39ccb4f1f5",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libarchive.ts",
+      "declared_conditions": [],
+      "license_route": "BSD default plus selected compress-writer UC Regents notice. Upstream BLAKE2 alternatives are candidates; their translation units are not listed by this pinned definition.",
+      "bun_patch_paths": [
+        "patches/libarchive/archive_write_add_filter_gzip.c.patch",
+        "patches/libarchive/select-registered-only.patch",
+        "patches/libarchive/nonblocking-read.patch",
+        "patches/libarchive/archive_string-codepage-cache.patch",
+        "patches/libarchive/gzip-verify-trailer.patch",
+        "patches/libarchive/tar-npm-compat.patch"
+      ]
+    },
+    {
+      "name": "libdeflate",
+      "repo": "ebiggers/libdeflate",
+      "pin": "92e6a0db9fa848d742f9eb286c92afc60f2c3dda",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libdeflate.ts",
+      "declared_conditions": [],
+      "license_route": "MIT",
+      "bun_patch_paths": [
+        "patches/libdeflate/bounded-emit.patch"
+      ]
+    },
+    {
+      "name": "libjpeg-turbo",
+      "repo": "libjpeg-turbo/libjpeg-turbo",
+      "pin": "c85e6b905bf237038faa936dab160ebfc5da0344",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libjpeg-turbo.ts",
+      "declared_conditions": [],
+      "license_route": "IJG and BSD-3-Clause; SIMD/component-specific terms documented in LICENSE.md",
+      "bun_patch_paths": [
+        "patches/libjpeg-turbo/8bit-only.patch",
+        "patches/libjpeg-turbo/fatal-clears-warning.patch",
+        "patches/libjpeg-turbo/jbun_stubs.c"
+      ]
+    },
+    {
+      "name": "libspng",
+      "repo": "randy408/libspng",
+      "pin": "fb768002d4288590083a476af628e51c3f1d47cd",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libspng.ts",
+      "declared_conditions": [],
+      "license_route": "BSD-2-Clause",
+      "bun_patch_paths": []
+    },
+    {
+      "name": "libuv",
+      "repo": "oven-sh/libuv",
+      "pin": "8023581113b276e7c1aee3f82da57ca0893faab1",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libuv.ts",
+      "declared_conditions": [
+        "cfg => cfg.windows"
+      ],
+      "license_route": "MIT and component notices; Windows-only build dependency",
+      "bun_patch_paths": [
+        "patches/libuv/win-poll-rearm-before-callback.patch",
+        "patches/libuv/win-poll-abort-with-disconnect.patch",
+        "patches/libuv/win-poll-no-reendgame-after-close.patch",
+        "patches/libuv/win-pipe-read-req-count-across-callback.patch"
+      ]
+    },
+    {
+      "name": "libwebp",
+      "repo": "webmproject/libwebp",
+      "pin": "b7e29b9d75bd31422b00c2a446d49d7af06c328d",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libwebp.ts",
+      "declared_conditions": [],
+      "license_route": "BSD-3-Clause and applicable per-file notices",
+      "bun_patch_paths": []
+    },
+    {
+      "name": "lolhtml",
+      "repo": "oven-sh/lol-html",
+      "pin": "725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lolhtml.ts",
+      "declared_conditions": [],
+      "license_route": "BSD-3-Clause",
+      "bun_patch_paths": []
+    },
+    {
+      "name": "lshpack",
+      "repo": "litespeedtech/ls-hpack",
+      "pin": "cf0f70dd10b352194c97448eb5d00b4aa484f531",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lshpack.ts",
+      "declared_conditions": [],
+      "license_route": "MIT",
+      "bun_patch_paths": [
+        "patches/lshpack/bss-huff-tables.patch"
+      ]
+    },
+    {
+      "name": "lsqpack",
+      "repo": "litespeedtech/ls-qpack",
+      "pin": "91567706c41c0d97ab8dc576873ecd472d7869fa",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lsqpack.ts",
+      "declared_conditions": [],
+      "license_route": "MIT",
+      "bun_patch_paths": [
+        "patches/lsqpack/bss-huff-tables.patch",
+        "patches/lsqpack/decode-room-for-bytes-in-hand.patch"
+      ]
+    },
+    {
+      "name": "lsquic",
+      "repo": "litespeedtech/lsquic",
+      "pin": "f52c00172e04f9b889ab9e28d21e5d1805133cfb",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lsquic.ts",
+      "declared_conditions": [],
+      "license_route": "MIT plus Chromium-derived BSD notices",
+      "bun_patch_paths": [
+        "patches/lsquic/versions-to-string.patch",
+        "patches/lsquic/allow-no-sni.patch",
+        "patches/lsquic/skip-priority-walk.patch",
+        "patches/lsquic/hash-nested-iter.patch",
+        "patches/lsquic/abort-error-tickable.patch",
+        "patches/lsquic/disable-gquic.patch",
+        "patches/lsquic/requeue-unsent-coalesced.patch",
+        "patches/lsquic/node-quic-accessors.patch",
+        "patches/lsquic/coalesce-batch-drop.patch",
+        "patches/lsquic/connection-close-pns.patch",
+        "patches/lsquic/goaway-accept-uni-streams.patch",
+        "patches/lsquic/prq-free-returned-conns.patch",
+        "patches/lsquic/goaway-stream-id.patch",
+        "patches/lsquic/goaway-first-rejected-id.patch",
+        "patches/lsquic/initial-token-length.patch",
+        "patches/lsquic/large-header-block.patch"
+      ]
+    },
+    {
+      "name": "mimalloc",
+      "repo": "oven-sh/mimalloc",
+      "pin": "92ef6587c57b262f6e6abf513f7776a2f8d12aeb",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/mimalloc.ts",
+      "declared_conditions": [],
+      "license_route": "MIT",
+      "bun_patch_paths": [
+        "patches/mimalloc/new-oom-hook.patch"
+      ]
+    },
+    {
+      "name": "nodejs-headers",
+      "repo": "nodejs/node",
+      "pin": "b7e6a5d37e7a14ef0f2cc95214b95d66c4081415",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/nodejs-headers.ts",
+      "declared_conditions": [],
+      "license_route": "Header-only Node26.3.0; aggregate Node LICENSE retained, not a Node/V8 runtime claim",
+      "bun_patch_paths": []
+    },
+    {
+      "name": "picohttpparser",
+      "repo": "h2o/picohttpparser",
+      "pin": "f4d94b48b31e0abae029ebeafcfd9ca0680ede58",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/picohttpparser.ts",
+      "declared_conditions": [],
+      "license_route": "MIT OR Perl; complete MIT option is in source headers",
+      "bun_patch_paths": [
+        "patches/picohttpparser/chunked-decoder.patch"
+      ]
+    },
+    {
+      "name": "rust-argon2",
+      "repo": "sru-systems/rust-argon2",
+      "pin": "ed81866f163f0c7026aa6fd8388adf37242eb32a",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/rust-argon2.ts",
+      "declared_conditions": [],
+      "license_route": "MIT OR Apache-2.0",
+      "bun_patch_paths": [
+        "patches/rust-argon2/legacy-low-memory.patch",
+        "patches/rust-argon2/fallible-memory.patch"
+      ]
+    },
+    {
+      "name": "sqlite",
+      "repo": "oven-sh/bun",
+      "pin": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/sqlite.ts",
+      "declared_conditions": [
+        "cfg => cfg.staticSqlite"
+      ],
+      "license_route": "In-tree SQLite header dedication; source/per-file review still required",
+      "bun_patch_paths": []
+    },
+    {
+      "name": "tinycc",
+      "repo": "oven-sh/tinycc",
+      "pin": "05f0fafaa3be31e31d7b4b5c17dc60f62c991171",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/tinycc.ts",
+      "declared_conditions": [
+        "cfg => cfg.tinycc"
+      ],
+      "license_route": "LGPL-2.1 and per-file notices; verify chosen version permission from headers",
+      "bun_patch_paths": [
+        "patches/tinycc/tcc.h.patch"
+      ]
+    },
+    {
+      "name": "webkit",
+      "repo": "oven-sh/WebKit",
+      "pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/webkit.ts",
+      "declared_conditions": [],
+      "license_route": "JavaScriptCore LGPL-2.0-or-later sample plus mixed WTF/bmalloc/SIMD/ICU license closure",
+      "bun_patch_paths": []
+    },
+    {
+      "name": "zlib",
+      "repo": "zlib-ng/zlib-ng",
+      "pin": "12731092979c6d07f42da27da673a9f6c7b13586",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/zlib.ts",
+      "declared_conditions": [],
+      "license_route": "Zlib",
+      "bun_patch_paths": [
+        "patches/zlib/clang-cl-arm64.patch",
+        "patches/zlib/inflate-window-size.patch"
+      ]
+    },
+    {
+      "name": "zstd",
+      "repo": "facebook/zstd",
+      "pin": "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/zstd.ts",
+      "declared_conditions": [],
+      "license_route": "BSD-3-Clause OR GPL-2.0; BSD alternative available",
+      "bun_patch_paths": [
+        "patches/zstd/bmi2-probe-once.patch",
+        "patches/zstd/free-workers-before-dictionaries.patch",
+        "patches/zstd/literals-buffer-tail.patch"
+      ]
+    }
+  ],
+  "compiler_archives": [
+    {
+      "arch": "arm64",
+      "url": "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-arm64.tar.gz",
+      "sha256": "be19db90d94c52c6061280bbadcaad9b09db1e9f2e77a12f8c18c5425d2eb056",
+      "bytes": 212603816,
+      "package_count": 22,
+      "classification": "compiler_archive",
+      "installation_or_execution": false
+    },
+    {
+      "arch": "x64",
+      "url": "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-amd64.tar.gz",
+      "sha256": "a2b3b6e10b175bbaaefeb3e9e703ca26a97ed6c1f19ca842d3e0b0c8f941e65b",
+      "bytes": 222044996,
+      "package_count": 23,
+      "classification": "compiler_archive",
+      "installation_or_execution": false
+    }
+  ],
+  "compiler_packages": [
+    {
+      "archive_arch": "arm64",
+      "archive_url": "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-arm64.tar.gz",
+      "archive_member": "libgcc-13-dev_13.1.0-8ubuntu1~20.04.2_arm64.deb",
+      "package": "libgcc-13-dev",
+      "version": "13.1.0-8ubuntu1~20.04.2",
+      "source_package": "gcc-13",
+      "architecture": "arm64",
+      "sha256": "6ec2733a5e36011f8686c6c92bc334329a45506712e058d7e7e7806227f8602e",
+      "bytes": 2263056,
+      "library_members": [
+        "./usr/lib/gcc/aarch64-linux-gnu/13/libatomic.a",
+        "./usr/lib/gcc/aarch64-linux-gnu/13/libgcc.a",
+        "./usr/lib/gcc/aarch64-linux-gnu/13/libgcc_eh.a"
+      ],
+      "copyright": []
+    },
+    {
+      "archive_arch": "arm64",
+      "archive_url": "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-arm64.tar.gz",
+      "archive_member": "gcc-13-base_13.1.0-8ubuntu1~20.04.2_arm64.deb",
+      "package": "gcc-13-base",
+      "version": "13.1.0-8ubuntu1~20.04.2",
+      "source_package": "gcc-13",
+      "architecture": "arm64",
+      "sha256": "3e10d0c4d18ac67b5f3ad60d12086971f19dbbd63cafec39bbc834bf66d864fc",
+      "bytes": 19128,
+      "library_members": [],
+      "copyright": [
+        {
+          "member": "./usr/share/doc/gcc-13-base/copyright",
+          "sha256": "8ba50f4dfe8dadecf284eded29df23e05824a417e814b86b113b4c924a795bd5",
+          "bytes": 68194,
+          "classification": "complete_text"
+        }
+      ]
+    },
+    {
+      "archive_arch": "arm64",
+      "archive_url": "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-arm64.tar.gz",
+      "archive_member": "libstdc++-13-dev_13.1.0-8ubuntu1~20.04.2_arm64.deb",
+      "package": "libstdc++-13-dev",
+      "version": "13.1.0-8ubuntu1~20.04.2",
+      "source_package": "gcc-13",
+      "architecture": "arm64",
+      "sha256": "211ed34b21f4cfc8f125331975b4bded39e4aea6bb718f5ec644ba59e9b85e55",
+      "bytes": 2170720,
+      "library_members": [
+        "./usr/lib/gcc/aarch64-linux-gnu/13/libstdc++.a",
+        "./usr/lib/gcc/aarch64-linux-gnu/13/libstdc++exp.a"
+      ],
+      "copyright": []
+    },
+    {
+      "archive_arch": "x64",
+      "archive_url": "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-amd64.tar.gz",
+      "archive_member": "libgcc-13-dev_13.1.0-8ubuntu1~20.04.2_amd64.deb",
+      "package": "libgcc-13-dev",
+      "version": "13.1.0-8ubuntu1~20.04.2",
+      "source_package": "gcc-13",
+      "architecture": "amd64",
+      "sha256": "7e65b210eda50d2439e83c621757a2ebf9cfe9bfc36a1679d046e1db8cf3a8f1",
+      "bytes": 2550196,
+      "library_members": [
+        "./usr/lib/gcc/x86_64-linux-gnu/13/libatomic.a",
+        "./usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a",
+        "./usr/lib/gcc/x86_64-linux-gnu/13/libgcc_eh.a"
+      ],
+      "copyright": []
+    },
+    {
+      "archive_arch": "x64",
+      "archive_url": "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-amd64.tar.gz",
+      "archive_member": "libstdc++-13-dev_13.1.0-8ubuntu1~20.04.2_amd64.deb",
+      "package": "libstdc++-13-dev",
+      "version": "13.1.0-8ubuntu1~20.04.2",
+      "source_package": "gcc-13",
+      "architecture": "amd64",
+      "sha256": "fdbe2ef0d483f9044eb3502a378a1226a1bfdae7fc60c439a35da2c8ad2311c0",
+      "bytes": 2220812,
+      "library_members": [
+        "./usr/lib/gcc/x86_64-linux-gnu/13/libstdc++.a",
+        "./usr/lib/gcc/x86_64-linux-gnu/13/libstdc++exp.a"
+      ],
+      "copyright": []
+    },
+    {
+      "archive_arch": "x64",
+      "archive_url": "https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-amd64.tar.gz",
+      "archive_member": "gcc-13-base_13.1.0-8ubuntu1~20.04.2_amd64.deb",
+      "package": "gcc-13-base",
+      "version": "13.1.0-8ubuntu1~20.04.2",
+      "source_package": "gcc-13",
+      "architecture": "amd64",
+      "sha256": "dd32a3cddff7606f846b1b155e48f0406a433495327dc0299a9b5e90889d6b35",
+      "bytes": 19132,
+      "library_members": [],
+      "copyright": [
+        {
+          "member": "./usr/share/doc/gcc-13-base/copyright",
+          "sha256": "8ba50f4dfe8dadecf284eded29df23e05824a417e814b86b113b4c924a795bd5",
+          "bytes": 68194,
+          "classification": "complete_text"
+        }
+      ]
+    }
+  ],
+  "icu_roles": [
+    {
+      "role": "official prebuilt runtime",
+      "version": "78.3",
+      "repo": "unicode-org/icu",
+      "source_pin": "21d1eb0f306e1141c10931e914dfc038c06121da",
+      "recipe_url": "https://github.com/oven-sh/WebKit/blob/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/icu/source.json",
+      "source_archive_sha256": "3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0",
+      "status": "recipe verified; exact shipped prebuilt retention/source correspondence still open"
+    },
+    {
+      "role": "ongoing local JSC rebuild runtime",
+      "status": "Observed Ubuntu 24 system dependency in ongoing local rebuild; exact package identity and actual link retention pending",
+      "source_rule_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/bun.ts",
+      "reported_version": "74.2"
+    },
+    {
+      "role": "LLVM loader build dependency",
+      "reported_major_version": "70",
+      "status": "Separate loader dependency; not an application-runtime inclusion claim",
+      "source_rule_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/ci-images/spec.ts"
+    }
+  ],
+  "source_inputs": [
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/Cargo.lock",
+      "sha256": "e50fc1503af23002906856add618fb9b921a94573c9905d6b2d06a7851096860",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/Cargo.toml",
+      "sha256": "09d19fcb3a570f072887f54803bde590cc12fd06f2ed3998dd5c1430c91bc449",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/LICENSE.md",
+      "sha256": "362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd",
+      "classification": "notice_inventory"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/hdrhistogram/bitscan-type.patch",
+      "sha256": "5c506d43f11750c1a46a0ae857092f6a75637504e5df43abbcfcef8c97a806b5",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/hdrhistogram/no-avx2-dispatch.patch",
+      "sha256": "8fbc2f6433d07c04a8bc46ca5be51328649b2bf59d65fe8198795f176b3813a6",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/highway/silence-warnings.patch",
+      "sha256": "dba062c58b8419e46896cabb9778ca25cfb34c6bc809365132625c577b756722",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/highway/sve2-requires-sve.patch",
+      "sha256": "a6ac8fc03645a20ab8fe8f19e4d553f2d436780bd97f134a037862d5ad5cd3e1",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libarchive/archive_string-codepage-cache.patch",
+      "sha256": "d3acd8ebeb6e8528c11e09149cea9b02355795b8c638afb138f27680eee57f42",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libarchive/archive_write_add_filter_gzip.c.patch",
+      "sha256": "0aa7baa1ab897ca5fbd50aa964d185d4d89bcc06d0fc9508696d5f022d6b1116",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libarchive/gzip-verify-trailer.patch",
+      "sha256": "194afe18077d3eb3190bddd4ba41a61927442594c47f2ed3761bb6d2a5aca61d",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libarchive/nonblocking-read.patch",
+      "sha256": "f04f8e7a660c6236627872c78bec67a2c7fed94b5b33008a4ad1d832b9045784",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libarchive/select-registered-only.patch",
+      "sha256": "b05677648a85f905362e18f7398d2f863b0924daa8d9e211052e4d29ceaacc0e",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libarchive/tar-npm-compat.patch",
+      "sha256": "44acdeba7d8548997865c6781cc1aed360ed5e5db3c82b4e174488e099832d95",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libdeflate/bounded-emit.patch",
+      "sha256": "803b533c9e59077001910945ece9f54d5a15ba8a8e20da9f98cc5f56c5982227",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libjpeg-turbo/8bit-only.patch",
+      "sha256": "7564d6c64177c772ebfdf82d8a660c43532196cc00abe7b05f899890bbaa5e15",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libjpeg-turbo/fatal-clears-warning.patch",
+      "sha256": "040d72e5a237658c0bca7651068b81769dbbdbd7d9f8745147890466fbb7bdf5",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libjpeg-turbo/jbun_stubs.c",
+      "sha256": "719b7a7c1639d6fafe5f5a73e519d9866ff9368397f446158b220a66fa998b2a",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libuv/win-pipe-read-req-count-across-callback.patch",
+      "sha256": "c0a24708346af244c0c220d016a3a7f7c5615bbd0f7fb312d5da3f3736d5515e",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libuv/win-poll-abort-with-disconnect.patch",
+      "sha256": "514dd063ce7c02b1d90afe0984941d7d7e583864dca22b524dbdc23594aeb597",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libuv/win-poll-no-reendgame-after-close.patch",
+      "sha256": "25e04f58a65b585eefc5f5ff2cfcf27cf37c244c42cb533de9023ec6c5db35ab",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/libuv/win-poll-rearm-before-callback.patch",
+      "sha256": "e3dac28e8310ed2d598e7d491ffd79251acdea70834ff965b7dce82237bb7365",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lshpack/bss-huff-tables.patch",
+      "sha256": "27891cc90f362bc437eac960ff8c8364726c0044a69104e37b3cf2c34737bc0e",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsqpack/bss-huff-tables.patch",
+      "sha256": "41d4673ebbd97f31c11eb88f55799a47234e7e8fa43f0af6d8710f4c82fe4223",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsqpack/decode-room-for-bytes-in-hand.patch",
+      "sha256": "479fa952e7a8a4bb1bc449e94f0676d39949cd86d7f56569b1ee4246a92b114c",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/abort-error-tickable.patch",
+      "sha256": "b6bac90ce5d3dd491931889029e6a6196540305a0ccd952e03bd18fbbfe1517b",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/allow-no-sni.patch",
+      "sha256": "3a735a95fcffbda9fdbe74337ac23e144c48fb90a332c5c17b30bd841bed1863",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/coalesce-batch-drop.patch",
+      "sha256": "43aa1a69328c57f99cdccfd6815429ad89af495ff2bda5937498fb99e1e19d22",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/connection-close-pns.patch",
+      "sha256": "22661771ed69c4668e25eb6d1a9e9481be0d6e0c43296138924a59f31c05c44c",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/disable-gquic.patch",
+      "sha256": "9ccbbf775d24ba31ffd299da374583e8e5d26c0f89749fdd0fe7865158d067de",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/goaway-accept-uni-streams.patch",
+      "sha256": "380cacdc0ecf1cdfccc27374d5b85fee0dd752736d344e12c0729053572cd737",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/goaway-first-rejected-id.patch",
+      "sha256": "7e26dfea92b8eadfd8936a194ff47d42395008ece87a2cc0ae2176c645b68626",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/goaway-stream-id.patch",
+      "sha256": "d9fc9d760fde0f894a55d36341cf80b5ac5a6cd5cefa359ebd380c0c93ce4baf",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/hash-nested-iter.patch",
+      "sha256": "cfbba2d7088e8fa04a01fed6fbf26467821d33bb7399bbb948ce3c0cca417ab2",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/initial-token-length.patch",
+      "sha256": "c551e0697ec69b44f1ac8efc9881194bc01b9e102c4a30b60c3038b96384196a",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/large-header-block.patch",
+      "sha256": "55ad093556e268c83af9849d925d6be05d162711eae227c26291a25dfef72d84",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/node-quic-accessors.patch",
+      "sha256": "ff8405b761b3a422d802e0930c2bb923fa5239365aec4f6e5c78cfa2690aca05",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/prq-free-returned-conns.patch",
+      "sha256": "26c4ac9700f82d55d932aae57d7a8f8f1efb46dc4b7df875d970d96705172565",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/requeue-unsent-coalesced.patch",
+      "sha256": "03fb250fce1b9a776cd49bd7d8e74e79fc8dd5c828c3d0f5d1efdeba101255e5",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/skip-priority-walk.patch",
+      "sha256": "7ad2270006b7746ca76a829dd0bba667475613e006506ff61a8c6b04dccc081b",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/lsquic/versions-to-string.patch",
+      "sha256": "87baad293c239e444c1be962894ddc6fb7a711d43ead7e656b593d591ba8e577",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/mimalloc/new-oom-hook.patch",
+      "sha256": "5c557597f9b9b6a8f47e49d8bbbc282e8c5201bb6ae8c9dbfb510567147631d6",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/picohttpparser/chunked-decoder.patch",
+      "sha256": "d1df00e5773a02dee72da26764c4547c1316ff34292c65c5882a44311a8e1844",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/rust-argon2/fallible-memory.patch",
+      "sha256": "f010b586107b3c7300348703a71f12fc04936baf2b3fc444c89d51f1baa190aa",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/rust-argon2/legacy-low-memory.patch",
+      "sha256": "253cd46b1759dd8aa0aa3ea25db424dcc611cd1554e27aa5989b2c1f2ed2e88e",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/tinycc/tcc.h.patch",
+      "sha256": "5233fc1dd66f8738a8656b220d4bc3713a83594124dac6a12837ed5a9c277254",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/zlib/clang-cl-arm64.patch",
+      "sha256": "983be313d1a875ef9f328f9ae6cf5d8fae4e77337b400a947fd95fd4ccba5162",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/zlib/inflate-window-size.patch",
+      "sha256": "16a6dc206a3d95a6767821d19a5e174600bf3437a1f39e7d2231177ada142a66",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/zstd/bmi2-probe-once.patch",
+      "sha256": "1814a4325a078d6183962cb09c95154700444cb813198c0e2bcefb1244965f9c",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/zstd/free-workers-before-dictionaries.patch",
+      "sha256": "05509e5d9387c751f1794e672b1040ab98c42bdc3d13138aa1ae6e018d40ebe1",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/zstd/literals-buffer-tail.patch",
+      "sha256": "d277fe2134794b695314b3ea2b1654e568b2a198540a3810543b75f09bda6325",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/rust-toolchain.toml",
+      "sha256": "242f0f35398ac408c400d44468eef953ff05b5c1d81f4c03e5358526d1724b2e",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/binary-expectations.ts",
+      "sha256": "f8ed0b0b43bc0aeb7e4e981dd01254e6a9f00ab0f6a43621362e3985e073844a",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/bun.ts",
+      "sha256": "dad682f0e2ab801fd5a32cd7a09f125e2b700491a6cf1b6dff55cd5777bf5bf3",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/ci-images/spec.ts",
+      "sha256": "d4df9295b1ce1cdb50306a5ce8df19a2bd59fcc3950e43e86c7e87fcc8651979",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/compile.ts",
+      "sha256": "78cfb108b57a154e0d2fbaaea0f1e08ff6bf9b7c240090381393f1ca9c6c79f3",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/config.ts",
+      "sha256": "8d2912cc8527ab39dd0ab649262c1dcee3ad44648e49657aeaec94e8488c7e71",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/boringssl.ts",
+      "sha256": "a6e30baa4e06a5f40fc21950beafd9207fe1b6fde72205212f970b92461758b3",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/brotli.ts",
+      "sha256": "bd62d6e4eae1a81ef25bf4452c0ae7a69641bf3c23d6ef24868c2c7f25c7e90b",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/cares.ts",
+      "sha256": "f0b1d6e80340805bb69a728f27d9e08e346e277f62defe3cde0752bff68ad448",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/hdrhistogram.ts",
+      "sha256": "08a08cb15471ab292d90dc5e9a9fde3dc8788c0b07cd40db63dd4fc608d493aa",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/highway.ts",
+      "sha256": "d927250af6e6032abe8ae802dad687726af249d9053a0b59ade34c3ccce236b7",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/index.ts",
+      "sha256": "3f9f9d3efb199ba81939df57a0a7f6a018f6f5e896c2a96c25abfc07e2006108",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libarchive.ts",
+      "sha256": "ff538a68aad100332d8a0f5290160a3ca662f7ab262d35198ab0981aff6aa5eb",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libdeflate.ts",
+      "sha256": "9ea4a0dbbcb2d130d9fcf27ececbcec74e5cf8142a1c4f52c42e11dfd744199b",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libjpeg-turbo.ts",
+      "sha256": "76d302804fcf3049e48e0bff6447ba926698b4ba028b3db3209d33a0a04a643f",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libspng.ts",
+      "sha256": "edbee47fa24adef03bb7d47f56e9224000f2eebf4ffc7de6c617f4d0033ab371",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libuv.ts",
+      "sha256": "41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libwebp.ts",
+      "sha256": "2de96d4330dc32e2dcbc9cdfc7d290fd6c90aedf33dc3734213ce61bb446a1d4",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lolhtml.ts",
+      "sha256": "55a65f08c7a011ab197d4a267fae28e6999d8ee9f86a9288bae3b306de33a4a2",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lshpack.ts",
+      "sha256": "30168e49838fbd392981196ec5682267859d66682338e758c88fa0bffdb35de0",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lsqpack.ts",
+      "sha256": "58cbf200068f219629b473dfc0cc2c446263d42fc21a135d68527eda3c201866",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lsquic.ts",
+      "sha256": "d3408619d6d92c59f32e8e384da5beb9e61a8e5ab4f99301a28b3c4853468972",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/mimalloc.ts",
+      "sha256": "c922c73db7648f6278f8e379469d00855f086b0fe1884616a7f70d0a870403d4",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/nodejs-headers.ts",
+      "sha256": "c5d05cd19b9c5a05b5666c1eb431ff1fe31063c6185a9da313ead19b52b63d85",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/picohttpparser.ts",
+      "sha256": "82dee1151e8190ff6b7df8aa552291394d02aebc16310fc190e655de7894b322",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/README.md",
+      "sha256": "8000d0fce178790cdc9322186264c4b05164913a2d21e07a721412905566abd8",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/rust-argon2.ts",
+      "sha256": "d06bdcb18737fd4c2ac4e0f4d276b5723f924dde527859d1df080315e8e4692a",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/sqlite.ts",
+      "sha256": "891b70a4f59523069c872924f213e9e45977c2713acbe41df8a65656278c8e57",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/tinycc.ts",
+      "sha256": "7d3f78461f57b09707f09e79864a18f2b2a385cac5cb76a2d09dccaa62ff474e",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/webkit.ts",
+      "sha256": "e801ac2b2c0b83767a10e4bf673addda60ff1c4e64d1246c0e442ce22b3c5059",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/zlib.ts",
+      "sha256": "9321ea8a5334b1de06a44ae895626f5d852f46e51383f8ef77d0775e0118e3d9",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/zstd.ts",
+      "sha256": "933838e7a535d7f665cd0fbfbcf10cc9fb0ccc909c60512712cd23571e34ef5a",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/flags.ts",
+      "sha256": "1cc89a51496f85d1ad1bc9bcc0fa2d675f9967901efc5f555a1154467e1abce0",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/rust.ts",
+      "sha256": "e4cacd6ce7e4ffde9188f56df2484b2ebd420f0b1478b4ae7d01961d4032aafb",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/src/base64/Cargo.toml",
+      "sha256": "984c823af9b73811736d4f7a57285b5475aa88d7a08e2161b2f5cfad930b1bb2",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/src/base64/lib.rs",
+      "sha256": "82f45da02fbc96d3cf8d0663895334716d2535abd527c310487baa02354e7e70",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/src/bun_core/build.rs",
+      "sha256": "956fe1424c50af254e8d6005b54ef53caa7c6ab4a7841d4d706d8f5c831e72d2",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/src/bun_core/Cargo.toml",
+      "sha256": "9631b33084d77b0ef123ee00dd549dab7c1e2f950c01efc3175917c0139e72c5",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/src/runtime/Cargo.toml",
+      "sha256": "66d0f42085cc106e28175899a4870add51507d73a02a5282d67b21a889f6530f",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/src/simdutf_sys/bun-simdutf.cpp",
+      "sha256": "e13258772c8d00c127ca35da7781985206fc839b21403ad9f73fdd8ebda21384",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/src/simdutf_sys/Cargo.toml",
+      "sha256": "38f4cabde4cce77c30326614e6054cc86a4d861a71d17f61e0d0ad31c1e57eff",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/src/uws_sys/Cargo.toml",
+      "sha256": "8d08213212987f12f64f772739ea1c8e550b342bbe7fe15400706761dc1f323e",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/src/uws/Cargo.toml",
+      "sha256": "1207b7b381f393d3fd74647eb41269f2997963aa15eefc0b75526c5b4094de98",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/src/wyhash/Cargo.toml",
+      "sha256": "54f409f1934f543b5e996613d55b62b6b8016259c516e2123648fb0c7350ea13",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/.github/scripts/lanes.mjs",
+      "sha256": "d409ddacf9721602a63292b6b7f1292ba95a7e9a2e96dd0fa862c241ef0f4250",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Dockerfile",
+      "sha256": "810f4cd6c09c0548d4902ccdc5db720c627f60045128b6ada5eb35407fbb2a38",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Dockerfile.musl",
+      "sha256": "f375a16eba1811fddbb745e2b25f8d68892d216ea656d4e0169c4b2769f9deff",
+      "classification": "source"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/icu/source.json",
+      "sha256": "e36325676eca93b29751793fbdbc13846a24c775e1e137da5d35956e46158365",
+      "classification": "source"
+    }
+  ],
+  "license_and_header_inputs": [
+    {
+      "component": "cares.ts",
+      "repo": "c-ares/c-ares",
+      "pin": "0b88066f79ac9745d6819899f1794df91b73c873",
+      "path": "LICENSE.md",
+      "url": "https://github.com/c-ares/c-ares/blob/0b88066f79ac9745d6819899f1794df91b73c873/LICENSE.md",
+      "sha256": "460f5e768fda3752ca2169a95df062578a10fb126bfd65f3b9b1a1bed2f84807",
+      "bytes": 1211,
+      "classification": "complete_text",
+      "retrieval": "official GitHub contents API after raw404",
+      "git_blob_sha1": "910ddded5c7a698cbf42c4819d24850aff72d744"
+    },
+    {
+      "component": "libwebp.ts",
+      "repo": "webmproject/libwebp",
+      "pin": "b7e29b9d75bd31422b00c2a446d49d7af06c328d",
+      "path": "COPYING",
+      "url": "https://github.com/webmproject/libwebp/blob/b7e29b9d75bd31422b00c2a446d49d7af06c328d/COPYING",
+      "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf",
+      "bytes": 1496,
+      "classification": "complete_text",
+      "retrieval": "official GitHub contents API after raw404",
+      "git_blob_sha1": "7a6f99547d4d6b4c5e6d5321acfaeba313e08de3"
+    },
+    {
+      "component": "libdeflate.ts",
+      "repo": "ebiggers/libdeflate",
+      "pin": "92e6a0db9fa848d742f9eb286c92afc60f2c3dda",
+      "path": "COPYING",
+      "url": "https://raw.githubusercontent.com/ebiggers/libdeflate/92e6a0db9fa848d742f9eb286c92afc60f2c3dda/COPYING",
+      "sha256": "4ad69099cb4374836fd27583d9991e2838cd86b6e4666ab26b2d32582c91e73a",
+      "bytes": 1078,
+      "classification": "complete_text"
+    },
+    {
+      "component": "zstd.ts",
+      "repo": "facebook/zstd",
+      "pin": "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+      "path": "COPYING",
+      "url": "https://raw.githubusercontent.com/facebook/zstd/f8745da6ff1ad1e7bab384bd1f9d742439278e99/COPYING",
+      "sha256": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505",
+      "bytes": 18091,
+      "classification": "complete_text"
+    },
+    {
+      "component": "zstd.ts",
+      "repo": "facebook/zstd",
+      "pin": "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/facebook/zstd/f8745da6ff1ad1e7bab384bd1f9d742439278e99/LICENSE",
+      "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+      "bytes": 1549,
+      "classification": "complete_text"
+    },
+    {
+      "component": "GCC13.1.0-upstream-texts-only",
+      "repo": "gcc-mirror/gcc",
+      "pin": "cc035c5d8672f87dc8c2756d9f8367903aa72d93",
+      "path": "COPYING.RUNTIME",
+      "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/cc035c5d8672f87dc8c2756d9f8367903aa72d93/COPYING.RUNTIME",
+      "sha256": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+      "bytes": 3324,
+      "classification": "complete_text"
+    },
+    {
+      "component": "GCC13.1.0-upstream-texts-only",
+      "repo": "gcc-mirror/gcc",
+      "pin": "cc035c5d8672f87dc8c2756d9f8367903aa72d93",
+      "path": "COPYING3",
+      "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/cc035c5d8672f87dc8c2756d9f8367903aa72d93/COPYING3",
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+      "bytes": 35147,
+      "classification": "complete_text"
+    },
+    {
+      "component": "GCC13.1.0-upstream-texts-only",
+      "repo": "gcc-mirror/gcc",
+      "pin": "cc035c5d8672f87dc8c2756d9f8367903aa72d93",
+      "path": "libatomic/load_n.c",
+      "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/cc035c5d8672f87dc8c2756d9f8367903aa72d93/libatomic/load_n.c",
+      "sha256": "742a3138f9d4dff1a8b78c9eda81ebb1ea386da5505b9b887e285da8e27505f0",
+      "bytes": 3266,
+      "classification": "source_header"
+    },
+    {
+      "component": "GCC13.1.0-upstream-texts-only",
+      "repo": "gcc-mirror/gcc",
+      "pin": "cc035c5d8672f87dc8c2756d9f8367903aa72d93",
+      "path": "libgcc/libgcc2.c",
+      "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/cc035c5d8672f87dc8c2756d9f8367903aa72d93/libgcc/libgcc2.c",
+      "sha256": "97d364b0d74d6bf073eb3829ab12884ce243c68af8f7601d84baade12ee15599",
+      "bytes": 55415,
+      "classification": "source_header"
+    },
+    {
+      "component": "brotli.ts",
+      "repo": "google/brotli",
+      "pin": "db24a98aed38a16de78cc05ca15cdd8dc2a0d92d",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/google/brotli/db24a98aed38a16de78cc05ca15cdd8dc2a0d92d/LICENSE",
+      "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+      "bytes": 1084,
+      "classification": "complete_text"
+    },
+    {
+      "component": "highway.ts",
+      "repo": "google/highway",
+      "pin": "2607d3b5b0113992fe84d3848859eae13b3b52c1",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/google/highway/2607d3b5b0113992fe84d3848859eae13b3b52c1/LICENSE",
+      "sha256": "e340270d4f64384569a91d546acb5b094d69ce47f0c015db77abb74dc6f815af",
+      "bytes": 20785,
+      "classification": "complete_text"
+    },
+    {
+      "component": "picohttpparser",
+      "repo": "h2o/picohttpparser",
+      "pin": "f4d94b48b31e0abae029ebeafcfd9ca0680ede58",
+      "path": "picohttpparser.c",
+      "url": "https://raw.githubusercontent.com/h2o/picohttpparser/f4d94b48b31e0abae029ebeafcfd9ca0680ede58/picohttpparser.c",
+      "sha256": "ddada2e27e9010f678a68a93a08fc13dee32178cc497b602322d80900eb94044",
+      "bytes": 28113,
+      "classification": "source_header"
+    },
+    {
+      "component": "picohttpparser",
+      "repo": "h2o/picohttpparser",
+      "pin": "f4d94b48b31e0abae029ebeafcfd9ca0680ede58",
+      "path": "picohttpparser.h",
+      "url": "https://raw.githubusercontent.com/h2o/picohttpparser/f4d94b48b31e0abae029ebeafcfd9ca0680ede58/picohttpparser.h",
+      "sha256": "1fc9074dd12418b2b91e55ef3a8279bccf8d3577b790dea6f2f908ab2a157f1c",
+      "bytes": 3970,
+      "classification": "source_header"
+    },
+    {
+      "component": "hdrhistogram.ts",
+      "repo": "HdrHistogram/HdrHistogram_c",
+      "pin": "18c7a324383dded1451d15621cd018b0048057d0",
+      "path": "COPYING.txt",
+      "url": "https://raw.githubusercontent.com/HdrHistogram/HdrHistogram_c/18c7a324383dded1451d15621cd018b0048057d0/COPYING.txt",
+      "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+      "bytes": 7048,
+      "classification": "complete_text"
+    },
+    {
+      "component": "hdrhistogram.ts",
+      "repo": "HdrHistogram/HdrHistogram_c",
+      "pin": "18c7a324383dded1451d15621cd018b0048057d0",
+      "path": "LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/HdrHistogram/HdrHistogram_c/18c7a324383dded1451d15621cd018b0048057d0/LICENSE.txt",
+      "sha256": "93a583ec58cd981232ec6fab797ff6f17f350c97b83ae0700b2d9350c91028af",
+      "bytes": 2208,
+      "classification": "complete_text"
+    },
+    {
+      "component": "libarchive.ts",
+      "repo": "libarchive/libarchive",
+      "pin": "27cbc7827172698143e440801fc0ba39ccb4f1f5",
+      "path": "COPYING",
+      "url": "https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/COPYING",
+      "sha256": "30e556b3959e3985d66efefec5eaac51d4995053caa1d3cffe6eb916f146f229",
+      "bytes": 3089,
+      "classification": "complete_text"
+    },
+    {
+      "component": "libarchive-per-file",
+      "repo": "libarchive/libarchive",
+      "pin": "27cbc7827172698143e440801fc0ba39ccb4f1f5",
+      "path": "libarchive/archive_blake2_impl.h",
+      "url": "https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_blake2_impl.h",
+      "sha256": "2e285a36ccb7c41078514d31585a625c646dd233c940f90f698243ac915f425c",
+      "bytes": 4231,
+      "classification": "source_header"
+    },
+    {
+      "component": "libarchive-per-file",
+      "repo": "libarchive/libarchive",
+      "pin": "27cbc7827172698143e440801fc0ba39ccb4f1f5",
+      "path": "libarchive/archive_blake2.h",
+      "url": "https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_blake2.h",
+      "sha256": "23f9d734a79558f0bd8bba5d0b742e65865b6deb003be39cea8ba8806de321bb",
+      "bytes": 6558,
+      "classification": "source_header"
+    },
+    {
+      "component": "libarchive-per-file",
+      "repo": "libarchive/libarchive",
+      "pin": "27cbc7827172698143e440801fc0ba39ccb4f1f5",
+      "path": "libarchive/archive_blake2s_ref.c",
+      "url": "https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_blake2s_ref.c",
+      "sha256": "bd4217c21aa970cea07fb0a1209fa5370daa2935927b7273317bfbe715e003ca",
+      "bytes": 9716,
+      "classification": "source_header"
+    },
+    {
+      "component": "libarchive-per-file",
+      "repo": "libarchive/libarchive",
+      "pin": "27cbc7827172698143e440801fc0ba39ccb4f1f5",
+      "path": "libarchive/archive_blake2sp_ref.c",
+      "url": "https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_blake2sp_ref.c",
+      "sha256": "c3891562aa2e1bd043a71a0c7f0cca46378644e384cd65f078efd1d3ea363631",
+      "bytes": 9363,
+      "classification": "source_header"
+    },
+    {
+      "component": "libarchive-per-file",
+      "repo": "libarchive/libarchive",
+      "pin": "27cbc7827172698143e440801fc0ba39ccb4f1f5",
+      "path": "libarchive/archive_read_support_filter_compress.c",
+      "url": "https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_read_support_filter_compress.c",
+      "sha256": "9cd45ac0ec6f498db1c6d5c9af28ac4788322526c451c33856e8f72e49d4cd9c",
+      "bytes": 13469,
+      "classification": "source_header"
+    },
+    {
+      "component": "libarchive-per-file",
+      "repo": "libarchive/libarchive",
+      "pin": "27cbc7827172698143e440801fc0ba39ccb4f1f5",
+      "path": "libarchive/archive_write_add_filter_compress.c",
+      "url": "https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_write_add_filter_compress.c",
+      "sha256": "f0df99ae10b089dfe052fe40d75937d8ad6c442becb024542cefd55686be5f38",
+      "bytes": 13122,
+      "classification": "source_header"
+    },
+    {
+      "component": "libjpeg-turbo.ts",
+      "repo": "libjpeg-turbo/libjpeg-turbo",
+      "pin": "c85e6b905bf237038faa936dab160ebfc5da0344",
+      "path": "LICENSE.md",
+      "url": "https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/c85e6b905bf237038faa936dab160ebfc5da0344/LICENSE.md",
+      "sha256": "ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579",
+      "bytes": 6077,
+      "classification": "complete_text"
+    },
+    {
+      "component": "libjpeg-turbo.ts",
+      "repo": "libjpeg-turbo/libjpeg-turbo",
+      "pin": "c85e6b905bf237038faa936dab160ebfc5da0344",
+      "path": "README.ijg",
+      "url": "https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/c85e6b905bf237038faa936dab160ebfc5da0344/README.ijg",
+      "sha256": "75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6",
+      "bytes": 12799,
+      "classification": "complete_text"
+    },
+    {
+      "component": "lshpack.ts",
+      "repo": "litespeedtech/ls-hpack",
+      "pin": "cf0f70dd10b352194c97448eb5d00b4aa484f531",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/litespeedtech/ls-hpack/cf0f70dd10b352194c97448eb5d00b4aa484f531/LICENSE",
+      "sha256": "0490f9666828ad1b6b5503102e7ebbe491451b7174511f3b6255caa967caf955",
+      "bytes": 1090,
+      "classification": "complete_text"
+    },
+    {
+      "component": "lsqpack.ts",
+      "repo": "litespeedtech/ls-qpack",
+      "pin": "91567706c41c0d97ab8dc576873ecd472d7869fa",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/litespeedtech/ls-qpack/91567706c41c0d97ab8dc576873ecd472d7869fa/LICENSE",
+      "sha256": "bf66df64b9819a4f2b7093332e35111f16a1c013180b2c30dd456f682a9c63fd",
+      "bytes": 1090,
+      "classification": "complete_text"
+    },
+    {
+      "component": "lsquic.ts",
+      "repo": "litespeedtech/lsquic",
+      "pin": "f52c00172e04f9b889ab9e28d21e5d1805133cfb",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/litespeedtech/lsquic/f52c00172e04f9b889ab9e28d21e5d1805133cfb/LICENSE",
+      "sha256": "9bc22643b3ea2b55c547c83e332253d04ba3df4f26696091e6fa9f7a1ccc65ef",
+      "bytes": 1090,
+      "classification": "complete_text"
+    },
+    {
+      "component": "lsquic.ts",
+      "repo": "litespeedtech/lsquic",
+      "pin": "f52c00172e04f9b889ab9e28d21e5d1805133cfb",
+      "path": "LICENSE.chrome",
+      "url": "https://raw.githubusercontent.com/litespeedtech/lsquic/f52c00172e04f9b889ab9e28d21e5d1805133cfb/LICENSE.chrome",
+      "sha256": "85d5dcb0d30ea89fa5922451957ff2a1a2c3c24f1ad2bb9ab23b5d6080763fc9",
+      "bytes": 1618,
+      "classification": "complete_text"
+    },
+    {
+      "component": "LLVM19.1.0-fallback-pinned-commit",
+      "repo": "llvm/llvm-project",
+      "pin": "a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4",
+      "path": "libcxxabi/LICENSE.TXT",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4/libcxxabi/LICENSE.TXT",
+      "sha256": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c",
+      "bytes": 16706,
+      "classification": "complete_text"
+    },
+    {
+      "component": "LLVM19.1.0-fallback-pinned-commit",
+      "repo": "llvm/llvm-project",
+      "pin": "a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4",
+      "path": "libcxxabi/src/cxa_thread_atexit.cpp",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4/libcxxabi/src/cxa_thread_atexit.cpp",
+      "sha256": "c7c563078dcaf2cd9a55052bac6eee82b511448f1590ce652962c4d7e39bfb81",
+      "bytes": 5067,
+      "classification": "source_header"
+    },
+    {
+      "component": "Node26.3.0-headers-only",
+      "repo": "nodejs/node",
+      "pin": "b7e6a5d37e7a14ef0f2cc95214b95d66c4081415",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/nodejs/node/b7e6a5d37e7a14ef0f2cc95214b95d66c4081415/LICENSE",
+      "sha256": "148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5",
+      "bytes": 157606,
+      "classification": "complete_text"
+    },
+    {
+      "component": "boringssl.ts",
+      "repo": "oven-sh/boringssl",
+      "pin": "fe703e9faa3bfd22b04eb192066856557b7e015c",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/oven-sh/boringssl/fe703e9faa3bfd22b04eb192066856557b7e015c/LICENSE",
+      "sha256": "827c8d8fc207c2392794eef9e00fe246f9f61fdcc132556c275be3dd8c3cd97f",
+      "bytes": 13115,
+      "classification": "complete_text"
+    },
+    {
+      "component": "Bun-in-tree",
+      "repo": "oven-sh/bun",
+      "pin": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "path": "packages/bun-usockets/LICENSE",
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-usockets/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357,
+      "classification": "complete_text"
+    },
+    {
+      "component": "Bun-in-tree",
+      "repo": "oven-sh/bun",
+      "pin": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "path": "packages/bun-uws/LICENSE",
+      "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-uws/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "bytes": 11357,
+      "classification": "complete_text"
+    },
+    {
+      "component": "libuv.ts",
+      "repo": "oven-sh/libuv",
+      "pin": "8023581113b276e7c1aee3f82da57ca0893faab1",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/oven-sh/libuv/8023581113b276e7c1aee3f82da57ca0893faab1/LICENSE",
+      "sha256": "16de0c32b265cb7d46a6d3bd614f259dd4d693a5e26b3407b04aae8d73041f0c",
+      "bytes": 1079,
+      "classification": "complete_text"
+    },
+    {
+      "component": "libuv.ts",
+      "repo": "oven-sh/libuv",
+      "pin": "8023581113b276e7c1aee3f82da57ca0893faab1",
+      "path": "LICENSE-docs",
+      "url": "https://raw.githubusercontent.com/oven-sh/libuv/8023581113b276e7c1aee3f82da57ca0893faab1/LICENSE-docs",
+      "sha256": "cce5d01fa4a83b794271bd2c28cffdf99afd43c803e6ddefddae39b591ea7448",
+      "bytes": 18652,
+      "classification": "complete_text"
+    },
+    {
+      "component": "libuv.ts",
+      "repo": "oven-sh/libuv",
+      "pin": "8023581113b276e7c1aee3f82da57ca0893faab1",
+      "path": "LICENSE-extra",
+      "url": "https://raw.githubusercontent.com/oven-sh/libuv/8023581113b276e7c1aee3f82da57ca0893faab1/LICENSE-extra",
+      "sha256": "262c44bd2cdba037e6d2a82fba15f5800d292bc993a6f5d6b6ea487744d02836",
+      "bytes": 1603,
+      "classification": "complete_text"
+    },
+    {
+      "component": "lolhtml.ts",
+      "repo": "oven-sh/lol-html",
+      "pin": "725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/oven-sh/lol-html/725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e/LICENSE",
+      "sha256": "e4ddaa9d7391bb9536fcb8c59b570a8b85a0bf6da54df5b3b26f098f6f99c9cc",
+      "bytes": 1487,
+      "classification": "complete_text"
+    },
+    {
+      "component": "mimalloc.ts",
+      "repo": "oven-sh/mimalloc",
+      "pin": "92ef6587c57b262f6e6abf513f7776a2f8d12aeb",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/oven-sh/mimalloc/92ef6587c57b262f6e6abf513f7776a2f8d12aeb/LICENSE",
+      "sha256": "82ade5d7d9b029044b5fbbc326207fc47c2d44ee4dd71e8a559c36d728217de9",
+      "bytes": 1096,
+      "classification": "complete_text"
+    },
+    {
+      "component": "tinycc.ts",
+      "repo": "oven-sh/tinycc",
+      "pin": "05f0fafaa3be31e31d7b4b5c17dc60f62c991171",
+      "path": "COPYING",
+      "url": "https://raw.githubusercontent.com/oven-sh/tinycc/05f0fafaa3be31e31d7b4b5c17dc60f62c991171/COPYING",
+      "sha256": "512d2d21b6b3384ba64781abb0208a1b87740bc31e2df48e2b206ddb7e4d5779",
+      "bytes": 26428,
+      "classification": "complete_text"
+    },
+    {
+      "component": "WebKit",
+      "repo": "oven-sh/WebKit",
+      "pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "path": "Source/bmalloc/bmalloc/bmalloc.h",
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/bmalloc/bmalloc/bmalloc.h",
+      "sha256": "e88c0e572538ff078aa1eacd192df006705b7351258949ec69e6a8c8d32690e9",
+      "bytes": 17181,
+      "classification": "source_header"
+    },
+    {
+      "component": "WebKit",
+      "repo": "oven-sh/WebKit",
+      "pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "path": "Source/JavaScriptCore/COPYING.LIB",
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/JavaScriptCore/COPYING.LIB",
+      "sha256": "5094ecb9c9dcd0eadc34f3c11511d9b5535063032bc150164ecd1a5d5a445547",
+      "bytes": 25584,
+      "classification": "complete_text"
+    },
+    {
+      "component": "WebKit",
+      "repo": "oven-sh/WebKit",
+      "pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "path": "Source/JavaScriptCore/runtime/JSObject.cpp",
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/JavaScriptCore/runtime/JSObject.cpp",
+      "sha256": "a6f7bfb846789e818e04eb2b0b65010841cc07a49f307b176d8ace1a76b2d90f",
+      "bytes": 249576,
+      "classification": "source_header"
+    },
+    {
+      "component": "WebKit",
+      "repo": "oven-sh/WebKit",
+      "pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "path": "Source/WTF/LICENSE-dragonbox.txt",
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/LICENSE-dragonbox.txt",
+      "sha256": "9bb1036ef8dcb42c59e2a23c9e465f43e75003e06898faf0edd18de662f3ecb8",
+      "bytes": 13858,
+      "classification": "complete_text"
+    },
+    {
+      "component": "WebKit",
+      "repo": "oven-sh/WebKit",
+      "pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "path": "Source/WTF/LICENSE-libc++.txt",
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/LICENSE-libc++.txt",
+      "sha256": "c1938c0e9e90639d1e8f5a7f6bebaab83a3642e0ee44295a4c69934686d0bda8",
+      "bytes": 3493,
+      "classification": "complete_text"
+    },
+    {
+      "component": "WebKit",
+      "repo": "oven-sh/WebKit",
+      "pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "path": "Source/WTF/LICENSE-LLVM.txt",
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/LICENSE-LLVM.txt",
+      "sha256": "f72b120d1385408e9e380acc020756eb6ba1b461d66c328ea67327ba08d7dcfd",
+      "bytes": 12263,
+      "classification": "complete_text"
+    },
+    {
+      "component": "WebKit",
+      "repo": "oven-sh/WebKit",
+      "pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "path": "Source/WTF/LICENSE-simde.txt",
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/LICENSE-simde.txt",
+      "sha256": "75ce0a8c5a7bff42fbd6f8f3b469b518132132c4f4948fb8d02b1ccb5d0df9d8",
+      "bytes": 1077,
+      "classification": "complete_text"
+    },
+    {
+      "component": "WebKit-simdutf",
+      "repo": "oven-sh/WebKit",
+      "pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "path": "Source/WTF/wtf/simdutf/LICENSE-simdutf.txt",
+      "url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/wtf/simdutf/LICENSE-simdutf.txt",
+      "sha256": "fc8dbc04e03ad4efc08a647ffe7f995b811a95bc04c0e85a56d5277c6593fa5f",
+      "bytes": 1059,
+      "classification": "complete_text"
+    },
+    {
+      "component": "libspng.ts",
+      "repo": "randy408/libspng",
+      "pin": "fb768002d4288590083a476af628e51c3f1d47cd",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/randy408/libspng/fb768002d4288590083a476af628e51c3f1d47cd/LICENSE",
+      "sha256": "0622b0794d0fecde47d743f1bb70a03e6fdf082be8e71f39de672ed995d96ff9",
+      "bytes": 1341,
+      "classification": "complete_text"
+    },
+    {
+      "component": "rust-argon2.ts",
+      "repo": "sru-systems/rust-argon2",
+      "pin": "ed81866f163f0c7026aa6fd8388adf37242eb32a",
+      "path": "LICENSE-APACHE",
+      "url": "https://raw.githubusercontent.com/sru-systems/rust-argon2/ed81866f163f0c7026aa6fd8388adf37242eb32a/LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "bytes": 10847,
+      "classification": "complete_text"
+    },
+    {
+      "component": "rust-argon2.ts",
+      "repo": "sru-systems/rust-argon2",
+      "pin": "ed81866f163f0c7026aa6fd8388adf37242eb32a",
+      "path": "LICENSE-MIT",
+      "url": "https://raw.githubusercontent.com/sru-systems/rust-argon2/ed81866f163f0c7026aa6fd8388adf37242eb32a/LICENSE-MIT",
+      "sha256": "26b997d1a1496df49cb1ad2cbe024714cd9126543c18e1bc6c7bbca1b3dc42b6",
+      "bytes": 1101,
+      "classification": "complete_text"
+    },
+    {
+      "component": "ICU78.3",
+      "repo": "unicode-org/icu",
+      "pin": "21d1eb0f306e1141c10931e914dfc038c06121da",
+      "path": "icu4c/LICENSE",
+      "url": "https://raw.githubusercontent.com/unicode-org/icu/21d1eb0f306e1141c10931e914dfc038c06121da/icu4c/LICENSE",
+      "sha256": "1e881ecf2862d01e6e5bc2b861e46886d2a6fb01499c0c508a209a7271b13cf2",
+      "bytes": 10,
+      "classification": "reference",
+      "resolved_path": "LICENSE",
+      "resolved_pin": "21d1eb0f306e1141c10931e914dfc038c06121da"
+    },
+    {
+      "component": "ICU78.3",
+      "repo": "unicode-org/icu",
+      "pin": "21d1eb0f306e1141c10931e914dfc038c06121da",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/unicode-org/icu/21d1eb0f306e1141c10931e914dfc038c06121da/LICENSE",
+      "sha256": "e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af",
+      "bytes": 27718,
+      "classification": "complete_text"
+    },
+    {
+      "component": "zlib.ts",
+      "repo": "zlib-ng/zlib-ng",
+      "pin": "12731092979c6d07f42da27da673a9f6c7b13586",
+      "path": "LICENSE.md",
+      "url": "https://raw.githubusercontent.com/zlib-ng/zlib-ng/12731092979c6d07f42da27da673a9f6c7b13586/LICENSE.md",
+      "sha256": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee",
+      "bytes": 867,
+      "classification": "complete_text"
+    }
+  ],
+  "open_gates": [
+    "Actual target-specific executable object/member/link maps and LTO retention",
+    "Exact source correspondence for Ubuntu gcc-13 patched packages, beyond upstream canonical license texts",
+    "Rust target-selected registry/path graph and Rust standard/compiler-builtins closure",
+    "In-tree ports/polyfills/bundled-code component attribution and copyright completeness",
+    "Selected prebuilt WebKit+ICU archive digests and complete source/modification correspondence",
+    "Bun own MIT copyright/complete-text attribution packaging; root LICENSE.md is a component inventory",
+    "Notice aggregation, complete source/relink material availability+retention, and final artifact-bound provenance"
+  ],
+  "inspection_limits": [
+    "Only selected compiler package members were inspected; archive availability is not actual Bun object/link retention",
+    "The upstream GCC13.1.0 pin for canonical texts does not prove complete Ubuntu-patched source correspondence",
+    "The ICU icu4c/LICENSE pointer must resolve to the complete root LICENSE",
+    "No recursive Rust dependency claim is made before a target build/link map exists",
+    "No release bypass, publication, marketplace approval or native activation is implemented"
+  ],
+  "rebuild_context": {
+    "architecture": "x64",
+    "reported_system_icu": "74.2",
+    "reported_glibc": "2.39",
+    "rust_standard_library": "Source-built by the ongoing Bun graph; do not assume a prebuilt std archive",
+    "status": "Build records reported by the separate rebuild investigator; final link map and arm64 proof pending"
+  }
+}

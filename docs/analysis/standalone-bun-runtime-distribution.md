@@ -26,6 +26,10 @@ These are identities for the inspected upstream archives, not digests of this pr
 
 The pinned upstream inventory also identifies multi-license BoringSSL/libarchive components and zlib/LLVM-exception terms. A complete artifact review must resolve the actual selected component files and include their applicable texts and notices. This report does not conclude that adding a summary notice alone satisfies those terms.
 
+## Bounded native inventory follow-up
+
+The [independent Bun 1.4.5 inventory pass](bun-1.4.5-runtime-inventory-evidence.md) and its [candidate/input manifest](bun-1.4.5-runtime-candidate-inputs.json) record native dependency pins, inspected legal texts, verified GNU compiler package contents and the separate ICU roles. They distinguish declared or selected inputs from actual binary retention and preserve the outstanding source, link-map, relink and arm64 gates. They are not a complete SBOM or a publication approval.
+
 ## Minimum release inventory
 
 Record one entry per actual executable and target architecture. If controller and Browser Host are roles of one executable, record one artifact with both roles, rather than inventing two binaries. Record the authority separately if it is shipped separately.
