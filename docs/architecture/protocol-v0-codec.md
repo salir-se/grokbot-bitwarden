@@ -54,7 +54,9 @@ isolation, core-dump restrictions and canary memory tests remain the Fill Execut
 
 Packet processing enforces a 65,535-byte encoded-frame ceiling, safe integer counters/timestamps,
 16-level CBOR nesting ceiling, exact known shapes, no duplicate keys or trailing CBOR, and no
-unknown application message kinds. Definite CBOR integers, strings, arrays, maps, byte strings,
+unknown application message kinds. Flat application envelopes require literal unescaped ASCII
+field names and enum/base64/hex values; escaped spellings are refused so a hidden duplicate
+discriminator cannot be interpreted differently by peers. Definite CBOR integers, strings, arrays, maps, byte strings,
 booleans and null are supported; tags, floating-point, indefinite values and values outside the
 safe JS integer range are rejected. Validation errors contain only constant protocol error codes.
 A separate outer relay must enforce its own complete JSON WebSocket frame ceiling.

@@ -738,3 +738,20 @@ describe("fixture provenance and secret-buffer ownership", () => {
     token.zeroize();
   });
 });
+
+describe("escaped JSON discriminator regression", () => {
+  test("rejects escaped keys and values instead of overlooking escaped duplicates", () => {
+    // Given: JSON escapes hide conflicting keys or an alternative spelling of a wire value.
+    const frames = [
+      '{"ty\\u0070e":"credential-response","type":"credential-request","encrypted":"AQ=="}',
+      '{"type":"credential-request","encry\\u0070ted":"Ag==","encrypted":"AQ=="}',
+      '{"type":"credential-request","encrypted":"AQ\\u003d\\u003d"}',
+    ];
+
+    // When: each nonliteral envelope reaches the pinned ASCII-only profile.
+    for (const frame of frames) {
+      // Then: every ambiguous or escaped representation is refused with a constant error.
+      code(() => decodeProtocolMessage(new TextEncoder().encode(frame)), "MALFORMED_FRAME");
+    }
+  });
+});

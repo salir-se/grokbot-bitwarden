@@ -150,6 +150,8 @@ export function decodeProtocolMessage(frame: Uint8Array): ProtocolMessage {
   let fields: string[];
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(frame);
+    // Pinned fields and values are literal ASCII enums/base64/hex; escaped spellings are unsupported.
+    if (text.includes("\\")) protocolFailure();
     value = JSON.parse(text);
     // These envelopes are flat, with base64/enum/hex strings only; keys cannot hide in values.
     fields = [...text.matchAll(/"([^"\\]*)"\s*:/g)].map((match) => match[1]!);
