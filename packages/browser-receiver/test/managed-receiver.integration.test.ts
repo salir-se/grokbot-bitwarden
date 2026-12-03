@@ -344,9 +344,10 @@ test("owner opt-out after encrypted release arrival withholds the credential gra
   }
 });
 
-test("encrypted selected-release refusals remain terminal and never become a granted credential", async () => {
-  // Given: actual sealed receiver mappings came from an authorized encrypted managed search.
-  for (const mode of ["deny", "locked", "wrong-origin"] as const) {
+test.each(["deny", "locked", "wrong-origin"] as const)(
+  "encrypted selected-release refusal %s remains terminal and never becomes a granted credential",
+  async (mode) => {
+    // Given: actual sealed receiver mappings came from an authorized encrypted managed search.
     const f = await fixture();
     try {
       const policy = await f.enable();
@@ -424,20 +425,21 @@ test("encrypted selected-release refusals remain terminal and never become a gra
     } finally {
       await f.close();
     }
-  }
-});
+  },
+);
 
-test("metadata cannot disclose any currently held credential through another item, context or cached poll", async () => {
-  // Given: actual encrypted metadata may contain a value that only later becomes known to this receiver.
-  for (const mode of [
-    "password",
-    "username",
-    "host",
-    "cached",
-    "other-context",
-    "staged",
-    "sanitized",
-  ] as const) {
+test.each([
+  "password",
+  "username",
+  "host",
+  "cached",
+  "other-context",
+  "staged",
+  "sanitized",
+] as const)(
+  "metadata disclosure through %s cannot expose a currently held credential",
+  async (mode) => {
+    // Given: actual encrypted metadata may contain a value that only later becomes known to this receiver.
     const f = await fixture(
       mode === "username"
         ? "username"
@@ -516,5 +518,5 @@ test("metadata cannot disclose any currently held credential through another ite
     } finally {
       await f.close();
     }
-  }
-});
+  },
+);

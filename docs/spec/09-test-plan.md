@@ -239,3 +239,19 @@ The owner-selected [browser-default/local-CLI journey](../architecture/browser-s
 | T-BSA-12 | Source-bound compatibility matrix records actual CORS/auth/2FA/KDF/cloud/EU/self-hosted/browser/host results, resource/lifecycle measurements and licensed artifacts; unsupported profiles refuse. No hosted-decryption fallback or KDF downgrade is selected. | BSA-12 / AC-26.12 |
 
 Measure background liveness and false suspensions before selecting heartbeat cadence; five seconds remains a provisional qualification ceiling, not a passed latency claim. Unit/contract fixtures cover bindings and parsers, real local integration covers Worker/DO and source lifecycle, browser tests cover memory/storage/lifecycle and cryptographic release, and actual qualified Grok host E2E covers receiving browser isolation and post-login continuation. Browser events cannot make physical-close revocation instantaneous, and successful website logout is not an acceptance requirement of page closure.
+
+## Independent execution and performance evidence
+
+The owner-selected [test-pyramid execution decision](../adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md)
+requires independent unit, contract, protocol/FUC, integration/Vaultwarden, browser, security canary,
+chaos and load/soak CI jobs, plus separate tooling qualification. All implemented security, refusal,
+canary and recovery cases remain required. The load/soak inventory currently has no implemented suite;
+its visible job does not close load or production latency acceptance.
+
+Acceptance requires every discovered suite to execute exactly once, complete revision-bound lane
+reports, all implemented lanes passing, and the unchanged configured line/function coverage floors
+(at least 85%). Native JUnit metadata supplies an inventory of **every test above 100 ms**. Reports
+retain file/name/status/duration and fixed setup/cleanup phases; coverage artifacts add source hashes
+and numeric function ranges. Raw failure bodies, source text, function names and credential values are excluded. Compare serial same-scope before/after runs and disclose host contention. Named
+browser/DOM matrix cases and clock-controlled controller tests must also pass randomized execution;
+broker cases keep authorities and profiles fresh; DOM/native matrices preserve fresh tabs/contexts and grants inside an owned fixture, and destructive restore uses a separate authority/profile.

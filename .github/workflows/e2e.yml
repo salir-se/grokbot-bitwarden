@@ -1,15 +1,6 @@
 name: E2E
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "packages/**"
-      - "infra/compose.local.yaml"
-      - ".github/workflows/e2e.yml"
-      - "package.json"
-      - "bun.lock"
-      - ".mise.toml"
   pull_request:
     types: [labeled]
   schedule:
@@ -19,13 +10,16 @@ on:
 permissions:
   contents: read
 
+env:
+  MISE_ENV: ci
+
 concurrency:
   group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   e2e:
-    name: E2E (Vaultwarden + Flashwright + Canary)
+    name: E2E (Vaultwarden + Chromium MV3 + Canary)
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-e2e'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -47,6 +41,9 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
 
+      - name: Provision pinned Chrome for Testing for PR-11 E2E
+        uses: ./.github/actions/setup-cft
+
       - name: Start local self-hosted Vaultwarden E2E server
         run: docker compose -f infra/compose.local.yaml up -d --wait
 
@@ -56,3 +53,10 @@ jobs:
       - name: Tear down E2E containers
         if: always()
         run: docker compose -f infra/compose.local.yaml down -v
+
+      - name: Clean up owned Chromium fixture
+        if: always()
+        run: |
+          if [ -n "${CHROMIUM_FIXTURE_DIR:-}" ]; then
+            rm -rf -- "$CHROMIUM_FIXTURE_DIR"
+          fi

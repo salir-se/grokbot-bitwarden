@@ -71,6 +71,22 @@ export interface KeyAuthorityPort {
     generation: number,
   ): Promise<{ revoked: true; generation: number; cleanup_pending: boolean }>;
 }
+interface ControllerTiming {
+  monotonic(): number;
+  delay(milliseconds: number): Promise<void>;
+  repeat(callback: () => Promise<void>, milliseconds: number): () => void;
+}
+const runtimeTiming: ControllerTiming = {
+  monotonic: () => performance.now(),
+  delay: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  repeat(callback, milliseconds) {
+    const timer = setInterval(() => {
+      void callback();
+    }, milliseconds);
+    return () => clearInterval(timer);
+  },
+};
+
 export interface ControllerOptions {
   profile: "local-sealed-v1";
   user_id: string;
@@ -81,6 +97,7 @@ export interface ControllerOptions {
   bridge: ReceiverBridgePort;
   journal(options: RepositoryOptions): { repository: CredentialRepository; close(): void };
   now?: () => number;
+  timing?: Partial<ControllerTiming>;
 }
 type Reply = { ok: boolean; [key: string]: unknown };
 type Tracked = {
@@ -152,6 +169,7 @@ const failure = (error: unknown): Reply => ({
 /** Local production-shaped opaque orchestration. This class has no credential/key unwrap or raw typing API. */
 export class OpaqueController {
   readonly #options: ControllerOptions;
+  readonly #timing: ControllerTiming;
   readonly #journal: { repository: CredentialRepository; close(): void };
   readonly #contexts = new Map<string, OwnerContext>();
   readonly #tracked = new Map<string, Tracked>();
@@ -171,7 +189,7 @@ export class OpaqueController {
   #renewing = false;
   #queued = 0;
   #queue = Promise.resolve();
-  #timer: ReturnType<typeof setInterval> | undefined;
+  #cancelRenewal: (() => void) | undefined;
   constructor(options: ControllerOptions) {
     if (options.profile !== "local-sealed-v1") refuse("FEATURE_UNAVAILABLE");
     try {
@@ -187,6 +205,11 @@ export class OpaqueController {
     )
       refuse();
     this.#options = { ...options };
+    this.#timing = {
+      monotonic: options.timing?.monotonic ?? runtimeTiming.monotonic,
+      delay: options.timing?.delay ?? runtimeTiming.delay,
+      repeat: options.timing?.repeat ?? runtimeTiming.repeat,
+    };
     this.#journal = options.journal({
       relayProfile: "local",
       deniedRetries: {
@@ -364,13 +387,16 @@ export class OpaqueController {
   #markConnected() {
     if (this.#fenced || this.#closed) refuse("NOT_CONNECTED");
     this.#connected = true;
-    this.#timer = setInterval(() => {
-      void this.#renew();
+    this.#cancelRenewal = this.#timing.repeat(async () => {
+      const tasks: Promise<unknown>[] = [this.#renew()];
       if ([...this.#tracked.values()].some((entry) => entry.state === "pending"))
-        void this.#serial(async () => {
-          await this.#pollAll();
-          return { ok: true };
-        });
+        tasks.push(
+          this.#serial(async () => {
+            await this.#pollAll();
+            return { ok: true };
+          }),
+        );
+      await Promise.all(tasks);
     }, 2000);
   }
   async #authority() {
@@ -559,7 +585,7 @@ export class OpaqueController {
     for (let count = 0; count < 24; count++) {
       const current = await this.#discoveryStep(owner, operation_id);
       if (!current.progressed) return current.state;
-      await new Promise((resolve) => setTimeout(resolve, 1));
+      await this.#timing.delay(1);
     }
     refuse("PROTOCOL_ERROR");
   }
@@ -572,7 +598,7 @@ export class OpaqueController {
       await this.#call({ operation: "renewLease", lease });
     } catch {
       this.#fenced = true;
-      clearInterval(this.#timer);
+      this.#cancelRenewal?.();
       void this.#revokeReceiver();
     } finally {
       this.#renewing = false;
@@ -637,7 +663,7 @@ export class OpaqueController {
         const searchBudgetMs = 5000,
           pollIntervalMs = 5;
         const deadline = this.#now() + searchBudgetMs;
-        const monotonicDeadline = performance.now() + searchBudgetMs;
+        const monotonicDeadline = this.#timing.monotonic() + searchBudgetMs;
         const maximumPolls = Math.ceil(searchBudgetMs / pollIntervalMs) + 1;
         let publicationExpiresAt: number | undefined;
         const started = await this.#call({
@@ -650,7 +676,9 @@ export class OpaqueController {
         if (started.operation_id !== operation_id) refuse("PROTOCOL_ERROR");
         for (
           let count = 0;
-          count < maximumPolls && this.#now() < deadline && performance.now() < monotonicDeadline;
+          count < maximumPolls &&
+          this.#now() < deadline &&
+          this.#timing.monotonic() < monotonicDeadline;
           count++
         ) {
           const current = await this.#discoveryStep(owner, operation_id);
@@ -669,7 +697,7 @@ export class OpaqueController {
             if (
               publicationExpiresAt === undefined ||
               this.#now() >= publicationExpiresAt ||
-              performance.now() >= monotonicDeadline
+              this.#timing.monotonic() >= monotonicDeadline
             )
               refuse("FEATURE_UNAVAILABLE");
             return { ...parseDiscoveryOutput(current.state.result) };
@@ -682,7 +710,7 @@ export class OpaqueController {
                 : "FEATURE_UNAVAILABLE",
             );
           }
-          await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+          await this.#timing.delay(pollIntervalMs);
         }
         refuse("USER_CLIENT_OFFLINE");
       }
@@ -917,7 +945,7 @@ export class OpaqueController {
         } catch {
           cleanup_pending = true;
           this.#fenced = true;
-          clearInterval(this.#timer);
+          this.#cancelRenewal?.();
           void this.#revokeReceiver();
         }
         return { ok: true, cancelled: true, cleanup_pending };
@@ -1408,10 +1436,10 @@ export class OpaqueController {
     this.#closed = true;
     this.#fenced = true;
     this.#retryAuthorizations.clear();
-    clearInterval(this.#timer);
+    this.#cancelRenewal?.();
     this.#closing = (async () => {
       await this.#queue;
-      clearInterval(this.#timer);
+      this.#cancelRenewal?.();
       await this.#revokeReceiver();
       await Promise.allSettled([...this.#fillTasks]);
       this.#contexts.clear();

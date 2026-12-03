@@ -11,6 +11,57 @@ All TypeScript/Bun unit, contract, protocol, integration, and security suites ru
 
 ---
 
+## Execution lanes and timing evidence
+
+CI expands one independent job for each of the eight pyramid layers below, plus build/release-tool
+qualification. The existing E2E workflow retains nightly, manual and explicitly labeled runs; main pushes
+use the required pyramid jobs rather than repeating the same browser/security/chaos suites. Every discovered `packages/**/*.test.ts` and `scripts/**/*.test.ts` suite has exactly
+one execution home in [`scripts/test-layers.ts`](../../scripts/test-layers.ts); security assertions remain
+at lower levels too. Matrix jobs do not cancel peers after a failure. The existing required code-check
+joins static checks and every lane, validates complete revision-bound inventories, and applies the
+configured coverage floors to their combined evidence.
+
+| Command | Execution home |
+| --- | --- |
+| `bun run test:unit` | Pure validation, routing, state machines and mocked internal ports |
+| `bun run test:contract` | Wire/schema/golden compatibility without real storage |
+| `bun run test:protocol` | Pinned protocol codec, encrypted fake peer and FUC behavior |
+| `bun run test:integration` | Real SQLite/D1/Worker/process adapters, released AAC and Vaultwarden probes when provisioned |
+| `bun run test:browser` | Real MV3/HTTPS forms, frames, shadow roots and native fill journeys |
+| `bun run test:security` | Browser canary/isolation outcomes and actual offline secret scanners |
+| `bun run test:chaos` | Forced worker/process restart, interrupted transport and recovery outcomes |
+| `bun run test:load` | Load/soak inventory; currently no implemented suite, so no workload evidence |
+| `bun run test:tooling` | Actual build, release and workflow-tool qualification |
+| `bun run test` | Complete serial run with explicitly enforced aggregate line/function coverage floors |
+| `bun run test:report` | Validate all lane artifacts and enforce combined coverage |
+
+Every native JUnit case above **100 ms** appears in `.output/test-performance/<lane>/slow-tests.md`
+and `report.json`; the joined `summary.md` includes every lane. The threshold triggers investigation
+at all levels. Real browser and process tests retain explicit longer budgets. Fixed phase telemetry
+records setup/cleanup separately when available and contains no page data, identifiers or credentials.
+Raw application diagnostics and raw JUnit failure bodies never enter these artifacts. Use direct
+`bun test <file>` for private debugging. Scoped commands accept `--randomize` and `--seed=<number>`.
+
+The complete command runs the same layer entrypoints serially and uses the same CI evidence join, so local verification and independent jobs exercise identical assignments. The complete serial command and final CI join enforce the configured aggregate 85% floors explicitly.
+The native configuration uses the correct plural `lines`/`functions` keys; the old singular keys were
+ignored by pinned Bun. Direct `bun test --coverage` applies Bun's per-file floors. Orchestrated runs use
+a temporary per-file floor of zero and require complete evidence before applying the aggregate floor.
+Coverage accounts for actual repository `packages/` and `scripts/` source (including embedded SQL); temporary programs generated outside the checkout cannot inflate the totals. Line hits union by source location. A test-only, in-process inspector session provides stable function
+byte ranges because native LCOV totals vary with instantiated code paths. Source hashes, exact native
+function counts and hit bounds are validated before the join. The session opens no debugger port and
+reports no source text, function names or runtime values. Real child-process qualification verifies the
+collector against native LCOV, including nested functions and later-file teardown. Missing/failed or
+revision/source-mismatched reports and malformed counts fail the gate. An unimplemented layer is a
+visible coverage gap. See [the execution and coverage decision](../adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md).
+
+Controller timing rules use an injected monotonic clock, polling delay and renewal scheduler in tests;
+production defaults remain unchanged. Broker cases share a relay lifecycle but retain fresh authority,
+peer, ledger, artifact and Chromium profile. DOM/native cases have individual names, fresh targets or
+contexts, counter deltas and explicit completion witnesses. Immutable compiled executables can be
+reused within a test process; native fixture authorities and peers retain their original file-scoped lifecycle; each case uses a fresh context/target/grant, and destructive restore uses an independent fixture.
+
+---
+
 ## Target revision and evidence boundary (2026-12-02)
 
 The [extension profile](../spec/13-extension-autofill-profile.md) moves approved-item Noise decryption and transient memory into the restricted receiver. The host Fill Controller uses only opaque commands/grants/receipts; private CDP can control its worker and trusted metadata but never carries credential values or types passwords. Current secret-bearing stubs remain implementation debt. Historical test reports keep their original scope and do not validate this new target.
@@ -216,12 +267,17 @@ queries (`bun:sqlite` / Cloudflare D1) — is both a correctness and a latency/c
 
 - **Runner & browser harness:** All JS/TS tests use **`bun test`**. Browser E2E tests in
   `packages/e2e-tests` use **Flashwright** against the local `login-lab` HTTPS server.
-- **Workspace quality gate (`bun run check`):** Runs Biome lint/format check, TypeScript typecheck
-  (`tsc --noEmit`), `bun test`, documentation link verification (`scripts/check-docs-links.ts`), and
-  permissive license enforcement (`scripts/check-licenses.ts`).
+- **Workspace quality gate (`bun run verify`):** Runs native Bun formatting and typechecking,
+  every test layer and the aggregate coverage join, documentation/Mermaid validation, permissive
+  license enforcement and SOPS checks. Run `bun run audit` for the separate dependency audit.
 - **Artifacts directory (`.output/`):** All generated test artifacts — coverage reports, Flashwright
   traces/screenshots, canary leak capture dumps, and k6 load/soak summaries — are written strictly to
   the gitignored `.output/` directory so the repository stays clean.
 - **Coverage and security gates:** Deployable services/workers enforce coverage thresholds in CI while
   `T-SEC-01..19` and `bun audit --audit-level=critical` act as hard release blockers
   ([ADR-0012](../adr/0012-github-actions-cicd-and-release-cycle.md)).
+
+
+Compiled test executables live in scratch owned by the outer runner and are removed after the child
+exits, including failed runs. Direct `bun test` calls use explicit per-file `afterAll` cleanup. Bun's
+test runner skips process-exit listeners, so those listeners cannot own this cleanup.

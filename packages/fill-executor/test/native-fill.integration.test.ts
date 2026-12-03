@@ -1,16 +1,17 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { createConnectionId, ERROR_CODES } from "@salir/gbb-common";
 
+import { recordTestPhase } from "../../../scripts/test/performance.ts";
 import { startLocalWrangler } from "../../../scripts/test/wrangler-harness.ts";
 import { buildReceiver } from "../../browser-receiver/build.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
-import { buildController } from "../build.ts";
 import { controllerCommand } from "../src/clients.ts";
+import { cleanupCompiledFixtures, compiledFixture } from "./compiled-fixture.ts";
 import { managedProcess } from "./process-fixture.ts";
 import { startWirePeer } from "./wire-peer.ts";
 
@@ -43,7 +44,8 @@ const fixedError = (value: unknown) =>
 const fixedEnum = (value: unknown, allowed: string[]) =>
   typeof value === "string" && allowed.includes(value) ? value : "none-or-invalid";
 
-test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms without a credential-bearing host API", async () => {
+async function nativeFillFixture() {
+  const started = performance.now();
   // Given: three standalone roles, a real local Worker relay, a TLS-verified managed browser and randomized test-only logins.
   const root = await mkdtemp(join(tmpdir(), "gbb-native-fill-"));
   const lab = await startHttpsLoginLab();
@@ -61,20 +63,21 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
           JSON.stringify({ scenario, code: fixedError(outcome.error?.code), phases: fillTrace }),
       );
   };
+  const cleanup = async () => {
+    const started = performance.now();
+    for (const child of processes.reverse()) await shutdown(child).catch(() => child.stop());
+    await faultProxy?.stop(true);
+    peer?.stop();
+    await relay?.stop();
+    await lab.stop();
+    await rm(root, { recursive: true, force: true });
+    recordTestPhase("native-fill.cleanup", performance.now() - started);
+  };
   try {
     const runtime = join(root, "empty-cwd");
     await mkdir(runtime, { mode: 0o700 });
-    const binary = await buildController(join(root, "controller"));
-    const authorityBinary = join(root, "authority");
-    expect(
-      (
-        await Bun.build({
-          entrypoints: [resolve("packages/key-authority/src/cli.ts")],
-          target: "bun",
-          compile: { outfile: authorityBinary },
-        })
-      ).success,
-    ).toBe(true);
+    const binary = await compiledFixture("controller");
+    const authorityBinary = await compiledFixture("authority");
     const configuration = join(root, "relay.toml");
     await writeFile(
       configuration,
@@ -166,8 +169,7 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
       controller_id: "compiled-controller-fill",
     });
     expect(enrollment.ok).toBe(true);
-    let dropReceipts = false,
-      corruptPermit = false;
+    const faults = { dropReceipts: false, corruptPermit: false };
     const proxySocket = join(root, "broker-proxy.sock");
     faultProxy = Bun.serve({
       unix: proxySocket,
@@ -175,7 +177,7 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
         try {
           const envelope = (await request.json()) as { command: Record<string, any> };
           hostWire.push(JSON.stringify(envelope));
-          if (corruptPermit && envelope.command.operation === "fillGrantedLogin") {
+          if (faults.corruptPermit && envelope.command.operation === "fillGrantedLogin") {
             const signature = envelope.command.permit.signature as string;
             envelope.command.permit.signature =
               (signature[0] === "A" ? "B" : "A") + signature.slice(1);
@@ -227,7 +229,7 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
             if (fillTrace.length > 16) fillTrace.shift();
           }
           if (
-            dropReceipts &&
+            faults.dropReceipts &&
             ["fillGrantedLogin", "cleanupFill"].includes(String(envelope.command.operation))
           )
             return Response.json(
@@ -279,19 +281,107 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
       production: false,
     });
 
-    // When: each independently managed page requests the same connection's released item and fills only inside the receiver.
-    for (const [index, path] of [
-      "standard",
-      "ajax",
-      "spa",
-      "username",
-      "attribute",
-      "same-frame",
-      "open-shadow",
-      "open-shadow-nested",
-      "same-frame-shadow",
-      "open-shadow-frame",
-    ].entries()) {
+    recordTestPhase("native-fill.setup", performance.now() - started);
+    return {
+      root,
+      lab,
+      processes,
+      ordinary,
+      peer,
+      hostWire,
+      fillTrace,
+      browser,
+      authority,
+      binary,
+      runtime,
+      user_id,
+      connection_id,
+      offered,
+      provision,
+      nativeConfiguration,
+      command,
+      requireSuccessfulFill,
+      faults,
+      cleanup,
+      controller,
+      async checkCanaries() {
+        // And: ordinary results/logs/application files exclude sample values, notes, raw IDs and pairing keys.
+        const sample = [
+          provision.psk,
+          peer!.credential.username,
+          peer!.credential.password,
+          peer!.credential.notes,
+          peer!.credential.credentialId,
+        ];
+        const logs = processes.map((child) => child.logs());
+        const files = await readdir(join(root, "controller-state"));
+        for (const value of sample) {
+          expect(JSON.stringify({ ordinary, logs, hostWire }).includes(value)).toBe(false);
+          for (const name of files.filter((name) => /^metadata\.sqlite(?:-wal|-shm)?$/.test(name)))
+            expect(
+              (await readFile(join(root, "controller-state", name))).includes(Buffer.from(value)),
+            ).toBe(false);
+        }
+      },
+    };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
+describe("compiled local receiver-only fill journeys", () => {
+  let f: Awaited<ReturnType<typeof nativeFillFixture>>;
+  beforeAll(async () => {
+    f = await nativeFillFixture();
+  }, 30000);
+  afterEach(async () => {
+    if (!f) return;
+    try {
+      await f.checkCanaries();
+    } finally {
+      f.faults.corruptPermit = false;
+      f.faults.dropReceipts = false;
+    }
+  });
+  afterAll(async () => {
+    try {
+      await f?.cleanup();
+    } finally {
+      cleanupCompiledFixtures();
+    }
+  });
+
+  test.each([
+    "standard",
+    "ajax",
+    "spa",
+    "username",
+    "attribute",
+    "same-frame",
+    "open-shadow",
+    "open-shadow-nested",
+    "same-frame-shadow",
+    "open-shadow-frame",
+  ])(
+    "fills %s through standalone roles without a credential-bearing host API",
+    async (path) => {
+      // Given: a new browser context has its own target and independently approved grant.
+      const {
+        lab,
+        fillTrace,
+        browser,
+        user_id,
+        connection_id,
+        offered,
+        command,
+        requireSuccessfulFill,
+        controller,
+      } = f;
+      const index = crypto.randomUUID();
+      const matchingBefore = lab.counters.matchingPosts;
+      const usernameBefore = lab.counters.usernamePosts;
+      const passwordBefore = lab.counters.passwordPosts;
       const scope = {
         conversation_id: "conversation-fill",
         agent_id: "agent-fill",
@@ -325,6 +415,7 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
         () => command({ operation: "status", context_ref, entry_id }),
         (value) => value.state === "granted",
       );
+      // When: the approved grant fills only its independently bound target.
       const postsBefore = lab.counters.posts;
       const fill = () =>
         command({
@@ -356,28 +447,39 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
         const status = await command({ operation: "status", context_ref, entry_id });
         expect(status).toMatchObject({ state: "consumed", expires_at: granted.expires_at });
       }
-    }
-    expect(lab.counters.matchingPosts).toBe(8);
-    expect(lab.counters.usernamePosts).toBe(1);
-    expect(lab.counters.passwordPosts).toBe(1);
-    expect(lab.counters.crossOriginPosts).toBe(0);
-    const unsafeInput = lab.counters.input,
-      unsafePosts = lab.counters.posts,
-      requestsBeforeUnsafe = peer.requests.length;
-    for (const [index, path] of [
-      "cross-frame",
-      "same-frame-hidden",
-      "same-frame-offscreen",
-      "same-frame-covered",
-      "same-frame-cross-overlay",
-      "same-frame-ambiguous",
-      "same-frame-focus",
-      "same-frame-transform",
-      "open-shadow-hidden",
-      "open-shadow-covered",
-      "open-shadow-wide",
-      "closed-shadow",
-    ].entries()) {
+      expect(lab.counters.matchingPosts).toBe(
+        matchingBefore + (path === "username" || path === "attribute" ? 0 : 1),
+      );
+      expect(lab.counters.usernamePosts).toBe(usernameBefore + (path === "username" ? 1 : 0));
+      expect(lab.counters.passwordPosts).toBe(passwordBefore + (path === "username" ? 1 : 0));
+      expect(lab.counters.crossOriginPosts).toBe(0);
+    },
+    15000,
+  );
+
+  test.each([
+    "cross-frame",
+    "same-frame-hidden",
+    "same-frame-offscreen",
+    "same-frame-covered",
+    "same-frame-cross-overlay",
+    "same-frame-ambiguous",
+    "same-frame-focus",
+    "same-frame-transform",
+    "open-shadow-hidden",
+    "open-shadow-covered",
+    "open-shadow-wide",
+    "closed-shadow",
+  ])(
+    "refuses unsafe %s before approval or input through standalone roles",
+    async (path) => {
+      // Given: an unsupported target belongs to a fresh independent browser context.
+      const { lab, peer, browser, user_id, connection_id, offered } = f;
+      const index = crypto.randomUUID();
+      const unsafeInput = lab.counters.input,
+        unsafePosts = lab.counters.posts;
+      const requestsBeforeUnsafe = peer.requests.length;
+      // When: trusted management attempts to create that target.
       const context = {
         user_id,
         connection_id,
@@ -389,11 +491,17 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
       expect(
         await browser.command("createFillTarget", { context, url: lab.origin + "/" + path }),
       ).toMatchObject({ ok: false });
-    }
-    expect(lab.counters.input).toBe(unsafeInput);
-    expect(lab.counters.posts).toBe(unsafePosts);
-    expect(peer.requests).toHaveLength(requestsBeforeUnsafe);
+      // Then: no credential request, input or submission occurred.
+      expect(lab.counters.input).toBe(unsafeInput);
+      expect(lab.counters.posts).toBe(unsafePosts);
+      expect(peer.requests).toHaveLength(requestsBeforeUnsafe);
+    },
+    15000,
+  );
 
+  test("rejects an altered authority permit before any receiver input", async () => {
+    // Given: a fresh context owns a real approved receiver item.
+    const { lab, browser, user_id, connection_id, offered, command, controller } = f;
     // When: a transport fault changes an actual authority permit, the real receiver refuses it before input.
     const faultScope = {
       conversation_id: "conversation-fill",
@@ -429,7 +537,7 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
     );
     const inputBeforeFault = lab.counters.input,
       postsBeforeFault = lab.counters.posts;
-    corruptPermit = true;
+    f.faults.corruptPermit = true;
     expect(
       await command({
         operation: "fill",
@@ -437,128 +545,136 @@ test("compiled local roles fill genuine HTTPS native, AJAX and multi-step forms 
         input: { entry_id: faultEntry, site: lab.origin + "/standard" },
       }),
     ).toMatchObject({ ok: false, error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" } });
-    corruptPermit = false;
+    f.faults.corruptPermit = false;
+    // Then: the tampered permit causes neither input nor submission.
     expect(lab.counters.input).toBe(inputBeforeFault);
     expect(lab.counters.posts).toBe(postsBeforeFault);
+  }, 15000);
 
-    // And: restoring only an actual app snapshot from before an acknowledged-but-lost action cannot erase independent uncertainty.
-    const restoreScope = {
-      conversation_id: "conversation-fill",
-      agent_id: "agent-fill",
-      browser_id: "browser-restore",
-    };
-    const restoreContext = {
-      user_id,
-      connection_id,
-      ...restoreScope,
-      receiver_epoch: offered.offer.receiver_epoch,
-    };
-    const restoreOwner = await controller.command("openContext", { context: restoreScope });
-    expect(
-      await browser.command("createFillTarget", {
-        context: restoreContext,
-        url: lab.origin + "/standard",
-      }),
-    ).toMatchObject({ ok: true });
-    const restoreRequest = await command({
-      operation: "request",
-      context_ref: restoreOwner.context_ref,
-      input: { goal: "Sign in", logins: [{ website: lab.origin, reason: "Local restore proof" }] },
-    });
-    const restoreEntry = (restoreRequest.grants as Array<{ entry_id: string }>)[0]!.entry_id;
-    await until(
-      () =>
-        command({
-          operation: "status",
-          context_ref: restoreOwner.context_ref,
-          entry_id: restoreEntry,
+  test("restoring an application snapshot preserves independent lost-receipt uncertainty", async () => {
+    // Given: destructive journal recovery owns a separate authority, receiver and standalone processes.
+    const f = await nativeFillFixture();
+    try {
+      const {
+        root,
+        lab,
+        processes,
+        ordinary,
+        peer,
+        browser,
+        binary,
+        runtime,
+        user_id,
+        connection_id,
+        offered,
+        nativeConfiguration,
+        command,
+        controller,
+      } = f;
+      // And: restoring only an actual app snapshot from before an acknowledged-but-lost action cannot erase independent uncertainty.
+      const restoreScope = {
+        conversation_id: "conversation-fill",
+        agent_id: "agent-fill",
+        browser_id: "browser-restore",
+      };
+      const restoreContext = {
+        user_id,
+        connection_id,
+        ...restoreScope,
+        receiver_epoch: offered.offer.receiver_epoch,
+      };
+      const restoreOwner = await controller.command("openContext", { context: restoreScope });
+      expect(
+        await browser.command("createFillTarget", {
+          context: restoreContext,
+          url: lab.origin + "/standard",
         }),
-      (value) => value.state === "granted",
-    );
-    const appPath = join(root, "controller-state/metadata.sqlite");
-    const reader = new Database(appPath, { readonly: true });
-    const beforeFill = reader.serialize();
-    reader.close();
-    const postsBeforeLostReceipt = lab.counters.posts;
-    dropReceipts = true;
-    expect(
-      await command({
-        operation: "fill",
+      ).toMatchObject({ ok: true });
+      const restoreRequest = await command({
+        operation: "request",
         context_ref: restoreOwner.context_ref,
-        input: { entry_id: restoreEntry, site: lab.origin + "/standard" },
-      }),
-    ).toMatchObject({ ok: false, error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" } });
-    expect(lab.counters.posts).toBe(postsBeforeLostReceipt + 1);
-    await shutdown(controller);
-    await rm(appPath + "-wal", { force: true });
-    await rm(appPath + "-shm", { force: true });
-    await writeFile(appPath, beforeFill);
-    await rm(join(root, "controller.sock"), { force: true });
-    const restored = managedProcess(
-      binary,
-      [
-        "start",
-        "--local",
-        "--state-dir",
-        join(root, "controller-state"),
-        "--socket",
-        join(root, "controller.sock"),
-      ],
-      runtime,
-    );
-    processes.push(restored);
-    const restoredAccess = await restored.command("configure", {
-      configuration: nativeConfiguration,
-    });
-    expect(restoredAccess.ok).toBe(true);
-    const restoredOwner = await restored.command("openContext", { context: restoreScope });
-    const requestsBeforeReplay = peer.requests.length;
-    for (const operation of ["status", "fill"]) {
-      const replay = await controllerCommand(
-        restoredAccess.connection,
-        operation === "status"
-          ? { operation, context_ref: restoredOwner.context_ref, entry_id: restoreEntry }
-          : {
-              operation,
-              context_ref: restoredOwner.context_ref,
-              input: { entry_id: restoreEntry, site: lab.origin + "/standard" },
-            },
+        input: {
+          goal: "Sign in",
+          logins: [{ website: lab.origin, reason: "Local restore proof" }],
+        },
+      });
+      const restoreEntry = (restoreRequest.grants as Array<{ entry_id: string }>)[0]!.entry_id;
+      await until(
+        () =>
+          command({
+            operation: "status",
+            context_ref: restoreOwner.context_ref,
+            entry_id: restoreEntry,
+          }),
+        (value) => value.state === "granted",
       );
-      ordinary.push(replay);
-      expect(replay).toMatchObject({
+      const appPath = join(root, "controller-state/metadata.sqlite");
+      const reader = new Database(appPath, { readonly: true });
+      const beforeFill = reader.serialize();
+      reader.close();
+      const postsBeforeLostReceipt = lab.counters.posts;
+      // When: an acknowledged submission loses its receipt and the application journal is restored.
+      f.faults.dropReceipts = true;
+      expect(
+        await command({
+          operation: "fill",
+          context_ref: restoreOwner.context_ref,
+          input: { entry_id: restoreEntry, site: lab.origin + "/standard" },
+        }),
+      ).toMatchObject({
+        ok: false,
         error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
       });
+      expect(lab.counters.posts).toBe(postsBeforeLostReceipt + 1);
+      await shutdown(controller);
+      await rm(appPath + "-wal", { force: true });
+      await rm(appPath + "-shm", { force: true });
+      await writeFile(appPath, beforeFill);
+      await rm(join(root, "controller.sock"), { force: true });
+      const restored = managedProcess(
+        binary,
+        [
+          "start",
+          "--local",
+          "--state-dir",
+          join(root, "controller-state"),
+          "--socket",
+          join(root, "controller.sock"),
+        ],
+        runtime,
+      );
+      processes.push(restored);
+      const restoredAccess = await restored.command("configure", {
+        configuration: nativeConfiguration,
+      });
+      expect(restoredAccess.ok).toBe(true);
+      const restoredOwner = await restored.command("openContext", { context: restoreScope });
+      const requestsBeforeReplay = peer.requests.length;
+      for (const operation of ["status", "fill"]) {
+        const replay = await controllerCommand(
+          restoredAccess.connection,
+          operation === "status"
+            ? { operation, context_ref: restoredOwner.context_ref, entry_id: restoreEntry }
+            : {
+                operation,
+                context_ref: restoredOwner.context_ref,
+                input: { entry_id: restoreEntry, site: lab.origin + "/standard" },
+              },
+        );
+        ordinary.push(replay);
+        expect(replay).toMatchObject({
+          error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
+        });
+      }
+      // Then: the independent witness prevents another request or submission.
+      expect(lab.counters.posts).toBe(postsBeforeLostReceipt + 1);
+      expect(peer.requests).toHaveLength(requestsBeforeReplay);
+    } finally {
+      try {
+        await f.checkCanaries();
+      } finally {
+        await f.cleanup();
+      }
     }
-    expect(lab.counters.posts).toBe(postsBeforeLostReceipt + 1);
-    expect(peer.requests).toHaveLength(requestsBeforeReplay);
-
-    // And: ordinary results/logs/application files exclude sample values, notes, raw IDs and pairing keys.
-    const sample = [
-      provision.psk,
-      peer.credential.username,
-      peer.credential.password,
-      peer.credential.notes,
-      peer.credential.credentialId,
-    ];
-    const logs = processes.map((child) => child.logs());
-    const files = await readdir(join(root, "controller-state"));
-    for (const value of sample) {
-      expect(JSON.stringify({ ordinary, logs, hostWire }).includes(value)).toBe(false);
-      for (const name of files.filter((name) => /^metadata\.sqlite(?:-wal|-shm)?$/.test(name)))
-        expect(
-          (await readFile(join(root, "controller-state", name))).includes(Buffer.from(value)),
-        ).toBe(false);
-    }
-    await shutdown(restored);
-    await shutdown(browser);
-    await shutdown(authority);
-  } finally {
-    for (const child of processes.reverse()) await shutdown(child).catch(() => child.stop());
-    await faultProxy?.stop(true);
-    peer?.stop();
-    await relay?.stop();
-    await lab.stop();
-    await rm(root, { recursive: true, force: true });
-  }
-  // This integration budget covers ten compiled-role form journeys plus twelve bounded unsafe-target refusals.
-}, 90000);
+  }, 30000);
+});

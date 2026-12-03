@@ -1,16 +1,24 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createConnectionId } from "@salir/gbb-common/browser";
+import { createConnectionId, createGrantId } from "@salir/gbb-common/browser";
 
 import { buildReceiver } from "../../browser-receiver/build.ts";
 import { LocalKeyAuthority } from "../../key-authority/src/authority.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
 import { startBrowserHost } from "../src/browser-host.ts";
 import { launchChromium } from "../src/chromium-pipe.ts";
-import { brokerFillFixture } from "./browser-host-fill-fixture.ts";
+import { brokerFillFixture, startBrokerRelay } from "./browser-host-fill-fixture.ts";
+
+let relay: Awaited<ReturnType<typeof startBrokerRelay>>;
+beforeAll(async () => {
+  relay = await startBrokerRelay();
+}, 30000);
+afterAll(async () => {
+  await relay?.stop();
+});
 
 test("management creates a fresh network-fenced HTTPS target with actual Chrome document identity", async () => {
   // Given: an independently pinned fill artifact, a fresh private profile and the actual HTTPS fixture.
@@ -122,7 +130,7 @@ test("management creates a fresh network-fenced HTTPS target with actual Chrome 
 
 test("a verified no-effect operation retains its clean target for the exact authorized predecessor retry", async () => {
   // Given: an actual approved item is prepared and an independent authority permit is issued.
-  const f = await brokerFillFixture();
+  const f = await brokerFillFixture("/standard", relay);
   try {
     const operation_id = crypto.randomUUID();
     const prepared = await f.prepare(operation_id);
@@ -181,7 +189,7 @@ test("a verified no-effect operation retains its clean target for the exact auth
 
 test("real DOM screenshot accessibility and console observations stay withheld after input echoes survive field cleanup", async () => {
   // Given: actual pre-input observer channels and a hostile page handler that mirrors entered values elsewhere.
-  const f = await brokerFillFixture();
+  const f = await brokerFillFixture("/standard", relay);
   let release!: () => void;
   let entered!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -282,7 +290,7 @@ test("real DOM screenshot accessibility and console observations stay withheld a
 
 test("replaying an old continuation release cannot unlock or reset a later prepared operation", async () => {
   // Given: a genuine username submission keeps one protected target for its password continuation.
-  const f = await brokerFillFixture("/username");
+  const f = await brokerFillFixture("/username", relay);
   try {
     const first = crypto.randomUUID();
     const prepared = await f.prepare(first);
@@ -343,7 +351,7 @@ test("replaying an old continuation release cannot unlock or reset a later prepa
 
 test("the broker binds and fills the actual same-origin child document rather than its empty parent", async () => {
   // Given: the only visible sign-in form belongs to an actual same-origin child frame.
-  const f = await brokerFillFixture("/same-frame");
+  const f = await brokerFillFixture("/same-frame", relay);
   try {
     expect(f.target.frame_id).toBeGreaterThan(0);
 
@@ -375,7 +383,7 @@ test("the broker binds and fills the actual same-origin child document rather th
 
 test("fill drains an existing raw observation before input while independent targets remain available", async () => {
   // Given: Chrome has produced a raw DOM response whose private transport delivery is still outstanding.
-  const f = await brokerFillFixture();
+  const f = await brokerFillFixture("/standard", relay);
   let release!: () => void, entered!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -402,16 +410,23 @@ test("fill drains an existing raw observation before input while independent tar
         await held;
       }
     };
-    const first = f.host.management.observe({
-      context: f.context,
-      kind: "dom",
-    });
+    let observationDelivered = false;
+    const first = f.host.management
+      .observe({
+        context: f.context,
+        kind: "dom",
+      })
+      .then((result) => {
+        observationDelivered = true;
+        return result;
+      });
     expect(
       await Promise.race([observing.then(() => true), Bun.sleep(2000).then(() => false)]),
     ).toBe(true);
 
     // When: fill acquisition races that existing observation and competing input/navigation.
-    let acquired = false;
+    let acquired = false,
+      acquiredBeforeObservation = false;
     const acquiring = f
       .post({
         operation: "acquireFill",
@@ -421,9 +436,15 @@ test("fill drains an existing raw observation before input while independent tar
       })
       .then((value) => {
         acquired = true;
+        acquiredBeforeObservation = !observationDelivered;
         return value;
       });
-    await Bun.sleep(40);
+    const admissionDeadline = performance.now() + 2000;
+    let observation: Record<string, unknown>;
+    do {
+      observation = await f.host.management.observe({ context: f.context, kind: "screenshot" });
+    } while (observation.ok && performance.now() < admissionDeadline);
+    expect(observation).toMatchObject({ ok: false, error: { code: "FILL_IN_PROGRESS" } });
     expect(acquired).toBe(false);
     expect(
       await f.host.management.act({
@@ -444,6 +465,7 @@ test("fill drains an existing raw observation before input while independent tar
     // Then: the complete pre-input observation drains before acquisition returns; another context was never serialized behind it.
     expect((await first).ok).toBe(true);
     expect((await acquiring).ok).toBe(true);
+    expect(acquiredBeforeObservation).toBe(false);
     expect(f.lab.counters.input).toBe(0);
   } finally {
     release();
@@ -453,7 +475,7 @@ test("fill drains an existing raw observation before input while independent tar
 
 test("cancellation independently destroys only the affected target while a dispatched fill reply is outstanding", async () => {
   // Given: real input completed but its private receiver receipt is deliberately delayed.
-  const f = await brokerFillFixture();
+  const f = await brokerFillFixture("/standard", relay);
   let release!: () => void, entered!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -508,7 +530,7 @@ test("cancellation independently destroys only the affected target while a dispa
 
 test("an undrainable observation causes verified target discard before credential input", async () => {
   // Given: an existing real Chrome DOM response never finishes delivery within the bounded acquisition window.
-  const f = await brokerFillFixture();
+  const f = await brokerFillFixture("/standard", relay);
   let release!: () => void, entered!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -571,7 +593,7 @@ test("an undrainable observation causes verified target discard before credentia
 
 test("release waits for briefly delayed tab removal after an early close acknowledgment", async () => {
   // Given: real input completed, but Chrome acknowledges close before the extension can observe tab removal.
-  const f = await brokerFillFixture();
+  const f = await brokerFillFixture("/standard", relay);
   const call = f.supervisor.call.bind(f.supervisor);
   let releaseClose!: () => void, closeObserved!: () => void, presenceObserved!: () => void;
   const closeGate = new Promise<void>((resolve) => (releaseClose = resolve));
@@ -626,7 +648,6 @@ test("release waits for briefly delayed tab removal after an early close acknowl
     expect(
       await Promise.race([presenceRead.then(() => true), Bun.sleep(2000).then(() => false)]),
     ).toBe(true);
-    await Bun.sleep(50);
 
     // Then: release remains pending and raw views stay withheld until independently observed tab absence.
     expect(settled).toBe(false);
@@ -653,7 +674,7 @@ test("release waits for briefly delayed tab removal after an early close acknowl
 
 test("unconfirmed target destruction stays quarantined even when caller claims clean fields", async () => {
   // Given: real receiver input is complete, but Chrome cannot confirm destruction of its owned target.
-  const f = await brokerFillFixture();
+  const f = await brokerFillFixture("/standard", relay);
   try {
     const operation_id = crypto.randomUUID();
     const prepared = await f.prepare(operation_id);
@@ -702,9 +723,12 @@ test("unconfirmed target destruction stays quarantined even when caller claims c
 
 test("fill-enabled approval requests use the live management target origin before any peer dispatch", async () => {
   // Given: an authenticated receiver context has one actual management-created HTTPS target.
-  const f = await brokerFillFixture();
+  const f = await brokerFillFixture("/standard", relay);
   try {
     const before = f.peer.requests.length;
+    const dispatchesBefore = f.receiverCommands.filter(
+      (operation) => operation === "beginRequest",
+    ).length;
 
     // When: page-controlled instructions choose another origin through the actual request API.
     const result = await f.controller.dispatch({
@@ -715,15 +739,16 @@ test("fill-enabled approval requests use the live management target origin befor
         logins: [{ website: "https://attacker.example.test", reason: "Page supplied login" }],
       },
     });
-    await Bun.sleep(50);
 
     // Then: the ordinary fixed error survives private IPC and no encrypted approval request or input is sent.
     expect(result).toMatchObject({ ok: false, error: { code: "HOST_MISMATCH" } });
     expect(f.peer.requests.length).toBe(before);
+    expect(f.receiverCommands.filter((operation) => operation === "beginRequest").length).toBe(
+      dispatchesBefore,
+    );
     expect(f.lab.counters.input).toBe(0);
     expect(f.lab.counters.posts).toBe(0);
 
-    const { createGrantId } = await import("@salir/gbb-common/browser");
     const request = (context = f.context) => ({
       operation: "beginRequest",
       context,
@@ -752,15 +777,17 @@ test("fill-enabled approval requests use the live management target origin befor
     ).toMatchObject({ control_safe: true, quarantined: false });
 
     // And: a clean live target still admits its pinned origin without waiting for form classification.
-    expect(
-      await f.controller.dispatch({
-        operation: "request",
-        context_ref: f.context_ref,
-        input: { goal: "Sign in", logins: [{ website: f.lab.origin, reason: "Managed origin" }] },
-      }),
-    ).toMatchObject({ ok: true, status: "pending_approval" });
-    await Bun.sleep(50);
+    const requested = await f.controller.dispatch({
+      operation: "request",
+      context_ref: f.context_ref,
+      input: { goal: "Sign in", logins: [{ website: f.lab.origin, reason: "Managed origin" }] },
+    });
+    expect(requested).toMatchObject({ ok: true, status: "pending_approval" });
+    await f.waitForGrant((requested.grants as Array<{ entry_id: string }>)[0]!.entry_id);
     expect(f.peer.requests.length).toBe(before + 1);
+    expect(f.receiverCommands.filter((operation) => operation === "beginRequest").length).toBe(
+      dispatchesBefore + 1,
+    );
 
     // And: cancellation wins even after Chrome produced a valid metadata response but before the guard resumes.
     let release!: () => void, entered!: () => void;
