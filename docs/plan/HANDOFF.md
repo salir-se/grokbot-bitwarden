@@ -1,5 +1,7 @@
 # Session Handoff — `salir-se/grokbot-bitwarden` (`@salir/gbb`)
 
+**Latest design-only update — 2026-12-03:** [browser-session access is the primary journey](../architecture/browser-session-access.md); [ADR-029](../adr/0029-browser-session-primary-and-local-cli-access.md) records the proposed technical decision. Temporary users keep our vault-unlocking page open; persistent availability explicitly selects a local CLI. Cloudflare hosts the page/MCP and sealed routing, not an independently unlocked vault. BSA-01..12 / US-26..27 / T-BSA-01..12 cover confirmation, source leases, closure/restart/mode transfer and native delivery. Fresh release approval stays mandatory. Existing runtime/tests and staged work are not changed; implementation remains paused and no external action is authorized by this design update.
+
 **Checkpoint:** 2026-12-02. **Verified foundation merges:** protocol `aa40d0e`, MCP `ea88344`, repository `4b9fba1`; relay `0c5ec1d`.
 
 Read [AGENTS.md](../../AGENTS.md), the [revised PR train](pr-train-roadmap.md), and the [Grok Bot connection guide](../grokbot-connection-guide.md) first. The user explicitly authorized this delivery integrator to merge the PRs in dependency order after local and exact-commit CI verification; no additional merge approval is pending for this train. No production service, personal vault, native provider, or marketplace listing was activated.

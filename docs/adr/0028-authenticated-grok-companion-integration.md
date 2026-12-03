@@ -4,7 +4,7 @@
 **Status**: Proposed
 **Technology Radar**: ASSESS
 **Supersedes**: None
-**Superseded by**: None
+**Superseded by**: Proposed [ADR-029](0029-browser-session-primary-and-local-cli-access.md) for the exclusive metadata-only future product direction; this metadata-only profile and its implementation gates remain valid
 
 ## Context and Problem Statement
 

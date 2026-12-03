@@ -1,6 +1,16 @@
 # 7. Architecture, data, flows, state machines, invariants
 
+**Primary source architecture:** [the owner-page/local-CLI design](../architecture/browser-session-access.md) makes the open browser page the default vault client and the CLI an optional persistent source. Cloudflare hosts the page, MCP and metadata/routing; it receives no independent vault-unlocking capability. The native receiver/controller diagrams below remain the secret-safe destination boundary, not a requirement to install a CLI for temporary access.
+
 Status: **DRAFT v4 proposal**. These designs resolve internal contract gaps; production controls remain proposed rather than owner-approved. Section 13.7 records the implemented local sealed prototype and its limits. The [extension profile](13-extension-autofill-profile.md) and [proposed receiver decision](../adr/0016-extension-backed-approved-item-autofill.md) define the target; the requirements-resolution ledger (section 12) records release gates. The legacy host-plaintext `FillBackend` interface is removed; this does not establish production platform, approval or input-isolation support.
+
+## 7.0 Primary owner-source lifecycle
+
+The default owner source is a page-owned Bitwarden vault client. The optional CLI implements the same source role when the owner needs availability without an open page. The source session has its own confirmed principal/scope/generation, distinct from MCP authentication, receiver transport epoch and per-login grants. Only the authenticated live source can sign release/liveness proof; Worker metadata cannot keep a vault unlocked or extend that authority.
+
+Temporary source access is `disconnected -> awaiting_confirmation -> active`; observed closure or Disconnect revokes/fences it, and missing source proof suspends it at the original lease expiry. Re-enable, reload/history restore, reconnect or mode transfer establishes a fresh generation after explicit owner action. One source owns a connection at a time; independent native operation contexts retain their existing isolation. Old grants/approvals do not cross generations.
+
+Usable effect authority is bounded by the minimum of source lease, original credential-grant expiry and operation permit. Existing independent pre-effect witnesses, uncertain-submission outcomes and observation quarantine remain authoritative. Closing the page withdraws further vault access; it does not retract a completed website effect or invalidate website cookies. The provisional five-second liveness ceiling, two-sided enrollment and honest close/background semantics are specified in [the primary design](../architecture/browser-session-access.md#access-lifecycle-and-close-semantics).
 
 ## 7.1 Components
 
@@ -10,7 +20,7 @@ Status: **DRAFT v4 proposal**. These designs resolve internal contract gaps; pro
 | Cloudflare Tool Service / BitwardenProvider / D1/KV | Owner authorization, routing, metadata state/outbox/audit | Opaque handles, bounded outcomes and encrypted key envelopes only |
 | Host Fill Controller + Browser Broker (`packages/fill-executor`) | Capability/channel identity, operation intent, target binding and observation exclusion | Authenticated opaque receiver commands/receipts, never credential values |
 | Restricted Extension Credential Receiver | Agent Access RemoteClient, Noise state/decryption, transient items, raw discovery mappings, form fill and cleanup | Ciphertext to relay; metadata to controller; approved input only to bound destination form |
-| Owner's Bitwarden UserClient | Vault unlock, selection and fresh human approval | Approved item through E2E protocol, never vault export |
+| Owner-side vault client: open access page by default, local CLI optionally | Vault authentication/unlock, selection, fresh human approval and source-signed live authority; browser profile unqualified | One approved item through E2E transport; no cloud vault-unlocking capability |
 | External key authority | Receiver bootstrap/unwrap authorization independent of mutable cloud metadata | Reviewed receiver-bound key delivery; production mechanism gated |
 
 ```mermaid
@@ -190,7 +200,7 @@ Notifications: state/revision and `credential_notification` insertion share a DB
 
 All flows are proposed receiver-profile behavior; sample fixtures can exercise the contracts now, while real-vault use requires the capability, fresh-approval and key-bootstrap gates in chapter 13. Internal adapter operations are project-owned, not new upstream Bitwarden endpoints.
 
-### 7.3.1 Connect (PSK token)
+### 7.3.1 Native adapter pairing (PSK transport; default product onboarding uses the access page)
 
 ```mermaid
 sequenceDiagram
