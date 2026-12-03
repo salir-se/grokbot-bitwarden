@@ -68,3 +68,9 @@ Generated via the `well-architected` skill across all 6 cloud-agnostic pillars (
 - [03 — Cost Optimization & Sustainability Review](well-architected/03-cost-and-sustainability.md) (`WA-COST-01..06`, `WA-SUS-01..05`)
 
 Historical brainstorming, audits and Well-Architected reports preserve evidence from their original scope. Read them with the current [extension profile](spec/13-extension-autofill-profile.md); prior F1/CDP findings and passing foundation checks do not certify the new receiver, fresh human approval or production capability.
+
+## Grok Bot companion integration planning
+
+- [Reference implementation review](analysis/grok-integration-reference-review.md) — six pinned projects, verified licenses, reusable patterns and evidence limits.
+- [Authenticated companion design](architecture/grok-companion-integration.md) — metadata/authentication/native-release boundaries and planned UX.
+- [Proposed architecture decision](adr/0028-authenticated-grok-companion-integration.md) and [PR-14 implementation plan](plan/pr14-grok-companion-integration.md).

@@ -1,6 +1,6 @@
 # PR-Train Implementation Roadmap (`v0.1.0-rc.1`)
 
-**Status:** v3 train approved on 2026-12-02; v4 extension direction requested by the user. Revised capability contracts and production activation remain proposed. Completed PR IDs are retained; this is not approval to deploy.
+**Status (2026-12-03):** Implementation remains paused at the owner’s request. Documentation planning for the Grok Bot companion is authorized; implementation, deployment and publication are not resumed. The approved original train and requested v4 direction remain recorded below. PR-09 and PR-10 are merged local qualification; later security, operations, release and companion gates remain open. Completed PR IDs are retained; this is not approval to deploy.
 **Working Agreements:** [`AGENTS.md`](../../AGENTS.md)
 **Target Release Candidate:** `v0.1.0-rc.1` (Track 1 Native Provider Stack + Track 2 Public Cloudflare MCP Companion)
 
@@ -10,7 +10,7 @@
 
 The original raw-CDP/host-plaintext decision is replaced by the requested target in [section 13](../spec/13-extension-autofill-profile.md) and [Proposed ADR-016](../adr/0016-extension-backed-approved-item-autofill.md). Accepted ADR bodies stay immutable; on acceptance, ADR-016 supersedes only affected clauses. Preserve unrelated Bun, local-first, CI, Cloudflare and metadata-discovery choices.
 
-1. **Unified RC Scope:** Deliver **Track 1** (`ap-relay` + `fill-executor` + `e2e-tests`) and **Track 2** (`mcp-plugin`) together using the original 12 numbered steps plus the explicitly added PR-08a capability proof toward `v0.1.0-rc.1`. Real-vault production activation remains gated behind the feature flag (`credential_provider_bitwarden`, default off) until external fresh-human approval attestation and SpaceXSI platform boundaries are verified.
+1. **Unified RC Scope:** Deliver **Track 1** (`ap-relay` + `fill-executor` + `e2e-tests`) and **Track 2** (`mcp-plugin`) together using the original 12 numbered steps plus PR-08a, the reserved PR-13 release-assembly qualification and the phased PR-14 companion integration workstream toward `v0.1.0-rc.1`. Real-vault production activation remains gated behind the feature flag (`credential_provider_bitwarden`, default off) until external fresh-human approval attestation and SpaceXSI platform boundaries are verified.
 2. **Real GitHub PR per Step:** Each PR lives on its own branch (`feat/pr-NN-<slug>`), opens a real GitHub Pull Request via `gh pr create`, passes CI + user review, and merges to `main` before dependent PRs branch off it.
 3. **Protocol v0 Interop Strategy (`PR-02`):** Implement the `Noise_NNpsk2_25519_ChaChaPoly_SHA256` handshake plus pinned custom `XChaCha20-Poly1305` transport and CBOR using permissive-licensed `@noble/*` primitives validated against checked-in deterministic golden test vectors from upstream `bitwarden/agent-access` v0.11.0, plus an optional local `aac` smoke test when the binary is present (keeping CI 100% native Bun with zero Rust toolchain overhead).
 4. **Local-First Cloudflare Development (Wave 2):** Develop and test `ap-relay` and `mcp-plugin` 100% locally via the approved `wrangler dev` CLI boundary plus `wrangler deploy --dry-run` in CI until Cloudflare Account ID, D1, and KV IDs are provisioned for staging.
@@ -56,6 +56,15 @@ flowchart LR
   PR05 --> PR10
   PR09 --> PR10 --> PR11 --> PR12
   PR06 --> PR12
+  PR12 --> PR13["PR-13\nArtifact assembly and\nrelease qualification"]
+  PR06 --> PR14A["PR-14a\nThin plugin and\nfixture contracts"]
+  PR14A --> PR14B["PR-14b/c\nTrusted account/status\nand local metadata adapter"]
+  PR12 --> PR14D["PR-14d\nReal Grok Bot\ncompatibility smoke"]
+  PR14B --> PR14D
+  PR13 --> NATIVE_REVIEW["Combined/native publication review\nRuntime and material gates retained"]
+  PR14D --> NATIVE_REVIEW
+  PR14D --> PLUGIN_REVIEW["Static plugin-only publication review\nSource, auth, integrity, host evidence"]
+  PR14D -.-> PR14E["PR-14e optional\nMetadata notifications"]
 ```
 
 ---
@@ -150,6 +159,7 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 - **Tests:** BDD channel/capability contracts, real receiver protocol tests, cross-owner/epoch/replay negatives, approval policy, worker restart, TTL, remote cleanup outage and restored-DB independent authority tests.
 
 #### `PR-09` — Extension fill and Browser Broker observation control (revised original step)
+- **Status:** Merged as [#25](https://github.com/salir-se/grokbot-bitwarden/pull/25); local sample qualification only. The historical progress paragraph below records an earlier checkpoint.
 - **Packages:** managed receiver, `packages/fill-executor` controller/broker and `packages/e2e-tests`.
 - **Deliverables:**
   - Extension fills via opaque operations, checking exact HTTPS origin, document/frame generation, safe password fields and form destination before each input/submit. Host private CDP never carries or types credential values.
@@ -165,6 +175,7 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
 ### Wave 4 — Two-Stage Discovery, Canary E2E & Release Candidate
 
 #### `PR-10` — `feat/pr-10-search-bitwarden-items`
+- **Status:** Merged as [#27](https://github.com/salir-se/grokbot-bitwarden/pull/27); local managed fixture profile only, with production and verified-human capabilities still false.
 - **Packages:** receiver/controller, `packages/common`, independent `packages/key-authority`, managed `packages/fake-user-client` fixture and `docs/spec/`
 - **Deliverables:**
   - Opt-in per-connection (`allow_item_name_discovery`, default `false`) `SearchBitwardenItems` returning ephemeral `bwi_<ULID>` handles (`<= 300 s`, max 10 items, `<= 30` queries/h, control-char sanitized `name`, registrable `hosts[]` only) wired into `RequestBitwardenLogins` (`item_ref`) with `FEATURE_UNAVAILABLE` fallback on stock Protocol v0.
@@ -184,8 +195,26 @@ Every PR follows **strong TDD with BDD (`// Given` / `// When` / `// Then`)**, e
   - `SEC-1`-safe Tail Worker / OpenTelemetry structured telemetry (`gen_ai.conversation.id`, `gen_ai.tool.call.id`), SLO burn-rate alert configs, and the 5 operational runbooks (`RB-RELAY-01`, `RB-DESYNC-01`, `RB-CANARY-01`, `RB-KILL-01`, `RB-KMS-01`).
   - Receiver unavailable/version mismatch, artifact/channel integrity, key-bootstrap failure, remote revocation, extension recovery and emergency-stop runbooks; publish capability/support matrix and unresolved activation evidence.
   - Verified `wrangler deploy --dry-run` in CI and registered cleanup issue for `credential_provider_bitwarden`.
-- **Outcome:** Capability-qualified repository candidate, explicitly distinguishing sample-only support from production-approved profiles, ready for `release-please` to cut **`v0.1.0-rc.1`**.
+- **Outcome:** Operationally qualified repository candidate, explicitly distinguishing sample-only support from production-approved profiles. It supplies evidence to PR-13; it does not itself authorize a tag, release, deployment or artifact publication.
+
+#### `PR-13` — Reserved standalone artifact assembly and release qualification
+
+- **Status:** Planned release workstream; implementation remains paused. Its separate release specification is being prepared; no uncreated PR URL or completed artifact is inferred here.
+- **Entry:** PR-11 security qualification followed by PR-12 operational readiness. Existing proposal-only release automation does not satisfy artifact delivery.
+- **Deliverables:** Actual target executables and receiver ZIP, platform-specific inventories/notices/source/relink materials, checksums/provenance, installation and recovery evidence, and reviewed candidate assembly. The [runtime distribution policy](../adr/0022-standalone-runtime-distribution-policy.md) retains the owner-selected qualification conditions and external marketplace review.
+- **Exit:** Reviewable complete release evidence, with explicit target/host limitations and retained activation gates. Publication remains a separate authorized action; companion packaging cannot bypass this dependency.
+
+### Wave 5 — Grok Bot Companion Integration (PR-14)
+
+- **Status:** Documentation planning authorized on 2026-12-03; implementation remains paused. [The phased PR-14 plan](pr14-grok-companion-integration.md) owns concrete files, tests, entry/exit conditions and rollback behavior for US-25 and `T-GCI-01` through `T-GCI-14`.
+- **Scope:** Thin plugin manifests and skills; account authentication plus trusted owner-bound live health/status and metadata diagnostics; an explicitly bounded local development metadata adapter; real Grok Bot installation/authentication/MCP discovery/status/metadata-wait cancel smoke; optional metadata-only notifications after the core flow. Public MCP never performs native fill or exposes a private Broker/CDP channel, generic Shell or Codex executor.
+- **Dependencies:** Pure packaging and isolated fixture-authentication work may be prepared in parallel after explicit implementation resumption. Real compatibility qualification follows reviewed account/local boundaries and PR-11 → PR-12 evidence. Static plugin-only publication requires exact source/dependency/notices/integrity/authentication and host-registration/compatibility evidence plus explicit owner/platform approval; it makes no native/runtime qualification claim. Combined/native candidate publication additionally requires PR-13 runtime/material and release qualification. Neither publication is authorized here. Optional notifications cannot become a prerequisite that delays or silently expands the core companion.
+- **Gates:** Transport/OAuth identity is not Bitwarden approval. Safe owner metadata requires server-trusted ownership; privileged forwarding requires complete trusted context or refuses. No MCP login request, fill, save, secret accessor or native management is added; cancellation stops only metadata waits/subscriptions. New runtime flags require configuration/documentation registration and an actual tracking issue before enablement; no flag or activation is introduced by this plan.
 
 ## 4. Existing PR checkpoint
 
-Merged original steps: PR-01 ([#6](https://github.com/salir-se/grokbot-bitwarden/pull/6)), PR-06 ([#7](https://github.com/salir-se/grokbot-bitwarden/pull/7)) and PR-07 ([#5](https://github.com/salir-se/grokbot-bitwarden/pull/5)). Also merged after independent bug hunts, regression fixes, normal hooks and full verification: PR-02 [#8](https://github.com/salir-se/grokbot-bitwarden/pull/8), PR-03 [#10](https://github.com/salir-se/grokbot-bitwarden/pull/10), PR-04 [#11](https://github.com/salir-se/grokbot-bitwarden/pull/11), and independent connection guide [#9](https://github.com/salir-se/grokbot-bitwarden/pull/9). PR-05 [#15](https://github.com/salir-se/grokbot-bitwarden/pull/15) (`8bd27b8`) and PR-08a [#16](https://github.com/salir-se/grokbot-bitwarden/pull/16) (`32c5a1b`) are also merged. Infrastructure safeguards subsequently merged as [#17](https://github.com/salir-se/grokbot-bitwarden/pull/17) (`18e7d54`, qualified offline scanner hooks), [#14](https://github.com/salir-se/grokbot-bitwarden/pull/14) (`b46cd11`, verified artifact promotion) and [#18](https://github.com/salir-se/grokbot-bitwarden/pull/18) (`681cf72`, isolated promotion setup). PR-08 subsequently merged as [#21](https://github.com/salir-se/grokbot-bitwarden/pull/21) at `be926209`, followed by the standalone runtime inventory/evidence documentation in [#22](https://github.com/salir-se/grokbot-bitwarden/pull/22) and [#23](https://github.com/salir-se/grokbot-bitwarden/pull/23), main `2631fb2`. PR-09 is the local fill slice under final integration/qualification; PR-10/11/12 remain planned, with no future PR URL inferred. See [HANDOFF](HANDOFF.md) for combined-tree assurance, exact-commit CI and publication checkpoints.
+Merged original steps: PR-01 ([#6](https://github.com/salir-se/grokbot-bitwarden/pull/6)), PR-06 ([#7](https://github.com/salir-se/grokbot-bitwarden/pull/7)) and PR-07 ([#5](https://github.com/salir-se/grokbot-bitwarden/pull/5)). Also merged after independent bug hunts, regression fixes, normal hooks and full verification: PR-02 [#8](https://github.com/salir-se/grokbot-bitwarden/pull/8), PR-03 [#10](https://github.com/salir-se/grokbot-bitwarden/pull/10), PR-04 [#11](https://github.com/salir-se/grokbot-bitwarden/pull/11), and independent connection guide [#9](https://github.com/salir-se/grokbot-bitwarden/pull/9). PR-05 [#15](https://github.com/salir-se/grokbot-bitwarden/pull/15) (`8bd27b8`) and PR-08a [#16](https://github.com/salir-se/grokbot-bitwarden/pull/16) (`32c5a1b`) are also merged. Infrastructure safeguards subsequently merged as [#17](https://github.com/salir-se/grokbot-bitwarden/pull/17) (`18e7d54`, qualified offline scanner hooks), [#14](https://github.com/salir-se/grokbot-bitwarden/pull/14) (`b46cd11`, verified artifact promotion) and [#18](https://github.com/salir-se/grokbot-bitwarden/pull/18) (`681cf72`, isolated promotion setup). PR-08 subsequently merged as [#21](https://github.com/salir-se/grokbot-bitwarden/pull/21) at `be926209`, followed by the standalone runtime inventory/evidence documentation in [#22](https://github.com/salir-se/grokbot-bitwarden/pull/22) and [#23](https://github.com/salir-se/grokbot-bitwarden/pull/23), main `2631fb2`. The earlier PR-09/10 integration status is superseded by the dated checkpoint below; the preceding historical evidence is retained. See [HANDOFF](HANDOFF.md) for combined-tree assurance, exact-commit CI and publication checkpoints.
+
+### 2026-12-03 integration and pause checkpoint
+
+PR-09 [#25](https://github.com/salir-se/grokbot-bitwarden/pull/25) and PR-10 [#27](https://github.com/salir-se/grokbot-bitwarden/pull/27) are merged. Remote main `223e55c` passed [exact-main CI 47058514169](https://github.com/salir-se/grokbot-bitwarden/actions/runs/47058514169). These are local receiver/managed-fixture outcomes, not hosted Grok Bot compatibility or physical-human approval proof. PR-11 security → PR-12 operations → PR-13 release qualification remains the delivery dependency. PR-14 adds the explicitly non-secret companion compatibility work described above. All implementation remains paused; this documentation update does not resume a goal or authorize publication.

@@ -193,3 +193,28 @@ Locations: common strict-fill tests, both real repository adapter contracts, aut
 | T-DISC-07 | Given ten maximum-size public items, when the actual private IPC parser receives them, then the response remains below its unchanged 16,384-byte budget. Test cross-item, cross-context, cached and staged held-value echoes with actual encrypted peer responses. Private managed replies use a separately tested 24,000-byte bound before Noise/CBOR/base64 expansion and report truncation rather than increasing global limits. |
 
 Locations: common discovery/managed-peer/authorization tests, receiver module/task/sealed integration tests, independent authority policy/daemon contracts, managed FUC tests and controller/Broker tests. `native-discovery.integration.test.ts` is the complete compiled local journey; the MV3 discovery component fixture alone is not that evidence. Real-vault approval, upstream discovery implementation, hosted installation/isolation and production activation remain unqualified.
+
+## Companion integration qualification — proposed
+
+The cases below are planned; no new runtime tests were executed by this specification change. The [PR-14 plan](../plan/pr14-grok-companion-integration.md) owns sequencing, prerequisites and qualification receipts. Use only owned disposable accounts/fixtures until separate real-account actions are explicitly authorized. Keep raw tokens, transcripts, screenshots and secret-bearing failure diagnostics out of evidence artifacts; report fixed outcomes and candidate identities.
+
+| Test | Required observable outcome | Trace |
+| --- | --- | --- |
+| T-GCI-01 | Package version/integrity checks reject embedded secrets, stale skill/config combinations and unreviewed update targets. | GCI-01 / AC-25.1 |
+| T-GCI-02 | Selected auth-profile fixtures reject missing/expired/wrong-issuer/wrong-resource/insufficient-scope tokens, including expiry/revocation during awaited reads before publication; public health leaks no account metadata. | GCI-02 / AC-25.2 |
+| T-GCI-03 | Two-owner and forged actor/session/reference cases never cross the server-derived ownership boundary. | GCI-03 / AC-25.3 |
+| T-GCI-04 | Local Host/Origin/capability/operation negatives fail closed; cloud route absence is not reported as a successful local connection. | GCI-04 / AC-25.4 |
+| T-GCI-05 | The public companion refuses native commands both without native proof and with otherwise valid native proof, producing zero credential dispatch, key release or browser effect. | GCI-05 / AC-25.5 |
+| T-GCI-06 | Canary and token traps cover all integration arguments/results/progress/log/trace/card/transcript paths, including error and malicious unknown fields. | GCI-06 / AC-25.6 |
+| T-GCI-07 | OAuth/chat/AX/webhook/delivery proofs, cached approval and prior runs cannot satisfy fresh per-release Bitwarden approval. | GCI-07 / AC-25.7 |
+| T-GCI-08 | Missing secure ingress refuses token collection and never invokes chat, CLI-argument or URL-based pairing fallback. | GCI-08 / AC-25.8 |
+| T-GCI-09 | Exact retries, conflicting-intent retries, cancellation and delayed events retain durable identity and dispatch no duplicate credential work. | GCI-09 / AC-25.9 |
+| T-GCI-10 | UI/routine acceptance cannot claim delivery, approval, fill completion or sign-in without the corresponding evidence; unknown outcomes remain explicit. | GCI-10 / AC-25.10 |
+| T-GCI-11 | Optional notification expiry, destination substitution, sender/group confusion, replay and ambiguous delivery are tested independently of credential authority. | GCI-11 / AC-25.11 |
+| T-GCI-12 | Reconnect/restart/appDB restore and lost receipts retain the original grant deadline, independent witness and quarantine; no replay occurs. | GCI-12 / AC-25.12 |
+| T-GCI-13 | Tampered/mutable update and incompatible host/profile cases fail qualification without silently changing Agent Access or MCP versions. | GCI-13 / AC-25.13 |
+| T-GCI-14 | The exact installed candidate passes real Grok discovery/auth/re-auth/status/isolation/wait-cancellation smoke with sanitized evidence and explicit unsupported native/publication claims. | GCI-14 / AC-25.14 |
+
+Canary assertions cover generated model-facing arguments and all post-validation emitted artifacts. Deliberately injected synthetic negative-test input is private fixture material; its presence in that input is not a successful output path. Private OAuth authorization-header/callback exchanges and permitted receiver/UserClient/browser-fill memory are tested as their separate protected boundaries, never copied into ordinary captures. A rejection cannot undo an initial secret disclosure; it must prevent further forwarding/logging and apply the existing burned-token policy. These fixed scope distinctions cannot exempt a normal credential path through MCP, the controller or backend.
+
+Existing security E2E, migration, coverage, license, SOPS, scanner and normal Git-hook gates continue to apply to implementation PRs. Any new feature flag needs configuration/docs registration and a cleanup/graduation tracking issue before enabling it. Public submission, operator deployment, notifications to people and production activation remain separate authorized actions.

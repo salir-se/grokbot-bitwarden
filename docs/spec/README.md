@@ -1,7 +1,7 @@
 # Bitwarden native credential-provider integration for Grok Bot: spec pack
 
-Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-02. Owner: Oleksandr Kucherenko.
-Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](13-extension-autofill-profile.md#137-functional-local-sealed-profile). Production platform/key/approval and actual fill remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
+Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-03. Owner: Oleksandr Kucherenko.
+Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](13-extension-autofill-profile.md#137-functional-local-sealed-profile). Bounded local protected-fill and managed-discovery evidence exists; production platform/key/approval, hosted fill and normal post-login continuation remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
 
 ## Authority and delivery boundary
 
@@ -109,3 +109,7 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 - **Extension Credential Receiver**: restricted browser runtime acting as RemoteClient, holding transient grants and performing fill/cleanup. It is not a full-vault client.
 - **Grant**: Grok Bot's record that a specific login was approved for a specific website, addressed by an opaque `entry_id`.
 - **entry_id**: opaque grant handle returned to the agent: `bwg_` + ULID. Never a Bitwarden item id.
+
+## Companion integration planning update
+
+The proposed [authenticated companion design](../architecture/grok-companion-integration.md), [reference review](../analysis/grok-integration-reference-review.md) and [PR-14 plan](../plan/pr14-grok-companion-integration.md) add testable metadata-only integration obligations without changing native approval or secret ownership. GCI-01..14, US-25 and T-GCI-01..14 are proposed requirements/tests, not implementation evidence. Accepted ADR bodies and existing native schemas remain unchanged.
