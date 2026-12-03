@@ -58,6 +58,8 @@ The current endpoint has no authentication or live vault connection. Use only sy
 
 Native Bitwarden Settings entries, a secure pairing card, item discovery, and automatic browser fill remain **target behavior**, subject to [platform access and security activation gates](docs/spec/12-requirements-resolution.md). The earlier native setup walkthrough was a proposal, not an available installation path.
 
+Local qualification separately includes opted-in discovery through our own versioned managed peer: the restricted receiver retains raw IDs, an independent authority enforces consent/quota, and compiled local roles select an opaque item and fill the matching HTTPS fixture after a one-shot explicit fixture decision. Stock discovery and real Bitwarden human-approval assurance remain unavailable; production stays off. This adds no tool to the public companion or native Grok Bot installation path. See the [local discovery evidence and limits](docs/plan/pr10-discovery-module-handoff.md).
+
 ---
 
 ## High-Level Architecture (C4 System Context)

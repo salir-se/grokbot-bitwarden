@@ -6,8 +6,10 @@ import {
   createGrantId,
   createRecipientKey,
   createRelayAuthResponse,
+  decodeManagedPeerMessage,
   decodeProtocolMessage,
   deriveReceiverRequestId,
+  encodeManagedPeerMessage,
   encodeProtocolMessage,
   type FillBinding,
   fillIntentDigest,
@@ -16,6 +18,7 @@ import {
   isSameRegistrableDomain,
   isValidPrefixedId,
   LiveLeaseGuard,
+  MANAGED_DISCOVERY_PROFILE,
   metadataBytes,
   NoiseHandshake,
   NoiseTransport,
@@ -38,6 +41,7 @@ import {
 } from "@salir/gbb-common/browser";
 
 import type { ReceiverDomPort } from "./dom-contract.ts";
+import { ManagedDiscoveryTasks } from "./managed-discovery.ts";
 
 type Reply = { ok: boolean; [key: string]: unknown };
 type Context = Record<
@@ -45,6 +49,7 @@ type Context = Record<
   string
 >;
 type Grant = {
+  managed?: boolean;
   context: Context;
   requestId: string;
   origin: string;
@@ -113,6 +118,7 @@ type FillRun = {
 
 /** Local receiver. Production bootstrap fails closed; only independently permitted, managed local fills can input. */
 export class Receiver {
+  #managed: ManagedDiscoveryTasks | undefined;
   #epoch = crypto.randomUUID();
   #recipient: Awaited<ReturnType<typeof createRecipientKey>> | undefined;
   #offer: ReceiverEnrollmentOffer | undefined;
@@ -175,11 +181,13 @@ export class Receiver {
       key_bootstrap: this.options.authority ? "local-sealed" : "synthetic-only",
       fresh_approval_verified: false,
       fill: !!this.options.authority && !!this.options.dom,
-      discovery: false,
+      discovery: this.#managed?.available ?? false,
       protocol: "agent-access-v0.11.0-classical",
     };
   }
   #clear() {
+    this.#managed?.revoke();
+    this.#managed = undefined;
     for (const run of this.#fills.values()) run.abort.abort();
     this.#fills.clear();
     this.#lastFill.clear();
@@ -224,6 +232,75 @@ export class Receiver {
     this.#socket = undefined;
     this.#clear();
     socket?.close();
+  }
+  #managedTasks() {
+    if (
+      !this.options.authority ||
+      !this.#capsule ||
+      !this.#identity ||
+      !this.#transport ||
+      !this.#lease?.active()
+    )
+      reject("FEATURE_UNAVAILABLE");
+    if (!this.#managed) {
+      const capsule = this.#capsule;
+      this.#managed = new ManagedDiscoveryTasks({
+        binding: {
+          authority_id: this.options.authority.authority_id,
+          user_id: capsule.user_id,
+          connection_id: capsule.connection_id,
+          receiver_epoch: this.#epoch,
+          enrollment_ref: capsule.enrollment_ref,
+          generation: capsule.generation,
+          peer_fingerprint: capsule.peer_fingerprint,
+          profile: MANAGED_DISCOVERY_PROFILE,
+        },
+        authorityPublicKey: this.options.authority.signing_public_key,
+        sign: (body) => {
+          if (!this.#identity) reject("NOT_CONNECTED");
+          return signMetadata(this.#identity, body);
+        },
+        send: (message) => {
+          if (!this.#transport || !this.#lease?.active()) reject("NOT_CONNECTED");
+          const plaintext = encodeManagedPeerMessage(message);
+          try {
+            this.#stateSeq++;
+            this.#send({
+              type: "credential-request",
+              encrypted: b64(this.#transport.encrypt(plaintext)),
+            });
+          } catch {
+            this.#close();
+            reject("RELAY_UNAVAILABLE");
+          } finally {
+            plaintext.zeroize();
+          }
+        },
+        live: () => !!this.#transport && !!this.#lease?.active(),
+        checkpointReady: () => this.#ackSeq >= this.#stateSeq,
+        heldCredentials: () =>
+          [...this.#grants.values()].flatMap((grant) =>
+            grant.credential ? [grant.credential] : [],
+          ),
+        now: this.now,
+        fault: () => this.#close(),
+      });
+    }
+    return this.#managed;
+  }
+  #managedGrantError(grant: Grant, code: string) {
+    if (grant.state !== "pending") return;
+    grant.state =
+      code === "APPROVAL_DENIED"
+        ? "denied"
+        : code === "APPROVAL_TIMEOUT"
+          ? "timed_out"
+          : code === "CREDENTIAL_NOT_FOUND"
+            ? "not_found"
+            : "error";
+    grant.errorCode = code;
+    clearTimeout(grant.timer);
+    this.#active.delete(grant.requestId);
   }
   #context(raw: unknown): Context {
     const value = shape(raw, [
@@ -271,6 +348,37 @@ export class Receiver {
       if (operation === "getCapabilities") {
         shape(raw, ["operation"]);
         return this.#capabilities();
+      }
+      if (operation === "startDiscovery") {
+        const value = shape(raw, [
+          "operation",
+          "context",
+          "input",
+          "host_intent_id",
+          "policy_revision",
+        ]);
+        const context = this.#context(value.context);
+        if (!isCanonicalUuid(value.host_intent_id) || !Number.isSafeInteger(value.policy_revision))
+          reject();
+        const operation_id = deriveReceiverRequestId(context, value.host_intent_id);
+        this.#managedTasks().startSearch(
+          context,
+          value.input,
+          operation_id,
+          Number(value.policy_revision),
+        );
+        return { ok: true, operation_id };
+      }
+      if (operation === "pollDiscovery" || operation === "answerDiscoveryAuthorization") {
+        const fields = ["operation", "context", "operation_id"];
+        if (operation === "answerDiscoveryAuthorization") fields.push("authorization");
+        const value = shape(raw, fields),
+          context = this.#context(value.context);
+        if (!isCanonicalUuid(value.operation_id)) reject();
+        if (operation === "pollDiscovery")
+          return { ok: true, ...this.#managedTasks().poll(context, value.operation_id) };
+        this.#managedTasks().answer(context, value.operation_id, value.authorization);
+        return { ok: true };
       }
       if (operation === "prepareBrowserFence" || operation === "selectFillTarget") {
         const value = shape(raw, ["operation", "tab_id", "origin"]);
@@ -327,6 +435,7 @@ export class Receiver {
       if (operation === "cancelSubcontext") {
         const value = shape(raw, ["operation", "context"]);
         const context = this.#context(value.context);
+        this.#managed?.cancelScope(context);
         for (const run of this.#fills.values())
           if (
             Object.keys(context).every(
@@ -360,10 +469,11 @@ export class Receiver {
         this.#context((raw as Record<string, unknown>).context);
         reject("FEATURE_UNAVAILABLE");
       }
-      if (operation === "beginRequest") {
+      if (operation === "beginRequest" || operation === "beginManagedRequest") {
         const fields = ["operation", "context", "website"];
         if (Object.hasOwn(raw as object, "entry_id")) fields.push("entry_id");
         if (Object.hasOwn(raw as object, "host_intent_id")) fields.push("host_intent_id");
+        if (operation === "beginManagedRequest") fields.push("item_ref", "policy_revision");
         const value = shape(raw, fields);
         if (
           this.options.authority &&
@@ -376,6 +486,17 @@ export class Receiver {
         if (typeof value.website !== "string") reject();
         const website = normalizeHttpsOrigin(value.website);
         if (!website.ok) reject(website.code);
+        let managed: ManagedDiscoveryTasks | undefined;
+        if (operation === "beginManagedRequest") {
+          if (
+            typeof value.item_ref !== "string" ||
+            !isValidPrefixedId("itemRef", value.item_ref) ||
+            !Number.isSafeInteger(value.policy_revision) ||
+            Number(value.policy_revision) < 1
+          )
+            reject();
+          managed = this.#managedTasks();
+        }
         const entryId = value.entry_id ?? createGrantId(this.now());
         const intentId = value.host_intent_id ?? crypto.randomUUID();
         if (
@@ -405,6 +526,7 @@ export class Receiver {
         this.#seenEntries.add(entryId);
         this.#seenIntents.add(intentId);
         const grant: Grant = {
+          ...(operation === "beginManagedRequest" ? { managed: true } : {}),
           context,
           requestId,
           origin: website.origin,
@@ -414,6 +536,39 @@ export class Receiver {
         grant.timer = setTimeout(() => this.#expire(), 180000);
         this.#grants.set(entryId, grant);
         this.#active.set(requestId, entryId);
+        if (operation === "beginManagedRequest") {
+          managed!.startRelease(
+            context,
+            value.item_ref as string,
+            website.origin,
+            requestId,
+            Number(value.policy_revision),
+            (secret) => {
+              if (
+                !this.#lease?.active() ||
+                grant.state !== "pending" ||
+                this.now() >= grant.deadline
+              )
+                reject("GRANT_GONE");
+              grant.credential = secret.expose((bytes) => SecretBytes.fromBytes(bytes));
+              grant.state = "granted";
+              grant.checkpointSeq = this.#stateSeq;
+              grant.expiresAt = this.now() + 300000;
+              grant.deadline = grant.expiresAt;
+              clearTimeout(grant.timer);
+              grant.timer = setTimeout(() => this.#expire(), 300000);
+              this.#active.delete(requestId);
+            },
+            (code) => this.#managedGrantError(grant, code),
+          );
+          return {
+            ok: true,
+            entry_id: entryId,
+            state: "pending",
+            receiver_epoch: this.#epoch,
+            protocol_request_id: requestId,
+          };
+        }
         const plaintext = SecretBytes.fromUtf8(
           JSON.stringify({
             type: "credential_request",
@@ -457,6 +612,13 @@ export class Receiver {
           )
         )
           reject("GRANT_GONE");
+        if (grant.managed && grant.state === "pending" && this.#managed) {
+          const task = this.#managed.poll(context, grant.requestId);
+          if (task.state === "error") {
+            const code = task.code ?? "PROTOCOL_ERROR";
+            this.#managedGrantError(grant, code);
+          }
+        }
         return {
           ok: true,
           entry_id: entryId,
@@ -1152,6 +1314,11 @@ export class Receiver {
       const response = JSON.parse(
         plaintext.expose((bytes) => new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
       );
+      if (response?.type === "gbb_managed_peer") {
+        if (!this.#managed) reject("PROTOCOL_ERROR");
+        this.#managed.accept(decodeManagedPeerMessage(plaintext));
+        return;
+      }
       if (
         !response ||
         typeof response !== "object" ||

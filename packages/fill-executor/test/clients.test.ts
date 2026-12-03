@@ -3,6 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { createItemRef, parseDiscoveryOutput } from "@salir/gbb-common/browser";
+
 import { authorityClient, controllerCommand, receiverBridgeClient } from "../src/clients.ts";
 
 test("private Unix clients preserve bound envelopes and reject invalid or oversized replies", async () => {
@@ -92,5 +94,49 @@ test("private Unix clients preserve bound envelopes and reject invalid or oversi
   } finally {
     await server.stop(true);
     await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("the maximum canonical Unicode discovery projection fits the actual fixed private IPC response budget", async () => {
+  // Given: ten items each contain 120 four-byte Unicode characters and five longest valid registrable hosts.
+  const hosts = Array.from(
+    { length: 5 },
+    (_, i) => String.fromCharCode(97 + i).repeat(63) + "." + "z".repeat(63),
+  );
+  const result = parseDiscoveryOutput({
+    ok: true,
+    items: Array.from({ length: 10 }, () => ({
+      item_ref: createItemRef(),
+      name: "🙂".repeat(120),
+      hosts: [...hosts],
+    })),
+    truncated: false,
+  });
+  const envelope = { ok: true, state: "complete", result, peer_cleanup: "not_requested" };
+  const size = new TextEncoder().encode(JSON.stringify(envelope)).byteLength;
+  const root = await mkdtemp(join(tmpdir(), "gbb-discovery-ipc-budget-"));
+  const socket = join(root, "metadata.sock");
+  const server = Bun.serve({ unix: socket, fetch: () => Response.json(envelope) });
+  try {
+    // When: the real response reader accounts for UTF-8 bytes over an owned Unix socket.
+    const reply = await receiverBridgeClient({
+      socket,
+      token: "fixture-access",
+      host_instance_id: "fixture-instance",
+    }).command({ operation: "pollDiscovery" });
+    const accepted = parseDiscoveryOutput(reply.result);
+
+    // Then: no IPC cap or canonical count/name/context bound needs widening.
+    expect(size <= 16384).toBe(true);
+    expect(
+      accepted.items.length === 10 &&
+        Array.from(accepted.items[0]!.name).length === 120 &&
+        accepted.items.every(
+          (item) => item.hosts.length === 5 && item.hosts.every((host) => host.length === 127),
+        ),
+    ).toBe(true);
+  } finally {
+    await server.stop(true);
+    await rm(root, { recursive: true, force: true });
   }
 });

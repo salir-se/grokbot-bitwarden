@@ -127,7 +127,7 @@ CREATE TABLE credential_grant (
   submission_outcome text NULL,                     -- pending | acknowledged | not_submitted
   website_origin  text NOT NULL,                    -- https://host[:port]
   reason          text NOT NULL,                    -- <=100, plain text
-  query_kind      text NOT NULL,                    -- 'domain'|'search'|'id'
+  query_kind      text NOT NULL,                    -- 'domain'|'search'|'id'|'item_ref'
   state           text NOT NULL,                    -- see 7.4.2
   error_code      text NULL,
   proto_request_id text NOT NULL,                   -- uuid sent as requestId in Agent Access
@@ -512,3 +512,17 @@ Status: **PROVISIONAL**.
 Verification: fake managed-relay tests cover stale/wrong-session/old-epoch replies, controller/receiver substitution, unauthorized peer probes, deadline expiry and false-vs-unknown status; compatibility tests connect unmodified `aac listen` and prove it receives no extension frames; a two-instance test places paired peers on different nodes and verifies shared presence/routing before horizontal deployment.
 
 PR-05 evidence: unit tests cover controller signature/runtime-certificate provenance, signed malformed field types, session/epoch/replay/lease/revocation fencing, admission exhaustion and bounded stalled RPCs. Actual local Wrangler/workerd tests exercise canonical presence, tenant rejection and D1/KV Cron outcomes. Their isolated test entry injects synthetic runtime certificate metadata; the production Worker has no such path. Real edge mTLS/Access provisioning, receiver/controller operation, stock-client presence interoperability and capacity remain explicitly unverified. Production native WebSocket upgrades remain disabled.
+
+## 7.9 Local managed discovery profile
+
+`gbb-managed-discovery-v1` is our explicitly versioned local peer extension, not an upstream Agent Access capability. Trusted independent owner management opts in the actual paired fingerprint before any extension traffic. Stock/unconfigured profiles remain unavailable without speculative capability probes. The separate public MCP companion does not acquire vault access.
+
+Custom strict JSON payloads stay inside unchanged authenticated Noise transport and opaque v0 credential request/response envelopes. Their common binding includes profile, request UUID, receiver epoch, full scope digest, policy revision and timestamp. A nonce-correlated capability exchange precedes bounded `credential-discover` traffic. The inner payload limit is 24,000 bytes so tested worst-case Noise/CBOR/base64 expansion fits the unchanged 65,535-byte transport limit. Metadata truncation reports `truncated:true`; it never silently widens the transport budget.
+
+The receiver maps raw IDs to full-scope opaque references in volatile memory only. Names and hosts reject known raw-ID echoes. A receiver-only guard also checks all held grant/staged values before initial publication and every cached poll, without a host/backend dictionary. Arbitrary sensitive hints in item names cannot be generally detected; explicit consent remains necessary. The independent authority stores owner policy and an atomic rolling 30-attempt/hour ledger using additive immutable authority migration `0003`. Reservations survive contexts, reopen and re-enrollment; failed attempts are not refunded. Only expired attempts are purged in bounded batches. Clock discontinuity retains an irreversible refusal fence. This independent ledger is excluded from controller snapshot recovery and does not claim arbitrary coordinated rollback detection.
+
+Ordinary host IPC relays only strict search/selection commands, public projection and receiver-signed authorization challenges. Each fresh challenge binds owner, connection, epoch, enrollment, generation, paired peer, revision, full scope, operation, unpredictable check nonce and original deadline. A signed permit lasts at most five seconds. The authority transaction is its policy linearization point; opt-out immediately afterward does not retroactively revoke a short check already issued. The receiver rechecks after awaited negotiation/search/release, and the controller checks original/permit deadlines after its final await before public publication. Missing evidence refuses disclosure.
+
+A selected release is one correlated `credential-release` request containing exact origin, approval nonce and the pinned upstream `credential_request` with `query:{id}`. The reply must match its full binding and selected-ID digest. Registrable search hosts cannot widen the peer's actual stored exact HTTPS destination. Only the private peer management fixture can supply its explicit one-shot decision; it has no cached or automatic approval path. Scripted success retains `production:false` and `fresh_approval_verified:false`. Unknown cancellation/authority cleanup remains unknown; old references and delayed replies cannot resurrect cancelled work.
+
+The [implementation decision](../adr/0025-local-managed-discovery-and-targeted-release.md), [handoff](../plan/pr10-discovery-module-handoff.md) and [consent/profile graduation issue](https://github.com/salir-se/grokbot-bitwarden/issues/26) record remaining qualification. Physical-human approval in real Bitwarden, hosted platform support and production activation are separate gates.

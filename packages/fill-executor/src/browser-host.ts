@@ -23,6 +23,15 @@ import {
   type SignedFillReceipt,
   type SignedPreparedFill,
 } from "@salir/gbb-common";
+import {
+  deriveReceiverRequestId,
+  type DiscoveryAuthorizationBinding,
+  managedScopeDigest,
+  parseDiscoveryAuthorizationEnvelope,
+  parseDiscoveryAuthorizationRequestEnvelope,
+  parseDiscoveryOutput,
+  validateSearchBitwardenItemsInput,
+} from "@salir/gbb-common/browser";
 
 import { launchChromium } from "./chromium-pipe.ts";
 
@@ -186,6 +195,18 @@ const fields: Record<string, string[]> = {
   exportCheckpoint: ["operation"],
   ackCheckpoint: ["operation", "ack"],
   beginRequest: ["operation", "context", "website", "entry_id", "host_intent_id"],
+  startDiscovery: ["operation", "context", "input", "host_intent_id", "policy_revision"],
+  pollDiscovery: ["operation", "context", "operation_id"],
+  answerDiscoveryAuthorization: ["operation", "context", "operation_id", "authorization"],
+  beginManagedRequest: [
+    "operation",
+    "context",
+    "website",
+    "entry_id",
+    "host_intent_id",
+    "item_ref",
+    "policy_revision",
+  ],
   getRequestStatus: ["operation", "context", "entry_id"],
   cancelSubcontext: ["operation", "context"],
   revokeSession: ["operation", "user_id", "connection_id", "receiver_epoch"],
@@ -200,8 +221,34 @@ const terminalErrors: Record<string, readonly string[]> = {
   timed_out: ["APPROVAL_TIMEOUT"],
   not_found: ["CREDENTIAL_NOT_FOUND"],
   ambiguous: ["CREDENTIAL_AMBIGUOUS"],
-  error: ["USER_CLIENT_LOCKED", "PROTOCOL_ERROR"],
+  error: [
+    "USER_CLIENT_LOCKED",
+    "PROTOCOL_ERROR",
+    "FEATURE_DISABLED",
+    "FEATURE_UNAVAILABLE",
+    "GRANT_GONE",
+    "HOST_MISMATCH",
+    "USER_CLIENT_OFFLINE",
+    "RATE_LIMITED",
+  ],
 };
+function discoveryBinding(
+  body: DiscoveryAuthorizationBinding,
+  command: Record<string, unknown>,
+  epoch: string | undefined,
+  authorityId: string | undefined,
+) {
+  const context = command.context as FillContext;
+  if (
+    body.authority_id !== authorityId ||
+    body.user_id !== context.user_id ||
+    body.connection_id !== context.connection_id ||
+    body.receiver_epoch !== epoch ||
+    body.operation_id !== command.operation_id ||
+    body.scope_digest !== managedScopeDigest(context)
+  )
+    fail();
+}
 function opaqueCheckpoint(raw: unknown, epoch: string | undefined) {
   exact(raw, [
     "enrollment_ref",
@@ -242,6 +289,7 @@ function metadata(
   epoch: string | undefined,
   command: Record<string, unknown>,
   fillAllowed = false,
+  authorityId?: string,
 ): Record<string, unknown> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail();
   const value = raw as Record<string, unknown>;
@@ -280,7 +328,7 @@ function metadata(
       if (typeof value[name] !== "boolean") fail();
       result[name] = value[name];
     }
-    if (value.fresh_approval_verified || (value.fill && !fillAllowed) || value.discovery) fail();
+    if (value.fresh_approval_verified || (value.fill && !fillAllowed)) fail();
     if (operation === "getCapabilities") {
       for (const name of ["checkpoint_seq", "checkpoint_acked_seq"]) {
         if (value[name] !== undefined) {
@@ -306,7 +354,53 @@ function metadata(
       checkpoint,
     };
   }
-  if (operation === "beginRequest" || operation === "getRequestStatus") {
+  if (operation === "startDiscovery") {
+    exact(value, ["ok", "operation_id"]);
+    if (
+      value.operation_id !==
+      deriveReceiverRequestId(command.context as FillContext, command.host_intent_id as string)
+    )
+      fail();
+    return { ok: true, operation_id: value.operation_id };
+  }
+  if (operation === "pollDiscovery") {
+    if (value.state === "pending") {
+      exact(value, value.check === undefined ? ["ok", "state"] : ["ok", "state", "check"]);
+      if (value.check === undefined) return { ok: true, state: "pending" };
+      const check = parseDiscoveryAuthorizationRequestEnvelope(value.check);
+      discoveryBinding(check.body, command, epoch, authorityId);
+      return { ok: true, state: "pending", check };
+    }
+    if (!["complete", "error"].includes(String(value.state))) fail();
+    exact(
+      value,
+      value.state === "error"
+        ? ["ok", "state", "code", "peer_cleanup"]
+        : value.result === undefined
+          ? ["ok", "state", "peer_cleanup"]
+          : ["ok", "state", "result", "peer_cleanup"],
+    );
+    if (!["not_requested", "unknown"].includes(String(value.peer_cleanup))) fail();
+    if (value.state === "error") {
+      if (
+        typeof value.code !== "string" ||
+        !(ERROR_CODES as readonly string[]).includes(value.code)
+      )
+        fail();
+      return { ok: true, state: "error", code: value.code, peer_cleanup: value.peer_cleanup };
+    }
+    return {
+      ok: true,
+      state: "complete",
+      ...(value.result === undefined ? {} : { result: parseDiscoveryOutput(value.result) }),
+      peer_cleanup: value.peer_cleanup,
+    };
+  }
+  if (operation === "answerDiscoveryAuthorization") {
+    exact(value, ["ok"]);
+    return { ok: true };
+  }
+  if (["beginRequest", "beginManagedRequest", "getRequestStatus"].includes(operation)) {
     if (
       typeof value.entry_id !== "string" ||
       !isValidPrefixedId("grant", value.entry_id) ||
@@ -344,9 +438,18 @@ function metadata(
         fail();
       result.error = { code };
     } else if (["error", "not_found", "ambiguous"].includes(value.state)) fail();
-    if (operation === "beginRequest") {
+    if (operation === "beginRequest" || operation === "beginManagedRequest") {
       if (value.receiver_epoch !== epoch) fail();
       result.receiver_epoch = epoch;
+    }
+    if (operation === "beginManagedRequest") {
+      if (
+        value.state !== "pending" ||
+        value.protocol_request_id !==
+          deriveReceiverRequestId(command.context as FillContext, command.host_intent_id as string)
+      )
+        fail();
+      result.protocol_request_id = value.protocol_request_id;
     }
     if (value.expires_at !== undefined) {
       if (
@@ -1312,10 +1415,60 @@ export async function startBrowserHost(options: BrowserHostOptions) {
                 !isValidPrefixedId("grant", command.entry_id))
             )
               return rejection(403);
-            if (operation === "beginRequest" && !uuid(command.host_intent_id))
+            if (
+              ["beginRequest", "startDiscovery", "beginManagedRequest"].includes(operation) &&
+              !uuid(command.host_intent_id)
+            )
               return rejection(403);
+            if (operation === "startDiscovery" || operation === "beginManagedRequest") {
+              if (
+                !Number.isSafeInteger(command.policy_revision) ||
+                Number(command.policy_revision) < 1
+              )
+                fail();
+              if (operation === "startDiscovery") {
+                const input = validateSearchBitwardenItemsInput(command.input);
+                if (
+                  !input.ok ||
+                  (input.value.connection_id && input.value.connection_id !== options.connection_id)
+                )
+                  fail();
+              } else {
+                const origin =
+                  typeof command.website === "string" && normalizeHttpsOrigin(command.website);
+                if (
+                  !origin ||
+                  !origin.ok ||
+                  origin.origin !== command.website ||
+                  typeof command.item_ref !== "string" ||
+                  !isValidPrefixedId("itemRef", command.item_ref)
+                )
+                  fail();
+              }
+            }
+            if (operation === "pollDiscovery" || operation === "answerDiscoveryAuthorization") {
+              if (!uuid(command.operation_id)) fail();
+              if (operation === "answerDiscoveryAuthorization") {
+                const value = command.authorization;
+                if (value && typeof value === "object" && Object.hasOwn(value, "denied")) {
+                  exact(value, ["denied"]);
+                  if (
+                    !["FEATURE_DISABLED", "FEATURE_UNAVAILABLE", "RATE_LIMITED"].includes(
+                      String(value.denied),
+                    )
+                  )
+                    fail();
+                } else {
+                  const authorization = parseDiscoveryAuthorizationEnvelope(value);
+                  discoveryBinding(authorization.body, command, epoch, options.authorityId);
+                }
+              }
+            }
             if (!active) return rejection(503);
-            if (verifiedArtifact.fill && operation === "beginRequest") {
+            if (
+              verifiedArtifact.fill &&
+              ["beginRequest", "beginManagedRequest"].includes(operation)
+            ) {
               const admission = await requestTargetAdmission(command, () => active);
               const code = admission();
               if (code) return Response.json(fillError(code));
@@ -1359,7 +1512,14 @@ export async function startBrowserHost(options: BrowserHostOptions) {
             const raw = await transport.dispatch(worker.sessionId, command);
             await discarded;
             if (!active) return rejection(503);
-            const result = metadata(raw, operation, epoch, command, verifiedArtifact.fill);
+            const result = metadata(
+              raw,
+              operation,
+              epoch,
+              command,
+              verifiedArtifact.fill,
+              options.authorityId,
+            );
             if (operation === "revokeSession" && result.ok === true) {
               epoch = undefined;
               prepared = undefined;

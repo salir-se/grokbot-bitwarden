@@ -16,6 +16,8 @@ Shared domain primitives, typed metadata storage, and vetted security controls f
 10. **Private fill metadata (`src/fill.ts`)**: Strict prepared-operation, independent permit and cleanup/receipt shapes, canonical intent digests and exact public success projection. Parse helpers do not verify signatures or authorize input; authority/receiver/Broker perform those checks. No credential values or DOM selectors belong to this contract.
 11. **Planned Additions**: `SEC-1`-safe `@opentelemetry/api` telemetry helpers.
 
+`src/discovery.ts` adds the strict public discovery projection/parser and private-host-to-public-domain helper. It rejects credential-bearing unknown fields and returns fresh bounded metadata copies. It is browser-safe through the `./browser` entrypoint and contains no raw vault-ID mapping, opt-in authority, quota backend or protocol adapter. Those boundaries remain receiver-owned and unwired in this module slice; see the [PR10 handoff](../../docs/plan/pr10-discovery-module-handoff.md).
+
 ## Architecture Overview (C4 Component View)
 
 ```mermaid

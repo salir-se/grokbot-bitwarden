@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 
 import {
   createConnectionId,
+  createItemRef,
   createRequestId,
   type FillBinding,
   fillIntentDigest,
@@ -17,12 +18,14 @@ import { openSqliteRepository } from "@salir/gbb-common/repository/sqlite";
 
 import type { ReceiverDomPort } from "../../browser-receiver/src/dom-contract.ts";
 import { receiverFixture } from "../../browser-receiver/test/fixture.ts";
+import type { FakeVaultItemInput } from "../../fake-user-client/src/index.ts";
 import { LocalKeyAuthority } from "../../key-authority/src/authority.ts";
 import { type ControllerOptions, OpaqueController } from "../src/controller.ts";
 
 async function controllerFixture(
   mode: "approve" | "deny" | "delay" = "approve",
   dom?: ReceiverDomPort,
+  managedItems?: readonly FakeVaultItemInput[],
 ) {
   const scratch = await mkdtemp(join(tmpdir(), "gbb-controller-contract-"));
   const peer = receiverFixture();
@@ -48,6 +51,7 @@ async function controllerFixture(
       monotonic: () => 0,
       ...(dom ? { dom } : {}),
     },
+    ...(managedItems ? { managedItems } : {}),
   });
   psk.fill(0);
   const offer = await receiver.receiver.dispatch({
@@ -134,6 +138,502 @@ async function controllerFixture(
     },
   };
 }
+
+test("local controller discovery publishes only metadata and requests the opaque selected item", async () => {
+  // Given: an owner explicitly enables our managed peer, which holds two same-host credentials privately.
+  const items = [0, 1].map((n) => ({
+    internalItemId: crypto.randomUUID(),
+    name: n ? "Work login" : "Personal login",
+    hosts: ["https://example.test"],
+    username: "u-" + crypto.randomUUID(),
+    password: "p-" + crypto.randomUUID(),
+  }));
+  const f = await controllerFixture("delay", undefined, items);
+  try {
+    await f.authority.setDiscoveryPolicy({
+      user_id: f.user_id,
+      connection_id: f.connection_id,
+      profile: "gbb-managed-discovery-v1",
+      enabled: true,
+      expected_revision: 0,
+    });
+    await f.controller.connect();
+    const context_ref = f.controller.management.openContext({
+      conversation_id: "c".repeat(128),
+      agent_id: "a".repeat(128),
+      browser_id: "b".repeat(128),
+    });
+
+    // When: ordinary IPC searches metadata then passes an opaque handle into the existing login request.
+    const found = await f.controller.dispatch({
+      operation: "search",
+      context_ref,
+      input: { query: "work" },
+    });
+    expect(found.ok).toBe(true);
+    const item_ref = (found.items as Array<{ item_ref: string }>)[0]!.item_ref;
+    const requested = await f.controller.dispatch({
+      operation: "request",
+      context_ref,
+      input: {
+        goal: "Sign in",
+        logins: [{ website: "https://example.test", reason: "Access the work site", item_ref }],
+      },
+    });
+    expect(requested.ok).toBe(true);
+    const entry_id = (requested.grants as Array<{ entry_id: string }>)[0]!.entry_id;
+    const metadata = new Database(join(f.scratch, "metadata.sqlite"), { readonly: true });
+    try {
+      expect(
+        metadata
+          .query<{ query_kind: string }, [string]>(
+            "SELECT query_kind FROM credential_grant WHERE entry_id = ?",
+          )
+          .get(entry_id)?.query_kind,
+      ).toBe("item_ref");
+    } finally {
+      metadata.close();
+    }
+    const pending = f.receiver.managed!.management.pending()[0]!;
+    const { item_name, origin, ...decision } = pending;
+    expect(item_name).toBe("Work login");
+    f.receiver.managed!.management.decide({ ...decision, decision: "approve" });
+    await Promise.resolve();
+    const granted = await f.controller.dispatch({ operation: "status", context_ref, entry_id });
+
+    // Then: the independent post-release authorization exposes a grant, never raw IDs or credential values.
+    expect(granted.state).toBe("granted");
+    const publicText = JSON.stringify([found, requested, granted]);
+    expect(
+      items.every(
+        (item) =>
+          !publicText.includes(item.internalItemId) &&
+          !publicText.includes(item.username) &&
+          !publicText.includes(item.password),
+      ),
+    ).toBe(true);
+    expect((await f.controller.dispatch({ operation: "health" })).fresh_approval_verified).toBe(
+      false,
+    );
+    expect((await f.controller.dispatch({ operation: "health" })).discovery).toBe(true);
+  } finally {
+    await f.stop();
+  }
+});
+
+test("pending selected-account retries deduplicate only the exact opaque selection", async () => {
+  // Given: two same-host account references belong to this enabled managed context.
+  const items = ["Personal login", "Work login"].map((name) => ({
+    internalItemId: crypto.randomUUID(),
+    name,
+    hosts: ["https://example.test"],
+    username: "u-" + crypto.randomUUID(),
+    password: "p-" + crypto.randomUUID(),
+  }));
+  const f = await controllerFixture("delay", undefined, items);
+  try {
+    await f.authority.setDiscoveryPolicy({
+      user_id: f.user_id,
+      connection_id: f.connection_id,
+      profile: "gbb-managed-discovery-v1",
+      enabled: true,
+      expected_revision: 0,
+    });
+    await f.controller.connect();
+    const context_ref = f.controller.management.openContext({
+      conversation_id: "conversation",
+      agent_id: "agent",
+      browser_id: "browser",
+    });
+    const found = await f.controller.dispatch({
+      operation: "search",
+      context_ref,
+      input: { query: "login" },
+    });
+    const visible = found.items as Array<{ item_ref: string }>;
+    const request = (logins: unknown[]) =>
+      f.controller.dispatch({
+        operation: "request",
+        context_ref,
+        input: { goal: "Sign in", logins },
+      });
+    const logins = visible.map((item) => ({
+      website: "https://example.test",
+      reason: "Choose account",
+      item_ref: item.item_ref,
+    }));
+
+    // When: one batch chooses different accounts, followed by an exact retry and unsupported selectors.
+    const batch = await request(logins);
+    const grants = batch.grants as Array<{ entry_id: string }>;
+    const retry = await request([logins[0]]);
+    const keywords = await request([
+      { website: "https://example.test", reason: "Choose account", keywords: ["work"] },
+    ]);
+    const repick = await request([
+      { website: "https://example.test", reason: "Choose account", repick: true },
+    ]);
+
+    // Then: distinct selections have independent wire decisions, while an exact pending retry reuses only itself.
+    expect(grants.length === 2 && grants[0]!.entry_id !== grants[1]!.entry_id).toBe(true);
+    expect((retry.grants as Array<{ entry_id: string }>)[0]!.entry_id === grants[0]!.entry_id).toBe(
+      true,
+    );
+    const pending = f.receiver.managed!.management.pending();
+    expect(pending.length === 2 && new Set(pending.map((item) => item.request_id)).size === 2).toBe(
+      true,
+    );
+    expect(new Set(pending.map((item) => item.item_name)).size).toBe(2);
+    for (const queued of pending) {
+      const { item_name, origin, ...decision } = queued;
+      f.receiver.managed!.management.decide({ ...decision, decision: "approve" });
+    }
+    for (const grant of grants)
+      expect(
+        (
+          await f.controller.dispatch({
+            operation: "status",
+            context_ref,
+            entry_id: grant.entry_id,
+          })
+        ).state,
+      ).toBe("granted");
+    expect(keywords).toMatchObject({ ok: false, error: { code: "FEATURE_UNAVAILABLE" } });
+    expect(repick).toMatchObject({ ok: false, error: { code: "FEATURE_UNAVAILABLE" } });
+  } finally {
+    await f.stop();
+  }
+});
+
+test("a generic pending request cannot satisfy an opaque selected-account intent", async () => {
+  // Given: an ordinary domain request is waiting for its own decision.
+  const f = await controllerFixture("delay");
+  try {
+    await f.authority.setDiscoveryPolicy({
+      user_id: f.user_id,
+      connection_id: f.connection_id,
+      profile: "gbb-managed-discovery-v1",
+      enabled: true,
+      expected_revision: 0,
+    });
+    await f.controller.connect();
+    const context_ref = f.controller.management.openContext({
+      conversation_id: "conversation",
+      agent_id: "agent",
+      browser_id: "browser",
+    });
+    const request = (selector: object) =>
+      f.controller.dispatch({
+        operation: "request",
+        context_ref,
+        input: {
+          goal: "Sign in",
+          logins: [{ website: "https://example.test", reason: "Choose account", ...selector }],
+        },
+      });
+    expect((await request({})).ok).toBe(true);
+
+    // When: another intent supplies an opaque reference absent from this receiver's map.
+    const selected = await request({ item_ref: createItemRef() });
+
+    // Then: the unknown selection is refused instead of reusing the generic pending grant.
+    expect(selected).toMatchObject({ ok: false, error: { code: "GRANT_GONE" } });
+  } finally {
+    await f.stop();
+  }
+});
+
+test("an explicit managed denial arriving before the initial request reply still blocks automatic retry", async () => {
+  // Given: the private owner can decide a real managed request while initial orchestration is still awaiting it.
+  const item = {
+    internalItemId: crypto.randomUUID(),
+    name: "Work login",
+    hosts: ["https://example.test"],
+    username: "u-" + crypto.randomUUID(),
+    password: "p-" + crypto.randomUUID(),
+  };
+  const f = await controllerFixture("delay", undefined, [item]);
+  try {
+    await f.authority.setDiscoveryPolicy({
+      user_id: f.user_id,
+      connection_id: f.connection_id,
+      profile: "gbb-managed-discovery-v1",
+      enabled: true,
+      expected_revision: 0,
+    });
+    await f.controller.connect();
+    const context_ref = f.controller.management.openContext({
+      conversation_id: "conversation",
+      agent_id: "agent",
+      browser_id: "browser",
+    });
+    const found = await f.controller.dispatch({
+      operation: "search",
+      context_ref,
+      input: { query: "work" },
+    });
+    const item_ref = (found.items as Array<{ item_ref: string }>)[0]!.item_ref;
+    const command = f.bridge.command.bind(f.bridge);
+    f.bridge.command = async (input) => {
+      if ((input as { operation?: string }).operation === "pollDiscovery") {
+        for (const pending of f.receiver.managed!.management.pending()) {
+          const { item_name, origin, ...decision } = pending;
+          f.receiver.managed!.management.decide({ ...decision, decision: "deny" });
+        }
+        for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+      }
+      return command(input);
+    };
+    const request = () =>
+      f.controller.dispatch({
+        operation: "request",
+        context_ref,
+        input: {
+          goal: "Sign in",
+          logins: [{ website: "https://example.test", reason: "Local denial proof", item_ref }],
+        },
+      });
+
+    // When: the first explicit denial arrives before a pending handle is returned, then the model retries.
+    const first = await request();
+    const second = await request();
+
+    // Then: denial is retained as a terminal policy event rather than a generic error that permits another release.
+    expect(first).toMatchObject({ ok: false, error: { code: "APPROVAL_DENIED" } });
+    expect(second).toMatchObject({ ok: false, error: { code: "APPROVAL_DENIED" } });
+    expect(f.receiver.managed!.activity.releases).toBe(1);
+  } finally {
+    await f.stop();
+  }
+});
+
+test("a valid encrypted discovery reply delayed one second still fits the original search deadline", async () => {
+  // Given: the real encrypted managed peer responds after normal network delay, within the existing five-second budget.
+  const item = {
+    internalItemId: crypto.randomUUID(),
+    name: "Work login",
+    hosts: ["https://example.test"],
+    username: "u-" + crypto.randomUUID(),
+    password: "p-" + crypto.randomUUID(),
+  };
+  const f = await controllerFixture("delay", undefined, [item]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await f.authority.setDiscoveryPolicy({
+      user_id: f.user_id,
+      connection_id: f.connection_id,
+      profile: "gbb-managed-discovery-v1",
+      enabled: true,
+      expected_revision: 0,
+    });
+    await f.controller.connect();
+    const context_ref = f.controller.management.openContext({
+      conversation_id: "conversation",
+      agent_id: "agent",
+      browser_id: "browser",
+    });
+    const incoming = f.receiver.socket.incoming.bind(f.receiver.socket);
+    let delayed = false;
+    f.receiver.socket.incoming = (value) => {
+      if (!delayed) {
+        delayed = true;
+        timer = setTimeout(() => incoming(value), 1000);
+      } else incoming(value);
+    };
+
+    // When: the first actual encrypted peer response is delivered after one second.
+    const started = performance.now();
+    const result = await f.controller.dispatch({
+      operation: "search",
+      context_ref,
+      input: { query: "work" },
+    });
+
+    // Then: it publishes valid public metadata rather than falsely reporting the peer offline.
+    expect(result.ok).toBe(true);
+    expect(performance.now() - started >= 1000).toBe(true);
+    expect(f.receiver.managed!.activity.searches).toBe(1);
+  } finally {
+    clearTimeout(timer);
+    await f.stop();
+  }
+});
+
+test("a nonresponding discovery peer cannot exceed its original five-second polling ceiling with a frozen wall clock", async () => {
+  // Given: the authoritative wall clock is frozen and a paired peer never delivers an encrypted response.
+  const f = await controllerFixture("delay", undefined, []);
+  try {
+    await f.authority.setDiscoveryPolicy({
+      user_id: f.user_id,
+      connection_id: f.connection_id,
+      profile: "gbb-managed-discovery-v1",
+      enabled: true,
+      expected_revision: 0,
+    });
+    await f.controller.connect();
+    const context_ref = f.controller.management.openContext({
+      conversation_id: "conversation",
+      agent_id: "agent",
+      browser_id: "browser",
+    });
+    f.receiver.socket.incoming = () => {};
+    const wall = f.receiver.now();
+
+    // When: discovery waits without a reply under its unchanged operation deadline.
+    const started = performance.now();
+    const result = await f.controller.dispatch({
+      operation: "search",
+      context_ref,
+      input: { query: "work" },
+    });
+    const elapsed = performance.now() - started;
+
+    // Then: a monotonic ceiling stops the operation at the original budget without a metadata result.
+    expect(result).toMatchObject({ ok: false, error: { code: "USER_CLIENT_OFFLINE" } });
+    expect(elapsed >= 4800 && elapsed < 6000).toBe(true);
+    expect(f.receiver.now() === wall && !Object.hasOwn(result, "items")).toBe(true);
+  } finally {
+    await f.stop();
+  }
+}, 8000);
+
+test("discovery publication rechecks expiry after its final authority await", async () => {
+  // Given: valid metadata has arrived, but the final independent live check has not returned yet.
+  {
+    const item = {
+      internalItemId: crypto.randomUUID(),
+      name: "Work login",
+      hosts: ["https://example.test"],
+      username: "u-" + crypto.randomUUID(),
+      password: "p-" + crypto.randomUUID(),
+    };
+    const f = await controllerFixture("delay", undefined, [item]);
+    try {
+      await f.authority.setDiscoveryPolicy({
+        user_id: f.user_id,
+        connection_id: f.connection_id,
+        profile: "gbb-managed-discovery-v1",
+        enabled: true,
+        expected_revision: 0,
+      });
+      await f.controller.connect();
+      const context_ref = f.controller.management.openContext({
+        conversation_id: "conversation",
+        agent_id: "agent",
+        browser_id: "browser",
+      });
+      const command = f.bridge.command.bind(f.bridge),
+        status = f.authority.status.bind(f.authority);
+      let completed = false;
+      f.bridge.command = async (input) => {
+        const result = await command(input);
+        if (
+          (input as { operation?: string }).operation === "pollDiscovery" &&
+          result.state === "complete"
+        )
+          completed = true;
+        return result;
+      };
+      f.authority.status = async (user, connection) => {
+        const result = await status(user, connection);
+        if (completed) {
+          completed = false;
+          f.receiver.advance(6000);
+        }
+        return result;
+      };
+
+      // When: the original deadline passes while the final authority promise is suspended.
+      const result = await f.controller.dispatch({
+        operation: "search",
+        context_ref,
+        input: { query: "work" },
+      });
+
+      // Then: the controller publishes a fixed refusal rather than stale metadata or references.
+      expect(result.ok).toBe(false);
+      expect(Object.hasOwn(result, "items")).toBe(false);
+    } finally {
+      await f.stop();
+    }
+  }
+});
+
+test("local controller stock discovery remains unavailable and invalid queries never dispatch a search", async () => {
+  // Given: the default independently provisioned connection has not enabled a managed profile.
+  const f = await controllerFixture();
+  try {
+    await f.controller.connect();
+    const context_ref = f.controller.management.openContext({
+      conversation_id: "conversation",
+      agent_id: "agent",
+      browser_id: "browser",
+    });
+
+    // When: the model requests a valid search or supplies an invalid wildcard query.
+    const unsupported = await f.controller.dispatch({
+      operation: "search",
+      context_ref,
+      input: { query: "work" },
+    });
+    const malformed = await f.controller.dispatch({
+      operation: "search",
+      context_ref,
+      input: { query: "*" },
+    });
+
+    // Then: neither call substitutes a stock secret request or returns discovery data.
+    expect(unsupported).toMatchObject({ ok: false, error: { code: "FEATURE_UNAVAILABLE" } });
+    expect(malformed).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENT" } });
+    expect(f.receiver.requests.length).toBe(0);
+  } finally {
+    await f.stop();
+  }
+});
+
+test("an unknown opaque selection is an immediate error rather than a fictional pending approval", async () => {
+  // Given: the peer is enabled but this context never received the forged opaque reference.
+  const f = await controllerFixture("delay", undefined, []);
+  try {
+    await f.authority.setDiscoveryPolicy({
+      user_id: f.user_id,
+      connection_id: f.connection_id,
+      profile: "gbb-managed-discovery-v1",
+      enabled: true,
+      expected_revision: 0,
+    });
+    await f.controller.connect();
+    const context_ref = f.controller.management.openContext({
+      conversation_id: "conversation",
+      agent_id: "agent",
+      browser_id: "browser",
+    });
+
+    // When: ordinary IPC requests an unknown opaque handle without sending any raw vault ID.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const result = await f.controller.dispatch({
+        operation: "request",
+        context_ref,
+        input: {
+          goal: "Sign in",
+          logins: [
+            {
+              website: "https://example.test",
+              reason: "Local selection proof",
+              item_ref: createItemRef(),
+            },
+          ],
+        },
+      });
+
+      // Then: failures release their admission slot and never create a fictional pending approval.
+      expect(result).toMatchObject({ ok: false, error: { code: "GRANT_GONE" } });
+    }
+    expect(f.receiver.managed!.management.pending().length).toBe(0);
+  } finally {
+    await f.stop();
+  }
+});
 
 test("executes one receiver-only operation with an independent permit and deduplicates its receipt", async () => {
   // Given: a live approved receiver has a pinned DOM adapter that exposes no credential values to the host.

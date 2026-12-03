@@ -10,6 +10,8 @@ import {
   verifyRelayAuthResponse,
 } from "@salir/gbb-common/browser";
 
+import type { FakeVaultItemInput } from "../../fake-user-client/src/index.ts";
+import { ManagedFixturePeer } from "../../fake-user-client/src/managed-peer.ts";
 import { Receiver, type ReceiverOptions } from "../src/receiver.ts";
 
 // Public fixture identity is deterministic: derive it once, while every test owns its live transport.
@@ -25,7 +27,11 @@ const fixturePeer = (() => {
 
 export function receiverFixture(
   mode: "approve" | "deny" | "delay" | "wrong-origin" | "full" = "approve",
-  options: { psk?: Uint8Array; receiver?: ReceiverOptions } = {},
+  options: {
+    psk?: Uint8Array;
+    receiver?: ReceiverOptions;
+    managedItems?: readonly FakeVaultItemInput[];
+  } = {},
 ) {
   const challenge = new Uint8Array(32).fill(1);
   const pairingPsk = SecretBytes.fromBytes(
@@ -33,6 +39,7 @@ export function receiverFixture(
   );
   const peer = fixturePeer.slice();
   let transport: NoiseTransport | undefined;
+  let managed: ManagedFixturePeer | undefined;
   let self: number[];
   let lastRequest: { requestId: string; query: { domain: string } };
   let now = 1760000000000;
@@ -89,6 +96,18 @@ export function receiverFixture(
         const finish = handshake.writeMessage();
         transport?.zeroize();
         transport = handshake.finish();
+        if (options.managedItems)
+          managed = new ManagedFixturePeer({
+            transport,
+            items: options.managedItems,
+            now: () => now,
+            send: (payload) =>
+              queueMicrotask(() =>
+                this.incoming({
+                  Send: { source: [...peer], destination: self, payload: [...payload] },
+                }),
+              ),
+          });
         queueMicrotask(() =>
           this.application({
             type: "handshake-response",
@@ -99,6 +118,10 @@ export function receiverFixture(
         return;
       }
       if (application.type !== "credential-request") throw new Error("Unexpected fixture frame");
+      if (managed) {
+        managed.receive(Uint8Array.from(frame.Send.payload));
+        return;
+      }
       const plaintext = transport!.decrypt(
         Uint8Array.from(atob(application.encrypted), (char) => char.charCodeAt(0)),
       );
@@ -189,9 +212,13 @@ export function receiverFixture(
     get socket() {
       return socket!;
     },
+    get managed() {
+      return managed;
+    },
     stop: () => {
       socket?.close();
       transport?.zeroize();
+      managed?.close();
       pairingPsk.zeroize();
     },
   };
