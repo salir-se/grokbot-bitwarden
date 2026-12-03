@@ -1,0 +1,47 @@
+{
+  "format_version": 1,
+  "kind": "official_icu_correspondence_record",
+  "adr": "ADR-0022",
+  "bun": {
+    "version": "1.4.5",
+    "revision": "1.4.5+a7733435c",
+    "source_pin": "a7733435cf40429e3b35c36072769df2052b80f1"
+  },
+  "official_prebuilt_runtime_icu": {
+    "version": "78.3",
+    "repo": "unicode-org/icu",
+    "source_pin": "21d1eb0f306e1141c10931e914dfc038c06121da",
+    "webkit_pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+    "recipe_url": "https://github.com/oven-sh/WebKit/blob/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/icu/source.json",
+    "recipe_raw_url": "https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/icu/source.json",
+    "recipe_sha256": "e36325676eca93b29751793fbdbc13846a24c775e1e137da5d35956e46158365",
+    "source_archive_sha256": "3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0",
+    "license": {
+      "spdx": "Unicode-3.0",
+      "root_path": "LICENSE",
+      "root_url": "https://raw.githubusercontent.com/unicode-org/icu/21d1eb0f306e1141c10931e914dfc038c06121da/LICENSE",
+      "root_sha256": "e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af",
+      "root_bytes": 27718,
+      "icu4c_pointer_path": "icu4c/LICENSE",
+      "icu4c_pointer_sha256": "1e881ecf2862d01e6e5bc2b861e46886d2a6fb01499c0c508a209a7271b13cf2",
+      "icu4c_pointer_bytes": 10,
+      "icu4c_resolved_path": "LICENSE"
+    },
+    "correspondence_status": "recipe_and_license_verified_prebuilt_byte_reproduction_pending"
+  },
+  "distinct_non_shipped_icu_roles": [
+    {
+      "role": "local_jsc_rebuild_runtime",
+      "reported_version": "74.2",
+      "ubuntu_package": "libicu74 74.2-1ubuntu3.2 (amd64)",
+      "source_rule_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/bun.ts",
+      "note": "Observed only in local x64 source-rebuild feasibility test (bun-1.4.5-runtime-relink-evidence.json); not claimed equivalent to official prebuilt ICU 78.3."
+    },
+    {
+      "role": "llvm_loader_build_dependency",
+      "reported_major_version": "70",
+      "source_rule_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/ci-images/spec.ts",
+      "note": "Build-host LLVM loader dependency only; not embedded into distributed application executables."
+    }
+  ]
+}

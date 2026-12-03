@@ -878,5 +878,24 @@ describe("@salir/gbb-mcp-plugin", () => {
       expect(isValidJsonRpcId(Number.POSITIVE_INFINITY)).toBe(false);
       expect(isValidJsonRpcId(Number.NEGATIVE_INFINITY)).toBe(false);
     });
+
+    test("attaches Cache-Control: no-store and X-Content-Type-Options: nosniff on public and error responses", async () => {
+      // Given: requests to /health, /mcp initialize, and an unknown 404 route
+      const healthRes = await mcpWorker.fetch(new Request("https://mcp.example.com/health"));
+      const initRes = await postMcp({ jsonrpc: "2.0", id: 55, method: "initialize" });
+      const notFoundRes = await mcpWorker.fetch(new Request("https://mcp.example.com/missing"));
+
+      // When: inspecting security headers and initialize instructions
+      const initBody = (await initRes.json()) as {
+        result: { instructions: string };
+      };
+
+      // Then: every response sets no-store and nosniff, and initialize includes non-secret instructions
+      for (const res of [healthRes, initRes, notFoundRes]) {
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      }
+      expect(initBody.result.instructions).toContain("Track 2 non-secret Bitwarden companion");
+    });
   });
 });

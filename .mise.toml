@@ -3,6 +3,11 @@
 # and in CI (`jdx/mise-action`). Direct `bun` calls are the main executable for JS/TS scripts;
 # mise tasks below wrap non-Bun operational tools (lefthook, age/sops, docker compose).
 
+[settings]
+sops.age_key_file = ".secrets/age.key"
+sops.rops = false
+sops.strict = false
+
 [tools]
 bun = "1.4.5"
 sops = "latest"
@@ -12,6 +17,10 @@ actionlint = "latest"
 gitleaks = "8.30.1"
 trufflehog = "3.100.1"
 "npm:wrangler" = "4.170.0"
+# Cloudflare API tokens are created with OpenTofu. Pinned rather than "latest":
+# tofu reads and writes state, so an unpinned minor bump could rewrite the
+# state format under a teammate mid-review.
+opentofu = "1.12.6"
 
 [env]
 APP_ENV = "local"
@@ -20,7 +29,12 @@ SOPS_AGE_KEY_FILE = "{{config_root}}/.secrets/age.key"
 SOPS_CONFIG = "{{config_root}}/.sops.yaml"
 LEFTHOOK_CONFIG = "{{config_root}}/.lefthook.yml"
 CODEDB_NO_TELEMETRY = 1
-_.file = [".env.example", { path = ".env", redact = true }]
+_.file = [
+  ".env.example",
+  { path = ".env", redact = true },
+  { path = ".env.global.enc.json", redact = true },
+  { path = ".env.ci.enc.json", redact = true },
+]
 
 # --- Non-Bun tool & infrastructure tasks ---
 
@@ -43,3 +57,104 @@ run = "docker compose -f infra/compose.local.yaml down"
 [tasks."codedb:index"]
 description = "Build or refresh the local codedb search index (fails soft if codedb is not installed)"
 run = "command -v codedb >/dev/null 2>&1 && codedb index || echo 'codedb not installed; skipping index'"
+
+# OpenTofu for Cloudflare Wrangler tokens. Encryption and the admin token are
+# assembled in bash so the passphrase is not passed through TOML templating.
+[tasks.tofu]
+description = "Run OpenTofu for grokbot Cloudflare tokens and seal new values into SOPS"
+dir = "infra/cloudflare/accounts/grokbot"
+shell = "bash -c"
+run = '''
+if [ -z "${TFSTATE_ENCRYPTION_PASSPHRASE:-}" ]; then
+  echo "mise tofu: TFSTATE_ENCRYPTION_PASSPHRASE is not set - refusing to run tofu without state encryption. It belongs in .env.global.enc.json." >&2
+  exit 1
+fi
+
+escaped_passphrase="${TFSTATE_ENCRYPTION_PASSPHRASE//\\/\\\\}"
+escaped_passphrase="${escaped_passphrase//\"/\\\"}"
+
+export TF_ENCRYPTION="key_provider \"pbkdf2\" \"state\" {
+  passphrase = \"${escaped_passphrase:-}\"
+}
+method \"aes_gcm\" \"state\" {
+  keys = key_provider.pbkdf2.state
+}
+state {
+  method = method.aes_gcm.state
+}"
+
+repo="{{config_root}}"
+
+resolve_d1() {
+  if [ -n "${TF_VAR_d1_write_permission_group_id:-}" ]; then
+    return 0
+  fi
+  if [ -z "${CLOUDFLARE_MASTER_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+    echo "mise tofu: CLOUDFLARE_MASTER_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required to resolve D1 Write" >&2
+    return 1
+  fi
+  local body
+  body="$(mktemp -t gbb-d1-grants.XXXXXX)"
+  if ! curl -fsS -o "$body" \
+    -H "Authorization: Bearer ${CLOUDFLARE_MASTER_API_TOKEN}" \
+    "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/tokens/permission_groups?per_page=50&name=D1%20Write"; then
+    rm -f "$body"
+    echo "mise tofu: D1 Write permission group lookup failed" >&2
+    return 1
+  fi
+  local id
+  if ! id="$(bun -e '
+const body = await Bun.file(process.argv[1]).json();
+const ids = (body.result ?? []).filter((group) => group && group.name === "D1 Write").map((group) => String(group.id));
+if (ids.length !== 1 || !/^[0-9a-f]{32}$/.test(ids[0])) {
+  console.error("mise tofu: D1 Write permission group lookup did not return exactly one id");
+  process.exit(1);
+}
+process.stdout.write(ids[0]);
+' "$body")"; then
+    rm -f "$body"
+    return 1
+  fi
+  rm -f "$body"
+  export TF_VAR_d1_write_permission_group_id="$id"
+}
+
+seal_tokens() {
+  local out status
+  out="$(mktemp -t gbb-token-values.XXXXXX)"
+  if ! command tofu output -json token_values >"$out"; then
+    rm -f "$out"
+    echo "mise tofu: could not read token values; SOPS files were not changed" >&2
+    return 1
+  fi
+  bun "$repo/scripts/cf-token-seal.ts" "$out"
+  status=$?
+  rm -f "$out"
+  return "$status"
+}
+
+tofu() {
+  if [ "${1:-}" = "seal" ]; then
+    seal_tokens
+    return $?
+  fi
+  case "${1:-}" in
+    plan|apply)
+      resolve_d1 || return $?
+      if [ -z "${CLOUDFLARE_MASTER_API_TOKEN:-}" ]; then
+        echo "mise tofu: CLOUDFLARE_MASTER_API_TOKEN is not set. It belongs in .env.global.enc.json." >&2
+        return 1
+      fi
+      export TF_VAR_cloudflare_token_admin="${CLOUDFLARE_MASTER_API_TOKEN}"
+      ;;
+  esac
+  command tofu "$@"
+  local status=$?
+  if [ "$status" -eq 0 ] && [ "${1:-}" = "apply" ]; then
+    seal_tokens || return $?
+  fi
+  return "$status"
+}
+
+tofu
+'''

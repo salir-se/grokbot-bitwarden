@@ -9,8 +9,11 @@ coverage/
 .wrangler/
 *.tsbuildinfo
 
-# Local project-unique age keys & plaintext secrets (NEVER commit)
+# Local project age key, plaintext secrets, and encrypted OpenTofu state (NEVER commit)
 .secrets/
+**/.terraform/
+*.tfplan
+# Plaintext env files stay local. Committed SOPS files use .env.{environment}.enc.json.
 .env
 .env.local
 .env.*.local

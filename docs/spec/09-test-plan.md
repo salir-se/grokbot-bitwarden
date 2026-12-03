@@ -194,6 +194,14 @@ Locations: common strict-fill tests, both real repository adapter contracts, aut
 
 Locations: common discovery/managed-peer/authorization tests, receiver module/task/sealed integration tests, independent authority policy/daemon contracts, managed FUC tests and controller/Broker tests. `native-discovery.integration.test.ts` is the complete compiled local journey; the MV3 discovery component fixture alone is not that evidence. Real-vault approval, upstream discovery implementation, hosted installation/isolation and production activation remain unqualified.
 
+## 9.14 PR-11, PR-12 and PR-13 repo-local executable qualification
+
+These suites run locally against repo-local fixtures without weakening `SEC-1`, `SEC-2`, or Track 1 Gates A–C:
+
+- **PR-11 Security and lifecycle E2E (`packages/e2e-tests`):** `test/security-canary.e2e.test.ts` and `test/lifecycle-recovery.e2e.test.ts` execute real `ap-relay`, `OpaqueController`, `BrowserHost`, restricted Chromium MV3 receiver, `LocalKeyAuthority`, `FakeUserClient`, and `login-lab` flows covering canary password and RFC 6238 TOTP zero-leak (`T-SEC-01`), prompt-injection host mismatch before peer send (`T-SEC-06`), 5-denial pause rate limiting (`SEC-11`), `APPROVAL_POLICY_UNVERIFIED` fail-closed gate (`SEC-2`), MV3 service-worker stop/restart epoch fencing (`T-EXP-04`), lost fill acknowledgment persistence across SQLite restore (`SUBMISSION_UNKNOWN`), and unconfirmed target cleanup quarantine, alongside optional Vaultwarden `/alive` checks gated on `E2E_VAULTWARDEN_URL`.
+- **PR-12 Observability and feature-flag verification:** telemetry tests verify allow-listed fields, token scrubbing, and alert-event coverage. Config tests verify `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED` defaults to false and blocks production enablement until Track 1 Gates A–C close.
+- **PR-13 Release assembly and ADR-0022 verification (`scripts/test/release-assembly.test.ts`):** Executes `bun run assemble:release` offline to verify `linux-x64` and `linux-arm64` ELF64 targets, empty-`PATH` native `linux-x64` smoke, deterministic receiver and plugin archives, target-specific inventories, SPDX 2.3 and CycloneDX 1.5 SBOMs, `THIRD_PARTY_NOTICES.txt` (all 24 native candidates plus `gcc-13` and `bun.lock`), correspondence and retention manifests, `CHECKSUMS.sha256`, and `provenance.intoto.jsonl`. Native `linux-arm64` runtime smoke executes on an `arm64` runner when available in `.github/workflows/release-assembly.yml`, or records `pending_native_target_runner`.
+
 ## Companion integration qualification — proposed
 
 The cases below are planned; no new runtime tests were executed by this specification change. The [PR-14 plan](../plan/pr14-grok-companion-integration.md) owns sequencing, prerequisites and qualification receipts. Use only owned disposable accounts/fixtures until separate real-account actions are explicitly authorized. Keep raw tokens, transcripts, screenshots and secret-bearing failure diagnostics out of evidence artifacts; report fixed outcomes and candidate identities.
@@ -218,3 +226,46 @@ The cases below are planned; no new runtime tests were executed by this specific
 Canary assertions cover generated model-facing arguments and all post-validation emitted artifacts. Deliberately injected synthetic negative-test input is private fixture material; its presence in that input is not a successful output path. Private OAuth authorization-header/callback exchanges and permitted receiver/UserClient/browser-fill memory are tested as their separate protected boundaries, never copied into ordinary captures. A rejection cannot undo an initial secret disclosure; it must prevent further forwarding/logging and apply the existing burned-token policy. These fixed scope distinctions cannot exempt a normal credential path through MCP, the controller or backend.
 
 Existing security E2E, migration, coverage, license, SOPS, scanner and normal Git-hook gates continue to apply to implementation PRs. Any new feature flag needs configuration/docs registration and a cleanup/graduation tracking issue before enabling it. Public submission, operator deployment, notifications to people and production activation remain separate authorized actions.
+
+## Primary access journey qualification — proposed
+
+The owner-selected [browser-default/local-CLI journey](../architecture/browser-session-access.md) has no executed implementation evidence. Each BSA requirement maps to its acceptance case and the following planned test. Use owned disposable vault data, randomized canaries and bounded fixtures first; real account/host smoke needs separate authorization. Reuse the existing test pyramid, lease/epoch, outbox and independent effect-witness tests; do not treat them as proof of the new browser source.
+
+| Planned test | Required observable outcome | Trace |
+| --- | --- | --- |
+| T-BSA-01 | Browser-only setup from either entry point defaults to temporary access without local software or copied pairing material. | BSA-01 / AC-26.1 |
+| T-BSA-02 | Real principal binding and synthetic challenge/receiver/account substitution, missing confirmation and replay cases admit only the same two-sided connection. | BSA-02 / AC-26.2 |
+| T-BSA-03 | Browser vault/decryption-to-sealed-item fixture traps credentials/keys in Worker/MCP/host/log/storage artifacts; browser storage/service-worker inspection finds no surviving unlocking capability. The receiver opens only its own capsule. | BSA-03 / AC-26.3 |
+| T-BSA-04 | Two owners, forged caller fields, foreign references, malformed/oversized frames, auth expiry and delayed completion never cross source ownership/scope. | BSA-04 / AC-26.4 |
+| T-BSA-05 | Controlled wall/monotonic clocks and actual browsers cover loss during every await, hidden tab, freeze, abrupt kill, mobile suspension and network partition; effect-time checks enforce the original five-second ceiling or earlier expiry without depending on alarm timeliness. | BSA-05 / AC-26.5 |
+| T-BSA-06 | Explicit disconnect, clean/abnormal WebSocket close, in-flight approved response and missing cleanup acknowledgment fence new work, expire old authority and retain quarantine/unknown outcomes. | BSA-06 / AC-26.6 |
+| T-BSA-07 | Reload, back/forward cache, refresh-token/account-session recovery, source/server restart and restored metadata cannot revive permission or replay old credential requests. | BSA-07 / AC-26.7 |
+| T-BSA-08 | Fresh human decision provenance is enforced for each release; cached decisions, standing scope, forged browser events and CLI availability fail as substitutes. A real supported UserClient surface is tested separately from scripted fixtures. | BSA-08 / AC-26.8 |
+| T-BSA-09 | Actual supported Grok MCP/native context and enrolled receiver deliver only opaque intents/outcomes; absent or substituted receiver/context refuses with zero raw secret return or private-control forwarding. Existing metadata companion refusal tests continue to pass. | BSA-09 / AC-26.9 |
+| T-BSA-10 | Actual local process plus browser fixtures prove optional CLI availability, page closure in each mode, duplicate tabs, lock/sleep/exit/reconnect, interrupted transfer and exactly one authoritative source. | BSA-10 / AC-26.10 / AC-27.1..4 |
+| T-BSA-11 | A source-bound real host journey obtains approval, fills the exact site, verifies sign-in separately and continues the original task; status remains truthful under close and lost submission receipts, with no automatic repeat effect. | BSA-11 / AC-26.11 |
+| T-BSA-12 | Source-bound compatibility matrix records actual CORS/auth/2FA/KDF/cloud/EU/self-hosted/browser/host results, resource/lifecycle measurements and licensed artifacts; unsupported profiles refuse. No hosted-decryption fallback or KDF downgrade is selected. | BSA-12 / AC-26.12 |
+| T-UL-01 | A retained record, MCP token, or reconnect yields no secret and no new release. | UL-01 / AC-28.1 |
+| T-UL-02 | Observed webpage close, vault lock, and unlock withdrawal fence immediately. | UL-02 / AC-28.2 |
+| T-UL-03 | Abrupt loss remains allowed at five seconds and expires on the next millisecond. | UL-03 / AC-28.3 |
+| T-UL-04 | An already submitted website login stays submitted. | UL-04 / AC-28.4 |
+| T-UL-05 | Explicit CLI selection fences the webpage first and survives a later page close; two authoritative sources are refused. | UL-05 / AC-28.5 |
+| T-UL-06 | Reserved hardware-key, Google-authentication, and Bitwarden Authenticator proofs are refused without a provider call. | UL-06 / AC-28.6 |
+
+Measure background liveness and false suspensions before selecting heartbeat cadence; five seconds remains a provisional qualification ceiling, not a passed latency claim. Unit/contract fixtures cover bindings and parsers, real local integration covers Worker/DO and source lifecycle, browser tests cover memory/storage/lifecycle and cryptographic release, and actual qualified Grok host E2E covers receiving browser isolation and post-login continuation. Browser events cannot make physical-close revocation instantaneous, and successful website logout is not an acceptance requirement of page closure.
+
+## Independent execution and performance evidence
+
+The owner-selected [test-pyramid execution decision](../adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md)
+requires independent unit, contract, protocol/FUC, integration/Vaultwarden, browser, security canary,
+chaos and load/soak CI jobs, plus separate tooling qualification. All implemented security, refusal,
+canary and recovery cases remain required. The load/soak inventory currently has no implemented suite;
+its visible job does not close load or production latency acceptance.
+
+Acceptance requires every discovered suite to execute exactly once, complete revision-bound lane
+reports, all implemented lanes passing, and the unchanged configured line/function coverage floors
+(at least 85%). Native JUnit metadata supplies an inventory of **every test above 100 ms**. Reports
+retain file/name/status/duration and fixed setup/cleanup phases; coverage artifacts add source hashes
+and numeric function ranges. Raw failure bodies, source text, function names and credential values are excluded. Compare serial same-scope before/after runs and disclose host contention. Named
+browser/DOM matrix cases and clock-controlled controller tests must also pass randomized execution;
+broker cases keep authorities and profiles fresh; DOM/native matrices preserve fresh tabs/contexts and grants inside an owned fixture, and destructive restore uses a separate authority/profile.

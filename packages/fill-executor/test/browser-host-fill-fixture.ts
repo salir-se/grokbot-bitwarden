@@ -10,6 +10,7 @@ import {
 } from "@salir/gbb-common";
 import { openSqliteRepository } from "@salir/gbb-common/repository/sqlite";
 
+import { recordTestPhase } from "../../../scripts/test/performance.ts";
 import { startLocalWrangler } from "../../../scripts/test/wrangler-harness.ts";
 import { buildReceiver } from "../../browser-receiver/build.ts";
 import { LocalKeyAuthority } from "../../key-authority/src/authority.ts";
@@ -20,18 +21,50 @@ import { receiverBridgeClient } from "../src/clients.ts";
 import { OpaqueController } from "../src/controller.ts";
 import { startWirePeer } from "./wire-peer.ts";
 
-export async function brokerFillFixture(path = "/standard") {
+/** Only public relay infrastructure is shared; every fixture owns its keys, peer and browser. */
+export async function startBrokerRelay() {
+  const started = performance.now();
+  const root = await mkdtemp(join(tmpdir(), "gbb-broker-relay-"));
+  try {
+    const config = join(root, "relay.toml");
+    await writeFile(
+      config,
+      `name = "broker-fill-relay"\nmain = ${JSON.stringify(resolve("packages/ap-relay/src/worker.ts"))}\ncompatibility_date = "2025-07-01"\n[vars]\nAPP_ENV = "local"\n[[durable_objects.bindings]]\nname = "PEER_RELAY_DO"\nclass_name = "PeerRelayDurableObject"\n[[durable_objects.bindings]]\nname = "CONNECTION_GATEWAY_DO"\nclass_name = "ConnectionGatewayDurableObject"\n[[migrations]]\ntag = "broker-fill"\nnew_sqlite_classes = ["PeerRelayDurableObject", "ConnectionGatewayDurableObject"]\n`,
+    );
+    const relay = await startLocalWrangler(config);
+    recordTestPhase("broker.relay.setup", performance.now() - started);
+    return {
+      url: relay.url,
+      async stop() {
+        const started = performance.now();
+        try {
+          await relay.stop();
+        } finally {
+          await rm(root, { recursive: true, force: true });
+          recordTestPhase("broker.relay.cleanup", performance.now() - started);
+        }
+      },
+    };
+  } catch (error) {
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export async function brokerFillFixture(path = "/standard", sharedRelay?: { url: string }) {
+  const started = performance.now();
   const root = await mkdtemp(join(tmpdir(), "gbb-broker-fill-"));
   const lab = await startHttpsLoginLab();
   const authority = await LocalKeyAuthority.open({
     directory: join(root, "authority"),
   });
-  let relay: Awaited<ReturnType<typeof startLocalWrangler>> | undefined;
+  let relay: Awaited<ReturnType<typeof startBrokerRelay>> | undefined;
   let peer: Awaited<ReturnType<typeof startWirePeer>> | undefined;
   let host: Awaited<ReturnType<typeof startBrowserHost>> | undefined;
   let controller: OpaqueController | undefined;
   let supervisor!: ChromiumTransport;
   let targetId = "";
+  const receiverCommands: string[] = [];
   const hooks = {
     beforeExecute: async () => {},
     afterExecute: async (_reply: unknown) => {},
@@ -39,22 +72,29 @@ export async function brokerFillFixture(path = "/standard") {
     afterCall: async (_method: string, _params: object) => {},
   };
   const cleanup = async () => {
-    await controller?.close();
-    await host?.management.stop();
-    peer?.stop();
-    await relay?.stop();
-    authority.close();
-    lab.stop();
-    await rm(root, { recursive: true, force: true });
+    const started = performance.now();
+    let failed = false;
+    for (const close of [
+      () => controller?.close(),
+      () => host?.management.stop(),
+      () => peer?.stop(),
+      () => relay?.stop(),
+      () => authority.close(),
+      () => lab.stop(),
+      () => rm(root, { recursive: true, force: true }),
+    ]) {
+      try {
+        await close();
+      } catch {
+        failed = true;
+      }
+    }
+    recordTestPhase("broker.cleanup", performance.now() - started);
+    if (failed) throw new Error("BROKER_FIXTURE_CLEANUP_FAILED");
   };
   try {
-    const config = join(root, "relay.toml");
-    await writeFile(
-      config,
-      `name = "broker-fill-relay"\nmain = ${JSON.stringify(resolve("packages/ap-relay/src/worker.ts"))}\ncompatibility_date = "2025-07-01"\n[vars]\nAPP_ENV = "local"\n[[durable_objects.bindings]]\nname = "PEER_RELAY_DO"\nclass_name = "PeerRelayDurableObject"\n[[durable_objects.bindings]]\nname = "CONNECTION_GATEWAY_DO"\nclass_name = "ConnectionGatewayDurableObject"\n[[migrations]]\ntag = "broker-fill"\nnew_sqlite_classes = ["PeerRelayDurableObject", "ConnectionGatewayDurableObject"]\n`,
-    );
-    relay = await startLocalWrangler(config);
-    const relayUrl = relay.url.replace("http:", "ws:") + "/ws";
+    const runtime = sharedRelay ?? (relay = await startBrokerRelay());
+    const relayUrl = runtime.url.replace("http:", "ws:") + "/ws";
     peer = await startWirePeer(relayUrl);
     Object.assign(peer.credential, lab.sample(), { uri: lab.origin + path });
     const user_id = "owner-a",
@@ -96,6 +136,7 @@ export async function brokerFillFixture(path = "/standard") {
             return result;
           },
           dispatch: async (session, command) => {
+            receiverCommands.push(String((command as Record<string, unknown>).operation));
             if ((command as any).operation === "fillGrantedLogin") await hooks.beforeExecute();
             const result = await supervisor.dispatch(session, command);
             if ((command as any).operation === "fillGrantedLogin") await hooks.afterExecute(result);
@@ -149,18 +190,20 @@ export async function brokerFillFixture(path = "/standard") {
       },
     });
     const entry_id = (requested.grants as Array<{ entry_id: string }>)[0]!.entry_id;
-    let status: Record<string, unknown> = {};
-    const deadline = Date.now() + 4000;
-    do {
-      status = await controller.dispatch({
-        operation: "status",
-        context_ref,
-        entry_id,
-      });
-      if (status.state === "granted") break;
-      await Bun.sleep(10);
-    } while (Date.now() < deadline);
-    if (status.state !== "granted") throw new Error("BROKER_FIXTURE_UNAVAILABLE");
+    const waitForGrant = async (entry_id: string) => {
+      const deadline = performance.now() + 4000;
+      do {
+        const status = await controller!.dispatch({
+          operation: "status",
+          context_ref,
+          entry_id,
+        });
+        if (status.state === "granted") return status;
+        await Bun.sleep(10);
+      } while (performance.now() < deadline);
+      throw new Error("BROKER_FIXTURE_UNAVAILABLE");
+    };
+    const status = await waitForGrant(entry_id);
     const post = (command: unknown) => bridge.command(command);
     const prepare = async (operation_id: string, previous_operation_id: string | null = null) => {
       const acquired = await post({
@@ -209,6 +252,7 @@ export async function brokerFillFixture(path = "/standard") {
         });
       }
     };
+    recordTestPhase("broker.setup", performance.now() - started);
     return {
       root,
       lab,
@@ -221,6 +265,8 @@ export async function brokerFillFixture(path = "/standard") {
       entry_id,
       peer,
       hooks,
+      receiverCommands,
+      waitForGrant,
       supervisor,
       post,
       prepare,

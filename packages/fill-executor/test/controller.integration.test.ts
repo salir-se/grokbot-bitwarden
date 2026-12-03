@@ -26,6 +26,7 @@ async function controllerFixture(
   mode: "approve" | "deny" | "delay" = "approve",
   dom?: ReceiverDomPort,
   managedItems?: readonly FakeVaultItemInput[],
+  timing?: ControllerOptions["timing"],
 ) {
   const scratch = await mkdtemp(join(tmpdir(), "gbb-controller-contract-"));
   const peer = receiverFixture();
@@ -110,6 +111,7 @@ async function controllerFixture(
       return opened;
     },
     now: receiver.now,
+    ...(timing ? { timing } : {}),
   };
   const controller = new OpaqueController(controllerOptions);
   return {
@@ -408,7 +410,7 @@ test("an explicit managed denial arriving before the initial request reply still
 });
 
 test("a valid encrypted discovery reply delayed one second still fits the original search deadline", async () => {
-  // Given: the real encrypted managed peer responds after normal network delay, within the existing five-second budget.
+  // Given: the real encrypted managed peer responds after one simulated second inside the five-second budget.
   const item = {
     internalItemId: crypto.randomUUID(),
     name: "Work login",
@@ -416,8 +418,19 @@ test("a valid encrypted discovery reply delayed one second still fits the origin
     username: "u-" + crypto.randomUUID(),
     password: "p-" + crypto.randomUUID(),
   };
-  const f = await controllerFixture("delay", undefined, [item]);
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let elapsed = 0;
+  let deliver: (() => void) | undefined;
+  const f = await controllerFixture("delay", undefined, [item], {
+    monotonic: () => elapsed,
+    delay: async (milliseconds) => {
+      elapsed += milliseconds;
+      if (elapsed >= 1000 && deliver) {
+        const incoming = deliver;
+        deliver = undefined;
+        incoming();
+      }
+    },
+  });
   try {
     await f.authority.setDiscoveryPolicy({
       user_id: f.user_id,
@@ -437,31 +450,35 @@ test("a valid encrypted discovery reply delayed one second still fits the origin
     f.receiver.socket.incoming = (value) => {
       if (!delayed) {
         delayed = true;
-        timer = setTimeout(() => incoming(value), 1000);
+        deliver = () => incoming(value);
       } else incoming(value);
     };
 
-    // When: the first actual encrypted peer response is delivered after one second.
-    const started = performance.now();
+    // When: polling advances monotonic time and releases the first encrypted response at one second.
     const result = await f.controller.dispatch({
       operation: "search",
       context_ref,
       input: { query: "work" },
     });
 
-    // Then: it publishes valid public metadata rather than falsely reporting the peer offline.
+    // Then: valid metadata arrives within the original deadline without paying a real network delay.
     expect(result.ok).toBe(true);
-    expect(performance.now() - started >= 1000).toBe(true);
+    expect(elapsed >= 1000 && elapsed < 5000).toBe(true);
     expect(f.receiver.managed!.activity.searches).toBe(1);
   } finally {
-    clearTimeout(timer);
     await f.stop();
   }
 });
 
 test("a nonresponding discovery peer cannot exceed its original five-second polling ceiling with a frozen wall clock", async () => {
-  // Given: the authoritative wall clock is frozen and a paired peer never delivers an encrypted response.
-  const f = await controllerFixture("delay", undefined, []);
+  // Given: wall time is frozen while a paired peer never delivers an encrypted response.
+  let elapsed = 0;
+  const f = await controllerFixture("delay", undefined, [], {
+    monotonic: () => elapsed,
+    delay: async (milliseconds) => {
+      elapsed += milliseconds;
+    },
+  });
   try {
     await f.authority.setDiscoveryPolicy({
       user_id: f.user_id,
@@ -479,23 +496,27 @@ test("a nonresponding discovery peer cannot exceed its original five-second poll
     f.receiver.socket.incoming = () => {};
     const wall = f.receiver.now();
 
-    // When: discovery waits without a reply under its unchanged operation deadline.
-    const started = performance.now();
+    // When: only monotonic time advances under the unchanged absolute search deadline.
     const result = await f.controller.dispatch({
       operation: "search",
       context_ref,
       input: { query: "work" },
     });
-    const elapsed = performance.now() - started;
 
-    // Then: a monotonic ceiling stops the operation at the original budget without a metadata result.
-    expect(result).toMatchObject({ ok: false, error: { code: "USER_CLIENT_OFFLINE" } });
-    expect(elapsed >= 4800 && elapsed < 6000).toBe(true);
+    // Then: the original five-second ceiling stops polling without metadata or a wall-clock dependency.
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "USER_CLIENT_OFFLINE" },
+    });
+    expect(elapsed).toBe(5000);
+    expect(f.calls.filter((operation) => operation === "pollDiscovery").length).toBeLessThanOrEqual(
+      1000,
+    );
     expect(f.receiver.now() === wall && !Object.hasOwn(result, "items")).toBe(true);
   } finally {
     await f.stop();
   }
-}, 8000);
+});
 
 test("discovery publication rechecks expiry after its final authority await", async () => {
   // Given: valid metadata has arrived, but the final independent live check has not returned yet.
@@ -2202,7 +2223,18 @@ test("cancellation preserves possible submission while discarding other approved
 
 test("does not forward an in-flight lease after uncertain cancellation fences the connection", async () => {
   // Given: renewal has already reached the authority but its signed reply is delayed.
-  const fixture = await controllerFixture("delay");
+  let tick: (() => Promise<void>) | undefined;
+  let interval = 0;
+  let cancelled = false;
+  const fixture = await controllerFixture("delay", undefined, undefined, {
+    repeat(callback, milliseconds) {
+      tick = callback;
+      interval = milliseconds;
+      return () => {
+        cancelled = true;
+      };
+    },
+  });
   let release!: () => void;
   try {
     await fixture.controller.connect();
@@ -2219,23 +2251,17 @@ test("does not forward an in-flight lease after uncertain cancellation fences th
       entered = resolve;
     });
     const issue = fixture.authority.issueLease.bind(fixture.authority);
+    let renewalRequests = 0;
     fixture.authority.issueLease = async (ref) => {
+      renewalRequests++;
       const lease = await issue(ref);
       entered();
       await held;
       return lease;
     };
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        started,
-        new Promise<never>((_, reject) => {
-          deadline = setTimeout(() => reject(new Error("Renewal was not observed")), 3000);
-        }),
-      ]);
-    } finally {
-      clearTimeout(deadline);
-    }
+    expect(interval).toBe(2000);
+    const renewing = tick!();
+    await started;
     const original = fixture.bridge.command.bind(fixture.bridge);
     fixture.bridge.command = async (command) => {
       if (
@@ -2251,15 +2277,18 @@ test("does not forward an in-flight lease after uncertain cancellation fences th
     });
     const before = fixture.calls.filter((operation) => operation === "renewLease").length;
     release();
-    await Bun.sleep(25);
+    await renewing;
 
-    // Then: stopping future ticks also fences the already in-flight lease reply before receiver dispatch.
+    // Then: the completed renewal cannot forward its stale lease, and cancellation stops future renewal work.
     expect(fixture.calls.filter((operation) => operation === "renewLease").length).toBe(before);
+    expect(cancelled).toBe(true);
+    await tick!();
+    expect(renewalRequests).toBe(1);
   } finally {
     release?.();
     await fixture.stop();
   }
-}, 15000);
+});
 
 test("refuses an initial bootstrap whose lease reply arrives after shutdown fencing", async () => {
   // Given: initial key delivery has reached the independent authority but its lease reply is held.

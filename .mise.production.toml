@@ -1,0 +1,5 @@
+# Production (salir.se Cloudflare token). Select with MISE_ENV=production or mise -E production.
+[env]
+APP_ENV = "production"
+CONFIG_PROFILE = "production"
+_.file = [{ path = ".env.production.enc.json", redact = true }]

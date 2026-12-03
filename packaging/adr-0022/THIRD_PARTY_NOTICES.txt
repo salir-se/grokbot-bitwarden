@@ -1,0 +1,474 @@
+================================================================================
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+Product: @salir/gbb v0.1.0 (Apache-2.0)
+Pinned Bun Runtime: 1.4.5+a7733435c (a7733435cf40429e3b35c36072769df2052b80f1)
+Candidate Input Source: docs/analysis/bun-1.4.5-runtime-candidate-inputs.json
+================================================================================
+
+ARTIFACT SCOPE NOTICE (ADR-0022):
+- Standalone Linux x64 and Linux arm64 executables (gbb-controller, gbb-authority) embed
+  the pinned Bun 1.4.5 runtime and are covered by Sections 1 through 6 below under the
+  owner-selected narrow runtime qualification (docs/adr/0022).
+- The browser receiver ZIP (gbb-browser-receiver-mv3.zip) and Grok Companion plugin ZIP
+  (grok-bitwarden-plugin.zip) contain JavaScript and static assets only; they do NOT
+  embed Bun, WebKit, TinyCC, BoringSSL, or GNU compiler runtime libraries.
+
+--------------------------------------------------------------------------------
+SECTION 1: WORKSPACE & NPM JAVASCRIPT DEPENDENCIES (bun.lock)
+--------------------------------------------------------------------------------
+
+Workspace Packages:
+- @salir/gbb-ap-relay@0.1.0 (packages/ap-relay) | License: Apache-2.0
+- @salir/gbb-browser-receiver@0.1.0 (packages/browser-receiver) | License: Apache-2.0
+- @salir/gbb-common@0.1.0 (packages/common) | License: Apache-2.0
+- @salir/gbb-e2e-tests@0.1.0 (packages/e2e-tests) | License: Apache-2.0
+- @salir/gbb-fake-user-client@0.1.0 (packages/fake-user-client) | License: Apache-2.0
+- @salir/gbb-fill-executor@0.1.0 (packages/fill-executor) | License: Apache-2.0
+- @salir/gbb-key-authority@0.1.0 (packages/key-authority) | License: Apache-2.0
+- @salir/gbb-login-lab@0.1.0 (packages/login-lab) | License: Apache-2.0
+- @salir/gbb-mcp-plugin@0.1.0 (packages/mcp-plugin) | License: Apache-2.0
+
+Locked npm Packages (78 entries from bun.lock):
+- @cloudflare/workers-types -> @cloudflare/workers-types@5.20261201.1 | License: MIT OR Apache-2.0 | Scope: dev/tooling | Integrity: sha512-L34Vr3QDacBmZY9nVxyqU/dj6XNgl/c+MduZDcxlwE9f4qH7uifcyIfDHmdekn6XFL0VMzpj6Z7QVnuFZ30pug==
+- @drizzle-team/brocli -> @drizzle-team/brocli@0.10.2 | License: Apache-2.0 | Scope: dev/tooling | Integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==
+- @esbuild-kit/core-utils -> @esbuild-kit/core-utils@3.3.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-sPRAnw9CdSsRmEtnsl2WXWdyquogVpB3yZ3dgwJfe8zrOzTsV7cJvmwrKVa+0ma5BoiGJ+BoqkMvawbayKUsqQ==
+- @esbuild-kit/esm-loader -> @esbuild-kit/esm-loader@2.6.5 | License: MIT | Scope: dev/tooling | Integrity: sha512-FxEMIkJKnodyA1OaCUoEvbYRkoZlLZ4d/eXFu9Fh8CbBBgP5EmZxrfTRyN0qpXZ4vOvqnE5YdRdcrmUUXuU+dA==
+- @esbuild/aix-ppc64 -> @esbuild/aix-ppc64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-Hhmwd6CInZ3dwpuGTF8fJG6yoWmsToE+vYgD4nytZVxcu1ulHpUQRAB1UJ8+N1Am3Mz4+xOByoQoSZf4D+CpkA==
+- @esbuild/android-arm -> @esbuild/android-arm@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-VJ+sKvNA/GE7Ccacc9Cha7bpS8nyzVv0jdVgwNDaR4gDMC/2TTRc33Ip8qrNYUcpkOHUT5OZ0bUcNNVZQ9RLlg==
+- @esbuild/android-arm64 -> @esbuild/android-arm64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-6AAmLG7zwD1Z159jCKPvAxZd4y/VTO0VkprYy+3N2FtJ8+BQWFXU+OxARIwA46c5tdD9SsKGZ/1ocqBS/gAKHg==
+- @esbuild/android-x64 -> @esbuild/android-x64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-5jbb+2hhDHx5phYR2By8GTWEzn6I9UqR11Kwf22iKbNpYrsmRB18aX/9ivc5cabcUiAT/wM+YIZ6SG9QO6a8kg==
+- @esbuild/darwin-arm64 -> @esbuild/darwin-arm64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-N3zl+lxHCifgIlcMUP5016ESkeQjLj/959RxxNYIthIg+CQHInujFuXeWbWMgnTo4cp5XVHqFPmpyu9J65C1Yg==
+- @esbuild/darwin-x64 -> @esbuild/darwin-x64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-HQ9ka4Kx21qHXwtlTUVbKJOAnmG1ipXhdWTmNXiPzPfWKpXqASVcWdnf2bnL73wgjNrFXAa3yYvBSd9pzfEIpA==
+- @esbuild/freebsd-arm64 -> @esbuild/freebsd-arm64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-gA0Bx759+7Jve03K1S0vkOu5Lg/85dou3EseOGUes8flVOGxbhDDh/iZaoek11Y8mtyKPGF3vP8XhnkDEAmzeg==
+- @esbuild/freebsd-x64 -> @esbuild/freebsd-x64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-TGbO26Yw2xsHzxtbVFGEXBFH0FRAP7gtcPE7P5yP7wGy7cXK2oO7RyOhL5NLiqTlBh47XhmIUXuGciXEqYFfBQ==
+- @esbuild/linux-arm -> @esbuild/linux-arm@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-lPDGyC1JPDou8kGcywY0YILzWlhhnRjdof3UlcoqYmS9El818LLfJJc3PXXgZHrHCAKs/Z2SeZtDJr5MrkxtOw==
+- @esbuild/linux-arm64 -> @esbuild/linux-arm64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-8bwX7a8FghIgrupcxb4aUmYDLp8pX06rGh5HqDT7bB+8Rdells6mHvrFHHW2JAOPZUbnjUpKTLg6ECyzvas2AQ==
+- @esbuild/linux-ia32 -> @esbuild/linux-ia32@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-0y9KrdVnbMM2/vG8KfU0byhUN+EFCny9+8g202gYqSSVMonbsCfLjUO+rCci7pM0WBEtz+oK/PIwHkzxkyharA==
+- @esbuild/linux-loong64 -> @esbuild/linux-loong64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-h///Lr5a9rib/v1GGqXVGzjL4TMvVTv+s1DPoxQdz7l/AYv6LDSxdIwzxkrPW438oUXiDtwM10o9PmwS/6Z0Ng==
+- @esbuild/linux-mips64el -> @esbuild/linux-mips64el@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-iyRrM1Pzy9GFMDLsXn1iHUm18nhKnNMWscjmp4+hpafcZjrr2WbT//d20xaGljXDBYHqRcl8HnxbX6uaA/eGVw==
+- @esbuild/linux-ppc64 -> @esbuild/linux-ppc64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-9meM/lRXxMi5PSUqEXRCtVjEZBGwB7P/D4yT8UG/mwIdze2aV4Vo6U5gD3+RsoHXKkHCfSxZKzmDssVlRj1QQA==
+- @esbuild/linux-riscv64 -> @esbuild/linux-riscv64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-Zr7KR4hgKUpWAwb1f3o5ygT04MzqVrGEGXGLnj15YQDJErYu/BGg+wmFlIDOdJp0PmB0lLvxFIOXZgFRrdjR0w==
+- @esbuild/linux-s390x -> @esbuild/linux-s390x@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-MsKncOcgTNvdtiISc/jZs/Zf8d0cl/t3gYWX8J9ubBnVOwlk65UIEEvgBORTiljloIWnBzLs4qhzPkJcitIzIg==
+- @esbuild/linux-x64 -> @esbuild/linux-x64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-uqZMTLr/zR/ed4jIGnwSLkaHmPjOjJvnm6TVVitAa08SLS9Z0VM8wIRx7gWbJB5/J54YuIMInDquWyYvQLZkgw==
+- @esbuild/netbsd-arm64 -> @esbuild/netbsd-arm64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-xXwcTq4GhRM7J9A8Gv5boanHhRa/Q9KLVmcyXHCTaM4wKfIpWkdXiMog/KsnxzJ0A1+nD+zoecuzqPmCRyBGjg==
+- @esbuild/netbsd-x64 -> @esbuild/netbsd-x64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-Ld5pTlzPy3YwGec4OuHh1aCVCRvOXdH8DgRjfDy/oumVovmuSzWfnSJg+VtakB9Cm0gxNO9BzWkj6mtO1FMXkQ==
+- @esbuild/openbsd-arm64 -> @esbuild/openbsd-arm64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-fF96T6KsBo/pkQI950FARU9apGNTSlZGsv1jZBAlcLL1MLjLNIWPBkj5NlSz8aAzYKg+eNqknrUJ24QBybeR5A==
+- @esbuild/openbsd-x64 -> @esbuild/openbsd-x64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-MZyXUkZHjQxUvzK7rN8DJ3SRmrVrke8ZyRusHlP+kuwqTcfWLyqMOE3sScPPyeIXN/mDJIfGXvcMqCgYKekoQw==
+- @esbuild/openharmony-arm64 -> @esbuild/openharmony-arm64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-rm0YWsqUSRrjncSXGA7Zv78Nbnw4XL6/dzr20cyrQf7ZmRcsovpcRBdhD43Nuk3y7XIoW2OxMVvwuRvk9XdASg==
+- @esbuild/sunos-x64 -> @esbuild/sunos-x64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-3wGSCDyuTHQUzt0nV7bocDy72r2lI33QL3gkDNGkod22EsYl04sMf0qLb8luNKTOmgF/eDEDP5BFNwoBKH441w==
+- @esbuild/win32-arm64 -> @esbuild/win32-arm64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-rMmLrur64A7+DKlnSuwqUdRKyd3UE7oPJZmnljqEptesKM8wx9J8gx5u0+9Pq0fQQW8vqeKebwNXdfOyP+8Bsg==
+- @esbuild/win32-ia32 -> @esbuild/win32-ia32@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-HkqnmmBoCbCwxUKKNPBixiWDGCpQGVsrQfJoVGYLPT41XWF8lHuE5N6WhVia2n4o5QK5M4tYr21827fNhi4byQ==
+- @esbuild/win32-x64 -> @esbuild/win32-x64@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-alJC0uCZpTFrSL0CCDjcgleBXPnCrEAhTBILpeAp7M/OFgoqtAetfBzX0xM00MUsVVPpVjlPuMbREqnZCXaTnA==
+- @hpke/common -> @hpke/common@1.13.0 | License: MIT | Scope: runtime | Integrity: sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA==
+- @hpke/core -> @hpke/core@1.10.1 | License: MIT | Scope: runtime | Integrity: sha512-VZOk0rHC4vPsbW/fIRz7Q2IviSl0+9dRhP9yi/PmkKVKjj4vZDs1ufkN47twBFLZmiw37YFtTqBrxKAI7dlOrg==
+- @noble/ciphers -> @noble/ciphers@2.4.0 | License: MIT | Scope: runtime | Integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==
+- @noble/curves -> @noble/curves@2.4.0 | License: MIT | Scope: runtime | Integrity: sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==
+- @noble/hashes -> @noble/hashes@2.4.0 | License: MIT | Scope: runtime | Integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==
+- @types/bun -> @types/bun@1.4.5 | License: MIT | Scope: dev/tooling | Integrity: sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q==
+- @types/node -> @types/node@26.6.11 | License: MIT | Scope: dev/tooling | Integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==
+- buffer-from -> buffer-from@1.1.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-E+XQCRwSbaaiChtv6k6Dwgc+bx+Bs6vuKJHHl5kox/BaKbhiXzqQOwK4cO22yElGp2OCmjwVhT3HmxgyPGnJfQ==
+- bun-types -> bun-types@1.4.5 | License: MIT | Scope: dev/tooling | Integrity: sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg==
+- cborg -> cborg@7.0.0 | License: Apache-2.0 | Scope: runtime | Integrity: sha512-YYXJ+ozY26INm46oz2P+iOww/LhrfgPz2CuHaskDcitt0rKyh6LlWhNCfMlxxcdD+k7m0TspkRvcPPXAGYzZ8w==
+- drizzle-kit -> drizzle-kit@0.31.11 | License: MIT | Scope: dev/tooling | Integrity: sha512-YCYqxTLIB2OCqf6w9/Vef13baBVbwQIPcbT4Y56AfO6B9ajZhDhD8Jkveg/hJvT/iuMloKD/IYYkyMMNhr7Kqg==
+- drizzle-orm -> drizzle-orm@0.45.4 | License: Apache-2.0 | Scope: runtime | Integrity: sha512-NiM1YZpJ2UxyeE67DpDDZ+Tsw4YLX3trSlkNT7Tm9eKoUNb1LvaAaQzXgYQsWs+AQ9TUmmwMmBOCXuqqxUWKKQ==
+- esbuild -> esbuild@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg==
+- fsevents -> fsevents@2.3.3 | License: MIT | Scope: dev/tooling | Integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==
+- get-tsconfig -> get-tsconfig@4.14.3 | License: MIT | Scope: dev/tooling | Integrity: sha512-++QEw4DIY7WGoukz+/+A/8dGYPT9l9yIadnmSgZ8Rjr3YVSVDipQSO9CdnJo9ePqFqUUqh+wk9uIaoiAwsiPkA==
+- pele -> pele@1.13.0 | License: MIT | Scope: dev/tooling | Integrity: sha512-Ie8UKY9x00MsuR3jO6AzUwzK2Z6MIV3Tf4EDdITiuk8Uaz8K7g0R082WqsqNaSU8DdgkrRvZThzhit83mi/uiw==
+- resolve-pkg-maps -> resolve-pkg-maps@1.0.0 | License: MIT | Scope: dev/tooling | Integrity: sha512-seS2Tj26TBVOC2NIc2rOe2y2ZO7efxITtLZcGSOnHHNOQ7CkiUBfw0Iw2ck6xkIhPwLhKNLS8BO+hEpngQlqzw==
+- source-map -> source-map@0.6.1 | License: BSD-3-Clause | Scope: dev/tooling | Integrity: sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==
+- source-map-support -> source-map-support@0.5.21 | License: MIT | Scope: dev/tooling | Integrity: sha512-uBHU3L3czsIyYXKX88fdrGovxdSCoTGDRZ6SYXtSRxLZUzHg5P/66Ht6uoUlHu9EZod+inXhKo3qQgwXUT/y1w==
+- tsx -> tsx@4.23.15 | License: MIT | Scope: dev/tooling | Integrity: sha512-Yiex1Ovn8z2xPpOWckIiysV1SSyRMY9BkLF++q0yKiDxCqRhosKfMg3janKkiLBwZ5c/YryloKwGZcrEmtwxKw==
+- tsx/esbuild -> esbuild@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==
+- tsx/esbuild/@esbuild/aix-ppc64 -> @esbuild/aix-ppc64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==
+- tsx/esbuild/@esbuild/android-arm -> @esbuild/android-arm@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-kXXoiPVVGQcnIYGOeaovwOURpniDBpSq4A03qkQ+BMQqtGG6HYap3xne9C1O1yo4TR3qxlCX5IqqmX6fFo2Lqg==
+- tsx/esbuild/@esbuild/android-arm64 -> @esbuild/android-arm64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-5YfKeeI8qWfBZIX+u2xZC3Zlb3Os/gLS2sbEKM+I4ZOcsWmHS2WLysCcQZDAFRslDUU5Oiq44gf6PYN1vGwG5A==
+- tsx/esbuild/@esbuild/android-x64 -> @esbuild/android-x64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-O387ite7SzUyCcy3JQX4P4bLtEA7bLLkx+esve5JHnyYfNTxcVpXZo9jhdB0lTKN44gztELTdU7nS8Nr16Fs1Q==
+- tsx/esbuild/@esbuild/darwin-arm64 -> @esbuild/darwin-arm64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-n4KqkOQrraxHJcgjM1RvwbigfQKIKJVpM7xp+KsxiyUSrRdIXnt73VhrPAx0fV44hgfmIVKjxMN9J1t5jySVkw==
+- tsx/esbuild/@esbuild/darwin-x64 -> @esbuild/darwin-x64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-uq6suIWYP37qzGddBKPw5QEQPi6HiLGsO7UmkpfyaYNQ3D+rN6w6WfwH+nuqcGXWvawGwxOEroO4YGnFh95azw==
+- tsx/esbuild/@esbuild/freebsd-arm64 -> @esbuild/freebsd-arm64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-n+I0BTSRIoy+d6RPKnEVwql5UwBJolytvY4mAOIEJorKlqgPII8ix6slVVrfZ5Tnj7glIZvloylbB/EJPMWEXw==
+- tsx/esbuild/@esbuild/freebsd-x64 -> @esbuild/freebsd-x64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-78XJTJkvPs0kz2w61301PJjXl4g7q3JqiYMZ/M/yVI73EHBrCRTgkhu9oqG7vPqq+a/yadEW8aD+agKlk5xrmg==
+- tsx/esbuild/@esbuild/linux-arm -> @esbuild/linux-arm@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-XlDnu2q5yoqems+xay6wSAcg9DDD7K9RLKZEBOMZm3ckNpJBvOX20tSfby8KfrrhINDyv9V2YVZKY/SpoGJI8w==
+- tsx/esbuild/@esbuild/linux-arm64 -> @esbuild/linux-arm64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-pW4AC0P3it8c7do9MVM4p51FzHzdM/TZrerurgRcHJ2WTa1VQ1CIq18xncfpBJw4ojkiZZrKW2yIBWBP92j6Ug==
+- tsx/esbuild/@esbuild/linux-ia32 -> @esbuild/linux-ia32@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-CYbnj78HsIeA+DhgUKgFCfvNsTHFhMMrinUrMZpDXJXKN8T3XViTZ/+wtHeVxEWY8ewSzTFN+nRmSwO2tZaLUQ==
+- tsx/esbuild/@esbuild/linux-loong64 -> @esbuild/linux-loong64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-buwkd8nsph4R+ajRvw0qM5Hja/TXQow3ptzWO2EbG/cqcIkHloRrdlBtQlshyYGTNFvfkfJ5tpPLVkY4DtsPfQ==
+- tsx/esbuild/@esbuild/linux-mips64el -> @esbuild/linux-mips64el@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-ZVykbDyk7519VwiNb9Lcj9m8XM6v5V9uKPvrEMkkEedVewf+0itkhahp4HDpgERXhwLRpWFypsGbG/J8s0QjJA==
+- tsx/esbuild/@esbuild/linux-ppc64 -> @esbuild/linux-ppc64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-CAXl+Dtd9UUuJd8pKKdwh6MLm3MUMiqMPmhZ3tTSXPqfyQ3vDl6R5hZdZ/kYojK4ofXtdfSv1tFq8XzWx3heNQ==
+- tsx/esbuild/@esbuild/linux-riscv64 -> @esbuild/linux-riscv64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-GeXCej4IQtU1B+QlDV8W/RRvbzI3O/Stss+/bCXv4lZls5WGRtu2a+3JkA3i4qIUlMXpcHebWpF8AkJhATowuA==
+- tsx/esbuild/@esbuild/linux-s390x -> @esbuild/linux-s390x@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-3H1weTYZPxt/WOhByszQZybS9w5lKzUn1FDMsgEChbHWQwHYQQRfBxgCcZvPhjHfKyJjIievvMmEUawJrdY9Dg==
+- tsx/esbuild/@esbuild/linux-x64 -> @esbuild/linux-x64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-4xTZr1FUmSoQW4XIWmit3tzQrUTZM+N3P0XV8xROKYF50XfI7xeO90+1bZvNwxIufQ9hDQVRJH5YhgPVF8A/HQ==
+- tsx/esbuild/@esbuild/netbsd-arm64 -> @esbuild/netbsd-arm64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-sSATRjPeDBg3pdgHoQfoYBob11Kk1FGa9lui5RIHZCoCkJa9QKlvl3/vKz2usCmYYjs7ymJR/2Nnsqe+Hjt5nw==
+- tsx/esbuild/@esbuild/netbsd-x64 -> @esbuild/netbsd-x64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-lqnzCV+mM0gIADaKihiCg6ifgfU2L3h5E33rNQBN1Y4MaVGnzryzmvvf7UHxprpQdE8hpqLolJ9Rl+SkIRDpyw==
+- tsx/esbuild/@esbuild/openbsd-arm64 -> @esbuild/openbsd-arm64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-AL2qJILH7lNjrDmCQDvdxMfAUIv8KMNZOvrwAQ8i8//ntL9FflhOyMJ8OZSMBb8/AWXe3/5v5S20y3zCoZWKoQ==
+- tsx/esbuild/@esbuild/openbsd-x64 -> @esbuild/openbsd-x64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-QtiuPytchRyC4rwUKhexJdQKvDuZ6hWloi3igqPQNUJCS1/v9EiO3UTOXR6A3FoMo4fnAKbWJdqaIwhOzh8qEw==
+- tsx/esbuild/@esbuild/openharmony-arm64 -> @esbuild/openharmony-arm64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-WkhYDmpTjLvGlScA1rwjRUmhl4k8oXR3cIbtqWmELgU/dFeHHlEllxDvdWcNJV9rbzCexB5vz8gtNewWLgCT7Q==
+- tsx/esbuild/@esbuild/sunos-x64 -> @esbuild/sunos-x64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-GPMSkTOtMnv2U2F8gxe4Io6qmVs+YKyp832Etqqxr0hFngmXQ3rzwytelm3GIn7T4VviRUlf3sOgBOiTdvaf7g==
+- tsx/esbuild/@esbuild/win32-arm64 -> @esbuild/win32-arm64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-PIhhEkE9uPBleRBrQEJpUn7MBnibZzbGzYWPmY3x+YoVg/95zbjB4CxPPOQ8l5tYYM4mMaCthF8/1DIfBQQyWQ==
+- tsx/esbuild/@esbuild/win32-ia32 -> @esbuild/win32-ia32@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-YmJbfTlvU7Sdn9BB+4PRES4oB6pxgS37MAONj+hBr/cpXS1aBPKXxNnDbu+QCWPj0o9dgyxeq79g6c5P8KeuYA==
+- tsx/esbuild/@esbuild/win32-x64 -> @esbuild/win32-x64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g==
+- undici-types -> undici-types@8.9.0 | License: MIT | Scope: dev/tooling | Integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==
+
+--------------------------------------------------------------------------------
+SECTION 2: BUN 1.4.5 EMBEDDED NATIVE CANDIDATES (24 entries)
+--------------------------------------------------------------------------------
+Upstream License Inventory: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/LICENSE.md
+
+[boringssl]
+  Repository: oven-sh/boringssl
+  Pinned Commit: fe703e9faa3bfd22b04eb192066856557b7e015c
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/boringssl.ts
+  License Route: Pinned aggregate includes Apache-2.0 and Go Authors BSD terms; preserve complete file
+  Bun Patch Paths: none
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 13115 bytes, sha256=827c8d8fc207c2392794eef9e00fe246f9f61fdcc132556c275be3dd8c3cd97f): https://raw.githubusercontent.com/oven-sh/boringssl/fe703e9faa3bfd22b04eb192066856557b7e015c/LICENSE
+
+[brotli]
+  Repository: google/brotli
+  Pinned Commit: db24a98aed38a16de78cc05ca15cdd8dc2a0d92d
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/brotli.ts
+  License Route: MIT
+  Bun Patch Paths: none
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 1084 bytes, sha256=3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94): https://raw.githubusercontent.com/google/brotli/db24a98aed38a16de78cc05ca15cdd8dc2a0d92d/LICENSE
+
+[cares]
+  Repository: c-ares/c-ares
+  Pinned Commit: 0b88066f79ac9745d6819899f1794df91b73c873
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/cares.ts
+  License Route: MIT
+  Bun Patch Paths: none
+  Inspected Legal / Header Texts:
+    - LICENSE.md (complete_text, 1211 bytes, sha256=460f5e768fda3752ca2169a95df062578a10fb126bfd65f3b9b1a1bed2f84807): https://github.com/c-ares/c-ares/blob/0b88066f79ac9745d6819899f1794df91b73c873/LICENSE.md
+
+[hdrhistogram]
+  Repository: HdrHistogram/HdrHistogram_c
+  Pinned Commit: 18c7a324383dded1451d15621cd018b0048057d0
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/hdrhistogram.ts
+  License Route: CC0-1.0 OR BSD-2-Clause; BSD alternative available
+  Bun Patch Paths (2):
+    - patches/hdrhistogram/bitscan-type.patch
+    - patches/hdrhistogram/no-avx2-dispatch.patch
+  Inspected Legal / Header Texts:
+    - COPYING.txt (complete_text, 7048 bytes, sha256=a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499): https://raw.githubusercontent.com/HdrHistogram/HdrHistogram_c/18c7a324383dded1451d15621cd018b0048057d0/COPYING.txt
+    - LICENSE.txt (complete_text, 2208 bytes, sha256=93a583ec58cd981232ec6fab797ff6f17f350c97b83ae0700b2d9350c91028af): https://raw.githubusercontent.com/HdrHistogram/HdrHistogram_c/18c7a324383dded1451d15621cd018b0048057d0/LICENSE.txt
+
+[highway]
+  Repository: google/highway
+  Pinned Commit: 2607d3b5b0113992fe84d3848859eae13b3b52c1
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/highway.ts
+  License Route: Apache-2.0
+  Bun Patch Paths (2):
+    - patches/highway/silence-warnings.patch
+    - patches/highway/sve2-requires-sve.patch
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 20785 bytes, sha256=e340270d4f64384569a91d546acb5b094d69ce47f0c015db77abb74dc6f815af): https://raw.githubusercontent.com/google/highway/2607d3b5b0113992fe84d3848859eae13b3b52c1/LICENSE
+
+[libarchive]
+  Repository: libarchive/libarchive
+  Pinned Commit: 27cbc7827172698143e440801fc0ba39ccb4f1f5
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libarchive.ts
+  License Route: BSD default plus selected compress-writer UC Regents notice. Upstream BLAKE2 alternatives are candidates; their translation units are not listed by this pinned definition.
+  Bun Patch Paths (6):
+    - patches/libarchive/archive_write_add_filter_gzip.c.patch
+    - patches/libarchive/select-registered-only.patch
+    - patches/libarchive/nonblocking-read.patch
+    - patches/libarchive/archive_string-codepage-cache.patch
+    - patches/libarchive/gzip-verify-trailer.patch
+    - patches/libarchive/tar-npm-compat.patch
+  Inspected Legal / Header Texts:
+    - COPYING (complete_text, 3089 bytes, sha256=30e556b3959e3985d66efefec5eaac51d4995053caa1d3cffe6eb916f146f229): https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/COPYING
+    - libarchive/archive_blake2_impl.h (source_header, 4231 bytes, sha256=2e285a36ccb7c41078514d31585a625c646dd233c940f90f698243ac915f425c): https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_blake2_impl.h
+    - libarchive/archive_blake2.h (source_header, 6558 bytes, sha256=23f9d734a79558f0bd8bba5d0b742e65865b6deb003be39cea8ba8806de321bb): https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_blake2.h
+    - libarchive/archive_blake2s_ref.c (source_header, 9716 bytes, sha256=bd4217c21aa970cea07fb0a1209fa5370daa2935927b7273317bfbe715e003ca): https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_blake2s_ref.c
+    - libarchive/archive_blake2sp_ref.c (source_header, 9363 bytes, sha256=c3891562aa2e1bd043a71a0c7f0cca46378644e384cd65f078efd1d3ea363631): https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_blake2sp_ref.c
+    - libarchive/archive_read_support_filter_compress.c (source_header, 13469 bytes, sha256=9cd45ac0ec6f498db1c6d5c9af28ac4788322526c451c33856e8f72e49d4cd9c): https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_read_support_filter_compress.c
+    - libarchive/archive_write_add_filter_compress.c (source_header, 13122 bytes, sha256=f0df99ae10b089dfe052fe40d75937d8ad6c442becb024542cefd55686be5f38): https://raw.githubusercontent.com/libarchive/libarchive/27cbc7827172698143e440801fc0ba39ccb4f1f5/libarchive/archive_write_add_filter_compress.c
+
+[libdeflate]
+  Repository: ebiggers/libdeflate
+  Pinned Commit: 92e6a0db9fa848d742f9eb286c92afc60f2c3dda
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libdeflate.ts
+  License Route: MIT
+  Bun Patch Paths (1):
+    - patches/libdeflate/bounded-emit.patch
+  Inspected Legal / Header Texts:
+    - COPYING (complete_text, 1078 bytes, sha256=4ad69099cb4374836fd27583d9991e2838cd86b6e4666ab26b2d32582c91e73a): https://raw.githubusercontent.com/ebiggers/libdeflate/92e6a0db9fa848d742f9eb286c92afc60f2c3dda/COPYING
+
+[libjpeg-turbo]
+  Repository: libjpeg-turbo/libjpeg-turbo
+  Pinned Commit: c85e6b905bf237038faa936dab160ebfc5da0344
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libjpeg-turbo.ts
+  License Route: IJG and BSD-3-Clause; SIMD/component-specific terms documented in LICENSE.md
+  Bun Patch Paths (3):
+    - patches/libjpeg-turbo/8bit-only.patch
+    - patches/libjpeg-turbo/fatal-clears-warning.patch
+    - patches/libjpeg-turbo/jbun_stubs.c
+  Inspected Legal / Header Texts:
+    - LICENSE.md (complete_text, 6077 bytes, sha256=ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579): https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/c85e6b905bf237038faa936dab160ebfc5da0344/LICENSE.md
+    - README.ijg (complete_text, 12799 bytes, sha256=75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6): https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/c85e6b905bf237038faa936dab160ebfc5da0344/README.ijg
+
+[libspng]
+  Repository: randy408/libspng
+  Pinned Commit: fb768002d4288590083a476af628e51c3f1d47cd
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libspng.ts
+  License Route: BSD-2-Clause
+  Bun Patch Paths: none
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 1341 bytes, sha256=0622b0794d0fecde47d743f1bb70a03e6fdf082be8e71f39de672ed995d96ff9): https://raw.githubusercontent.com/randy408/libspng/fb768002d4288590083a476af628e51c3f1d47cd/LICENSE
+
+[libuv]
+  Repository: oven-sh/libuv
+  Pinned Commit: 8023581113b276e7c1aee3f82da57ca0893faab1
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libuv.ts
+  License Route: MIT and component notices; Windows-only build dependency
+  Declared Conditions: cfg => cfg.windows
+  Bun Patch Paths (4):
+    - patches/libuv/win-poll-rearm-before-callback.patch
+    - patches/libuv/win-poll-abort-with-disconnect.patch
+    - patches/libuv/win-poll-no-reendgame-after-close.patch
+    - patches/libuv/win-pipe-read-req-count-across-callback.patch
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 1079 bytes, sha256=16de0c32b265cb7d46a6d3bd614f259dd4d693a5e26b3407b04aae8d73041f0c): https://raw.githubusercontent.com/oven-sh/libuv/8023581113b276e7c1aee3f82da57ca0893faab1/LICENSE
+    - LICENSE-docs (complete_text, 18652 bytes, sha256=cce5d01fa4a83b794271bd2c28cffdf99afd43c803e6ddefddae39b591ea7448): https://raw.githubusercontent.com/oven-sh/libuv/8023581113b276e7c1aee3f82da57ca0893faab1/LICENSE-docs
+    - LICENSE-extra (complete_text, 1603 bytes, sha256=262c44bd2cdba037e6d2a82fba15f5800d292bc993a6f5d6b6ea487744d02836): https://raw.githubusercontent.com/oven-sh/libuv/8023581113b276e7c1aee3f82da57ca0893faab1/LICENSE-extra
+
+[libwebp]
+  Repository: webmproject/libwebp
+  Pinned Commit: b7e29b9d75bd31422b00c2a446d49d7af06c328d
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/libwebp.ts
+  License Route: BSD-3-Clause and applicable per-file notices
+  Bun Patch Paths: none
+  Inspected Legal / Header Texts:
+    - COPYING (complete_text, 1496 bytes, sha256=5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf): https://github.com/webmproject/libwebp/blob/b7e29b9d75bd31422b00c2a446d49d7af06c328d/COPYING
+
+[lolhtml]
+  Repository: oven-sh/lol-html
+  Pinned Commit: 725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lolhtml.ts
+  License Route: BSD-3-Clause
+  Bun Patch Paths: none
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 1487 bytes, sha256=e4ddaa9d7391bb9536fcb8c59b570a8b85a0bf6da54df5b3b26f098f6f99c9cc): https://raw.githubusercontent.com/oven-sh/lol-html/725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e/LICENSE
+
+[lshpack]
+  Repository: litespeedtech/ls-hpack
+  Pinned Commit: cf0f70dd10b352194c97448eb5d00b4aa484f531
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lshpack.ts
+  License Route: MIT
+  Bun Patch Paths (1):
+    - patches/lshpack/bss-huff-tables.patch
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 1090 bytes, sha256=0490f9666828ad1b6b5503102e7ebbe491451b7174511f3b6255caa967caf955): https://raw.githubusercontent.com/litespeedtech/ls-hpack/cf0f70dd10b352194c97448eb5d00b4aa484f531/LICENSE
+
+[lsqpack]
+  Repository: litespeedtech/ls-qpack
+  Pinned Commit: 91567706c41c0d97ab8dc576873ecd472d7869fa
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lsqpack.ts
+  License Route: MIT
+  Bun Patch Paths (2):
+    - patches/lsqpack/bss-huff-tables.patch
+    - patches/lsqpack/decode-room-for-bytes-in-hand.patch
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 1090 bytes, sha256=bf66df64b9819a4f2b7093332e35111f16a1c013180b2c30dd456f682a9c63fd): https://raw.githubusercontent.com/litespeedtech/ls-qpack/91567706c41c0d97ab8dc576873ecd472d7869fa/LICENSE
+
+[lsquic]
+  Repository: litespeedtech/lsquic
+  Pinned Commit: f52c00172e04f9b889ab9e28d21e5d1805133cfb
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/lsquic.ts
+  License Route: MIT plus Chromium-derived BSD notices
+  Bun Patch Paths (16):
+    - patches/lsquic/versions-to-string.patch
+    - patches/lsquic/allow-no-sni.patch
+    - patches/lsquic/skip-priority-walk.patch
+    - patches/lsquic/hash-nested-iter.patch
+    - patches/lsquic/abort-error-tickable.patch
+    - patches/lsquic/disable-gquic.patch
+    - patches/lsquic/requeue-unsent-coalesced.patch
+    - patches/lsquic/node-quic-accessors.patch
+    - patches/lsquic/coalesce-batch-drop.patch
+    - patches/lsquic/connection-close-pns.patch
+    - patches/lsquic/goaway-accept-uni-streams.patch
+    - patches/lsquic/prq-free-returned-conns.patch
+    - patches/lsquic/goaway-stream-id.patch
+    - patches/lsquic/goaway-first-rejected-id.patch
+    - patches/lsquic/initial-token-length.patch
+    - patches/lsquic/large-header-block.patch
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 1090 bytes, sha256=9bc22643b3ea2b55c547c83e332253d04ba3df4f26696091e6fa9f7a1ccc65ef): https://raw.githubusercontent.com/litespeedtech/lsquic/f52c00172e04f9b889ab9e28d21e5d1805133cfb/LICENSE
+    - LICENSE.chrome (complete_text, 1618 bytes, sha256=85d5dcb0d30ea89fa5922451957ff2a1a2c3c24f1ad2bb9ab23b5d6080763fc9): https://raw.githubusercontent.com/litespeedtech/lsquic/f52c00172e04f9b889ab9e28d21e5d1805133cfb/LICENSE.chrome
+
+[mimalloc]
+  Repository: oven-sh/mimalloc
+  Pinned Commit: 92ef6587c57b262f6e6abf513f7776a2f8d12aeb
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/mimalloc.ts
+  License Route: MIT
+  Bun Patch Paths (1):
+    - patches/mimalloc/new-oom-hook.patch
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 1096 bytes, sha256=82ade5d7d9b029044b5fbbc326207fc47c2d44ee4dd71e8a559c36d728217de9): https://raw.githubusercontent.com/oven-sh/mimalloc/92ef6587c57b262f6e6abf513f7776a2f8d12aeb/LICENSE
+
+[nodejs-headers]
+  Repository: nodejs/node
+  Pinned Commit: b7e6a5d37e7a14ef0f2cc95214b95d66c4081415
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/nodejs-headers.ts
+  License Route: Header-only Node26.3.0; aggregate Node LICENSE retained, not a Node/V8 runtime claim
+  Bun Patch Paths: none
+  Inspected Legal / Header Texts:
+    - LICENSE (complete_text, 157606 bytes, sha256=148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5): https://raw.githubusercontent.com/nodejs/node/b7e6a5d37e7a14ef0f2cc95214b95d66c4081415/LICENSE
+
+[picohttpparser]
+  Repository: h2o/picohttpparser
+  Pinned Commit: f4d94b48b31e0abae029ebeafcfd9ca0680ede58
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/picohttpparser.ts
+  License Route: MIT OR Perl; complete MIT option is in source headers
+  Bun Patch Paths (1):
+    - patches/picohttpparser/chunked-decoder.patch
+  Inspected Legal / Header Texts:
+    - picohttpparser.c (source_header, 28113 bytes, sha256=ddada2e27e9010f678a68a93a08fc13dee32178cc497b602322d80900eb94044): https://raw.githubusercontent.com/h2o/picohttpparser/f4d94b48b31e0abae029ebeafcfd9ca0680ede58/picohttpparser.c
+    - picohttpparser.h (source_header, 3970 bytes, sha256=1fc9074dd12418b2b91e55ef3a8279bccf8d3577b790dea6f2f908ab2a157f1c): https://raw.githubusercontent.com/h2o/picohttpparser/f4d94b48b31e0abae029ebeafcfd9ca0680ede58/picohttpparser.h
+
+[rust-argon2]
+  Repository: sru-systems/rust-argon2
+  Pinned Commit: ed81866f163f0c7026aa6fd8388adf37242eb32a
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/rust-argon2.ts
+  License Route: MIT OR Apache-2.0
+  Bun Patch Paths (2):
+    - patches/rust-argon2/legacy-low-memory.patch
+    - patches/rust-argon2/fallible-memory.patch
+  Inspected Legal / Header Texts:
+    - LICENSE-APACHE (complete_text, 10847 bytes, sha256=a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2): https://raw.githubusercontent.com/sru-systems/rust-argon2/ed81866f163f0c7026aa6fd8388adf37242eb32a/LICENSE-APACHE
+    - LICENSE-MIT (complete_text, 1101 bytes, sha256=26b997d1a1496df49cb1ad2cbe024714cd9126543c18e1bc6c7bbca1b3dc42b6): https://raw.githubusercontent.com/sru-systems/rust-argon2/ed81866f163f0c7026aa6fd8388adf37242eb32a/LICENSE-MIT
+
+[sqlite]
+  Repository: oven-sh/bun
+  Pinned Commit: a7733435cf40429e3b35c36072769df2052b80f1
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/sqlite.ts
+  License Route: In-tree SQLite header dedication; source/per-file review still required
+  Declared Conditions: cfg => cfg.staticSqlite
+  Bun Patch Paths: none
+  Inspected Legal / Header Texts:
+    - packages/bun-usockets/LICENSE (complete_text, 11357 bytes, sha256=c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4): https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-usockets/LICENSE
+    - packages/bun-uws/LICENSE (complete_text, 11357 bytes, sha256=c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4): https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-uws/LICENSE
+
+[tinycc]
+  Repository: oven-sh/tinycc
+  Pinned Commit: 05f0fafaa3be31e31d7b4b5c17dc60f62c991171
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/tinycc.ts
+  License Route: LGPL-2.1 and per-file notices; verify chosen version permission from headers
+  Declared Conditions: cfg => cfg.tinycc
+  Bun Patch Paths (1):
+    - patches/tinycc/tcc.h.patch
+  Inspected Legal / Header Texts:
+    - COPYING (complete_text, 26428 bytes, sha256=512d2d21b6b3384ba64781abb0208a1b87740bc31e2df48e2b206ddb7e4d5779): https://raw.githubusercontent.com/oven-sh/tinycc/05f0fafaa3be31e31d7b4b5c17dc60f62c991171/COPYING
+
+[webkit]
+  Repository: oven-sh/WebKit
+  Pinned Commit: d6375c72affe0f70222cdcb45012b10f0bf3a9d5
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/webkit.ts
+  License Route: JavaScriptCore LGPL-2.0-or-later sample plus mixed WTF/bmalloc/SIMD/ICU license closure
+  Bun Patch Paths: none
+  Inspected Legal / Header Texts:
+    - Source/bmalloc/bmalloc/bmalloc.h (source_header, 17181 bytes, sha256=e88c0e572538ff078aa1eacd192df006705b7351258949ec69e6a8c8d32690e9): https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/bmalloc/bmalloc/bmalloc.h
+    - Source/JavaScriptCore/COPYING.LIB (complete_text, 25584 bytes, sha256=5094ecb9c9dcd0eadc34f3c11511d9b5535063032bc150164ecd1a5d5a445547): https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/JavaScriptCore/COPYING.LIB
+    - Source/JavaScriptCore/runtime/JSObject.cpp (source_header, 249576 bytes, sha256=a6f7bfb846789e818e04eb2b0b65010841cc07a49f307b176d8ace1a76b2d90f): https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/JavaScriptCore/runtime/JSObject.cpp
+    - Source/WTF/LICENSE-dragonbox.txt (complete_text, 13858 bytes, sha256=9bb1036ef8dcb42c59e2a23c9e465f43e75003e06898faf0edd18de662f3ecb8): https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/LICENSE-dragonbox.txt
+    - Source/WTF/LICENSE-libc++.txt (complete_text, 3493 bytes, sha256=c1938c0e9e90639d1e8f5a7f6bebaab83a3642e0ee44295a4c69934686d0bda8): https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/LICENSE-libc++.txt
+    - Source/WTF/LICENSE-LLVM.txt (complete_text, 12263 bytes, sha256=f72b120d1385408e9e380acc020756eb6ba1b461d66c328ea67327ba08d7dcfd): https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/LICENSE-LLVM.txt
+    - Source/WTF/LICENSE-simde.txt (complete_text, 1077 bytes, sha256=75ce0a8c5a7bff42fbd6f8f3b469b518132132c4f4948fb8d02b1ccb5d0df9d8): https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/LICENSE-simde.txt
+    - Source/WTF/wtf/simdutf/LICENSE-simdutf.txt (complete_text, 1059 bytes, sha256=fc8dbc04e03ad4efc08a647ffe7f995b811a95bc04c0e85a56d5277c6593fa5f): https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/wtf/simdutf/LICENSE-simdutf.txt
+
+[zlib]
+  Repository: zlib-ng/zlib-ng
+  Pinned Commit: 12731092979c6d07f42da27da673a9f6c7b13586
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/zlib.ts
+  License Route: Zlib
+  Bun Patch Paths (2):
+    - patches/zlib/clang-cl-arm64.patch
+    - patches/zlib/inflate-window-size.patch
+  Inspected Legal / Header Texts:
+    - LICENSE.md (complete_text, 867 bytes, sha256=6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee): https://raw.githubusercontent.com/zlib-ng/zlib-ng/12731092979c6d07f42da27da673a9f6c7b13586/LICENSE.md
+
+[zstd]
+  Repository: facebook/zstd
+  Pinned Commit: f8745da6ff1ad1e7bab384bd1f9d742439278e99
+  Build Definition: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/zstd.ts
+  License Route: BSD-3-Clause OR GPL-2.0; BSD alternative available
+  Bun Patch Paths (3):
+    - patches/zstd/bmi2-probe-once.patch
+    - patches/zstd/free-workers-before-dictionaries.patch
+    - patches/zstd/literals-buffer-tail.patch
+  Inspected Legal / Header Texts:
+    - COPYING (complete_text, 18091 bytes, sha256=f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505): https://raw.githubusercontent.com/facebook/zstd/f8745da6ff1ad1e7bab384bd1f9d742439278e99/COPYING
+    - LICENSE (complete_text, 1549 bytes, sha256=7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8): https://raw.githubusercontent.com/facebook/zstd/f8745da6ff1ad1e7bab384bd1f9d742439278e99/LICENSE
+
+--------------------------------------------------------------------------------
+SECTION 3: OFFICIAL PREBUILT RUNTIME ICU 78.3 (unicode-org/icu)
+--------------------------------------------------------------------------------
+- Role: official prebuilt runtime
+  Version: 78.3
+  Repository: unicode-org/icu
+  Source Pin: 21d1eb0f306e1141c10931e914dfc038c06121da
+  Recipe URL: https://github.com/oven-sh/WebKit/blob/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/icu/source.json
+  Source Archive SHA-256: 3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0
+  Status: recipe verified; exact shipped prebuilt retention/source correspondence still open
+- Role: ongoing local JSC rebuild runtime
+  Reported Version: 74.2
+  Source Rule URL: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/bun.ts
+  Status: Observed Ubuntu 24 system dependency in ongoing local rebuild; exact package identity and actual link retention pending
+- Role: LLVM loader build dependency
+  Reported Major Version: 70
+  Source Rule URL: https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/ci-images/spec.ts
+  Status: Separate loader dependency; not an application-runtime inclusion claim
+  Legal Input: icu4c/LICENSE (reference, 10 bytes, sha256=1e881ecf2862d01e6e5bc2b861e46886d2a6fb01499c0c508a209a7271b13cf2): https://raw.githubusercontent.com/unicode-org/icu/21d1eb0f306e1141c10931e914dfc038c06121da/icu4c/LICENSE
+    Resolves pointer -> LICENSE @ 21d1eb0f306e1141c10931e914dfc038c06121da
+  Legal Input: LICENSE (complete_text, 27718 bytes, sha256=e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af): https://raw.githubusercontent.com/unicode-org/icu/21d1eb0f306e1141c10931e914dfc038c06121da/LICENSE
+
+--------------------------------------------------------------------------------
+SECTION 4: GNU COMPILER RUNTIME CANDIDATES (gcc-13 13.1.0-8ubuntu1~20.04.2)
+--------------------------------------------------------------------------------
+License: GPL-3.0-or-later WITH GCC-exception-3.1
+Note: Evaluate GCC Runtime Library Exception 3.1 eligibility conditions per shipped target archive.
+
+- Archive (arm64): https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-arm64.tar.gz (212603816 bytes, sha256=be19db90d94c52c6061280bbadcaad9b09db1e9f2e77a12f8c18c5425d2eb056, packages=22)
+- Archive (x64): https://github.com/oven-sh/WebKit/releases/download/gcc-13-focal-debs/gcc-13-focal-amd64.tar.gz (222044996 bytes, sha256=a2b3b6e10b175bbaaefeb3e9e703ca26a97ed6c1f19ca842d3e0b0c8f941e65b, packages=23)
+
+- gcc-13-base (13.1.0-8ubuntu1~20.04.2, arm64, source=gcc-13)
+  Archive Member: gcc-13-base_13.1.0-8ubuntu1~20.04.2_arm64.deb (sha256=3e10d0c4d18ac67b5f3ad60d12086971f19dbbd63cafec39bbc834bf66d864fc)
+  Package Copyright: ./usr/share/doc/gcc-13-base/copyright (complete_text, 68194 bytes, sha256=8ba50f4dfe8dadecf284eded29df23e05824a417e814b86b113b4c924a795bd5)
+- libgcc-13-dev (13.1.0-8ubuntu1~20.04.2, arm64, source=gcc-13)
+  Archive Member: libgcc-13-dev_13.1.0-8ubuntu1~20.04.2_arm64.deb (sha256=6ec2733a5e36011f8686c6c92bc334329a45506712e058d7e7e7806227f8602e)
+  Static Libraries: ./usr/lib/gcc/aarch64-linux-gnu/13/libatomic.a, ./usr/lib/gcc/aarch64-linux-gnu/13/libgcc.a, ./usr/lib/gcc/aarch64-linux-gnu/13/libgcc_eh.a
+- libstdc++-13-dev (13.1.0-8ubuntu1~20.04.2, arm64, source=gcc-13)
+  Archive Member: libstdc++-13-dev_13.1.0-8ubuntu1~20.04.2_arm64.deb (sha256=211ed34b21f4cfc8f125331975b4bded39e4aea6bb718f5ec644ba59e9b85e55)
+  Static Libraries: ./usr/lib/gcc/aarch64-linux-gnu/13/libstdc++.a, ./usr/lib/gcc/aarch64-linux-gnu/13/libstdc++exp.a
+- gcc-13-base (13.1.0-8ubuntu1~20.04.2, amd64, source=gcc-13)
+  Archive Member: gcc-13-base_13.1.0-8ubuntu1~20.04.2_amd64.deb (sha256=dd32a3cddff7606f846b1b155e48f0406a433495327dc0299a9b5e90889d6b35)
+  Package Copyright: ./usr/share/doc/gcc-13-base/copyright (complete_text, 68194 bytes, sha256=8ba50f4dfe8dadecf284eded29df23e05824a417e814b86b113b4c924a795bd5)
+- libgcc-13-dev (13.1.0-8ubuntu1~20.04.2, amd64, source=gcc-13)
+  Archive Member: libgcc-13-dev_13.1.0-8ubuntu1~20.04.2_amd64.deb (sha256=7e65b210eda50d2439e83c621757a2ebf9cfe9bfc36a1679d046e1db8cf3a8f1)
+  Static Libraries: ./usr/lib/gcc/x86_64-linux-gnu/13/libatomic.a, ./usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a, ./usr/lib/gcc/x86_64-linux-gnu/13/libgcc_eh.a
+- libstdc++-13-dev (13.1.0-8ubuntu1~20.04.2, amd64, source=gcc-13)
+  Archive Member: libstdc++-13-dev_13.1.0-8ubuntu1~20.04.2_amd64.deb (sha256=fdbe2ef0d483f9044eb3502a378a1226a1bfdae7fc60c439a35da2c8ad2311c0)
+  Static Libraries: ./usr/lib/gcc/x86_64-linux-gnu/13/libstdc++.a, ./usr/lib/gcc/x86_64-linux-gnu/13/libstdc++exp.a
+
+- Canonical Upstream Text (COPYING.RUNTIME): sha256=9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74 (https://raw.githubusercontent.com/gcc-mirror/gcc/cc035c5d8672f87dc8c2756d9f8367903aa72d93/COPYING.RUNTIME)
+- Canonical Upstream Text (COPYING3): sha256=8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903 (https://raw.githubusercontent.com/gcc-mirror/gcc/cc035c5d8672f87dc8c2756d9f8367903aa72d93/COPYING3)
+- Canonical Upstream Text (libatomic/load_n.c): sha256=742a3138f9d4dff1a8b78c9eda81ebb1ea386da5505b9b887e285da8e27505f0 (https://raw.githubusercontent.com/gcc-mirror/gcc/cc035c5d8672f87dc8c2756d9f8367903aa72d93/libatomic/load_n.c)
+- Canonical Upstream Text (libgcc/libgcc2.c): sha256=97d364b0d74d6bf073eb3829ab12884ce243c68af8f7601d84baade12ee15599 (https://raw.githubusercontent.com/gcc-mirror/gcc/cc035c5d8672f87dc8c2756d9f8367903aa72d93/libgcc/libgcc2.c)
+
+--------------------------------------------------------------------------------
+SECTION 5: ADDITIONAL IN-TREE, LLVM FALLBACK & BUN-IN-TREE CREDITS
+--------------------------------------------------------------------------------
+- [LLVM19.1.0-fallback-pinned-commit] llvm/llvm-project@a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4 libcxxabi/LICENSE.TXT (complete_text, sha256=e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c): https://raw.githubusercontent.com/llvm/llvm-project/a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4/libcxxabi/LICENSE.TXT
+- [LLVM19.1.0-fallback-pinned-commit] llvm/llvm-project@a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4 libcxxabi/src/cxa_thread_atexit.cpp (source_header, sha256=c7c563078dcaf2cd9a55052bac6eee82b511448f1590ce652962c4d7e39bfb81): https://raw.githubusercontent.com/llvm/llvm-project/a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4/libcxxabi/src/cxa_thread_atexit.cpp
+- [Bun-in-tree] oven-sh/bun@a7733435cf40429e3b35c36072769df2052b80f1 packages/bun-usockets/LICENSE (complete_text, sha256=c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4): https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-usockets/LICENSE
+- [Bun-in-tree] oven-sh/bun@a7733435cf40429e3b35c36072769df2052b80f1 packages/bun-uws/LICENSE (complete_text, sha256=c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4): https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/packages/bun-uws/LICENSE
+- [WebKit-simdutf] oven-sh/WebKit@d6375c72affe0f70222cdcb45012b10f0bf3a9d5 Source/WTF/wtf/simdutf/LICENSE-simdutf.txt (complete_text, sha256=fc8dbc04e03ad4efc08a647ffe7f995b811a95bc04c0e85a56d5277c6593fa5f): https://raw.githubusercontent.com/oven-sh/WebKit/d6375c72affe0f70222cdcb45012b10f0bf3a9d5/Source/WTF/wtf/simdutf/LICENSE-simdutf.txt
+
+--------------------------------------------------------------------------------
+SECTION 6: CORRESPONDING SOURCE & RELINK AVAILABILITY (ADR-0022)
+--------------------------------------------------------------------------------
+Corresponding source pins, patches (including patches/tinycc/tcc.h.patch), official ICU 78.3
+correspondence records, and --compile-executable-path / Bun.build({ compile: { executablePath } })
+relink instructions are retained in packaging/adr-0022/relink-retention-manifest.json and
+packaging/adr-0022/official-icu-correspondence.json, and uploaded alongside release artifacts.

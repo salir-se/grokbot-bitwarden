@@ -43,11 +43,27 @@ Management NDJSON uses a UUID `id` and `operation: provision|enroll|revoke|shutd
 
 The mode-0600 Unix socket accepts only HTTP POST `/capsule`, `/lease`, `/checkpoint`, `/status` and `/revoke`. Capsule/lease take `{enrollment_ref}`; status takes `{user_id,connection_id}`; revoke takes `{enrollment_ref,expected_generation}`. Checkpoint uses the shared signed submission. Bodies are bounded at 16 KiB, body reads at two seconds and concurrent requests at 16; unknown routes and malformed values fail closed. These permissions do not authenticate separate controllers sharing a Unix UID. Remote authority adapters remain unavailable.
 
+## Standalone build (ADR-0022)
+
+`packages/key-authority/build.ts` exports `buildAuthority(outfile?, options?)` and a CLI entrypoint to compile the standalone `gbb-authority` ELF binary using `Bun.build({ target: "bun", compile })` while embedding all three required immutable SQL migrations (`0001-independent-ledger.sql`, `0002-fill-witness.sql`, `0003-discovery-policy-and-quota.sql`):
+
+```bash
+# Compile standalone gbb-authority for the host or cross-compile for ADR-0022 targets
+bun run packages/key-authority/build.ts --target=bun-linux-x64
+bun run packages/key-authority/build.ts --target=bun-linux-arm64 --compile-executable-path=/path/to/bun
+
+# Assemble multi-arch binaries, SBOMs, notices, and ADR-0022 retention bundle
+bun run assemble:release
+```
+
+Supported additive `BuildAuthorityOptions` are `target` (`"bun-linux-x64" | "bun-linux-arm64"`), `compileExecutablePath` (for custom relinked Bun 1.4.5 runtimes per [ADR-0022](../../docs/adr/0022-standalone-runtime-distribution-policy.md)), and `execArgv`. No source tree or system `bun` installation is required at runtime.
+
 ## Verification
 
 ```bash
 bun test packages/key-authority
 bun test packages/key-authority/test/daemon.outcome.test.ts
+bun test scripts/test/release-assembly.test.ts
 ```
 
 Tests use randomized disposable material and actual SQLite/Unix HTTP/management pipes. They cover enrollment, sealed/checkpoint signature/state failures, PSK retirement/recovery, expiry/revocation/clock rollback, corruption, cleanup-only retention and management/socket separation. Fill-witness tests cover retained pending evidence across reopen/revoke, forged receipts, bounded permits and exact chained stages. The compiled native HTTPS journey additionally restores an app snapshot from before a lost fill while leaving this ledger untouched. All owned state honors `TMPDIR` and is cleaned. Shared coverage/independent review remain necessary; no package test alone qualifies production. Owned-buffer wiping is not a complete JavaScript heap-erasure claim.

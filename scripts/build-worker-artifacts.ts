@@ -24,10 +24,10 @@ async function command(args: string[], cwd: string): Promise<string> {
 /** Credentialless build output contains only fixed standalone bundles and an exact-source manifest. */
 export async function buildWorkerArtifacts(root: string, output: string, sourceSha: string) {
   if (!/^[0-9a-f]{40}$/.test(sourceSha)) throw new Error("INVALID_SOURCE_SHA");
-  if ((await command(["wrangler", "--version"], root)) !== WRANGLER_VERSION)
-    throw new Error("WRANGLER_VERSION_MISMATCH");
   await mkdir(output, { recursive: true });
   if ((await readdir(output)).length !== 0) throw new Error("ARTIFACT_DIRECTORY_NOT_EMPTY");
+  if ((await command(["wrangler", "--version"], root)) !== WRANGLER_VERSION)
+    throw new Error("WRANGLER_VERSION_MISMATCH");
   const scratch = await mkdtemp(join(tmpdir(), "gbb-worker-bundle-"));
   try {
     const files = [];

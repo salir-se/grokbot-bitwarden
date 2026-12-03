@@ -94,7 +94,7 @@ package.
 ## 4. Manage secrets and cryptography conservatively
 
 - **Vault infrastructure secrets; never commit them.** Local, staging, and production infrastructure
-  secrets live in **`sops` + `age`** encrypted files (`secrets/*.enc.json`, decrypted via
+  secrets live in **`sops` + `age`** encrypted files (root `*.enc.json`, decrypted via
   `.secrets/age.key` and `mise` tasks; verified by `scripts/check-sops-secrets.ts` — see
   [Environment Configuration](./environment-configuration.md)). Never commit plaintext `.env` files,
   private keys, or tokens to source, build output, or logs.

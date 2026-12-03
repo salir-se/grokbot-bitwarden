@@ -5,15 +5,40 @@ Object.defineProperty(globalThis, "__gbbStealFixtureFocus", {
     return { ok: true };
   },
 });
-if (location.pathname === "/cleanup-race") {
-  const send = chrome.runtime.sendMessage.bind(chrome.runtime);
-  chrome.runtime.sendMessage = async (message: any) => {
-    const response = await send(message);
-    if (message?.channel === "gbb-dom-authorize-v1" && message.effect === 2 && response?.allowed)
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    return response;
-  };
+function requestsSettled(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const observer = new MutationObserver(check);
+    const timer = setTimeout(() => {
+      observer.disconnect();
+      reject(new Error("FIXTURE_REQUESTS_PENDING"));
+    }, 3000);
+    function check() {
+      if (Number(document.documentElement.dataset.fixturePending ?? 0) !== 0) return;
+      clearTimeout(timer);
+      observer.disconnect();
+      resolve();
+    }
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-fixture-pending"],
+    });
+    check();
+  });
 }
+const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+chrome.runtime.sendMessage = async (message: any) => {
+  // Finish prior input requests before a later effect can navigate away from this document.
+  if (message?.channel === "gbb-dom-authorize-v1") await requestsSettled();
+  const response = await send(message);
+  if (
+    location.pathname === "/cleanup-race" &&
+    message?.channel === "gbb-dom-authorize-v1" &&
+    message.effect === 2 &&
+    response?.allowed
+  )
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  return response;
+};
 // Test-only independent boolean witness; never bundled with the receiver artifact.
 function allInputs(root: Document | ShadowRoot): HTMLInputElement[] {
   const inputs = Array.from(root.querySelectorAll("input"));
@@ -23,7 +48,15 @@ function allInputs(root: Document | ShadowRoot): HTMLInputElement[] {
 }
 chrome.runtime.onMessage.addListener(
   (message: unknown, sender: any, reply: (value: unknown) => void) => {
-    if (sender.id !== chrome.runtime.id || message !== "component-dom-witness") return;
+    if (sender.id !== chrome.runtime.id) return;
+    if (message === "component-requests-settled") {
+      void requestsSettled().then(
+        () => reply({ settled: true }),
+        () => reply({ settled: false }),
+      );
+      return true;
+    }
+    if (message !== "component-dom-witness") return;
     reply({
       focused: document.hasFocus(),
       ownInput: document.activeElement?.tagName === "INPUT",

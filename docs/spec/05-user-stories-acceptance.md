@@ -1,5 +1,7 @@
 # 5. User stories and acceptance criteria
 
+**Primary onboarding:** [US-26 browser-session temporary access](#us-26-temporary-browser-session-access-primary-journey) is the default; [US-27 local CLI](#us-27-persistent-local-cli-availability-optional) is optional persistent availability. Earlier native Connect-card/token cases are adapter compatibility scenarios, not mandatory user setup. Two-sided connection confirmation does not replace fresh human approval of each release. All new scenarios remain unexecuted qualification obligations.
+
 Format: Given / When / Then. IDs `US-n` and `AC-n.m`. Phase in brackets. "Fixture" names are defined in `09-test-plan.md`.
 
 ### Track 2 companion connection clarification (2026-12-02)
@@ -19,6 +21,9 @@ Decision status: **DRAFT v4 — proposed acceptance specification.** Target scen
 - Given a coordinator call is stalled, When more than 16 client messages are pending on one connection, Then the relay closes that connection before retaining another frame; internal delivery remains reentrant.
 
 ## US-1 Connect Bitwarden [M]
+
+These retained native adapter/card cases qualify internal pairing compatibility. The default product setup is US-26: open the owner webpage without local installation or copied tokens; US-27 is the explicit persistent local CLI option.
+
 As an owner, I want to connect Bitwarden once so agents can sign in with my approval.
 - AC-1.1 Given Bitwarden is not connected and the user said they use Bitwarden, When the agent calls `RequestBitwardenConnect`, Then a Connect card is shown, the tool returns `{ok:true,status:"card_shown"}` and the turn is NOT ended.
 - AC-1.2 Given the card is shown and the managed relay has a fresh authenticated online presence result, When the user starts the UserClient, pastes the PSK token in the secure field and submits, Then the Noise handshake completes, connection state becomes `connected`, the agent is auto-resumed, and status reports `user_client_online:true`. With a healthy stock relay without presence, pairing still succeeds and status reports `user_client_online:null`; no synchronous presence call is required.
@@ -295,3 +300,50 @@ All cases below are **planned acceptance obligations, not executed results**. Th
 - AC-25.12 Given possible input, lost receipts or an application-only restore, When the connector reconnects, receives a late approved event or cancels a wait, Then original grant expiry, independent revocation/effect witnesses, terminal submission uncertainty and observation withholding remain enforced without replay.
 - AC-25.13 Given a changed skill, manifest, MCP endpoint or transport profile, When an update is offered, Then the reviewed compatibility/integrity gate runs before installation. No mutable-main instruction fetch silently changes behavior or upgrades Agent Access/the MCP wire version.
 - AC-25.14 Given the exact candidate and actual Grok Bot account, When installation, authentication/re-authentication, tool discovery, owner isolation, status freshness and metadata-wait cancellation are exercised, Then metadata-only receipts record the exact profile and supported operations. That evidence does not establish marketplace approval, native browser access, fresh UserClient approval or binary distribution readiness.
+
+## US-26 Temporary browser-session access [primary journey]
+
+As a Vault Owner, I want to connect through our webpage and keep it open only while Grok Bot needs access, without installing local software. This is the owner-selected product journey; the following scenarios are proposed acceptance obligations, not executed results. It replaces mandatory CLI/manual-token onboarding; the earlier native adapter cases remain compatibility requirements.
+
+- AC-26.1 Given a new user and only an ordinary browser, When temporary access setup starts from Grok Bot or our webpage, Then the default flow uses the hosted page on the owner's trusted device, outside agent-observable browser controls, and requests no local CLI/container installation or copied token.
+- AC-26.2 Given two authenticated principals, When both sides confirm the same fresh connection/source/receiver/scope challenge, Then access can become active; a missing confirmation, wrong receiver/account, replay or forged caller label is refused without disclosure.
+- AC-26.3 Given an unlocked owner page, When a selected credential is freshly approved, Then only the enrolled receiver can decrypt that released item and cloud/MCP/controller/storage/log artifacts contain no vault-unlocking material or credential plaintext. No service worker or browser storage can keep the vault unlocked after the page lifetime.
+- AC-26.4 Given another owner, forged source or model-supplied scope, When MCP/session operations run, Then they cannot observe or control the first owner's source, grants or vault; unknown fields, oversized inputs and invalid authentication are refused before protected work.
+- AC-26.5 Given a live source that crashes, loses its network or freezes, When liveness stops during awaited delivery or fill preparation, Then final publication/effects reject expired generation/lease authority within the provisional five-second bound and original earlier grant/permit expiry. A hidden but responsive tab alone does not revoke access; suspended mobile/background pages may become unavailable.
+- AC-26.6 Given active and pending work, When Disconnect or source closure is observed, Then new dispatch is fenced immediately and unused grants are revoked/cleaned; missing cleanup proof stays pending/quarantined. A response emitted before abrupt closure cannot authorize input beyond its original short lease.
+- AC-26.7 Given an old page/process generation, When reload, browser-history restoration, reconnect or restart occurs, Then owner re-enable and fresh source binding are required; old responses/approvals/grants cannot resurrect or cause automatic credential requests.
+- AC-26.8 Given a confirmed connection, selected websites or a prior approved login, When another credential release is requested, Then a fresh human decision is still required by the independently validated source profile. Fixture buttons, an unqualified browser source, OAuth consent and standing CLI availability do not close the approval gate.
+- AC-26.9 Given authenticated MCP and an active owner page, When the native receiver or trusted browser context is unavailable, Then delivery is unavailable with zero credential return or raw-browser fallback. Only a separately qualified access-coordination profile can initiate a bounded opaque intent; metadata-only companion tools still refuse native commands.
+- AC-26.10 Given one authoritative source, When another tab or CLI appears, Then it cannot silently keep the old session alive or take it over; explicit mode transfer fences the old source before the new confirmed generation is active. US-27 covers persistent-mode availability.
+- AC-26.11 Given a qualified website journey, When the receiver submits a login, Then Grok Bot verifies site authentication separately and continues the original task through protected observations. Closing the access page withdraws further vault access without claiming site logout or undoing effects; uncertain submission remains unknown and is not retried. The local final-target-discard fixture alone does not pass this scenario.
+- AC-26.12 Given the exact browser/client/host candidate, When qualification runs, Then supported cloud/EU/self-hosted routes, KDF/auth/second-factor cases, lifecycle bounds and permitted dependency licenses have explicit evidence; untested variants stay unsupported without weakened encryption, proxying arbitrary destinations or moving unlocked vault custody to Cloudflare.
+
+## US-27 Persistent local CLI availability [optional]
+
+As an owner who needs access without keeping a webpage open, I want an explicitly selected local CLI source on my trusted device. Persistent availability does not authorize unattended credential release or unlimited grants.
+
+- AC-27.1 Given temporary access is the default, When the owner selects persistent mode, Then setup explains local installation, two-sided secure binding, online/unlocked operation and fresh per-release approval. The same product MCP endpoint/access controls are used; no secret is copied through chat.
+- AC-27.2 Given an active CLI, When the webpage closes, Then the explicitly selected CLI source can remain available. Given temporary mode, the mere existence of a paired CLI cannot keep page-owned access alive.
+- AC-27.3 Given the CLI exits, its device sleeps, the vault locks, the network fails or access is revoked, When availability is checked or an effect is requested, Then live authority expires under BSA-05 and status is unavailable/suspended, not permanently authorized. Restart cannot revive old grants or approvals.
+- AC-27.4 Given an owner switches source modes, When transfer completes, Then exactly one fresh confirmed source generation is authoritative and stale page/CLI messages are refused; an interrupted transfer leaves no permissive fallback.
+
+## US-28 Control Bitwarden access from the owner webpage [M]
+
+As a Vault Owner, I control Grok Bot's access to Bitwarden from the owner webpage. Closing that page, locking the vault, or withdrawing my unlock proof stops new releases. If I explicitly choose the local CLI, that long-term source stays available after the page closes, and it still needs a current unlock from me. US-26 and US-27 remain the selected browser-session journey. Hardware key, Google authentication, and Bitwarden Authenticator are reserved names only.
+
+- AC-28.1 Given only a retained connection record, an MCP token, or a reconnect, When a Bitwarden release is requested, Then it is refused and the decision returns no master password, vault key, released password, or TOTP seed.
+- AC-28.2 Given the owner webpage is the only authoritative source, When the page closes, the vault locks, or the unlock proof is withdrawn, Then new releases fence immediately.
+- AC-28.3 Given the webpage vanishes without a close, lock, or withdrawal event, When the last accepted proof is five seconds old, Then a release is still allowed. When that proof is older than five seconds, Then authority is expired.
+- AC-28.4 Given a website login that is already submitted, When another release is requested for it, Then the login stays submitted and no new release starts.
+- AC-28.5 Given the owner explicitly selects the local CLI, When the webpage then closes, Then the CLI remains the only authoritative source. Without its own current unlock proof, the CLI still cannot release. A state with two authoritative sources is refused.
+- AC-28.6 Given a required or presented hardware-key, Google-authentication, or Bitwarden Authenticator proof, When a release is requested, Then the decision refuses it and does not call that provider.
+
+## US-29 Publish the public Track 2 companion with npm trusted publishing [M]
+
+As a maintainer, I publish three public packages from smoke-tested tarballs: `@salir/grokbot-bitwarden-mcp`, `@salir/grokbot-bitwarden-extension`, and `@salir/grokbot-bitwarden-cli`. GitHub Actions authenticates with OpenID Connect for the workflow `.github/workflows/npm-release.yml`. The mcp package carries the public plugin bundle and a non-secret companion descriptor. The extension package is Manifest V3. The cli prints its published version. Draft `0.1.0-rc.N` proposals stay on the candidate workflow. Native provider activation stays on its existing gate.
+
+- AC-29.1 Given the companion version matches the repository manifest, When the package is built, Then its manifest is public, names `@salir/grokbot-bitwarden`, and records `git+https://github.com/salir-se/grokbot-bitwarden.git`.
+- AC-29.2 Given the staged tree contains a secret directory, a native controller binary, or a private key, When the package is built, Then publication is refused.
+- AC-29.3 Given a packed tarball, When smoke runs, Then the plugin contract passes on that tarball before registry publication.
+- AC-29.4 Given the npm workflow, When it is reviewed, Then the publish job has `id-token: write`, runs on `ubuntu-24.04` after verify and smoke, and accepts only a stable `vX.Y.Z` tag. Provenance is requested on a tag push. The job reads no stored npm token. It publishes the mcp, extension, and cli tarballs.
+- AC-29.5 Given a local staging publish, When `bun run deploy:staging` runs, Then it deploys only `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging`, leaves presence audience and controllers empty, and does not attach the Tail Worker. The CI job `.github/workflows/deploy.yml` is the same pair from `main` with `environment=staging` and `dry_run=false`.

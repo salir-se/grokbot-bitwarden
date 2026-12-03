@@ -1,0 +1,26 @@
+# Repository Code Ownership
+# Verify team slugs exist in GitHub organization settings before enabling
+# `require_code_owner_reviews` on protected branches.
+
+* @salir-se/maintainers
+
+# Security boundaries, cryptography, schemas, and feature flags
+/packages/common/src/ @salir-se/maintainers @salir-se/security
+/packages/key-authority/ @salir-se/maintainers @salir-se/security
+/packages/browser-receiver/ @salir-se/maintainers @salir-se/security
+/packages/fill-executor/ @salir-se/maintainers @salir-se/security
+/schemas/ @salir-se/maintainers @salir-se/security
+/migrations/ @salir-se/maintainers @salir-se/security
+/.env.example.d/ @salir-se/maintainers @salir-se/security
+/secrets/ @salir-se/maintainers @salir-se/security
+
+# Cloudflare Workers, Tail Worker, SLO alerts, and operational runbooks
+/packages/ap-relay/ @salir-se/maintainers @salir-se/platform
+/packages/mcp-plugin/ @salir-se/maintainers @salir-se/platform
+/infra/alerts/ @salir-se/maintainers @salir-se/platform
+/docs/runbooks/ @salir-se/maintainers @salir-se/platform @salir-se/security
+
+# CI/CD workflows, release assembly, and governance files
+/.github/ @salir-se/maintainers @salir-se/security
+/scripts/ @salir-se/maintainers @salir-se/security
+/packaging/ @salir-se/maintainers @salir-se/security

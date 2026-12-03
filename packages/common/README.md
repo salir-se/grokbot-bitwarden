@@ -14,7 +14,9 @@ Shared domain primitives, typed metadata storage, and vetted security controls f
 8. **SQLite / Cloudflare D1 Repository**: The [repository module](src/repository/README.md) provides the canonical Drizzle schema, owner-bound metadata reads, CAS key/state writes, atomic outbox/revocation changes, independent restore fencing and bounded retention. Bun-only adapters are separate package subpaths; root helper imports do not load Drizzle or `bun:sqlite`.
 9. **Pinned Protocol v0 Codec (`src/cbor.ts`, `src/noise.ts`, `src/protocol.ts`)**: Classical `Noise_NNpsk2_25519_ChaChaPoly_SHA256` handshake, custom XChaCha20-Poly1305 transport, bounded deterministic CBOR, Ed25519 relay authentication and encrypted application JSON envelopes. Uses exact MIT-licensed `@noble/*` dependencies. See [wire details and verification limits](../../docs/architecture/protocol-v0-codec.md), including source pin, COSE quirks and owned-secret lifecycle.
 10. **Private fill metadata (`src/fill.ts`)**: Strict prepared-operation, independent permit and cleanup/receipt shapes, canonical intent digests and exact public success projection. Parse helpers do not verify signatures or authorize input; authority/receiver/Broker perform those checks. No credential values or DOM selectors belong to this contract.
-11. **Planned Additions**: `SEC-1`-safe `@opentelemetry/api` telemetry helpers.
+11. **SEC-1 Structured Telemetry & OTLP Formatter (`src/telemetry.ts`, subpath `@salir/gbb-common/telemetry`)**: Strictly allowlists non-secret metadata fields (`event`, `service`, `timestamp`, `gen_ai.conversation.id`, `gen_ai.tool.call.id`, `connection_id`, `entry_id`, `request_id`, `outcome`, `error_code`, `latency_ms`, `drop_reason`), strips unknown attributes, normalizes control characters, scrubs leaked pairing/session/canary tokens via `redactLeakedTokens`, and formats OTLP log payloads (`formatOtlpLogRecord`, `emitTelemetry`). Deliberately excluded from `src/browser.ts`.
+12. **Zero-Dependency Runtime Configuration & Track 1 Feature-Flag Gate (`src/config.ts`, subpath `@salir/gbb-common/config`)**: Strict TypeScript runtime configuration validator (`parseRuntimeConfig`, `isBitwardenProviderEnabled`, `validatePresenceConfiguration`) enforcing `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED` default `false` (`FR-1`) and blocking `production` Track 1 enablement unless Track 1 Activation Gates A–C (`#166`, `#167`, external production KMS, `NV-01..04`) are attested (`TRACK1_GATES_UNATTESTED`). Deliberately excluded from `src/browser.ts`.
+13. **User-side unlock boundary (`src/access-unlock.ts`)**: `decideBitwardenRelease` and `selectLongTermCli` allow a release only while one current owner-webpage or explicitly selected long-term CLI proof is present. Retained records, MCP tokens, and reconnects cannot yield a secret or a new release. Hardware key, Google authentication, and Bitwarden Authenticator are reserved kinds and are refused without a provider call (`UL-01`..`UL-06`). Deliberately excluded from `src/browser.ts`.
 
 `src/discovery.ts` adds the strict public discovery projection/parser and private-host-to-public-domain helper. It rejects credential-bearing unknown fields and returns fresh bounded metadata copies. It is browser-safe through the `./browser` entrypoint and contains no raw vault-ID mapping, opt-in authority, quota backend or protocol adapter. Those boundaries remain receiver-owned and unwired in this module slice; see the [PR10 handoff](../../docs/plan/pr10-discovery-module-handoff.md).
 
@@ -35,16 +37,20 @@ flowchart TB
     TOTP["[Component] totp.ts\nRFC 6238 TOTP Parser & Web Crypto HMAC"]:::comp
     VAL["[Component] validators.ts\nTool Schema Validators & Name Sanitizer"]:::comp
     PROT["[Component] cbor/noise/protocol.ts\nPinned v0 Wire Codec & Authentication"]:::comp
+    TELEM["[Component] telemetry.ts\nSEC-1 Allowlisted Telemetry & OTLP"]:::comp
+    CFG["[Component] config.ts\nRuntime Config & Track 1 Gates A-C"]:::comp
+    ACCESS["[Component] access-unlock.ts\nUser-side unlock boundary"]:::comp
   end
 
   RELAY["[Container] packages/ap-relay\nCloudflare Worker + Durable Objects"]:::consumer
   FE["[Container] packages/fill-executor\nHost-Side Isolated Fill Daemon"]:::consumer
   MCP["[Container] packages/mcp-plugin\nTrack 2 Streamable HTTP MCP"]:::consumer
-  E2E["[Container] packages/e2e-tests\nFlashwright + Canary Harness"]:::consumer
+  E2E["[Container] packages/e2e-tests\nBrowserHost + Canary Harness"]:::consumer
 
   RELAY --> IDS
   RELAY --> ERR
   RELAY --> PROT
+  RELAY --> TELEM
   FE --> IDS
   FE --> ERR
   FE --> SEC
@@ -53,14 +59,20 @@ flowchart TB
   FE --> TOTP
   FE --> VAL
   FE --> PROT
+  FE --> TELEM
+  FE --> CFG
+  FE --> ACCESS
+  MCP --> ACCESS
   MCP --> ERR
   MCP --> RED
   MCP --> VAL
+  MCP --> TELEM
   E2E --> IDS
   E2E --> SEC
   E2E --> RED
   E2E --> ORG
   E2E --> TOTP
+  E2E --> CFG
 ```
 
 ## How We Test It
@@ -85,6 +97,9 @@ bun run verify
 
 - **`test/protocol.test.ts`**: Source-pinned independent vectors, CBOR bounds/ambiguity, PSK sequencing, COSE authentication, forged-frame state isolation, replay, clock/rekey boundaries and secret-wrapped persistence.
 - **`test/protocol.aac.integration.test.ts`**: Optional real `aac` 0.11.0 local-only encrypted exchange; reports a skip when `AAC_BIN` is absent. This does not prove fresh human approval.
+- **`test/telemetry.test.ts`**: `SEC-1` allowlisted telemetry fields, unknown-attribute stripping, control-character normalization, canary/token scrubbing, OTLP log formatting, and alert-event synchronization with `infra/alerts/slo-burn-rate.json`.
+- **`test/config.test.ts`**: Zero-dependency `parseRuntimeConfig` and `isBitwardenProviderEnabled` tests verifying `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED` defaults to `false` and production Track 1 activation fails closed with `TRACK1_GATES_UNATTESTED` until Gates A–C are attested.
+- **`test/access-unlock.test.ts`**: `decideBitwardenRelease` and `selectLongTermCli` cover stored-state refusal, webpage withdrawal, the five-second abrupt-loss ceiling, submitted-login retention, explicit CLI selection, and reserved unlock-kind refusal (`UL-01`..`UL-06`).
 
 ## Storage component boundary
 
@@ -106,7 +121,7 @@ Storage integration tests live in `test/repository/`. They run one contract agai
 
 ## Browser protocol subpath
 
-`@salir/gbb-common/browser` exports the pinned protocol/CBOR/Noise, owned secret buffers, opaque IDs and shared origin checks without host repository adapters or Bun/Node imports. Encoding uses browser APIs and audited noble utilities. The original host entrypoints and wire bytes are unchanged. `test/browser.test.ts` builds the subpath for a browser and checks independent vectors with Bun, Buffer and process absent; the managed [receiver proof](../browser-receiver/README.md) additionally runs it in real Chromium. This does not certify a production browser receiver or fresh human approval.
+`@salir/gbb-common/browser` exports the pinned protocol/CBOR/Noise, owned secret buffers, opaque IDs and shared origin checks without host repository adapters, `telemetry`, `config`, or Bun/Node imports. Encoding uses browser APIs and audited noble utilities. The original host entrypoints and wire bytes are unchanged. `test/browser.test.ts` builds the subpath for a browser and checks independent vectors with Bun, Buffer and process absent; the managed [receiver proof](../browser-receiver/README.md) additionally runs it in real Chromium. This does not certify a production browser receiver or fresh human approval.
 
 ## Receiver bootstrap and metadata pointer
 

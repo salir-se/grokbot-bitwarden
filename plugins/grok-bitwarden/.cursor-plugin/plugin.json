@@ -1,0 +1,10 @@
+{
+  "name": "grok-bitwarden",
+  "version": "0.1.0",
+  "description": "Track 2 non-secret Bitwarden companion for Grok Bot and Cursor: setup guidance, log scrubbing, and bounded metadata diagnostics without credential access.",
+  "mcp": "mcp.json",
+  "skills": ["skills/bitwarden-companion/SKILL.md"],
+  "logo": "assets/logo.png",
+  "qualificationStatus": "unqualified",
+  "track": "track2_public_mcp_companion"
+}

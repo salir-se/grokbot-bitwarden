@@ -8,10 +8,13 @@ All project documentation lives under `docs/`:
 - **[PR-Train Implementation Roadmap (`v0.1.0-rc.1`)](plan/pr-train-roadmap.md)** — Retained numbered delivery steps plus the new PR-08a capability proof; user-requested extension target, dependency graph and per-PR evidence gates, with native production approval still open.
 - **[Session Handoff Document](plan/HANDOFF.md)** — Current state snapshot, open PRs, locked decisions (including Drizzle ORM for D1/SQLite), and step-by-step resume checklist.
 
+**Start here for the selected user journey:** [Temporary browser-session access and optional persistent local CLI](architecture/browser-session-access.md). Cloudflare hosts the webpage/authenticated MCP; the open owner page holds vault-unlocking authority. [Proposed ADR-029](adr/0029-browser-session-primary-and-local-cli-access.md), [BSA requirements](spec/04-requirements.md#45-primary-browser-session-and-local-cli-access), [US-26/27](spec/05-user-stories-acceptance.md#us-26-temporary-browser-session-access-primary-journey) and [the test matrix](spec/09-test-plan.md#primary-access-journey-qualification--proposed) distinguish the selected design from implemented support.
+
 ## 0. Engineering & Security Standards (`docs/architecture/`)
 Adopted from `salir-se/salir` and tailored to `grokbot-bitwarden` (Bun + `mise` + Cloudflare + `sops`/`age` + Flashwright):
 - [Environment Configuration Principles](architecture/environment-configuration.md) — `APP_ENV` vs `CONFIG_PROFILE`, `.env.example.d/*.env` registry, `arktype` validation, masking, and expand→migrate→contract rules
 - [Candidate Proposal Runbook](architecture/release-candidates.md) — pinned RC-only draft proposals, repository permission restriction and separate artifact publication gates
+- [npm Trusted Publishing](architecture/npm-trusted-publishing.md) — OIDC publication of the mcp, browser extension, and cli packages from `npm-release.yml`
 - [Environment & Secrets Runbook](architecture/environment-and-secrets.md) — Project-unique `.secrets/age.key`, `secrets/*.enc.json`, `mise` env switching, `wrangler deploy --secrets-file`, and rotation
 - [Security Principles (OWASP ASVS 5.0 / CASA Tier 2)](architecture/security-principles.md) — 8 north-star engineering controls mapped to `packages/common` and `SEC-1..19`
 - [Security & Resilience Principle Catalogue (190 principles)](architecture/security-principle-catalogue.md) — ISO 27001 / DORA / NIST CSF v2 / CIS v8 / AI-01..AI-12 reference catalogue (verbatim for `MET-07` traceability)

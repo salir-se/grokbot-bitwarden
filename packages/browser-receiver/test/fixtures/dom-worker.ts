@@ -113,10 +113,27 @@ Object.defineProperty(globalThis, "__gbbReceiverProof", {
           if (command.scenario === "deadline")
             await new Promise((resolve) => setTimeout(resolve, 100));
           if (command.scenario === "navigate") {
-            await chrome.tabs.update(tab.id, {
-              url: command.origin + "/password",
+            await new Promise<void>((resolve, reject) => {
+              const finish = (error?: Error) => {
+                clearTimeout(timer);
+                chrome.webNavigation.onCompleted.removeListener(navigated);
+                if (error) reject(error);
+                else resolve();
+              };
+              const navigated = (event: any) => {
+                if (
+                  event.tabId === tab.id &&
+                  event.frameId === 0 &&
+                  event.url === command.origin + "/password"
+                )
+                  finish();
+              };
+              const timer = setTimeout(() => finish(new Error("FIXTURE_NAVIGATION_PENDING")), 3000);
+              chrome.webNavigation.onCompleted.addListener(navigated);
+              void chrome.tabs
+                .update(tab.id, { url: command.origin + "/password" })
+                .catch(() => finish(new Error("FIXTURE_NAVIGATION_FAILED")));
             });
-            await new Promise((resolve) => setTimeout(resolve, 100));
           }
           const credential = SecretBytes.fromUtf8(
             JSON.stringify(await (await fetch(command.origin + "/fixture/credential")).json()),
@@ -189,7 +206,28 @@ Object.defineProperty(globalThis, "__gbbReceiverProof", {
       } finally {
         selectedTarget = null;
         ready = false;
-        await chrome.tabs.remove(tab.id);
+        try {
+          // Keepalive input requests must finish while their document still exists.
+          const frames = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+          for (const frame of frames) {
+            if (new URL(frame.url).origin !== command.origin) continue;
+            const deadline = Date.now() + 3000;
+            let witness: any;
+            do {
+              witness = await chrome.tabs
+                .sendMessage(tab.id, "component-requests-settled", {
+                  frameId: frame.frameId,
+                  documentId: frame.documentId,
+                })
+                .catch(() => null);
+              if (witness) break;
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            } while (Date.now() < deadline);
+            if (witness?.settled !== true) throw new Error("FIXTURE_REQUESTS_PENDING");
+          }
+        } finally {
+          await chrome.tabs.remove(tab.id);
+        }
       }
     },
   },

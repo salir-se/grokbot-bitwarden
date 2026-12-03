@@ -43,9 +43,9 @@ automation runtime:
 | Environment | Purpose | Lifetime | Rule | In `grokbot-bitwarden` |
 |---|---|---|---|---|
 | `local` | Developer-run `ap-relay`, `mcp-plugin` (`wrangler dev`), `fill-executor`, `login-lab`, CLIs, local Vaultwarden E2E | Per developer | Default for every command (`ADR-011`) | `mise.toml` default (`GROKBOT_ENV=development`); `wrangler dev`; `bun:sqlite`; `LocalDevKms` |
-| `staging` | Production-like Cloudflare Workers + Durable Objects + D1 + KV validation | Long-lived | Explicitly selected, isolated from prod | `MISE_ENV=staging`; `secrets/staging.enc.json`; staging Cloudflare Worker / D1 / KV bindings |
+| `staging` | Production-like Cloudflare Workers + Durable Objects + D1 + KV validation | Long-lived | Explicitly selected, isolated from prod | `MISE_ENV=staging`; `.env.staging.enc.json`; staging Cloudflare Worker / D1 / KV bindings |
 | `preview` | Per-PR Worker / MCP companion deployment for temporary validation | Per PR/build | Disposable, uniquely identified | Cloudflare Workers preview deployment (`wrangler versions upload` / PR-numbered preview) |
-| `production` | Live user-facing `ap-relay`, `mcp-plugin`, and Fill Executor host daemon | Long-lived | Explicit, protected, never inferred | `MISE_ENV=production`; `secrets/prod.enc.json`; `GROKBOT_ENV=production`; Cloud KMS required (`LocalDevKms` hard-rejected) |
+| `production` | Live user-facing `ap-relay`, `mcp-plugin`, and Fill Executor host daemon | Long-lived | Explicit, protected, never inferred | `MISE_ENV=production`; `.env.production.enc.json`; `GROKBOT_ENV=production`; Cloud KMS required (`LocalDevKms` hard-rejected) |
 | `ci` | Automated PR gates, Flashwright E2E, `aac` interop, and release/deploy orchestration | Per workflow run | A runtime context, **not** a resource profile — selects a profile per job; never invents a prod fallback | GitHub Actions (`ADR-012`); `.github/workflows/{ci,e2e,release}.yml`; carries CI-only secrets (Cloudflare deploy token, SOPS age key) |
 
 **Runtime vs. resource profile.** Keep *where the process runs* separate from *which resource
@@ -73,11 +73,13 @@ jobs that explicitly target them. CI also carries variables that exist **nowhere
 credentials — which live in GitHub Environment Secrets, never in a Worker runtime or client UI
 bundle.
 
-> **Current-state alignment.** Today [`mise.toml`](../../.mise.toml) sets `GROKBOT_ENV = "development"`
-> and auto-loads `secrets/dev.enc.json` as the local-first baseline (`ADR-011`). As `packages/ap-relay`,
-> `packages/mcp-plugin`, and `packages/fill-executor` are scaffolded, all config loaders must adopt
-> the explicit `APP_ENV` / `CONFIG_PROFILE` split and keep `GROKBOT_ENV` mapped solely at the config
-> boundary until retired via the expand → migrate → contract process.
+> **Current-state alignment.** [`.miserc.toml`](../../.miserc.toml) defaults `MISE_ENV` to `staging`.
+> That profile keeps `APP_ENV=local` and sets `CONFIG_PROFILE=staging`, and it loads the Cloudflare
+> API token copied from Salir `salir.one`. `MISE_ENV=production` sets `APP_ENV=production` and
+> `CONFIG_PROFILE=production`, and it loads the token copied from Salir `salir.se`. The shared
+> account id, OpenTofu admin token, npm token, and state passphrase are in `.env.global.enc.json`.
+> Direct `bun` test commands stay on the local profile
+> unless the shell already exported mise's environment.
 
 ## Recommended Tooling
 
@@ -86,7 +88,7 @@ configuration; they do not replace the configuration contract. `.env.example.d/*
 registry, and TypeScript + `arktype` validation remain the runtime safety gate.
 
 - **`mise`** ([`mise.toml`](../../.mise.toml), `ADR-010`/`ADR-011`) for pinned tool/runtime versions
-  (`bun`, `lefthook`, `sops`, `age`, `wrangler`) and env bootstrap, so developers and GitHub Actions
+  (`bun`, `lefthook`, `sops`, `age`, `wrangler`, OpenTofu `1.12.6`) and env bootstrap, so developers and GitHub Actions
   (`jdx/mise-action`, `ADR-012`) use identical versions and env-loading shapes.
 - **sops + age** ([`.sops.yaml`](../../.sops.yaml), [`secrets/README.md`](../../secrets/README.md))
   for encrypted JSON secret files (`secrets/*.enc.json`) versioned as repository artifacts. Plaintext
@@ -145,7 +147,7 @@ AXIOM_API_TOKEN=
 | `sensitive` | Private operational value (e.g. internal service endpoints, KMS key ARNs/resource names) | Do not log the full value |
 | `secret` | Credential, token, API key, signing/wrapping credential, mTLS private key | Never log or commit a real value |
 
-Secrets live only in `secrets/*.enc.json` (SOPS-encrypted), Cloudflare Worker Secrets / Secrets
+Secrets live only in root `.env.global.enc.json`, `.env.staging.enc.json`, `.env.production.enc.json`, and `.env.ci.enc.json` (SOPS-encrypted), Cloudflare Worker Secrets / Secrets
 Store, or GitHub Environment Secrets — registry topic files and [`secrets/example.json`](../../secrets/example.json)
 hold placeholders only. End-user Bitwarden vault credentials are outside this table entirely: they
 are never stored as configuration (`SEC-1`..`SEC-4`).
@@ -154,12 +156,12 @@ are never stored as configuration (`SEC-1`..`SEC-4`).
 
 | Scope | Meaning |
 |---|---|
-| `global` | Same value valid for all environments (stored in `secrets/shared.enc.json` if secret) |
+| `global` | Same value valid for all environments (stored in `.env.global.enc.json` if secret) |
 | `per-environment` | Each environment needs its own value (`dev`, `staging`, `prod`) |
 | `local-only` | Only valid for local execution (e.g. `E2E_VAULTWARDEN_URL`, `/tmp/grokbot-dev-cdp.sock`) |
 | `preview-only` | Generated for a temporary PR/build preview Worker |
 | `production-only` | Only valid in production (e.g. production Cloud KMS CMK URI, production EU/US jurisdiction pins) |
-| `ci-only` | Only provisioned in the CI runtime — deploy tokens, `SOPS_AGE_KEY` / `WORKER_SECRETS_AGE_KEY`, release signing tokens; GitHub Secrets only, never a Worker/runtime value |
+| `ci-only` | Shared by GitHub Actions pipelines and stored in `.env.ci.enc.json`. The age private key (`SOPS_AGE_KEY`) stays a GitHub secret so Actions can decrypt that file. Never a Worker runtime value. |
 
 When in doubt, use `per-environment`.
 
@@ -254,7 +256,7 @@ Use predictable suffixes and include units: `_URL`, `_BASE_URL`, `_TOKEN`, `_SEC
 Variable names are **environment-neutral** — never suffix a variable name with `_DEV`, `_STAGING`,
 or `_PRODUCTION`. A credential keeps one canonical name (e.g. `CLOUDFLARE_API_TOKEN`,
 `AXIOM_API_TOKEN`) everywhere; the active environment (`secrets/dev.enc.json`,
-`secrets/staging.enc.json`, `secrets/prod.enc.json`, or the GitHub Environment) supplies the
+`.env.staging.enc.json`, `.env.production.enc.json`, or the GitHub Environment) supplies the
 environment-specific value.
 
 ### 12. No Hidden Defaults For Dangerous Values

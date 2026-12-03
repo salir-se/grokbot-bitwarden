@@ -27,7 +27,7 @@ pre-commit:
       run: bun run scripts/run-private-hook-check.ts docs-links
     sops-guard:
       priority: 6
-      glob: "secrets/**/*"
+      glob: "{secrets/**/*,.env.*.enc.json,.sops.yaml}"
       run: bun run scripts/run-private-hook-check.ts sops-guard
     actionlint:
       priority: 7

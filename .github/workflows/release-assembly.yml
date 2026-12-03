@@ -1,0 +1,355 @@
+name: Release assembly and ADR-0022 qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Target release tag (e.g. v0.1.0)"
+        required: false
+        type: string
+        default: "v0.1.0"
+      publish_release:
+        description: "Create a draft GitHub Release after qualification checks pass"
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-assembly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-gate:
+    name: Verify suite, plugin bundle, Worker dry-runs & Track 1 gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          cache: true
+      - name: Cache Bun dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+      - name: Run full workspace verification gate
+        run: bun run verify
+      - name: Verify thin plugin bundle and companion skill
+        run: |
+          if grep -q '"check:plugin"' package.json; then
+            bun run check:plugin
+          else
+            bun run scripts/check-plugin-bundle.ts
+          fi
+      - name: Verify ADR-0022 THIRD_PARTY_NOTICES.txt has zero drift
+        run: bun run scripts/generate-sbom.ts --check-notices
+      - name: Verify Cloudflare Worker config & bundle dry-runs
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          (cd packages/ap-relay && wrangler deploy --dry-run)
+          (cd packages/mcp-plugin && wrangler deploy --dry-run)
+      - name: Assert Track 1 CREDENTIAL_PROVIDER_BITWARDEN_ENABLED stays default-off and Gates A-C remain gated
+        run: |
+          bun - <<'BUN'
+          import { readFileSync } from "node:fs";
+          import { isBitwardenProviderEnabled, parseRuntimeConfig } from "./packages/common/src/config.ts";
+
+          const envDoc = readFileSync(".env.example.d/20-feature-flags.env", "utf8");
+          if (!/^CREDENTIAL_PROVIDER_BITWARDEN_ENABLED=false$/m.test(envDoc)) {
+            throw new Error("CREDENTIAL_PROVIDER_BITWARDEN_ENABLED must default to false in .env.example.d/20-feature-flags.env");
+          }
+
+          const defaults = parseRuntimeConfig({});
+          if (!defaults.ok || defaults.value.featureFlags.credential_provider_bitwarden !== false || defaults.value.track1GatesAttested !== false) {
+            throw new Error("Default runtime config must keep credential_provider_bitwarden=false and track1GatesAttested=false");
+          }
+
+          const blockedProd = parseRuntimeConfig({
+            APP_ENV: "production",
+            CONFIG_PROFILE: "production",
+            GROKBOT_ENV: "production",
+            CREDENTIAL_PROVIDER_BITWARDEN_ENABLED: "true",
+          });
+          if (blockedProd.ok || blockedProd.code !== "TRACK1_GATES_UNATTESTED") {
+            throw new Error("Track 1 Gates A-C (#166, #167, external KMS, NV-01..04) must block production activation without attestation");
+          }
+
+          if (isBitwardenProviderEnabled(defaults.value)) {
+            throw new Error("isBitwardenProviderEnabled must be false by default");
+          }
+          console.log("Track 1 default-off and Gates A-C attestation check: PASS");
+          BUN
+
+  build-x64:
+    name: Assemble and smoke-test Linux x64 standalone artifacts
+    needs: verify-and-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          cache: true
+      - name: Cache Bun dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+      - name: Assemble Linux x64 release artifacts and run no-PATH smoke
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          out="$RUNNER_TEMP/release-x64"
+          bun run scripts/assemble-release.ts --targets=linux-x64 --out "$out" --source-sha "$SOURCE_SHA"
+          bun - "$out" <<'BUN'
+          import { readFileSync } from "node:fs";
+          import { join } from "node:path";
+          const inv = JSON.parse(readFileSync(join(process.argv[2]!, "artifact-inventory-linux-x64.json"), "utf8"));
+          if (inv.no_system_bun_execution?.verified !== true) {
+            throw new Error("linux-x64 native no-PATH execution smoke failed");
+          }
+          BUN
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-x64/**
+          if-no-files-found: error
+          retention-days: 30
+
+  build-arm64:
+    name: Assemble and smoke-test Linux arm64 standalone artifacts
+    needs: verify-and-gate
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          cache: true
+      - name: Cache Bun dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+      - name: Assemble Linux arm64 release artifacts and verify arm64_native_execution gate
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          out="$RUNNER_TEMP/release-arm64"
+          bun run scripts/assemble-release.ts --targets=linux-arm64 --out "$out" --source-sha "$SOURCE_SHA"
+          bun - "$out" <<'BUN'
+          import { readFileSync } from "node:fs";
+          import { join } from "node:path";
+          const inv = JSON.parse(readFileSync(join(process.argv[2]!, "artifact-inventory-linux-arm64.json"), "utf8"));
+          if (inv.no_system_bun_execution?.verified !== true) {
+            throw new Error("arm64_native_execution gate failed on ubuntu-24.04-arm");
+          }
+          BUN
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-arm64/**
+          if-no-files-found: error
+          retention-days: 30
+
+  assemble-and-attest:
+    name: Merge multi-arch release bundle, retention materials & provenance
+    needs: [verify-and-gate, build-x64, build-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          cache: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux-x64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/merged-x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux-arm64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/merged-arm64
+      - name: Merge x64, arm64, ZIPs, SBOMs, notices, retention bundle & recompute checksums/provenance
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          merged="$RUNNER_TEMP/release-final"
+          retention="$RUNNER_TEMP/retention-bundle"
+          mkdir -p "$merged/linux-x64" "$merged/linux-arm64" "$merged/adr-0022" "$retention"
+          cp -R "$RUNNER_TEMP/merged-x64/linux-x64/." "$merged/linux-x64/"
+          cp -R "$RUNNER_TEMP/merged-arm64/linux-arm64/." "$merged/linux-arm64/"
+          cp "$RUNNER_TEMP/merged-x64/gbb-browser-receiver-mv3.zip" "$merged/"
+          cp "$RUNNER_TEMP/merged-x64/grok-bitwarden-plugin.zip" "$merged/"
+          cp "$RUNNER_TEMP/merged-x64/artifact-inventory-linux-x64.json" "$merged/"
+          cp "$RUNNER_TEMP/merged-arm64/artifact-inventory-linux-arm64.json" "$merged/"
+          cp "$RUNNER_TEMP/merged-x64/artifact-inventory-browser-receiver.json" "$merged/"
+          cp "$RUNNER_TEMP/merged-x64/artifact-inventory-plugin.json" "$merged/"
+          cp "$RUNNER_TEMP/merged-x64/sbom-linux-x64."* "$merged/"
+          cp "$RUNNER_TEMP/merged-arm64/sbom-linux-arm64."* "$merged/"
+          cp "$RUNNER_TEMP/merged-x64/sbom-browser-receiver-mv3."* "$merged/"
+          cp "$RUNNER_TEMP/merged-x64/sbom-grok-bitwarden-plugin."* "$merged/"
+          cp "$RUNNER_TEMP/merged-x64/adr-0022/"* "$merged/adr-0022/"
+
+          bun - "$merged" "$retention" <<'BUN'
+          import { createHash } from "node:crypto";
+          import { copyFile, readdir, readFile, stat, writeFile } from "node:fs/promises";
+          import { join, relative, sep } from "node:path";
+
+          const merged = process.argv[2]!;
+          const retention = process.argv[3]!;
+          const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+          for (const arch of ["linux-x64", "linux-arm64"]) {
+            const inv = JSON.parse(await readFile(join(merged, `artifact-inventory-${arch}.json`), "utf8"));
+            if (inv.no_system_bun_execution?.verified !== true) {
+              throw new Error(`Missing verified no-system-Bun execution attestation for ${arch}`);
+            }
+            if (
+              inv.track1_gate_status?.credential_provider_bitwarden_default !== false ||
+              inv.track1_gate_status?.gates_a_to_c_attested !== false
+            ) {
+              throw new Error(`Track 1 gate status violated in ${arch} inventory`);
+            }
+          }
+
+          async function walk(dir: string, base = dir): Promise<string[]> {
+            const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+            const out: string[] = [];
+            for (const entry of entries) {
+              const abs = join(dir, entry.name);
+              if (entry.isDirectory()) out.push(...(await walk(abs, base)));
+              else if (entry.isFile()) out.push(relative(base, abs).split(sep).join("/"));
+            }
+            return out.sort();
+          }
+
+          const files = await walk(merged);
+          const subjects: Array<{ name: string; digest: { sha256: string } }> = [];
+          for (const rel of files) {
+            const bytes = new Uint8Array(await readFile(join(merged, rel)));
+            subjects.push({ name: rel, digest: { sha256: sha256(bytes) } });
+          }
+          const provenance = {
+            _type: "https://in-toto.io/Statement/v1",
+            subject: subjects,
+            predicateType: "https://slsa.dev/provenance/v1",
+            predicate: {
+              buildDefinition: {
+                buildType: "https://salir.se/grokbot-bitwarden/release-assembly/v1",
+                externalParameters: {
+                  sourceSha: process.env.SOURCE_SHA,
+                  targets: ["linux-x64", "linux-arm64"],
+                  track1CredentialProviderBitwardenEnabledDefault: false,
+                  track1GatesAttested: false,
+                },
+              },
+              runDetails: {
+                builder: { id: `https://github.com/${process.env.WORKFLOW_REF}` },
+                metadata: { adr0022RetentionBundle: "adr-0022/relink-retention-manifest.json" },
+              },
+            },
+          };
+          await writeFile(join(merged, "provenance.intoto.jsonl"), JSON.stringify(provenance) + "\n");
+
+          const allFiles = await walk(merged);
+          const checksumLines: string[] = [];
+          for (const rel of allFiles) {
+            const bytes = new Uint8Array(await readFile(join(merged, rel)));
+            checksumLines.push(`${sha256(bytes)}  ${rel}`);
+          }
+          await writeFile(join(merged, "CHECKSUMS.sha256"), checksumLines.join("\n") + "\n");
+
+          for (const file of [
+            "adr-0022/THIRD_PARTY_NOTICES.txt",
+            "adr-0022/official-icu-correspondence.json",
+            "adr-0022/relink-retention-manifest.json",
+            "adr-0022/bun-1.4.5-runtime-candidate-inputs.json",
+            "adr-0022/bun-1.4.5-runtime-relink-evidence.json",
+            "CHECKSUMS.sha256",
+            "provenance.intoto.jsonl",
+          ]) {
+            const info = await stat(join(merged, file));
+            if (!info.isFile()) throw new Error(`Missing retention artifact: ${file}`);
+            await copyFile(join(merged, file), join(retention, file.split("/").pop()!));
+          }
+          BUN
+          (cd "$merged" && sha256sum -c CHECKSUMS.sha256)
+      - name: Upload assembled release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assembly-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-final/**
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload ADR-0022 corresponding-source & relink retention bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adr-0022-retention-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retention-bundle/*
+          if-no-files-found: error
+          retention-days: 90
+      - name: Create draft release on tag or explicit publish request
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+        run: |
+          merged="$RUNNER_TEMP/release-final"
+          gh release create "$TAG_NAME" \
+            --draft \
+            --title "grokbot-bitwarden $TAG_NAME (ADR-0022 Qualification Assembly)" \
+            --notes "Assembled multi-arch Linux x64/arm64 binaries, MV3 receiver ZIP, Grok Companion plugin ZIP, SPDX/CycloneDX SBOMs, notices, checksums, SLSA provenance, and ADR-0022 corresponding-source/relink retention records. Track 1 CREDENTIAL_PROVIDER_BITWARDEN_ENABLED remains default-off pending Gates A-C." \
+            "$merged/linux-x64/gbb-controller#gbb-controller-linux-x64" \
+            "$merged/linux-x64/gbb-authority#gbb-authority-linux-x64" \
+            "$merged/linux-arm64/gbb-controller#gbb-controller-linux-arm64" \
+            "$merged/linux-arm64/gbb-authority#gbb-authority-linux-arm64" \
+            "$merged/gbb-browser-receiver-mv3.zip" \
+            "$merged/grok-bitwarden-plugin.zip" \
+            "$merged/CHECKSUMS.sha256" \
+            "$merged/provenance.intoto.jsonl" \
+            "$merged/artifact-inventory-"*.json \
+            "$merged/sbom-"*.json \
+            "$merged/adr-0022/"*

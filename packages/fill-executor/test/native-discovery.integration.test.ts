@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,10 +8,12 @@ import { createConnectionId } from "@salir/gbb-common";
 import { startLocalWrangler } from "../../../scripts/test/wrangler-harness.ts";
 import { buildReceiver } from "../../browser-receiver/build.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
-import { buildController } from "../build.ts";
 import { controllerCommand } from "../src/clients.ts";
+import { cleanupCompiledFixtures, compiledFixture } from "./compiled-fixture.ts";
 import { managedProcess } from "./process-fixture.ts";
 import { startWirePeer } from "./wire-peer.ts";
+
+afterAll(cleanupCompiledFixtures);
 
 async function until<T>(read: () => T | Promise<T>, accepts: (value: T) => boolean, budget = 6000) {
   const deadline = Date.now() + budget;
@@ -51,17 +53,8 @@ test("compiled local roles discover, select and fill the correct same-host item 
   try {
     const runtime = join(root, "empty-cwd");
     await mkdir(runtime, { mode: 0o700 });
-    const binary = await buildController(join(root, "controller"));
-    const authorityBinary = join(root, "authority");
-    expect(
-      (
-        await Bun.build({
-          entrypoints: [resolve("packages/key-authority/src/cli.ts")],
-          target: "bun",
-          compile: { outfile: authorityBinary },
-        })
-      ).success,
-    ).toBe(true);
+    const binary = await compiledFixture("controller");
+    const authorityBinary = await compiledFixture("authority");
     const configuration = join(root, "relay.toml");
     await writeFile(
       configuration,
