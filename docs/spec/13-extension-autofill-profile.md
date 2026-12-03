@@ -1,5 +1,7 @@
 # 13. Extension-backed approved-item autofill
 
+**Owner-side source update:** [the primary access journey](../architecture/browser-session-access.md) uses an open owner webpage by default and a local CLI only for optional persistent availability. That source encrypts one freshly approved item to the restricted receiver described here. The page/CLI source and the destination receiver are different trust domains; page ownership does not confer native Grok browser access. Existing fixture evidence does not qualify the new source profile.
+
 **Revision:** DRAFT v4, 2026-12-02. **Direction:** requested by the user; implementation contracts and activation evidence remain proposed. This profile replaces the v3 raw-CDP password-typing baseline. The [new architecture decision](../adr/0016-extension-backed-approved-item-autofill.md) records the affected decisions and alternatives. The bounded functional local implementation is described in 13.7; production platform and fill capabilities remain gated.
 
 ## 13.1 Verified reference and limits

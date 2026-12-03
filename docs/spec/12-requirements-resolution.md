@@ -1,5 +1,7 @@
 # 12. Requirements resolution and implementation handoff
 
+**Source-mode decision update:** the owner selected [browser-session temporary access as primary, optional local CLI for persistent availability](../architecture/browser-session-access.md). Mandatory CLI/manual-token setup and persistent cloud vault custody are not the baseline. This resolves the product journey; browser Bitwarden compatibility, two-sided principal/source/receiver proof, fresh release approval, bounded liveness and normal Grok post-login continuation remain unresolved qualification work. No implementation pause, native activation or publication gate is lifted. Session-wide standing approval was not selected.
+
 Date: 2026-12-02. Decision status: **DRAFT v4**. Scope: extension-backed target documentation and proposed verification; core/companion implementations and their bug-hunt results are tracked in the handoff. No native receiver, production configuration, external outreach or live-vault test is claimed by this revision.
 
 ## Recommended baseline

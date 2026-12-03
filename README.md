@@ -1,5 +1,7 @@
 # Grok Bot × Bitwarden (`grokbot-bitwarden`)
 
+**Primary journey — design selected, implementation pending:** open our access-control webpage, unlock Bitwarden, confirm the same Grok Bot connection from both sides and leave the page connected while access is needed. The page owns vault unlocking; Cloudflare hosts the webpage/authenticated MCP and routes sealed items. Closing/disconnecting withdraws access, with bounded lease expiry after abrupt loss. For availability without an open page, explicitly select a local CLI on a trusted device. No CLI, container or copied pairing token is required by the default design. Fresh per-release approval and the restricted browser receiver remain required; the current public MCP still supplies guidance only. Start with [the primary user journey and architecture](docs/architecture/browser-session-access.md) and [the proposed decision](docs/adr/0029-browser-session-primary-and-local-cli-access.md).
+
 [![CI](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/ci.yml/badge.svg)](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/ci.yml)
 [![E2E](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/e2e.yml/badge.svg)](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/e2e.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)

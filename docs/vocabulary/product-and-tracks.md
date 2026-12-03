@@ -14,3 +14,15 @@
 | **Feature Flag (`credential_provider_bitwarden`)** | Per-user + global kill switch (default OFF) gating native Bitwarden activation. Turning it OFF fences new work and invalidates receiver grants; unconfirmed cleanup quarantines the browser (`FR-1`). | Environment variable (`environment-configuration.md`) | [`04-requirements.md`](../spec/04-requirements.md) |
 
 The [v4 extension profile](../spec/13-extension-autofill-profile.md) governs secret placement and capability evidence. Public MCP remains non-secret. Bun builds/tests and host services remain the tooling baseline; the managed MV3 artifact executes in Chromium without Bun/Node globals.
+
+## Primary access source modes
+
+| Term | Canonical meaning | Boundary |
+| --- | --- | --- |
+| **Temporary browser-session access** | Default selected journey: our open owner page acts as the vault client, confirms its Grok Bot connection and supplies live source authority. | No CLI/container/manual token setup; locking/closing/disconnecting or failed liveness withdraws access. Browser source remains unqualified. |
+| **Persistent local CLI availability** | Explicit optional source running on a trusted owner device without requiring an open page. | Online/unlocked/running availability, not unattended approval or permanent grants. |
+| **Two-sided connection confirmation** | Receiving-account and Vault Owner source confirmations bound to the same fresh challenge, owner, connection, source generation, receiver and scope. | Distinct from fresh per-release approval, transport pairing and site sign-in; not an established official Bitwarden consent UI. |
+| **Source access session / generation** | Current owner-page or CLI authority, scoped independently from MCP installation, receiver epoch and per-login grants. | Stale/reconnected sources cannot revive permission; exactly one source owns the connection initially. |
+| **Access-coordination MCP profile** | Proposed authenticated opaque intent/status/cancellation profile for the primary journey. | Extends future metadata-only planning only after separate qualification; never returns passwords or exposes private native control. |
+
+[The primary access design](../architecture/browser-session-access.md) and [Proposed ADR-029](../adr/0029-browser-session-primary-and-local-cli-access.md) own these terms. Existing Track 1/2 names still describe the native destination and public distribution boundaries; neither an access page nor MCP authentication qualifies native receiver support.
