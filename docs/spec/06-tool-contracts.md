@@ -548,3 +548,15 @@ Register the two absolute `$id` schemas in 6.0 and below before validating refer
 }
 ```
  IDs are ULID (Crockford base32, 26 chars) with prefixes: `bwc_` connection, `bwr_` request, `bwg_` grant, `bwi_` item reference (ADR-014), `bwa_` audit event.
+
+## Proposed companion integration transport and authority boundary
+
+The [authenticated companion design](../architecture/grok-companion-integration.md) adds packaging, transport authentication and safe account metadata around Track 2. Existing `bitwarden_pairing_guide`, `bitwarden_connection_status` and `bitwarden_scrub_text` remain the current implemented companion surface. This document does not add a public MCP wrapper for native `RequestBitwardenLogins`, `FillCredential`, save, target selection, enrollment or key management. Their existing Track 1 schemas, semantic defaults and native activation gates are unchanged.
+
+A future live-status implementation derives the owner from a verified principal and returns only a closed state/capability/freshness/next-action projection consistent with provider-status restrictions. It distinguishes `guidanceOnly` from verified live data; unavailable or stale sources remain unknown. Developer diagnostics expose fixed component/error categories, not raw app transcripts, browser content, file contents, configuration values or upstream errors. Optional metadata progress/wait cancellation reuses the existing outbox/event revision semantics without creating or cancelling credential effects.
+
+No new protected wire schema is implemented by this planning change. Each implementation slice must add its canonical JSON Schema and positive/negative contract tests before advertising the new DTO. Client-supplied `user_id`, `_meta`, `clientInfo`, conversation, agent, browser, epoch, MCP session or idempotency ID is not a trusted native identity assertion. The required complete native binding must come from the qualified runtime; absence refuses privileged forwarding.
+
+Public health and synthetic guidance may remain anonymous. Protected account tools require validated authorization on every request under the selected compatible MCP/OAuth profile, with fixed transport failures. Tokens are held by private client/runtime authentication storage, never request arguments, model-visible results, logs, query strings or bundled configuration. Native pairing tokens do not enter this channel even after OAuth succeeds. If the host lacks a qualified secure pairing surface, return guidance/unavailability rather than a paste-to-chat/CLI fallback.
+
+The current MCP wire version remains pinned until compatibility testing explicitly changes it; reviewing newer authorization guidance does not upgrade the implementation. A signed delivery capability or webhook receipt can establish only the permitted delivery event, never a Bitwarden approval. The existing exact origin, original TTL, per-release human approval, receiver-only plaintext, pre-effect witness, terminal uncertainty and observation controls apply unchanged.

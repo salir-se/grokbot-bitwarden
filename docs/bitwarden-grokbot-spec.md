@@ -1,13 +1,13 @@
 # Bitwarden native credential-provider integration for Grok Bot: full spec (single file)
 
-_Generated from docs/spec/ on 2026-12-02 (DRAFT v4). Relative file links are rebased for this location; split files are the editable sources._
+_Generated from docs/spec/ on 2026-12-03 (DRAFT v4). Relative file links are rebased for this location; split files are the editable sources._
 
 <!-- ===== docs/spec/README.md ===== -->
 
 # Bitwarden native credential-provider integration for Grok Bot: spec pack
 
-Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-02. Owner: Oleksandr Kucherenko.
-Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](spec/13-extension-autofill-profile.md#137-functional-local-sealed-profile). Production platform/key/approval and actual fill remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
+Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-03. Owner: Oleksandr Kucherenko.
+Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](spec/13-extension-autofill-profile.md#137-functional-local-sealed-profile). Bounded local protected-fill and managed-discovery evidence exists; production platform/key/approval, hosted fill and normal post-login continuation remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
 
 ## Authority and delivery boundary
 
@@ -115,6 +115,10 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 - **Extension Credential Receiver**: restricted browser runtime acting as RemoteClient, holding transient grants and performing fill/cleanup. It is not a full-vault client.
 - **Grant**: Grok Bot's record that a specific login was approved for a specific website, addressed by an opaque `entry_id`.
 - **entry_id**: opaque grant handle returned to the agent: `bwg_` + ULID. Never a Bitwarden item id.
+
+## Companion integration planning update
+
+The proposed [authenticated companion design](architecture/grok-companion-integration.md), [reference review](analysis/grok-integration-reference-review.md) and [PR-14 plan](plan/pr14-grok-companion-integration.md) add testable metadata-only integration obligations without changing native approval or secret ownership. GCI-01..14, US-25 and T-GCI-01..14 are proposed requirements/tests, not implementation evidence. Accepted ADR bodies and existing native schemas remain unchanged.
 
 <!-- ===== docs/spec/01-references.md ===== -->
 
@@ -508,6 +512,16 @@ Selecting an opaque reference still requires a separate exact-item request and t
 
 Fresh receiver-signed nonces bind authority checks before and after asynchronous peer work. Permits last at most five seconds and never extend an original operation deadline. Opt-out/revoke invalidate pending work and old mappings on observation; the authority transaction defines the short lease's linearization point, so a change immediately after issuance is not promised to cancel an already issued check instantaneously. Unknown authority or cleanup refuses further disclosure and preserves explicit uncertainty. See [the managed discovery decision](adr/0025-local-managed-discovery-and-targeted-release.md) and [implementation/evidence handoff](plan/pr10-discovery-module-handoff.md).
 
+## Authenticated Grok Bot companion integration — proposed
+
+The next companion vertical packages a versioned plugin manifest, MCP configuration and skill, authenticates the account, and demonstrates installation, tool discovery and actual owned connection status in a real Grok Bot account. The existing public companion is guidance-only; hosted OAuth, an installed plugin, a local metadata adapter and live account status are not implemented by this specification update. Native production remains gated.
+
+The companion authenticates access to non-secret metadata. It adds no MCP login-request, fill, save, vault-value, arbitrary Shell/CDP or native-management tool. A local adapter exposes only reviewed health/status operations; it cannot expose the private Browser Host socket or choose a browser target. A hosted client needs a verified reachable HTTPS route; a loopback listener alone does not establish cloud connectivity. Successful account login or a notification reply does not authorize credential release.
+
+The user experience distinguishes connector authentication, Bitwarden pairing, approval pending, fresh Bitwarden approval, fill submission and uncertain completion. Pairing/session material enters only an independently qualified secure path directly to its permitted secret owner. If that path is unavailable, the companion supplies non-secret instructions and refuses secret collection. Chat buttons, OAuth consent and desktop Accessibility automation cannot approve in Bitwarden. Only current independently validated Bitwarden-side approval can support the existing origin/context/epoch-bound receiver grant.
+
+The [integration design](architecture/grok-companion-integration.md), [draft decision](adr/0028-authenticated-grok-companion-integration.md) and [PR-14 plan](plan/pr14-grok-companion-integration.md) define this proposed work. The native MVP still requires multi-site orchestration, concurrent isolated contexts and usable post-login continuation; current single-target discard is local evidence, not a smaller replacement product requirement.
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -592,6 +606,29 @@ Decision status: **DRAFT v4 — proposed requirements, not stakeholder approval 
 | SEC-18 | Before password input, the receiver SHALL require visible enabled computed `type="password"`; ambiguous, text/search, textarea and cross-origin targets yield `UNSUPPORTED_PAGE`. Cross-origin form actions return `HOST_MISMATCH`, non-HTTPS actions `INSECURE_ORIGIN`, and GET credential submission `UNSUPPORTED_PAGE`, all before insertion. |
 | SEC-19 | If submission may have occurred but its outcome is unknown, then the controller SHALL consume the grant and return `SUBMISSION_UNKNOWN` (`retryable:false`, `next_action:ask_user`) without repeated submission. Submission intent SHALL precede submit. Pre-input rejection preserves a valid grant under its original TTL; unknown cleanup withholds inspection even without submission. |
 | SEC-20 | Metadata discovery guardrails (`ADR-014`): `SearchBitwardenItems` SHALL be disabled by default (`allow_item_name_discovery: false` per connection) and MUST NOT support wildcard/empty full-vault enumeration (`query` minLength 2, max 10 items per response, `<= 30` queries/hour/connection). Returned metadata SHALL contain ONLY an ephemeral opaque `item_ref` (`bwi_<ULID>`, TTL `<= 300 s`, bound to `(user, conversation, agent, connection)` and the live receiver epoch), display `name` (truncated `<= 120` chars, plain text), and registrable `hosts[]` (eTLD+1 / hostname only, no paths/queries/userinfo). Raw item mappings remain in the receiver; usernames, passwords, TOTP, notes, custom fields and raw Bitwarden `credentialId` SHALL NEVER reach the controller or leave the receiver in discovery responses. Passing `item_ref` to `RequestBitwardenLogins` SHALL NEVER bypass `SEC-2` human approval or `SEC-6`/`SEC-7` origin checks. |
+
+## 4.4 Grok Bot companion integration requirements
+
+Status: **PROPOSED implementation baseline**, authorized for specification/planning only. Existing native approval and secret-placement requirements remain mandatory. Reference repository observations are tier B static evidence; our selected integration design is tier C until implemented and tested. These clauses do not attest a deployed service, installed connector or production approval. See [the design](architecture/grok-companion-integration.md) and [source review](analysis/grok-integration-reference-review.md).
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| GCI-01 | When a plugin candidate is assembled, the Plugin Packager SHALL bind its manifest, MCP configuration and skill to reviewed versions and reject embedded credentials or unreviewed update targets. | AC-25.1 / T-GCI-01 |
+| GCI-02 | When the hosted companion receives a protected request, the Companion Resource Server SHALL validate its configured issuer, intended resource/audience, expiry and operation scope before reading account metadata and again after awaited reads before publishing a protected result. | AC-25.2 / T-GCI-02 |
+| GCI-03 | When an authenticated companion request identifies a resource, the Companion Service SHALL enforce ownership derived from the verified principal rather than caller-supplied identity fields or an opaque reference alone. | AC-25.3 / T-GCI-03 |
+| GCI-04 | Where the local developer adapter is enabled, the Local Adapter SHALL accept only its explicit loopback endpoint, private transport capability, validated Host/Origin policy and fixed metadata operation allowlist. | AC-25.4 / T-GCI-04 |
+| GCI-05 | When the public Companion Service receives a native login-request, fill, save, target-selection or management operation, the Companion Service SHALL refuse it regardless of companion authentication or native-context claims. | AC-25.5 / T-GCI-05 |
+| GCI-06 | When integration data crosses a model-facing or controller/backend boundary, the Integration Adapter SHALL reconstruct only its approved metadata shape and refuse secret-bearing or unknown fields with a fixed failure. | AC-25.6 / T-GCI-06 |
+| GCI-07 | If fresh correlated human approval in Bitwarden cannot be independently enforced and validated, then the Native Provider SHALL refuse credential release with the existing approval-policy gate. | AC-25.7 / T-GCI-07 |
+| GCI-08 | If qualified secure pairing ingress is unavailable, then the Companion Service SHALL refuse pairing/session material and provide non-secret setup guidance without accepting it through MCP, chat or a URL. | AC-25.8 / T-GCI-08 |
+| GCI-09 | When a metadata operation is retried or cancelled, the Companion Service SHALL preserve its owner/context/intent/revision binding without reissuing a credential request or replaying a possible effect. | AC-25.9 / T-GCI-09 |
+| GCI-10 | When the companion renders progress, the Companion UI SHALL distinguish transport acceptance, notification delivery, Bitwarden approval, fill submission, website authentication and unknown outcomes using the evidence for each. | AC-25.10 / T-GCI-10 |
+| GCI-11 | Where an optional notification adapter is enabled, the Notification Adapter SHALL restrict each delivery to the server-bound owner/destination/event/revision and existing absolute operation deadline. | AC-25.11 / T-GCI-11 |
+| GCI-12 | If observations or cleanup are unsafe after possible credential input, then the Browser Broker SHALL preserve withholding/quarantine and independent possible-submission evidence across companion failures, retry, cancellation and restart. | AC-25.12 / T-GCI-12 |
+| GCI-13 | When a connector or skill update is proposed, the Release Verifier SHALL check its pinned integrity and declared compatibility profile before installation without executing fetched instructions as authority. | AC-25.13 / T-GCI-13 |
+| GCI-14 | Before an integration capability is advertised as supported, the Qualification Harness SHALL retain source-bound real-client evidence for its installation, authentication and scoped behavior, with native and publication gates recorded separately. | AC-25.14 / T-GCI-14 |
+
+Access/refresh tokens and bridge/webhook bearer credentials are infrastructure authentication material, never tool arguments, chat content, URL query tokens or ordinary diagnostics. Protocol-required authorization codes are limited to the exact registered OAuth callback/token exchange with state/PKCE; they never become model content or a pairing ingress. They belong in private client settings or authenticated runtime ingress, with encrypted operator storage as applicable. They are distinct from Bitwarden pairing/PSK/session keys, which retain their stricter receiver/UserClient ownership. Authentication authorizes only reviewed companion metadata operations; it creates no standing approval, implicit grant, new receiver permission or native activation.
 
 <!-- ===== docs/spec/05-user-stories-acceptance.md ===== -->
 
@@ -871,6 +908,27 @@ As an owner, I want explicitly opted-in metadata search to select the intended l
 - AC-23.6 Given scripted local decisions, When capability or status is reported, Then production and verified-human-approval remain false. Public commands/replies, private host IPC, logs and application files contain no raw item ID, credential value or pairing key; isolated component proofs are recorded separately from the compiled browser journey.
 
 The [test plan](spec/09-test-plan.md#913-pr-10-local-managed-discovery-qualification) and [handoff](plan/pr10-discovery-module-handoff.md) record executable evidence and still-open activation gates. Existing US-16/SEC-2 physical-human approval requirements remain in force for production.
+
+## US-25 Install and use an authenticated non-secret Grok Bot companion [proposed]
+
+As a Vault Owner, I can install and authenticate the companion, see the actual state of my connection, and reach the correct trusted approval surface without exposing Bitwarden credentials or mistaking connector access for release approval. US-22 is reserved for security E2E and US-24 for release assembly; this story does not renumber them.
+
+All cases below are **planned acceptance obligations, not executed results**. Their implementations are staged in [the PR-14 plan](plan/pr14-grok-companion-integration.md).
+
+- AC-25.1 Given a frozen plugin candidate, When its manifest/MCP configuration/skill are validated, Then versions and integrity match and no bearer, OAuth refresh token, pairing token, PSK or vault value is packaged. Installation instructions distinguish repository/package registration from the hosted service and receiver installation.
+- AC-25.2 Given protected account metadata, When authentication is absent, expired, wrong-issuer, wrong-audience or insufficient-scope, Then access is refused before metadata reads; missing/invalid authentication is HTTP 401 and insufficient permission is HTTP 403 under the selected verified profile. Expiry/revocation or scope/context changes during an awaited source read also prevent publishing the protected result. Public health/guidance remains account-free.
+- AC-25.3 Given two owners, When one supplies the other's connection/event reference, actor IDs, MCP client information or session ID, Then no foreign-owner or foreign-native-context metadata/effect is available. The trusted principal and server-owned mapping determine ownership; owner-level aggregate status does not authorize access to another conversation's request details.
+- AC-25.4 Given the developer adapter, When a request uses a remote bind, wrong Host, disallowed Origin, missing/foreign capability or arbitrary operation, Then it is refused. No private Broker/CDP endpoint is exposed; a cloud client without a verified route is reported unreachable rather than connected.
+- AC-25.5 Given valid companion OAuth, with either missing native context or otherwise valid independently supplied native context, When a caller attempts login request, fill, save, target selection or native management through the public companion, Then it is refused and no credential request, key release or browser effect occurs. Native commands remain on the separately qualified Track 1 surface.
+- AC-25.6 Given canary credentials and transport/bridge tokens, When success, failure, progress, diagnostic and notification paths are captured, Then no username, password, TOTP seed/code, notes, raw vault ID, pairing/session key or authentication token reaches model-visible arguments/results, logs, traces, cards or transcripts. The receiver rejects held-value collisions before emission; host filters never receive a credential dictionary.
+- AC-25.7 Given OAuth consent, an allowlisted chat sender, a reply capability, a reaction/button, HTTP acceptance or an Accessibility click, When a credential release is requested without independently validated fresh Bitwarden approval, Then the native gate refuses it. Cached/standing approval and previous routine runs do not authorize a new release.
+- AC-25.8 Given an unavailable secure pairing surface, When setup is requested, Then guidance asks for no secret in chat, MCP arguments, CLI arguments or a URL. A received/burned pairing token is not reused or forwarded; existing secure-ingress and revocation policy applies.
+- AC-25.9 Given duplicate, delayed, cancelled or reconnected metadata operations, When status/progress delivery is retried, Then the existing owner/context/intent/revision is checked and no new Bitwarden prompt or fill is dispatched. Cancelling a metadata wait does not retract a completed native effect.
+- AC-25.10 Given a delivered notification or UI disappearance without a corresponding authoritative operation result, When progress is rendered, Then approval/completion stays unconfirmed. Submission is never described as signed in; contradictory or stale evidence stays unknown.
+- AC-25.11 Given the optional notification phase, When a foreign sender/chat, swapped destination, expired/replayed delivery capability or event revision is presented, Then delivery/control is refused. Duplicate or ambiguous notification delivery does not repeat credential release, and notifications contain only approved metadata and opaque references.
+- AC-25.12 Given possible input, lost receipts or an application-only restore, When the connector reconnects, receives a late approved event or cancels a wait, Then original grant expiry, independent revocation/effect witnesses, terminal submission uncertainty and observation withholding remain enforced without replay.
+- AC-25.13 Given a changed skill, manifest, MCP endpoint or transport profile, When an update is offered, Then the reviewed compatibility/integrity gate runs before installation. No mutable-main instruction fetch silently changes behavior or upgrades Agent Access/the MCP wire version.
+- AC-25.14 Given the exact candidate and actual Grok Bot account, When installation, authentication/re-authentication, tool discovery, owner isolation, status freshness and metadata-wait cancellation are exercised, Then metadata-only receipts record the exact profile and supported operations. That evidence does not establish marketplace approval, native browser access, fresh UserClient approval or binary distribution readiness.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 
@@ -1425,6 +1483,18 @@ Register the two absolute `$id` schemas in 6.0 and below before validating refer
 ```
  IDs are ULID (Crockford base32, 26 chars) with prefixes: `bwc_` connection, `bwr_` request, `bwg_` grant, `bwi_` item reference (ADR-014), `bwa_` audit event.
 
+## Proposed companion integration transport and authority boundary
+
+The [authenticated companion design](architecture/grok-companion-integration.md) adds packaging, transport authentication and safe account metadata around Track 2. Existing `bitwarden_pairing_guide`, `bitwarden_connection_status` and `bitwarden_scrub_text` remain the current implemented companion surface. This document does not add a public MCP wrapper for native `RequestBitwardenLogins`, `FillCredential`, save, target selection, enrollment or key management. Their existing Track 1 schemas, semantic defaults and native activation gates are unchanged.
+
+A future live-status implementation derives the owner from a verified principal and returns only a closed state/capability/freshness/next-action projection consistent with provider-status restrictions. It distinguishes `guidanceOnly` from verified live data; unavailable or stale sources remain unknown. Developer diagnostics expose fixed component/error categories, not raw app transcripts, browser content, file contents, configuration values or upstream errors. Optional metadata progress/wait cancellation reuses the existing outbox/event revision semantics without creating or cancelling credential effects.
+
+No new protected wire schema is implemented by this planning change. Each implementation slice must add its canonical JSON Schema and positive/negative contract tests before advertising the new DTO. Client-supplied `user_id`, `_meta`, `clientInfo`, conversation, agent, browser, epoch, MCP session or idempotency ID is not a trusted native identity assertion. The required complete native binding must come from the qualified runtime; absence refuses privileged forwarding.
+
+Public health and synthetic guidance may remain anonymous. Protected account tools require validated authorization on every request under the selected compatible MCP/OAuth profile, with fixed transport failures. Tokens are held by private client/runtime authentication storage, never request arguments, model-visible results, logs, query strings or bundled configuration. Native pairing tokens do not enter this channel even after OAuth succeeds. If the host lacks a qualified secure pairing surface, return guidance/unavailability rather than a paste-to-chat/CLI fallback.
+
+The current MCP wire version remains pinned until compatibility testing explicitly changes it; reviewing newer authorization guidance does not upgrade the implementation. A signed delivery capability or webhook receipt can establish only the permitted delivery event, never a Bitwarden approval. The existing exact origin, original TTL, per-release human approval, receiver-only plaintext, pre-effect witness, terminal uncertainty and observation controls apply unchanged.
+
 <!-- ===== docs/spec/07-architecture.md ===== -->
 
 # 7. Architecture, data, flows, state machines, invariants
@@ -1956,6 +2026,18 @@ A selected release is one correlated `credential-release` request containing exa
 
 The [implementation decision](adr/0025-local-managed-discovery-and-targeted-release.md), [handoff](plan/pr10-discovery-module-handoff.md) and [consent/profile graduation issue](https://github.com/salir-se/grokbot-bitwarden/issues/26) record remaining qualification. Physical-human approval in real Bitwarden, hosted platform support and production activation are separate gates.
 
+## Proposed authenticated companion control plane
+
+The [proposed companion decision](adr/0028-authenticated-grok-companion-integration.md) separates three authorities: companion account access, metadata delivery, and native Bitwarden credential release. The MCP Worker authenticates and authorizes safe metadata operations; an explicitly enabled local adapter can expose reviewed controller health/status through a separate authenticated facade. The native controller/Broker management sockets are never published as MCP endpoints. The existing encrypted Agent Access transport is not repurposed as a generic command tunnel.
+
+Only the restricted receiver decrypts approved items and performs credential input. The first-party native runtime still supplies the complete trusted context and browser/receiver identity; no OAuth claim or chat interaction manufactures those capabilities. Missing platform integration or fresh approval evidence keeps native activation unavailable. This control-plane proposal neither moves the receiver outside the hosted browser nor narrows multi-site/post-login requirements to the current single-target local proof.
+
+Metadata operations reuse existing state/outbox/audit primitives. Notification acceptance, downstream delivery, actual Bitwarden approval, receiver fill receipts and website authentication are separate evidence. Stable owner/context/intent/event/revision binding prevents a duplicate notification or reconnect from becoming a fresh native request. Old grant expiry, revocation and independent pre-effect witnesses survive connector retries, cancelled waits and application-only restore. Browser observation withholding/quarantine remains enforced after possible input.
+
+The local facade binds explicit loopback addresses with private transport authentication and validated Host/Origin policy. Cloud access requires a reviewed reachable HTTPS deployment/tunnel; loopback alone is not cloud connectivity. OAuth, bridge and bot credentials stay in their respective private authentication domains. Notification routes use server-selected destinations and bounded delivery authority, never the chat author or group membership as credential approval. Delivery capabilities never enter the model-facing tool schema.
+
+A real-client qualification record must identify the installed plugin and server versions, auth/transport profile, actual route and observed state transitions using sanitized receipts. An installed plugin, healthy endpoint or screenshot of a dismissed question cannot certify native browser control, fresh approval, complete erasure or published-runtime qualification.
+
 <!-- ===== docs/spec/08-adrs.md ===== -->
 
 # 8. Architecture Decision Records
@@ -2249,6 +2331,31 @@ Locations: common strict-fill tests, both real repository adapter contracts, aut
 | T-DISC-07 | Given ten maximum-size public items, when the actual private IPC parser receives them, then the response remains below its unchanged 16,384-byte budget. Test cross-item, cross-context, cached and staged held-value echoes with actual encrypted peer responses. Private managed replies use a separately tested 24,000-byte bound before Noise/CBOR/base64 expansion and report truncation rather than increasing global limits. |
 
 Locations: common discovery/managed-peer/authorization tests, receiver module/task/sealed integration tests, independent authority policy/daemon contracts, managed FUC tests and controller/Broker tests. `native-discovery.integration.test.ts` is the complete compiled local journey; the MV3 discovery component fixture alone is not that evidence. Real-vault approval, upstream discovery implementation, hosted installation/isolation and production activation remain unqualified.
+
+## Companion integration qualification — proposed
+
+The cases below are planned; no new runtime tests were executed by this specification change. The [PR-14 plan](plan/pr14-grok-companion-integration.md) owns sequencing, prerequisites and qualification receipts. Use only owned disposable accounts/fixtures until separate real-account actions are explicitly authorized. Keep raw tokens, transcripts, screenshots and secret-bearing failure diagnostics out of evidence artifacts; report fixed outcomes and candidate identities.
+
+| Test | Required observable outcome | Trace |
+| --- | --- | --- |
+| T-GCI-01 | Package version/integrity checks reject embedded secrets, stale skill/config combinations and unreviewed update targets. | GCI-01 / AC-25.1 |
+| T-GCI-02 | Selected auth-profile fixtures reject missing/expired/wrong-issuer/wrong-resource/insufficient-scope tokens, including expiry/revocation during awaited reads before publication; public health leaks no account metadata. | GCI-02 / AC-25.2 |
+| T-GCI-03 | Two-owner and forged actor/session/reference cases never cross the server-derived ownership boundary. | GCI-03 / AC-25.3 |
+| T-GCI-04 | Local Host/Origin/capability/operation negatives fail closed; cloud route absence is not reported as a successful local connection. | GCI-04 / AC-25.4 |
+| T-GCI-05 | The public companion refuses native commands both without native proof and with otherwise valid native proof, producing zero credential dispatch, key release or browser effect. | GCI-05 / AC-25.5 |
+| T-GCI-06 | Canary and token traps cover all integration arguments/results/progress/log/trace/card/transcript paths, including error and malicious unknown fields. | GCI-06 / AC-25.6 |
+| T-GCI-07 | OAuth/chat/AX/webhook/delivery proofs, cached approval and prior runs cannot satisfy fresh per-release Bitwarden approval. | GCI-07 / AC-25.7 |
+| T-GCI-08 | Missing secure ingress refuses token collection and never invokes chat, CLI-argument or URL-based pairing fallback. | GCI-08 / AC-25.8 |
+| T-GCI-09 | Exact retries, conflicting-intent retries, cancellation and delayed events retain durable identity and dispatch no duplicate credential work. | GCI-09 / AC-25.9 |
+| T-GCI-10 | UI/routine acceptance cannot claim delivery, approval, fill completion or sign-in without the corresponding evidence; unknown outcomes remain explicit. | GCI-10 / AC-25.10 |
+| T-GCI-11 | Optional notification expiry, destination substitution, sender/group confusion, replay and ambiguous delivery are tested independently of credential authority. | GCI-11 / AC-25.11 |
+| T-GCI-12 | Reconnect/restart/appDB restore and lost receipts retain the original grant deadline, independent witness and quarantine; no replay occurs. | GCI-12 / AC-25.12 |
+| T-GCI-13 | Tampered/mutable update and incompatible host/profile cases fail qualification without silently changing Agent Access or MCP versions. | GCI-13 / AC-25.13 |
+| T-GCI-14 | The exact installed candidate passes real Grok discovery/auth/re-auth/status/isolation/wait-cancellation smoke with sanitized evidence and explicit unsupported native/publication claims. | GCI-14 / AC-25.14 |
+
+Canary assertions cover generated model-facing arguments and all post-validation emitted artifacts. Deliberately injected synthetic negative-test input is private fixture material; its presence in that input is not a successful output path. Private OAuth authorization-header/callback exchanges and permitted receiver/UserClient/browser-fill memory are tested as their separate protected boundaries, never copied into ordinary captures. A rejection cannot undo an initial secret disclosure; it must prevent further forwarding/logging and apply the existing burned-token policy. These fixed scope distinctions cannot exempt a normal credential path through MCP, the controller or backend.
+
+Existing security E2E, migration, coverage, license, SOPS, scanner and normal Git-hook gates continue to apply to implementation PRs. Any new feature flag needs configuration/docs registration and a cleanup/graduation tracking issue before enabling it. Public submission, operator deployment, notifications to people and production activation remain separate authorized actions.
 
 <!-- ===== docs/spec/10-interim-and-feature-request.md ===== -->
 
