@@ -3,6 +3,19 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// Test pages publish only a pending count; credential values never enter this completion witness.
+const networkWitness = `
+let fixturePending = 0;
+const fixtureTrack = promise => {
+  document.documentElement.dataset.fixturePending = String(++fixturePending);
+  const settled = () => { document.documentElement.dataset.fixturePending = String(--fixturePending); };
+  promise.then(settled, settled);
+  return promise;
+};
+document.documentElement.dataset.fixturePending = '0';
+const fixtureFetch = (...args) => fixtureTrack(fetch(...args));
+`;
+
 /** Isolated browser component fixture. Never include these routes in a deployed application. */
 export async function startHttpsLoginLab() {
   const scratch = await mkdtemp(join(tmpdir(), "gbb-login-tls-"));
@@ -98,7 +111,7 @@ export async function startHttpsLoginLab() {
             !body.has("password")
           )
             return new Response(
-              `<!doctype html><title>Password step</title><form method="POST" action="/accepted"><input name="password" type="password" autocomplete="current-password"><button type="submit">Continue</button></form><script>document.addEventListener('input',()=>fetch('/fixture/input',{method:'POST',keepalive:true}));</script>`,
+              `<!doctype html><title>Password step</title><form method="POST" action="/accepted"><input name="password" type="password" autocomplete="current-password"><button type="submit">Continue</button></form><script>${networkWitness}document.addEventListener('input',()=>fixtureFetch('/fixture/input',{method:'POST',keepalive:true}));</script>`,
               {
                 headers: {
                   "content-type": "text/html",
@@ -130,7 +143,7 @@ export async function startHttpsLoginLab() {
           kind === "serialize-only"
             ? `onsubmit="event.preventDefault();new FormData(this)"`
             : kind === "ajax"
-              ? `onsubmit="event.preventDefault();fetch(this.action,{method:'POST',body:new URLSearchParams(new FormData(this))}).then(()=>document.body.dataset.ajax='complete')"`
+              ? `onsubmit="event.preventDefault();fixtureFetch(this.action,{method:'POST',body:new URLSearchParams(new FormData(this))}).then(()=>document.body.dataset.ajax='complete')"`
               : kind === "submit-mutate"
                 ? `onsubmit="this.action='https://other.example.test:${server.port}/accepted'"`
                 : kind === "formdata-mutate"
@@ -151,11 +164,12 @@ export async function startHttpsLoginLab() {
               : formBody;
         return new Response(
           `<!doctype html><title>Local form fixture</title>${kind === "spa" ? '<div id="app"></div>' : body}<script>
+          ${networkWitness}
           ${kind === "spa" ? `setTimeout(()=>{document.querySelector('#app').innerHTML=${JSON.stringify(body)}},150);` : ""}
           ${kind.startsWith("open-shadow") || kind === "closed-shadow" ? `let root=document.querySelector('#shadow-host').attachShadow({mode:'${kind === "closed-shadow" ? "closed" : "open"}'});${kind === "open-shadow-nested" ? "const nested=document.createElement('section');root.append(nested);root=nested.attachShadow({mode:'open'});" : ""}root.innerHTML=${JSON.stringify(kind === "open-shadow-frame" ? frameMarkup : formBody)};root.addEventListener('input',event=>{if(event.target.tagName==='INPUT')event.target.setAttribute('value',event.target.value)});${kind === "open-shadow-wide" ? "for(let i=0;i<33;i++){const extra=document.createElement('section');document.body.append(extra);extra.attachShadow({mode:'open'})}" : ""}` : ""}
           ${kind === "frame-focus-child" ? `document.addEventListener('focusin',()=>parent.document.querySelector('#focus-trap').focus());` : ""}
-          ${kind === "workers" ? `const denied=(create)=>new Promise(resolve=>{try{const worker=create();worker.onerror=event=>{event.preventDefault();resolve(true)};setTimeout(()=>resolve(false),200)}catch{resolve(true)}});Promise.all([denied(()=>new Worker('/fixture/worker.js')),denied(()=>new SharedWorker('/fixture/worker.js')),navigator.serviceWorker.register('/fixture/worker.js').then(()=>false,()=>true),Promise.resolve(window.open('https://other.example.test:${server.port}/popup')===null)]).then(results=>fetch('/fixture/policy-proof?blocked='+results.filter(Boolean).length));` : ""}
-          document.addEventListener('input', () => { fetch('/fixture/input', {method:'POST',keepalive:true}); ${kind === "mutate" ? "document.querySelector('form').method='GET';" : ""} ${kind === "attribute" ? "for(const input of document.querySelectorAll('input'))input.setAttribute('value',input.value);" : ""} });
+          ${kind === "workers" ? `const denied=(create)=>new Promise(resolve=>{try{const worker=create();worker.onerror=event=>{event.preventDefault();resolve(true)};setTimeout(()=>resolve(false),200)}catch{resolve(true)}});fixtureTrack(Promise.all([denied(()=>new Worker('/fixture/worker.js')),denied(()=>new SharedWorker('/fixture/worker.js')),navigator.serviceWorker.register('/fixture/worker.js').then(()=>false,()=>true),Promise.resolve(window.open('https://other.example.test:${server.port}/popup')===null)]).then(results=>fixtureFetch('/fixture/policy-proof?blocked='+results.filter(Boolean).length)));` : ""}
+          document.addEventListener('input', () => { fixtureFetch('/fixture/input', {method:'POST',keepalive:true}); ${kind === "mutate" ? "document.querySelector('form').method='GET';" : ""} ${kind === "attribute" ? "for(const input of document.querySelectorAll('input'))input.setAttribute('value',input.value);" : ""} });
         </script>`,
           {
             headers: {

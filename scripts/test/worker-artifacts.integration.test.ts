@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -82,6 +82,9 @@ test("refuses an invalid source identity or nonempty artifact directory before r
   await mkdir(artifact);
   const existing = join(artifact, "manifest.json");
   await Bun.write(existing, "reviewed");
+  const spawn = spyOn(Bun, "spawn").mockImplementation(() => {
+    throw new Error("UNEXPECTED_BUILD_PROCESS");
+  });
   try {
     // When: a caller supplies a malformed SHA or tries to overwrite that artifact directory
     await expect(buildFromArguments([])).rejects.toThrow("Usage:");
@@ -94,7 +97,9 @@ test("refuses an invalid source identity or nonempty artifact directory before r
 
     // Then: the earlier artifact is preserved instead of silently relabelled or replaced
     expect(await readFile(existing, "utf8")).toBe("reviewed");
+    expect(spawn).not.toHaveBeenCalled();
   } finally {
+    spawn.mockRestore();
     // And: temporary fixture data is removed
     await rm(scratch, { recursive: true, force: true });
   }

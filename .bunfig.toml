@@ -13,4 +13,4 @@ endOfLine = "lf"
 ignorePatterns = ["docs/**", ".agents/**", "secrets/**", ".inbox/**", ".secrets/**"]
 
 [test]
-coverageThreshold = { line = 0.85, function = 0.85 }
+coverageThreshold = { lines = 0.85, functions = 0.85 }

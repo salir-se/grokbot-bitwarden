@@ -12,7 +12,7 @@
     "format": "bun --config=.bunfig.toml fmt --no-script",
     "format:check": "bun --config=.bunfig.toml fmt --no-script --check",
     "typecheck": "bun --config=.bunfig.toml check --no-script",
-    "test": "bun --config=.bunfig.toml test --coverage",
+    "test": "bun scripts/run-tests.ts all",
     "test:e2e": "E2E_VAULTWARDEN_URL=http://127.0.0.1:8088 bun test packages/e2e-tests",
     "audit": "bun audit --audit-level=critical",
     "check:docs": "bun run check:spec && bun run scripts/check-docs-links.ts",
@@ -25,7 +25,17 @@
     "db:check": "drizzle-kit check",
     "generate:spec": "bun run scripts/generate-spec.ts",
     "check:spec": "bun run scripts/generate-spec.ts --check",
-    "build:workers": "bun run scripts/build-worker-artifacts.ts"
+    "build:workers": "bun run scripts/build-worker-artifacts.ts",
+    "test:unit": "bun scripts/run-tests.ts unit",
+    "test:contract": "bun scripts/run-tests.ts contract",
+    "test:protocol": "bun scripts/run-tests.ts protocol",
+    "test:integration": "bun scripts/run-tests.ts integration",
+    "test:browser": "bun scripts/run-tests.ts browser",
+    "test:security": "bun scripts/run-tests.ts security",
+    "test:chaos": "bun scripts/run-tests.ts chaos",
+    "test:load": "bun scripts/run-tests.ts load",
+    "test:tooling": "bun scripts/run-tests.ts tooling",
+    "test:report": "bun scripts/test-coverage.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261201.1",
