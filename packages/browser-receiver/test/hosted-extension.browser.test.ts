@@ -1,0 +1,149 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { buildHostedReceiver } from "../build-hosted.ts";
+import { launchChromium } from "./chromium.ts";
+
+test("Chrome loads the hosted artifact and recreates its public identity after worker loss", async () => {
+  // Given: the actual installable extension, a fresh Chrome profile and no live account.
+  const scratch = await mkdtemp(join(tmpdir(), "gbb-hosted-chrome-"));
+  let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
+  try {
+    const extension = await buildHostedReceiver(join(scratch, "extension"));
+    await mkdir(join(scratch, "profile"));
+    browser = await launchChromium(extension, join(scratch, "profile"));
+    const call = async (method: string, params: object = {}, sessionId?: string) => {
+      try {
+        return await browser!.call(method, params, sessionId);
+      } catch {
+        throw new Error(`Hosted browser command failed: ${method}`);
+      }
+    };
+    let worker: { targetId: string; url: string } | undefined;
+    let workerSession: { sessionId: string } | undefined;
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const { targetInfos } = await call("Target.getTargets", {
+        filter: [{ type: "service_worker" }, { exclude: true }],
+      });
+      for (const target of targetInfos) {
+        if (!target.url.startsWith("chrome-extension://") || !target.url.endsWith("/background.js"))
+          continue;
+        const session = await call("Target.attachToTarget", {
+          targetId: target.targetId,
+          flatten: true,
+        });
+        const manifest = await call(
+          "Runtime.evaluate",
+          { expression: "chrome.runtime.getManifest().name", returnByValue: true },
+          session.sessionId,
+        );
+        if (manifest.result.value === "Grokbot Bitwarden Receiver") {
+          worker = target;
+          workerSession = session;
+          break;
+        }
+        await call("Target.detachFromTarget", { sessionId: session.sessionId });
+      }
+      if (worker) break;
+      await Bun.sleep(10);
+    }
+    if (!worker || !workerSession) throw new Error("Hosted extension worker did not load");
+    const opened = await call(
+      "Runtime.evaluate",
+      {
+        expression: "chrome.action.openPopup().then(()=>true)",
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      workerSession.sessionId,
+    );
+    if (opened.exceptionDetails) throw new Error("Chrome could not open the receiver action popup");
+    let popup: { targetId: string; url: string } | undefined;
+    while (Date.now() < deadline) {
+      const { targetInfos } = await call("Target.getTargets");
+      popup = targetInfos.find(
+        (target: { url: string }) => target.url === new URL("popup.html", worker.url).href,
+      );
+      if (popup) break;
+      await Bun.sleep(10);
+    }
+    if (!popup) throw new Error("Receiver action popup did not open");
+    const popupSession = await call("Target.attachToTarget", {
+      targetId: popup.targetId,
+      flatten: true,
+    });
+    let ready = false;
+    while (Date.now() < deadline) {
+      try {
+        const result = await call(
+          "Runtime.evaluate",
+          {
+            expression: "Boolean(document.getElementById('enrollment-offer')?.value)",
+            returnByValue: true,
+          },
+          popupSession.sessionId,
+        );
+        if (result.result.value === true) {
+          ready = true;
+          break;
+        }
+      } catch {
+        // Chrome may still be creating the popup's execution context after navigation.
+      }
+      await Bun.sleep(10);
+    }
+    expect(ready).toBe(true);
+
+    // When: the popup asks the real worker for its public offer.
+    const readOffer = async () => {
+      const result = await call(
+        "Runtime.evaluate",
+        {
+          expression: "chrome.runtime.sendMessage({channel:'gbb-hosted-receiver-v1',kind:'offer'})",
+          awaitPromise: true,
+          returnByValue: true,
+        },
+        popupSession.sessionId,
+      );
+      if (result.exceptionDetails) throw new Error("Popup enrollment request failed");
+      return result.result.value;
+    };
+    const first = await readOffer();
+    const globals = await call(
+      "Runtime.evaluate",
+      {
+        expression:
+          "({node:typeof process,buffer:typeof Buffer,bun:typeof Bun,facades:Object.getOwnPropertyNames(globalThis).filter(key=>key.startsWith('__gbb'))})",
+        returnByValue: true,
+      },
+      workerSession.sessionId,
+    );
+
+    // Then: the loaded receiver exports no private facade and does not claim fill authority.
+    expect(first.ok).toBe(true);
+    expect(first.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(first.fill).toEqual({ state: "unavailable", reason: "PROTECTED_BROWSER_UNAVAILABLE" });
+    expect(globals.result.value).toEqual({
+      node: "undefined",
+      buffer: "undefined",
+      bun: "undefined",
+      facades: [],
+    });
+
+    // And: stopping the worker discards its identity; the next popup request receives a new epoch and key.
+    await call("ServiceWorker.enable", {}, popupSession.sessionId);
+    await call("Target.detachFromTarget", { sessionId: workerSession.sessionId });
+    await call("ServiceWorker.stopAllWorkers", {}, popupSession.sessionId);
+    const restarted = await readOffer();
+    expect(restarted.ok).toBe(true);
+    expect(restarted.offer.receiver_epoch).not.toBe(first.offer.receiver_epoch);
+    expect(restarted.offer.recipient_public_key).not.toBe(first.offer.recipient_public_key);
+    expect(restarted.fill).toEqual(first.fill);
+  } finally {
+    await browser?.stop();
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 15000);

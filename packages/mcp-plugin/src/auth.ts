@@ -1,7 +1,7 @@
 import type { McpPluginEnv, TrustedNativeContext } from "./metadata-port.ts";
 
 export const MCP_COMPANION_SCOPES = ["companion:status:read", "companion:wait:cancel"] as const;
-export type McpCompanionScope = (typeof MCP_COMPANION_SCOPES)[number];
+export type McpCompanionScope = (typeof MCP_COMPANION_SCOPES)[number] | "companion:fill:request";
 
 export interface AuthContext {
   readonly authenticated: true;
@@ -187,7 +187,10 @@ export function buildProtectedResourceMetadata(env?: McpPluginEnv): ProtectedRes
     resource,
     authorization_servers: issuer !== null ? [issuer] : [],
     bearer_methods_supported: ["header"],
-    scopes_supported: [...MCP_COMPANION_SCOPES],
+    scopes_supported: [
+      ...MCP_COMPANION_SCOPES,
+      ...(env?.extensionFillPort ? ["companion:fill:request"] : []),
+    ],
     configured,
   };
 }

@@ -2,6 +2,9 @@
 
 All project documentation lives under `docs/`:
 
+- **[Extension-delivery checkpoint](plan/extension-delivery-implementation.md)** — Tested components, outstanding hosted adapters, and qualification order.
+- **[Website-passkey design](architecture/website-passkeys.md)** — Owner-side signing, trusted browser requests, proxy coexistence, and current unavailable capability.
+
 - **[Project Vocabulary Index](vocabulary.md)** — Canonical domain names, naming rules, topic shards (`docs/vocabulary/`), and collision map (adapted from `salir-se/salir`).
 - **[Architecture & Hosting Ownership Map](architecture-hosting-map.md)** — C4 Model Mermaid diagrams & ownership matrix showing where our code runs, who hosts each component (Cloudflare vs. SpaceXSI vs. User Device vs. Laptop), and secret boundaries.
 - **[Security Audit & Design Verification Report](security-audit/design-and-foundation-verification.md)** — Boundary-driven security verification using `cloudflare/security-audit-skill` (4 confirmed foundation findings + 4 `needs_validation` runtime/cloud gates).

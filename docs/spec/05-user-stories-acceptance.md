@@ -450,3 +450,26 @@ As a Vault Owner, the page is where I verify each action. I choose the approval 
 - AC-37.6 Given Grok Bot reads a request's result, Then the reply is exactly `{request: {id, website, reason, state}}` — and no tool result or page state message ever carries more; given a foreign connection handle or an unknown request id, Then one indistinguishable `REQUEST_NOT_FOUND` answers, so guessing learns nothing — the login tool's fixed reply says no access page is open for the connection and to call it again once the page is active, and the result tool's fixed reply says to request the login again.
 - AC-37.7 Given a client that tries the request commands itself over a public `/pair` route, When the Worker forwards it, Then the internal header is stripped and the command is refused as an unknown route; given malformed arguments, Then the strict schema refusal is returned instead.
 - AC-37.8 Given an `approved` or `auto_approved` request, When Grok Bot reports it to me, Then the same reply says the companion cannot put the login into a page — no credential is delivered to it, so I sign in on the website myself — and Grok Bot never asks for my master password, never offers to type it, and does not request the same login again.
+
+## US-38 Fill an approved login through an enrolled restricted receiver [M]
+
+As a Vault Owner, I authorize a selected Bitwarden login on my own device, and a qualified receiving extension inserts only the requested fields. Grok Bot receives no credential values. This is an implementation/qualification story: the current public installable artifact provides enrollment readiness, while live page-to-extension transport and the Grok browser host adapter remain incomplete.
+
+- AC-38.1 Given a fresh recipient offer, When I confirm its whole epoch-bound fingerprint, Then the source pins that recipient; changed fingerprints and implicit source/receiver replacements are refused.
+- AC-38.2 Given a scoped authenticated caller with a private host adapter, When `bitwarden_fill_request` executes, Then runtime context is supplied independently, values/unknown arguments are refused and provider extras cannot enter the reply; without the adapter the default catalog does not advertise the tool.
+- AC-38.3 Given one locally selected and approved item, When it is sealed, Then only the enrolled receiver can open it for the original signed binding and at most five seconds; the coordinator sees ciphertext and metadata only.
+- AC-38.4 Given a pending decrypt, When the caller mutates ciphertext or replays the operation, Then no unsigned substitute or second consumption succeeds; expired unused approvals free their bounded decision slots.
+- AC-38.5 Given an approved TOTP seed, When the receiver generates the code, Then the RFC vector is respected and crossing the code counter during awaited validation prevents stale-code insertion.
+- AC-38.6 Given ordinary Chrome without the trusted broker, When input is requested, Then it is unavailable; the synthetic page-observer test demonstrates that isolated-world execution alone cannot hide inserted DOM values.
+- AC-38.7 Given actual HTTPS browser fields, When username/password/TOTP input runs, Then only unambiguous visible safe fields are filled; hidden/ambiguous fields, text passwords, cross-origin actions and revoked operations are refused before input.
+- AC-38.8 Given a lost receipt after possible input, When the same idempotency key is retried, Then the original outcome or terminal uncertainty is returned without another release or input; changed intent under the same key is refused.
+- AC-38.9 Given pending prelogin, KDF, token, sync, challenge or encryption work, When Lock or Disconnect occurs, Then no late continuation restores keys, reports unlocked, or releases an item; stale errors do not overwrite a new attempt.
+- AC-38.10 Given a passkey request, When no independently qualified signer exists or the Chrome proxy conflicts, Then passkey sign-in is unavailable; proxy probing never exports a private key, manufactures user verification or detaches another extension's proxy.
+
+## US-39 Use a clear responsive install and access workspace [M]
+
+As a Vault Owner, I recognize the Bitwarden visual language, can follow setup, unlock and connection confirmation, and can distinguish a page connection, an approval decision and actual website sign-in.
+
+- AC-39.1 Given both pages, When they render, Then rich-blue welcome/connection areas, white working surfaces, original device/vault line art and readable controls follow the supplied references while existing capabilities and product identity remain intact.
+- AC-39.2 Given desktop and 390-pixel mobile viewports, When I navigate by keyboard or use the copy/form controls, Then focus, labels, feedback and content remain usable without horizontal document overflow; clipboard success and actual access-page CSP behavior are exercised locally.
+- AC-39.3 Given a confirmation challenge arriving after page load, When the state updates, Then the six-digit display becomes visible; empty code placeholders remain hidden.

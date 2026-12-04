@@ -1,6 +1,7 @@
 import { redactLeakedTokens } from "@salir/gbb-common";
 
 import type { TokenVerifier } from "./auth.ts";
+import type { ExtensionFillPort } from "./extension-fill.ts";
 
 export interface TrustedNativeContext {
   readonly conversationId: string;
@@ -147,6 +148,7 @@ export interface McpPluginEnv {
   readonly PAIRING_SESSIONS?: PairingSessionNamespace;
   readonly metadataPort?: MetadataPort;
   readonly tokenVerifier?: TokenVerifier;
+  readonly extensionFillPort?: ExtensionFillPort;
 }
 
 export interface IdempotencyRecord {

@@ -141,6 +141,8 @@ function storePolicy(policy: unknown): void {
 
 export function startPairingPage(browser?: Window): {
   notifyBitwardenUnlocked(label: string): void;
+  notifyBitwardenLocked(): void;
+  onState(listener: (state: SessionState) => void): void;
   stop(): void;
 } {
   // The page runs in the real window unless a test injects one; the host reads the
@@ -309,7 +311,10 @@ export function startPairingPage(browser?: Window): {
       challenge,
     });
     if (elements.binding) elements.binding.textContent = view.message;
-    if (elements.code) elements.code.textContent = view.code ?? "";
+    if (elements.code) {
+      elements.code.textContent = view.code ?? "";
+      if (elements.code.parentElement) elements.code.parentElement.hidden = view.code === null;
+    }
     if (elements.approve) elements.approve.hidden = !view.showApprove;
     if (elements.renew) elements.renew.hidden = !view.showRenew;
     if (elements.disconnect) elements.disconnect.hidden = !view.showDisconnect;

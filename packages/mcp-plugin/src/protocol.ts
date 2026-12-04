@@ -1,6 +1,11 @@
 import { redactLeakedTokens } from "@salir/gbb-common";
 
 import { type AuthContext, authenticateMcpRequest, buildWwwAuthenticateHeader } from "./auth.ts";
+import {
+  executeExtensionFill,
+  EXTENSION_FILL_SCOPE,
+  EXTENSION_FILL_TOOL,
+} from "./extension-fill.ts";
 import type { IdempotencyStore, McpPluginEnv } from "./metadata-port.ts";
 import type { PairingAttemptView, PairingSessionPort } from "./pairing-room.ts";
 import {
@@ -254,6 +259,19 @@ async function handleToolsCall(
   }
 
   const connectCardActive = rawArgs.connectCardActive === true;
+
+  if (params.name === EXTENSION_FILL_TOOL.name) {
+    return buildResultResponse(
+      id,
+      await executeExtensionFill(
+        rawArgs,
+        authContext,
+        env,
+        options.nowSeconds ?? (() => Math.floor(Date.now() / 1_000)),
+      ),
+      false,
+    );
+  }
 
   if (isOwnedToolName(params.name)) {
     if (!authContext) {
@@ -599,7 +617,17 @@ export async function handleMcpPostRequest(
     case "tools/list":
       return buildResultResponse(
         id,
-        { tools: authContext !== null ? MCP_TOOLS : PUBLIC_MCP_TOOLS },
+        {
+          tools:
+            authContext !== null
+              ? [
+                  ...MCP_TOOLS,
+                  ...(env?.extensionFillPort && authContext.scopes.has(EXTENSION_FILL_SCOPE)
+                    ? [EXTENSION_FILL_TOOL]
+                    : []),
+                ]
+              : PUBLIC_MCP_TOOLS,
+        },
         false,
       );
 

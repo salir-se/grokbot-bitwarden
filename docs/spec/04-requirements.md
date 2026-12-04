@@ -281,3 +281,27 @@ Status: owner-approved wiring ([ADR-037](../adr/0037-owner-verified-login-reques
 
 The page renders an Approvals panel — the three modes as radio buttons, exactly the three durations under "for a while", a danger note and a browser confirmation for until disconnect, and while an allowance is active its countdown with a prominent Stop — plus a "Needs your decision" list with website, reason, a three-minute countdown, and Approve and Deny buttons, and an activity list of the last twenty requests with their outcomes (approved by you, approved by an allowance, denied, expired) and times. The activity list never shows or implies that anyone signed in anywhere: a decision here records the owner's choice only, and the page states that plainly. The existing states, the Approve and Disconnect buttons and their behaviour are unchanged.
 
+## 4.16 Enrolled extension delivery and field input
+
+Status: owner-selected implementation roadmap; live Grok Bot activation remains unqualified. [The delivery decision](../adr/0038-owner-signed-extension-delivery.md) and [checkpoint](../plan/extension-delivery-implementation.md) enumerate implemented components and missing hosted adapters. Existing public decision-record tools retain their contracts.
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| EDF-01 | When an owner enrolls a receiving extension, the Source SHALL confirm the full fingerprint of the recipient public key and receiver epoch before sealing an item to it. | AC-38.1 |
+| EDF-02 | When the access-coordination MCP tool executes, it SHALL require the dedicated fill scope and authenticated runtime context, reject credential values and caller-selected browser identity, and return only bounded input state and field roles. | AC-38.2 |
+| EDF-03 | When a selected item is released, the Source SHALL bind its signature and HPKE encryption to the connection, source generation, receiver epoch, approval, operation, actual tab/frame/document/origin, exact field roles, and absolute deadline of at most five seconds. | AC-38.3 |
+| EDF-04 | If an approval, delivery or input is replayed, expired, mutated, revoked or bound to another target, then the Source and Receiver SHALL refuse the affected operation; approval consumption and replay reservation SHALL precede asynchronous secret work. | AC-38.4 |
+| EDF-05 | When the Receiver fills a TOTP field, it SHALL generate the code locally from the approved seed and SHALL refuse insertion after that code's counter boundary or the earlier source/operation deadline. | AC-38.5 |
+| EDF-06 | If independently trusted browser observation exclusion is absent, then the Receiver SHALL refuse credential input; clearing fields SHALL NOT by itself reopen agent observations. | AC-38.6 |
+| EDF-07 | When the receiver performs field input, it SHALL independently validate HTTPS origin, same-origin ancestors, visible enabled unambiguous fields, password input type, one-time-code role and form destination before every effect. | AC-38.7 |
+| EDF-08 | If a receipt is lost after possible input, then the Coordinator SHALL retain terminal uncertainty and SHALL NOT redispatch automatically; an atomic durable journal SHALL reserve each idempotent operation before dispatch. | AC-38.8 |
+| EDF-09 | When the source locks or disconnects during asynchronous unlock or encryption, it SHALL invalidate the old generation, wipe reachable owned key buffers and refuse late completion. | AC-38.9 |
+| EDF-10 | When website passkeys are requested, the Receiver SHALL use a separately qualified WebAuthn assertion path or report unavailable; a form-field value, proxy attachment, or allowance SHALL NOT substitute for a signer or genuine user verification. | AC-38.10 |
+
+## 4.17 Install and access page presentation
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| WEB-06 | When the install or access page renders, it SHALL use the owner-selected Bitwarden blue/white visual language while identifying this product separately and preserving supported controls and capability explanations. | AC-39.1 |
+| WEB-07 | When either page renders at a 390-pixel viewport, it SHALL retain usable controls and readable content without document-level horizontal overflow. | AC-39.2 |
+| WEB-08 | When a binding code is available, the access page SHALL show the code prominently; when no code is available, it SHALL hide the empty display without hiding a later code permanently. | AC-39.3 |

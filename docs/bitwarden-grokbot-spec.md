@@ -338,6 +338,8 @@ Implications: (a) the bot account is a headless identity; Agent Access needs a h
 
 # 3. Product Requirements Document (PRD)
 
+**Extension-delivery update, 2026-12-04:** The owner selected self-installed Chrome receiver delivery, MCP field-role requests, and encrypted username/password/TOTP input without model-visible credentials. [The delivery decision](adr/0038-owner-signed-extension-delivery.md) and [implementation checkpoint](plan/extension-delivery-implementation.md) distinguish the tested cryptographic/actor components from the incomplete live integration. Ordinary Chrome without a trusted observation broker remains unavailable for confidential input. The public companion's existing request tools still return decisions only. Website passkeys require a separately qualified WebAuthn assertion flow, never a passkey form field. The install and access pages use the owner-selected Bitwarden blue/white theme with responsive layouts, explicit connection/approval status, accessible controls and original line illustrations; no official branding or unsupported authentication controls are introduced.
+
 **Primary product journey selected on 2026-12-03:** temporary access through our hosted webpage is the default. The user unlocks Bitwarden in the page, confirms the exact Grok Bot connection from both sides, leaves the page connected while needed and disconnects/closes it to withdraw access. A local CLI is an optional persistent-availability source, not default setup. No default local install, CLI/container or manual token copying is required. [The primary design](architecture/browser-session-access.md) and [BSA-01..12](spec/04-requirements.md#45-primary-browser-session-and-local-cli-access) define bounded close/liveness semantics, source-side browser custody and unchanged fresh per-release approval. The journey is selected; implementation, actual host integration and the browser UserClient approval surface remain unqualified.
 
 The access decision also checks a user-side unlock boundary. Closing the owner webpage, locking the vault, or withdrawing the unlock proof stops new releases. An abrupt loss with no event expires authority within five seconds of the last accepted proof. An already submitted website login stays submitted. The local CLI applies only after the owner explicitly selects it; that selection fences the webpage first. The CLI still cannot release without a current user-side unlock proof. Hardware key, Google authentication, and Bitwarden Authenticator are reserved unlock kinds and are not implemented. [UL-01..06](spec/04-requirements.md#46-user-side-unlock-boundary) and [US-28](spec/05-user-stories-acceptance.md#us-28-control-bitwarden-access-from-the-owner-webpage-m) state that check. It does not replace BSA-01..12.
@@ -823,6 +825,31 @@ Status: owner-approved wiring ([ADR-037](adr/0037-owner-verified-login-requests-
 
 The page renders an Approvals panel — the three modes as radio buttons, exactly the three durations under "for a while", a danger note and a browser confirmation for until disconnect, and while an allowance is active its countdown with a prominent Stop — plus a "Needs your decision" list with website, reason, a three-minute countdown, and Approve and Deny buttons, and an activity list of the last twenty requests with their outcomes (approved by you, approved by an allowance, denied, expired) and times. The activity list never shows or implies that anyone signed in anywhere: a decision here records the owner's choice only, and the page states that plainly. The existing states, the Approve and Disconnect buttons and their behaviour are unchanged.
 
+## 4.16 Enrolled extension delivery and field input
+
+Status: owner-selected implementation roadmap; live Grok Bot activation remains unqualified. [The delivery decision](adr/0038-owner-signed-extension-delivery.md) and [checkpoint](plan/extension-delivery-implementation.md) enumerate implemented components and missing hosted adapters. Existing public decision-record tools retain their contracts.
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| EDF-01 | When an owner enrolls a receiving extension, the Source SHALL confirm the full fingerprint of the recipient public key and receiver epoch before sealing an item to it. | AC-38.1 |
+| EDF-02 | When the access-coordination MCP tool executes, it SHALL require the dedicated fill scope and authenticated runtime context, reject credential values and caller-selected browser identity, and return only bounded input state and field roles. | AC-38.2 |
+| EDF-03 | When a selected item is released, the Source SHALL bind its signature and HPKE encryption to the connection, source generation, receiver epoch, approval, operation, actual tab/frame/document/origin, exact field roles, and absolute deadline of at most five seconds. | AC-38.3 |
+| EDF-04 | If an approval, delivery or input is replayed, expired, mutated, revoked or bound to another target, then the Source and Receiver SHALL refuse the affected operation; approval consumption and replay reservation SHALL precede asynchronous secret work. | AC-38.4 |
+| EDF-05 | When the Receiver fills a TOTP field, it SHALL generate the code locally from the approved seed and SHALL refuse insertion after that code's counter boundary or the earlier source/operation deadline. | AC-38.5 |
+| EDF-06 | If independently trusted browser observation exclusion is absent, then the Receiver SHALL refuse credential input; clearing fields SHALL NOT by itself reopen agent observations. | AC-38.6 |
+| EDF-07 | When the receiver performs field input, it SHALL independently validate HTTPS origin, same-origin ancestors, visible enabled unambiguous fields, password input type, one-time-code role and form destination before every effect. | AC-38.7 |
+| EDF-08 | If a receipt is lost after possible input, then the Coordinator SHALL retain terminal uncertainty and SHALL NOT redispatch automatically; an atomic durable journal SHALL reserve each idempotent operation before dispatch. | AC-38.8 |
+| EDF-09 | When the source locks or disconnects during asynchronous unlock or encryption, it SHALL invalidate the old generation, wipe reachable owned key buffers and refuse late completion. | AC-38.9 |
+| EDF-10 | When website passkeys are requested, the Receiver SHALL use a separately qualified WebAuthn assertion path or report unavailable; a form-field value, proxy attachment, or allowance SHALL NOT substitute for a signer or genuine user verification. | AC-38.10 |
+
+## 4.17 Install and access page presentation
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| WEB-06 | When the install or access page renders, it SHALL use the owner-selected Bitwarden blue/white visual language while identifying this product separately and preserving supported controls and capability explanations. | AC-39.1 |
+| WEB-07 | When either page renders at a 390-pixel viewport, it SHALL retain usable controls and readable content without document-level horizontal overflow. | AC-39.2 |
+| WEB-08 | When a binding code is available, the access page SHALL show the code prominently; when no code is available, it SHALL hide the empty display without hiding a later code permanently. | AC-39.3 |
+
 <!-- ===== docs/spec/05-user-stories-acceptance.md ===== -->
 
 # 5. User stories and acceptance criteria
@@ -1277,6 +1304,29 @@ As a Vault Owner, the page is where I verify each action. I choose the approval 
 - AC-37.6 Given Grok Bot reads a request's result, Then the reply is exactly `{request: {id, website, reason, state}}` — and no tool result or page state message ever carries more; given a foreign connection handle or an unknown request id, Then one indistinguishable `REQUEST_NOT_FOUND` answers, so guessing learns nothing — the login tool's fixed reply says no access page is open for the connection and to call it again once the page is active, and the result tool's fixed reply says to request the login again.
 - AC-37.7 Given a client that tries the request commands itself over a public `/pair` route, When the Worker forwards it, Then the internal header is stripped and the command is refused as an unknown route; given malformed arguments, Then the strict schema refusal is returned instead.
 - AC-37.8 Given an `approved` or `auto_approved` request, When Grok Bot reports it to me, Then the same reply says the companion cannot put the login into a page — no credential is delivered to it, so I sign in on the website myself — and Grok Bot never asks for my master password, never offers to type it, and does not request the same login again.
+
+## US-38 Fill an approved login through an enrolled restricted receiver [M]
+
+As a Vault Owner, I authorize a selected Bitwarden login on my own device, and a qualified receiving extension inserts only the requested fields. Grok Bot receives no credential values. This is an implementation/qualification story: the current public installable artifact provides enrollment readiness, while live page-to-extension transport and the Grok browser host adapter remain incomplete.
+
+- AC-38.1 Given a fresh recipient offer, When I confirm its whole epoch-bound fingerprint, Then the source pins that recipient; changed fingerprints and implicit source/receiver replacements are refused.
+- AC-38.2 Given a scoped authenticated caller with a private host adapter, When `bitwarden_fill_request` executes, Then runtime context is supplied independently, values/unknown arguments are refused and provider extras cannot enter the reply; without the adapter the default catalog does not advertise the tool.
+- AC-38.3 Given one locally selected and approved item, When it is sealed, Then only the enrolled receiver can open it for the original signed binding and at most five seconds; the coordinator sees ciphertext and metadata only.
+- AC-38.4 Given a pending decrypt, When the caller mutates ciphertext or replays the operation, Then no unsigned substitute or second consumption succeeds; expired unused approvals free their bounded decision slots.
+- AC-38.5 Given an approved TOTP seed, When the receiver generates the code, Then the RFC vector is respected and crossing the code counter during awaited validation prevents stale-code insertion.
+- AC-38.6 Given ordinary Chrome without the trusted broker, When input is requested, Then it is unavailable; the synthetic page-observer test demonstrates that isolated-world execution alone cannot hide inserted DOM values.
+- AC-38.7 Given actual HTTPS browser fields, When username/password/TOTP input runs, Then only unambiguous visible safe fields are filled; hidden/ambiguous fields, text passwords, cross-origin actions and revoked operations are refused before input.
+- AC-38.8 Given a lost receipt after possible input, When the same idempotency key is retried, Then the original outcome or terminal uncertainty is returned without another release or input; changed intent under the same key is refused.
+- AC-38.9 Given pending prelogin, KDF, token, sync, challenge or encryption work, When Lock or Disconnect occurs, Then no late continuation restores keys, reports unlocked, or releases an item; stale errors do not overwrite a new attempt.
+- AC-38.10 Given a passkey request, When no independently qualified signer exists or the Chrome proxy conflicts, Then passkey sign-in is unavailable; proxy probing never exports a private key, manufactures user verification or detaches another extension's proxy.
+
+## US-39 Use a clear responsive install and access workspace [M]
+
+As a Vault Owner, I recognize the Bitwarden visual language, can follow setup, unlock and connection confirmation, and can distinguish a page connection, an approval decision and actual website sign-in.
+
+- AC-39.1 Given both pages, When they render, Then rich-blue welcome/connection areas, white working surfaces, original device/vault line art and readable controls follow the supplied references while existing capabilities and product identity remain intact.
+- AC-39.2 Given desktop and 390-pixel mobile viewports, When I navigate by keyboard or use the copy/form controls, Then focus, labels, feedback and content remain usable without horizontal document overflow; clipboard success and actual access-page CSP behavior are exercised locally.
+- AC-39.3 Given a confirmation challenge arriving after page load, When the state updates, Then the six-digit display becomes visible; empty code placeholders remain hidden.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 
@@ -1858,6 +1908,14 @@ The [primary browser-session/local-CLI design](architecture/browser-session-acce
 | Receiver/controller | Existing opaque grant, exact-origin fill intent and bounded receipt | Existing independent receiver/bootstrap/operation permit, current source lease and preserved effect witness; never a public private-control proxy |
 
 Revalidate ownership, source generation and lease after awaited work and before projection/effect. Old session IDs, reconnects, second tabs and stale source messages cannot transfer authority. Missing source/receiver/context returns an existing bounded unavailable error; an unqualified approval profile retains `APPROVAL_POLICY_UNVERIFIED`. No new error codes, public tool names, transport-version changes or schemas are registered by this design. Definition of exact fields, bytes/depth/item/rate/deadline limits, secure enrollment and supported authentication profile is required before that profile is enabled. Two-sided connection confirmation does not create per-release approval or independently prove a native browser context.
+
+## 6.10 Protected extension input capability
+
+Status: separately gated implementation components; live Grok Bot host integration remains unqualified. The default public companion does not advertise this tool. [The delivery decision](adr/0038-owner-signed-extension-delivery.md) and [implementation checkpoint](plan/extension-delivery-implementation.md) retain the missing source/receiver live transport, host adapter, durable journal and observation-exclusion qualification.
+
+`bitwarden_fill_request` requires `companion:fill:request`, authenticated trusted conversation/agent/browser context and a private `ExtensionFillPort`. Its canonical input/output are in [the extension fill schema](../schemas/extension-fill-request.schema.json). Input contains exactly `connection`, `request`, `website`, `mode` (`login`, `username`, `password`, `totp`) and `idempotency_key`. The website is an exact HTTPS origin. The model supplies neither credential values, raw item identifiers, selectors, browser/tab identity, nor authorization evidence.
+
+The private coordinator binds one approved request to its enrolled source/receiver and actual browser target, reserves a durable idempotency record before dispatch, and routes only an owner-signed sealed item. Output contains exactly `state` (`filled`, `unavailable`, `refused`, `input_unknown`) and `fields_filled` (bounded username/password/TOTP roles). No ciphertext, password, TOTP, raw item ID or host diagnostic appears in MCP output. An uncertain input result is terminal for automatic retries. This operation does not submit a form and does not establish website sign-in. Existing decision-record tool schemas remain unchanged.
 
 <!-- ===== docs/spec/07-architecture.md ===== -->
 

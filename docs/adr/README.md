@@ -45,6 +45,8 @@ The owner selected [browser-session temporary access as primary and a local CLI 
 | [ADR-036](./0036-unlocking-bitwarden-on-the-access-page.md) | Unlocking Bitwarden on the access page | Accepted | 2026-12-04 | Page unlock through the narrow relay: keys derived in the page worker, page memory only, wiped on lock; classic accounts with authenticator/e-mail second factors |
 | [ADR-037](./0037-owner-verified-login-requests-and-approval-modes.md) | Owner-verified login requests and approval modes on the access page | Accepted | 2026-12-04 | The page holds the owner's mode and every login request; tools return the decision record only |
 
+| [ADR-038](./0038-owner-signed-extension-delivery.md) | Owner-signed selected-item extension delivery | Proposed | 2026-12-04 | Tested delivery components; hosted integration and observation isolation remain unqualified |
+
 ## 2. Technology Radar Summary
 
 | ADR | Pattern / ring | Current interpretation |
@@ -80,6 +82,8 @@ The owner selected [browser-session temporary access as primary and a local CLI 
 | 034 | Narrow page-to-vault relay / TRIAL | Accepted policy; three fixed paths, two regions, closed headers and no storage/logging/retries, pending a possible Bitwarden origin exception that would retire it. |
 | 035 | Two-sided binding with one fresh code / TRIAL | Accepted ceremony; the unlocked page shows a fresh six-digit code and the connection binds only when Grok Bot confirms the same one. |
 | 037 | Owner-verified requests and modes on the page / TRIAL | Accepted wiring; the page holds the mode and each request, an allowance skips only the prompt, and the tools return the decision record only. |
+
+| 038 | Owner-signed encrypted extension delivery / TRIAL | Scoped MCP, transient recipient enrollment, bounded signed envelopes and local TOTP; no unqualified ordinary-browser fill fallback. |
 
 ## 3. Y-Statement Summaries
 
@@ -121,6 +125,8 @@ The owner selected [browser-session temporary access as primary and a local CLI 
 - **ADR-035:** To bind one Grok Bot connection to one unlocked vault session, let the page mint a fresh six-digit code the owner reads aloud and let Grok Bot confirm it within two minutes and five attempts, accepting the extra owner step, hash-only storage and one indistinguishable refusal instead of any page-side or tool-side one-sided claim.
 - **ADR-037:** To make the page the place each action is verified, keep the owner's approval mode and every login request on the session, let the page merge and restore allowances across copies and reloads, and let the tools return only the decision record, accepting that the owner must watch the page and that in anonymous mode the page address remains the real control.
 
+- **ADR-038:** To deliver only selected fields without exposing them through MCP, use owner-signed HPKE envelopes and an enrolled restricted receiver with independently protected host integration, accepting that live Grok transport, observation controls and passkey signing remain unqualified.
+
 ## 4. ADR Dependency Graph
 
 ```text
@@ -148,6 +154,7 @@ ADR-004 fresh approval + ADR-029 owner page -> ADR-033 owner approval modes and 
 ADR-029 owner page + ADR-013 Cloudflare Worker -> ADR-034 narrow vault relay for the access page
 ADR-029 owner page + ADR-032 anonymous session secret -> ADR-035 two-sided binding with one fresh code
 ADR-033 owner modes + ADR-035 bound session -> ADR-037 owner-verified requests on the page
+ADR-016 receiver + ADR-020 authority + ADR-029 source + ADR-037 decisions -> ADR-038 selected-item delivery
 ```
 
 [ADR-017](0017-local-mv3-receiver-capability-proof.md) records the local synthetic receiver capability proof, with production bootstrap/fill still gated. [ADR-018](0018-verified-worker-artifact-promotion.md) proposes verified Worker artifact promotion and a fresh credentialed runner; no production deployment is authorized by its status.

@@ -35,7 +35,14 @@ import {
   wipeBytes,
   wipeUnlock,
 } from "@salir/gbb-common/bitwarden";
-import { isExactOriginMatch, isSameRegistrableDomain } from "@salir/gbb-common/browser";
+import {
+  isExactOriginMatch,
+  isSameRegistrableDomain,
+  normalizeHttpsOrigin,
+  type SealedRecipient,
+  sealRecipient,
+  SecretBytes,
+} from "@salir/gbb-common/browser";
 
 /** The two regions the relay serves; anything else is refused before any call. */
 export type VaultRegion = "us" | "eu";
@@ -107,6 +114,14 @@ export interface UnlockController {
   lock(): UnlockStatus;
   /** Matches the owner's vault items against a website; nothing is sent anywhere. */
   findLogins(website: string): Promise<MatchedLogin[]>;
+  /** Source-only release: the caller separately verifies owner approval and receiver enrollment. */
+  sealLoginForReceiver(input: {
+    readonly website: string;
+    readonly itemId: string;
+    readonly recipientPublicKey: string;
+    readonly binding: Uint8Array;
+    readonly fields: readonly ("username" | "password" | "totp")[];
+  }): Promise<SealedRecipient>;
   readonly status: UnlockStatus;
   subscribe(listener: (status: UnlockStatus) => void): () => void;
 }
@@ -171,6 +186,7 @@ interface PendingAttempt {
   email: string;
   loginCredential: string;
   masterKey: Uint8Array;
+  passwordBytes: Uint8Array;
   secondFactorProvider: BitwardenSecondFactorProvider | null;
   secondFactorKind: SecondFactorKind | null;
   newDevicePending: boolean;
@@ -204,7 +220,13 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
   let pending: PendingAttempt | null = null;
   let session: VaultSession | null = null;
   let tokenExpiresAt = 0;
+  let generation = 0;
+  const cancelled = Symbol("unlock cancelled");
   const listeners = new Set<(status: UnlockStatus) => void>();
+
+  function ensureCurrent(expected: number): void {
+    if (expected !== generation) throw cancelled;
+  }
 
   function current(): UnlockStatus {
     return { phase, message, errorCode, secondFactor: secondFactorKind, account };
@@ -223,14 +245,23 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
     secondFactorKind = next.secondFactor ?? null;
     account = next.account ?? null;
     const status = current();
-    for (const listener of listeners) listener(status);
-    return status;
+    const expected = generation;
+    for (const listener of listeners) {
+      if (expected !== generation) break;
+      listener(status);
+    }
+    return current();
+  }
+
+  function dropAttempt(attempt: PendingAttempt): void {
+    wipeBytes(attempt.masterKey, attempt.passwordBytes);
+    attempt.loginCredential = "";
+    if (pending === attempt) pending = null;
   }
 
   function dropPending(): void {
     if (pending) {
-      wipeBytes(pending.masterKey);
-      pending = null;
+      dropAttempt(pending);
     }
   }
 
@@ -276,7 +307,11 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
   }
 
   /** Identity prelogin: parse and validate the key-derivation configuration. */
-  async function prelogin(region: VaultRegion, email: string): Promise<BitwardenKdfConfig> {
+  async function prelogin(
+    region: VaultRegion,
+    email: string,
+    expected: number,
+  ): Promise<BitwardenKdfConfig> {
     let response: Response;
     try {
       response = await relayFetch("/vault/identity/accounts/prelogin/password", {
@@ -287,8 +322,10 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
     } catch {
       throw new UnlockError("VAULT_UNREACHABLE");
     }
+    ensureCurrent(expected);
     if (!response.ok) throw new UnlockError("VAULT_UNREACHABLE");
     const body: unknown = await response.json().catch(() => null);
+    ensureCurrent(expected);
     return parsePreloginReply(body);
   }
 
@@ -300,7 +337,11 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
     readonly failureCode: string | null;
   }
 
-  async function tokenRequest(body: string, region: VaultRegion): Promise<TokenOutcome> {
+  async function tokenRequest(
+    body: string,
+    region: VaultRegion,
+    expected: number,
+  ): Promise<TokenOutcome> {
     let response: Response;
     try {
       response = await relayFetch("/vault/identity/connect/token", {
@@ -315,7 +356,9 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
     } catch {
       throw new UnlockError("VAULT_UNREACHABLE");
     }
+    ensureCurrent(expected);
     const raw: unknown = await response.json().catch(() => null);
+    ensureCurrent(expected);
     if (response.ok)
       return { ok: true, body: raw, status: response.status, failure: null, failureCode: null };
     try {
@@ -393,11 +436,15 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
   async function finishUnlock(
     tokenResponse: unknown,
     attempt: PendingAttempt,
+    expected: number,
   ): Promise<UnlockStatus> {
-    set({ phase: "unlocking", message: COPY.unlocking, errorCode: null });
     let unlock: BitwardenUnlock | null = null;
     try {
+      ensureCurrent(expected);
+      set({ phase: "unlocking", message: COPY.unlocking, errorCode: null });
+      ensureCurrent(expected);
       unlock = await unlockFromTokenResponse(tokenResponse, attempt.masterKey);
+      ensureCurrent(expected);
       wipeBytes(attempt.masterKey);
       let syncResponse: Response;
       try {
@@ -411,8 +458,10 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
       } catch {
         throw new UnlockError("VAULT_UNREACHABLE");
       }
+      ensureCurrent(expected);
       if (!syncResponse.ok) throw new UnlockError("VAULT_UNREACHABLE");
       const sync: unknown = await syncResponse.json().catch(() => null);
+      ensureCurrent(expected);
       const ciphers =
         sync !== null &&
         typeof sync === "object" &&
@@ -431,8 +480,9 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
         account: masked,
         ciphers,
       };
+      unlock = null;
       tokenExpiresAt = now() + 3_600_000;
-      pending = null;
+      dropAttempt(attempt);
       return set({
         phase: "unlocked",
         message: `Bitwarden unlocked as ${masked}`,
@@ -445,7 +495,8 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
         wipeUnlock(unlock);
         unlock = null;
       }
-      dropPending();
+      dropAttempt(attempt);
+      if (expected !== generation) return current();
       if (error instanceof UnlockError) {
         return unlockErrorStatus(error);
       }
@@ -453,25 +504,31 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
     }
   }
 
-  async function runSignIn(input: UnlockStartInput): Promise<UnlockStatus> {
-    set({ phase: "signing_in", message: COPY.signingIn, errorCode: null, secondFactor: null });
+  async function runSignIn(input: UnlockStartInput, expected: number): Promise<UnlockStatus> {
     const attempt: PendingAttempt = {
       region: input.region,
       email: input.email,
       loginCredential: "",
       masterKey: new Uint8Array(0),
+      passwordBytes: new TextEncoder().encode(input.password),
       secondFactorProvider: null,
       secondFactorKind: null,
       newDevicePending: false,
     };
-    const passwordBytes = new TextEncoder().encode(input.password);
+    pending = attempt;
+    const passwordBytes = attempt.passwordBytes;
     try {
-      const config = await prelogin(input.region, input.email);
+      set({ phase: "signing_in", message: COPY.signingIn, errorCode: null, secondFactor: null });
+      ensureCurrent(expected);
+      const config = await prelogin(input.region, input.email, expected);
       attempt.masterKey = await deriveMasterKey(passwordBytes, input.email, config);
+      ensureCurrent(expected);
       attempt.loginCredential = await deriveLoginCredential(attempt.masterKey, passwordBytes);
+      ensureCurrent(expected);
     } catch (error) {
       wipeBytes(passwordBytes);
-      dropPending();
+      dropAttempt(attempt);
+      if (expected !== generation) return current();
       if (error instanceof UnlockError) {
         return unlockErrorStatus(error);
       }
@@ -479,7 +536,6 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
       const code = codeFor(error);
       return fixedError(code);
     }
-    pending = attempt;
     let body: string;
     try {
       body = buildTokenRequestBody({
@@ -493,14 +549,20 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
       return set({ phase: "idle", message: COPY.inputInvalid, errorCode: codeFor(error) });
     }
     wipeBytes(passwordBytes);
-    const outcome = await tokenRequest(body, input.region);
-    if (outcome.ok) {
-      return finishUnlock(outcome.body, attempt);
+    try {
+      const outcome = await tokenRequest(body, input.region, expected);
+      if (outcome.ok) {
+        return await finishUnlock(outcome.body, attempt, expected);
+      }
+      const challenge = handleChallenge(outcome, attempt);
+      if (challenge !== null) return challenge;
+      if (outcome.failureCode !== null) return fixedError(outcome.failureCode);
+      return fixedError("VAULT_REFUSED");
+    } catch (error) {
+      dropAttempt(attempt);
+      if (expected !== generation) return current();
+      return error instanceof UnlockError ? unlockErrorStatus(error) : fixedError(codeFor(error));
     }
-    const challenge = handleChallenge(outcome, attempt);
-    if (challenge !== null) return challenge;
-    if (outcome.failureCode !== null) return fixedError(outcome.failureCode);
-    return fixedError("VAULT_REFUSED");
   }
 
   async function resubmit(extra: {
@@ -510,6 +572,7 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
   }): Promise<UnlockStatus> {
     const attempt = pending;
     if (!attempt) return current();
+    const expected = generation;
     // The input type is readonly; the optional resubmission fields are added by
     // building exactly the shape each case needs.
     const input: BitwardenTokenRequestInput =
@@ -542,12 +605,20 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
       dropPending();
       return set({ phase: "idle", message: COPY.refused, errorCode: codeFor(error) });
     }
-    const outcome = await tokenRequest(body, attempt.region);
-    if (outcome.ok) return finishUnlock(outcome.body, attempt);
-    const challenge = handleChallenge(outcome, attempt);
-    if (challenge !== null) return challenge;
-    if (outcome.failureCode !== null) return fixedError(outcome.failureCode);
-    return fixedError("VAULT_REFUSED");
+    try {
+      set({ phase: "signing_in", message: COPY.signingIn, errorCode: null });
+      ensureCurrent(expected);
+      const outcome = await tokenRequest(body, attempt.region, expected);
+      if (outcome.ok) return await finishUnlock(outcome.body, attempt, expected);
+      const challenge = handleChallenge(outcome, attempt);
+      if (challenge !== null) return challenge;
+      if (outcome.failureCode !== null) return fixedError(outcome.failureCode);
+      return fixedError("VAULT_REFUSED");
+    } catch (error) {
+      dropAttempt(attempt);
+      if (expected !== generation) return current();
+      return error instanceof UnlockError ? unlockErrorStatus(error) : fixedError(codeFor(error));
+    }
   }
 
   return {
@@ -566,7 +637,10 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
           errorCode: "UNLOCK_INPUT_INVALID",
         });
       }
-      return runSignIn(input);
+      generation += 1;
+      dropPending();
+      dropSession();
+      return runSignIn(input, generation);
     },
 
     async submitSecondFactor(code: string): Promise<UnlockStatus> {
@@ -596,6 +670,7 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
     },
 
     lock(): UnlockStatus {
+      generation += 1;
       dropSession();
       dropPending();
       return set({
@@ -609,11 +684,13 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
 
     async findLogins(website: string): Promise<MatchedLogin[]> {
       const active = session;
+      const expected = generation;
       if (!active || typeof website !== "string" || website.trim().length === 0) return [];
       const matches: MatchedLogin[] = [];
       for (const cipher of active.ciphers) {
         try {
           const fields = await decryptCipherFields(cipher, active.unlock.userKey);
+          if (expected !== generation || session !== active) return [];
           const matched = fields.uris.some(
             (uri) => isExactOriginMatch(website, uri) || isSameRegistrableDomain(website, uri),
           );
@@ -629,11 +706,80 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
             });
           }
         } catch {
+          if (expected !== generation || session !== active) return [];
           // Organization items and items with their own key are refused by the
           // primitives; they are skipped, never guessed at.
         }
       }
-      return matches;
+      return expected === generation && session === active ? matches : [];
+    },
+
+    async sealLoginForReceiver(input): Promise<SealedRecipient> {
+      const active = session;
+      const expected = generation;
+      let plaintext: SecretBytes | undefined;
+      try {
+        const origin =
+          typeof input.website === "string" ? normalizeHttpsOrigin(input.website) : null;
+        if (
+          phase !== "unlocked" ||
+          !active ||
+          !origin?.ok ||
+          origin.origin !== input.website ||
+          typeof input.itemId !== "string" ||
+          input.itemId.length === 0 ||
+          input.itemId.length > 128 ||
+          typeof input.recipientPublicKey !== "string" ||
+          !(input.binding instanceof Uint8Array) ||
+          input.binding.length === 0 ||
+          input.binding.length > 16384 ||
+          !Array.isArray(input.fields) ||
+          input.fields.length === 0 ||
+          input.fields.length > 3 ||
+          new Set(input.fields).size !== input.fields.length ||
+          input.fields.some(
+            (field) => field !== "username" && field !== "password" && field !== "totp",
+          )
+        )
+          throw new UnlockError("RELEASE_REFUSED");
+        const requestedFields: Array<"username" | "password" | "totp"> = [...input.fields];
+        const recipientPublicKey = input.recipientPublicKey;
+        const binding = input.binding.slice();
+        const item = active.ciphers.find(
+          (cipher) =>
+            cipher !== null &&
+            typeof cipher === "object" &&
+            (cipher as Record<string, unknown>).id === input.itemId,
+        );
+        if (!item) throw new UnlockError("RELEASE_REFUSED");
+        const fields = await decryptCipherFields(item, active.unlock.userKey);
+        ensureCurrent(expected);
+        if (
+          session !== active ||
+          !fields.uris.some((uri) => isExactOriginMatch(origin.origin, uri))
+        ) {
+          throw new UnlockError("RELEASE_REFUSED");
+        }
+        const selected: Partial<Record<"username" | "password" | "totp", string>> = {};
+        for (const field of requestedFields) {
+          const value = fields[field];
+          if (typeof value !== "string" || value.length === 0)
+            throw new UnlockError("RELEASE_REFUSED");
+          selected[field] = value;
+        }
+        const serialized = JSON.stringify(selected);
+        if (new TextEncoder().encode(serialized).length > 16000)
+          throw new UnlockError("RELEASE_REFUSED");
+        plaintext = SecretBytes.fromUtf8(serialized);
+        const sealed = await sealRecipient(recipientPublicKey, plaintext, binding);
+        ensureCurrent(expected);
+        if (session !== active) throw new UnlockError("RELEASE_REFUSED");
+        return sealed;
+      } catch {
+        throw new UnlockError("RELEASE_REFUSED");
+      } finally {
+        plaintext?.zeroize();
+      }
     },
 
     get status(): UnlockStatus {

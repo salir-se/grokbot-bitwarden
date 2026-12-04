@@ -4,6 +4,7 @@ import {
   fillIntentDigest,
   type FillReceiptBody,
   type PreparedFillBody,
+  SecretBytes,
 } from "@salir/gbb-common/browser";
 
 type Fields = 0 | 1 | 2 | 3;
@@ -181,7 +182,12 @@ export class ReceiverDomEngine {
     if (record.aborted) fail("CONNECTION_REVOKED");
     this.#checkForm(record, record.binding.target.origin, true);
   }
-  #checkForm(record: FormCandidate, origin: string, requireFocus: boolean) {
+  #checkForm(
+    record: FormCandidate,
+    origin: string,
+    requireFocus: boolean,
+    totp?: HTMLInputElement,
+  ) {
     const form = record.form;
     const active = deepActive(this.page);
     if (
@@ -212,11 +218,16 @@ export class ReceiverDomEngine {
     for (const [field, type] of [
       [record.username, "username"],
       [record.password, "password"],
+      [totp, "totp"],
     ] as const) {
       if (!field) continue;
       if (
         field.form !== form ||
-        (type === "password" ? field.type !== "password" : !["text", "email"].includes(field.type))
+        (type === "password"
+          ? field.type !== "password"
+          : type === "totp"
+            ? !["text", "tel"].includes(field.type) || field.autocomplete !== "one-time-code"
+            : !["text", "email"].includes(field.type))
       )
         fail("UNSUPPORTED_PAGE");
       this.#field(field, origin, requireFocus);
@@ -227,10 +238,103 @@ export class ReceiverDomEngine {
         !["hidden", "submit", "button", "checkbox", "radio"].includes(element.type),
     );
     if (
-      credentials.length !== Number(!!record.username) + Number(!!record.password) ||
-      credentials.some((field) => field !== record.username && field !== record.password)
+      credentials.length !==
+        Number(!!record.username) + Number(!!record.password) + Number(!!totp) ||
+      credentials.some(
+        (field) => field !== record.username && field !== record.password && field !== totp,
+      )
     )
       fail("UNSUPPORTED_PAGE");
+  }
+
+  /** Private receiver input only; a trusted broker must exclude observations before calling. */
+  fillSelectedFields(
+    origin: string,
+    item: SecretBytes,
+    authorize: () => boolean,
+  ): Array<"username" | "password" | "totp"> {
+    this.#pageActive(origin, true);
+    if (!authorize()) fail("CONNECTION_REVOKED");
+    if (!item.byteLength || item.byteLength > 8_192) fail("UNSUPPORTED_PAGE");
+    let raw: unknown;
+    try {
+      raw = item.expose((bytes) =>
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+      );
+    } catch {
+      fail("UNSUPPORTED_PAGE");
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail("UNSUPPORTED_PAGE");
+    const values = raw as Record<string, unknown>;
+    const roles = ["username", "password", "totp"] as const;
+    const requested = roles.filter((role) => Object.hasOwn(values, role));
+    if (
+      !requested.length ||
+      Object.keys(values).length !== requested.length ||
+      requested.some(
+        (role) =>
+          typeof values[role] !== "string" ||
+          !(values[role] as string).length ||
+          (values[role] as string).length > 4096,
+      ) ||
+      (values.totp !== undefined && !/^(?:[0-9]{6}|[0-9]{8})$/.test(String(values.totp)))
+    )
+      fail("UNSUPPORTED_PAGE");
+    const forms = this.#forms();
+    if (forms.length !== 1) fail("UNSUPPORTED_PAGE");
+    const form = forms[0]!;
+    const inputs = Array.from(form.elements).filter(
+      (element): element is HTMLInputElement => element instanceof this.#view.HTMLInputElement,
+    );
+    const candidates = {
+      username: inputs.filter(
+        (input) =>
+          input.autocomplete === "username" ||
+          (["text", "email"].includes(input.type) && /^(username|email)$/i.test(input.name)),
+      ),
+      password: inputs.filter(
+        (input) =>
+          input.type === "password" || /password/i.test(input.name + " " + input.autocomplete),
+      ),
+      totp: inputs.filter((input) => input.autocomplete === "one-time-code"),
+    };
+    if (
+      roles.some((role) => candidates[role].length > 1) ||
+      requested.some((role) => candidates[role].length !== 1 || candidates[role][0]!.value !== "")
+    )
+      fail("UNSUPPORTED_PAGE");
+    const record: FormCandidate = {
+      form,
+      action: form.action,
+      username: candidates.username[0],
+      password: candidates.password[0],
+    };
+    const check = () => {
+      if (!authorize()) fail("CONNECTION_REVOKED");
+      this.#pageActive(origin, true);
+      this.#checkForm(record, origin, true, candidates.totp[0]);
+    };
+    check();
+    const entered: HTMLInputElement[] = [];
+    try {
+      for (const role of requested) {
+        check();
+        const field = candidates[role][0]!;
+        // A previous input handler may have changed another selected field.
+        if (field.value !== "") fail("UNSUPPORTED_PAGE");
+        this.#setValue.call(field, values[role] as string);
+        entered.push(field);
+        field.dispatchEvent(new this.#view.Event("input", { bubbles: true }));
+        check();
+        field.dispatchEvent(new this.#view.Event("change", { bubbles: true }));
+        check();
+      }
+      return [...requested];
+    } catch (error) {
+      for (const field of entered) this.#setValue.call(field, "");
+      if (entered.length) fail("FILL_INPUT_UNKNOWN");
+      throw error;
+    }
   }
   async prepare(binding: FillBinding): Promise<Pick<PreparedFillBody, "stage" | "fields">> {
     const deadline = Math.min(binding.expires_at_ms, Date.now() + 1000);

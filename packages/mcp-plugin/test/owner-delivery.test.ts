@@ -1,0 +1,194 @@
+import { expect, test } from "bun:test";
+
+import { createRecipientKey, sealRecipient } from "../../common/src/bootstrap.ts";
+import { DeliveryInbox, type ExtensionFillBinding } from "../../common/src/extension-delivery.ts";
+import { SecretBytes } from "../../common/src/secret.ts";
+import { OwnerDeliverySession } from "../pairing-app/delivery.ts";
+import type { UnlockController } from "../pairing-app/unlock/controller.ts";
+
+const NOW = 1_800_000_000_000;
+const CONNECTION = "c.abcdefghijklmnopqrstuv";
+const REQUEST = "r.abcdefghijklmnopqrstuv";
+
+async function fixture() {
+  const recipient = await createRecipientKey();
+  let phase = "unlocked";
+  let now = NOW;
+  let effects = 0;
+  let beforeSeal = () => {};
+  const vault = {
+    get status() {
+      return { phase };
+    },
+    subscribe() {
+      return () => {};
+    },
+    async sealLoginForReceiver(input: { recipientPublicKey: string; binding: Uint8Array }) {
+      effects += 1;
+      beforeSeal();
+      const item = SecretBytes.fromUtf8('{"password":"synthetic-password"}');
+      try {
+        return await sealRecipient(input.recipientPublicKey, item, input.binding);
+      } finally {
+        item.zeroize();
+      }
+    },
+  } as unknown as UnlockController;
+  const source = new OwnerDeliverySession(CONNECTION, vault, () => now);
+  const offer = {
+    version: 1 as const,
+    receiver_epoch: crypto.randomUUID(),
+    recipient_public_key: recipient.publicKey,
+  };
+  source.enroll(offer, OwnerDeliverySession.receiverFingerprint(offer));
+  const binding: ExtensionFillBinding = {
+    version: 1,
+    purpose: "extension_fill",
+    connection: CONNECTION,
+    source_generation: source.generation,
+    receiver_epoch: offer.receiver_epoch,
+    operation_id: crypto.randomUUID(),
+    request_id: REQUEST,
+    target: { tab_id: 7, frame_id: 0, document_id: "document-1", origin: "https://example.com" },
+    fields: 2,
+    issued_at_ms: NOW,
+    expires_at_ms: NOW + 5_000,
+  };
+  return {
+    source,
+    recipient,
+    offer,
+    binding,
+    effects: () => effects,
+    lock: () => {
+      phase = "locked";
+    },
+    advance: (milliseconds: number) => {
+      now += milliseconds;
+    },
+    before: (callback: () => void) => {
+      beforeSeal = callback;
+    },
+  };
+}
+
+test("expired unused approvals free the bounded owner decision slots", async () => {
+  // Given: three locally approved items that are never released.
+  const f = await fixture();
+  for (let index = 0; index < 3; index += 1)
+    f.source.approve(`r.${String(index).padStart(22, "a")}`, {
+      website: "https://example.com",
+      itemId: "source-only-id",
+      fields: 2,
+      expiresAt: NOW + 100,
+    });
+
+  // When: their original deadlines expire before another owner decision.
+  f.advance(100);
+
+  // Then: expired entries do not permanently prevent the owner from approving new work.
+  expect(() =>
+    f.source.approve(REQUEST, {
+      website: "https://example.com",
+      itemId: "source-only-id",
+      fields: 2,
+      expiresAt: NOW + 1_000,
+    }),
+  ).not.toThrow();
+  f.source.revoke();
+});
+
+test("only an explicitly approved selected item is sealed for the independently confirmed receiver", async () => {
+  // Given: an enrolled receiver and a locally unlocked source, with no item decision yet.
+  const f = await fixture();
+  await expect(f.source.release(f.binding)).rejects.toThrow("RELEASE_REFUSED");
+  f.source.approve(REQUEST, {
+    website: "https://example.com",
+    itemId: "source-only-id",
+    fields: 2,
+    expiresAt: NOW + 60_000,
+  });
+
+  // When: the approved bound operation reaches the source.
+  const delivery = await f.source.release(f.binding);
+  const opened = await new DeliveryInbox(f.recipient, f.source.publicSigningKey, () => NOW).open(
+    delivery,
+    f.binding,
+  );
+
+  // Then: the paired receiver decrypts it, while no raw item reference leaves the source.
+  expect(opened.expose((bytes) => new TextDecoder().decode(bytes))).toBe(
+    '{"password":"synthetic-password"}',
+  );
+  expect(JSON.stringify(delivery)).not.toMatch(/source-only-id|synthetic-password/);
+  opened.zeroize();
+  f.source.revoke();
+});
+
+test("approval is scoped to its exact connection, destination and field roles", async () => {
+  // Given: one owner approval for one password field at one website.
+  for (const change of [
+    { connection: "c.zyxwvutsrqponmlkjihgfe" },
+    { fields: 7 },
+    { source_generation: crypto.randomUUID() },
+    { receiver_epoch: crypto.randomUUID() },
+    {
+      target: {
+        tab_id: 7,
+        frame_id: 0,
+        document_id: "document-1",
+        origin: "https://other.example",
+      },
+    },
+  ]) {
+    const f = await fixture();
+    f.source.approve(REQUEST, {
+      website: "https://example.com",
+      itemId: "source-only-id",
+      fields: 2,
+      expiresAt: NOW + 60_000,
+    });
+
+    // When: a relay changes an authorization boundary before the source releases anything.
+    await expect(f.source.release({ ...f.binding, ...change })).rejects.toThrow("RELEASE_REFUSED");
+
+    // Then: no vault operation runs and no new receiver is implicitly trusted.
+    expect(f.effects()).toBe(0);
+    expect(() => f.source.enroll(f.offer, "0".repeat(64))).toThrow("RELEASE_REFUSED");
+    f.source.revoke();
+  }
+});
+
+test("concurrent requests, lost responses and source lock cannot reuse an approval", async () => {
+  // Given: one owner-approved operation.
+  const f = await fixture();
+  f.source.approve(REQUEST, {
+    website: "https://example.com",
+    itemId: "source-only-id",
+    fields: 2,
+    expiresAt: NOW + 60_000,
+  });
+
+  // When: duplicate delivery requests race.
+  const outcomes = await Promise.allSettled([
+    f.source.release(f.binding),
+    f.source.release(f.binding),
+  ]);
+
+  // Then: one release is possible, and another operation id cannot replay the approval.
+  expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+  expect(f.effects()).toBe(1);
+  await expect(
+    f.source.release({ ...f.binding, operation_id: crypto.randomUUID() }),
+  ).rejects.toThrow("RELEASE_REFUSED");
+  f.source.revoke();
+  const locked = await fixture();
+  locked.source.approve(REQUEST, {
+    website: "https://example.com",
+    itemId: "source-only-id",
+    fields: 2,
+    expiresAt: NOW + 60_000,
+  });
+  locked.before(() => locked.source.revoke());
+  await expect(locked.source.release(locked.binding)).rejects.toThrow("RELEASE_REFUSED");
+});

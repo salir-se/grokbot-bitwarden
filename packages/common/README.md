@@ -129,6 +129,8 @@ Storage integration tests live in `test/repository/`. They run one contract agai
 
 ## Browser protocol subpath
 
+`extension-delivery.ts` adds source-signed HPKE selected-item envelopes bound to one connection, source generation, receiver epoch, approval request, single operation, actual browser target, exact field mask, and an absolute lifetime of at most five seconds. Receiver-offer fingerprints include the epoch. `DeliveryInbox` snapshots signed ciphertext before asynchronous work, reserves replay state before decrypting, and refuses after revocation or expiry. These primitives do not establish browser observation isolation or qualify a deployed receiver. Tests cover encryption, substitution, mutation during decrypt, replay, expiry, and revocation.
+
 `@salir/gbb-common/browser` exports the pinned protocol/CBOR/Noise, owned secret buffers, opaque IDs, shared origin checks, the pure approval-policy decision module and the Bitwarden client primitives (`src/bitwarden/`, WebCrypto-only, Argon2id injected by the caller) without host repository adapters, `telemetry`, `config`, or Bun/Node imports. Encoding uses browser APIs and audited noble utilities. The original host entrypoints and wire bytes are unchanged. `test/browser.test.ts` builds the subpath for a browser and checks independent vectors with Bun, Buffer and process absent; the managed [receiver proof](../browser-receiver/README.md) additionally runs it in real Chromium. This does not certify a production browser receiver or fresh human approval.
 
 ## Receiver bootstrap and metadata pointer

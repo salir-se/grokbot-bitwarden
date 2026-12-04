@@ -251,6 +251,77 @@ afterAll(async () => {
 
 describe("the access page in the pinned browser", () => {
   test.skipIf(!CHROMIUM)(
+    "shows the confirmation code prominently only while confirmation is waiting",
+    async () => {
+      // Given: an owner has opened the access page, before any confirmation is available.
+      const active = await ensureBrowser();
+      const connectionsBefore = relay.connections;
+      const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
+      const { sessionId } = await active.call("Target.attachToTarget", {
+        targetId,
+        flatten: true,
+      });
+      const readCode = async () =>
+        (
+          await active.call(
+            "Runtime.evaluate",
+            {
+              expression:
+                "({code:document.getElementById('challenge-code').textContent,visible:document.getElementById('challenge').getBoundingClientRect().height>0})",
+              returnByValue: true,
+            },
+            sessionId,
+          )
+        ).result.value as { code: string; visible: boolean };
+
+      try {
+        await active.call(
+          "Page.navigate",
+          { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
+          sessionId,
+        );
+        await waitFor("the page to connect", () => relay.connections > connectionsBefore, 5_000);
+        expect(await readCode()).toEqual({ code: "", visible: false });
+        const message = {
+          type: "state",
+          state: "awaiting_confirmation",
+          account: "Fixture account",
+          challenge: { code: "123456", expiresInMs: 120_000 },
+          openPages: 1,
+          handoffSvgPath: "",
+          handoffExpiresInMs: 0,
+          boundAt: null,
+          policy: { revision: 0, allowance: null },
+          mode: "ask_every_time",
+          requests: [],
+        };
+
+        // When: the owner has a fresh confirmation code to read to Grok Bot.
+        const socket = relay.sockets.at(-1)!;
+        socket.send(JSON.stringify(message));
+        await waitFor(
+          "the confirmation code",
+          async () => (await readCode()).code === "123-456",
+          5_000,
+        );
+
+        // Then: its dedicated code display is visible, rather than trapped in a hidden parent.
+        expect((await readCode()).visible).toBe(true);
+
+        // When: both sides have confirmed the connection.
+        socket.send(JSON.stringify({ ...message, state: "active", challenge: null }));
+        await waitFor("the code to clear", async () => (await readCode()).code === "", 5_000);
+
+        // Then: the previous confirmation code is no longer shown.
+        expect((await readCode()).visible).toBe(false);
+      } finally {
+        await active.call("Target.closeTarget", { targetId });
+      }
+    },
+    20_000,
+  );
+
+  test.skipIf(!CHROMIUM)(
     "connects, keeps polling, unlocks through the relay and reconnects without one CSP violation",
     async () => {
       // Given: the real page assets served with the page's strict headers, a server

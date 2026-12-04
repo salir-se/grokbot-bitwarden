@@ -14,3 +14,5 @@ export * from "./discovery-authorization.ts";
 export { sanitizeDiscoveryItemName, validateSearchBitwardenItemsInput } from "./validators.ts";
 export * from "./approval-policy.ts";
 export * from "./bitwarden/index.ts";
+export * from "./extension-delivery.ts";
+export * from "./totp.ts";

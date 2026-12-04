@@ -28,6 +28,7 @@
     "check:spec": "bun run scripts/generate-spec.ts --check",
     "build:workers": "bun run scripts/build-worker-artifacts.ts",
     "build:site": "bun sites/gbb/build.ts",
+    "build:hosted-extension": "bun packages/browser-receiver/build-hosted.ts",
     "smoke:site": "bun test scripts/test/install-site.test.ts",
     "mcp:doctor": "bun run packages/mcp-plugin/src/doctor.ts",
     "check:plugin": "bun run scripts/check-plugin-bundle.ts",
