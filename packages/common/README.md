@@ -17,6 +17,7 @@ Shared domain primitives, typed metadata storage, and vetted security controls f
 11. **SEC-1 Structured Telemetry & OTLP Formatter (`src/telemetry.ts`, subpath `@salir/gbb-common/telemetry`)**: Strictly allowlists non-secret metadata fields (`event`, `service`, `timestamp`, `gen_ai.conversation.id`, `gen_ai.tool.call.id`, `connection_id`, `entry_id`, `request_id`, `outcome`, `error_code`, `latency_ms`, `drop_reason`), strips unknown attributes, normalizes control characters, scrubs leaked pairing/session/canary tokens via `redactLeakedTokens`, and formats OTLP log payloads (`formatOtlpLogRecord`, `emitTelemetry`). Deliberately excluded from `src/browser.ts`.
 12. **Zero-Dependency Runtime Configuration & Track 1 Feature-Flag Gate (`src/config.ts`, subpath `@salir/gbb-common/config`)**: Strict TypeScript runtime configuration validator (`parseRuntimeConfig`, `isBitwardenProviderEnabled`, `validatePresenceConfiguration`) enforcing `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED` default `false` (`FR-1`) and blocking `production` Track 1 enablement unless Track 1 Activation Gates A–C (`#166`, `#167`, external production KMS, `NV-01..04`) are attested (`TRACK1_GATES_UNATTESTED`). Deliberately excluded from `src/browser.ts`.
 13. **User-side unlock boundary (`src/access-unlock.ts`)**: `decideBitwardenRelease` and `selectLongTermCli` allow a release only while one current owner-webpage or explicitly selected long-term CLI proof is present. Retained records, MCP tokens, and reconnects cannot yield a secret or a new release. Hardware key, Google authentication, and Bitwarden Authenticator are reserved kinds and are refused without a provider call (`UL-01`..`UL-06`). Deliberately excluded from `src/browser.ts`.
+14. **Owner approval modes (`src/approval-policy.ts`)**: Pure decision module for the three owner-selected modes on the access page — ask every time (default), allow all for a while (exactly ten minutes, one hour, or one day), and allow all until disconnect. `decideApproval` skips the owner prompt only while an allowance is active; `grantTimedAllowance`, `grantUntilDisconnect`, `stopAllowance`, `endAllOnDisconnect`, `restoreApprovalPolicy` (original absolute expiry survives a reload) and `mergeApprovalPolicies` (highest revision wins; equal revisions converge to the more restrictive state) manage the plain-JSON policy. Any wrong-shaped input — corrupt storage, non-finite or fractional time, unknown duration — fails closed to ask every time. An allowance only skips prompts: it never creates or extends access, and an access refusal from `decideBitwardenRelease` always wins. Zero imports; browser-safe through the `./browser` entrypoint (`ADR-033`).
 
 `src/discovery.ts` adds the strict public discovery projection/parser and private-host-to-public-domain helper. It rejects credential-bearing unknown fields and returns fresh bounded metadata copies. It is browser-safe through the `./browser` entrypoint and contains no raw vault-ID mapping, opt-in authority, quota backend or protocol adapter. Those boundaries remain receiver-owned and unwired in this module slice; see the [PR10 handoff](../../docs/plan/pr10-discovery-module-handoff.md).
 
@@ -40,6 +41,7 @@ flowchart TB
     TELEM["[Component] telemetry.ts\nSEC-1 Allowlisted Telemetry & OTLP"]:::comp
     CFG["[Component] config.ts\nRuntime Config & Track 1 Gates A-C"]:::comp
     ACCESS["[Component] access-unlock.ts\nUser-side unlock boundary"]:::comp
+    APPROVAL["[Component] approval-policy.ts\nOwner approval modes & allowances"]:::comp
   end
 
   RELAY["[Container] packages/ap-relay\nCloudflare Worker + Durable Objects"]:::consumer
@@ -51,6 +53,7 @@ flowchart TB
   RELAY --> ERR
   RELAY --> PROT
   RELAY --> TELEM
+  RELAY --> APPROVAL
   FE --> IDS
   FE --> ERR
   FE --> SEC
@@ -100,6 +103,7 @@ bun run verify
 - **`test/telemetry.test.ts`**: `SEC-1` allowlisted telemetry fields, unknown-attribute stripping, control-character normalization, canary/token scrubbing, OTLP log formatting, and alert-event synchronization with `infra/alerts/slo-burn-rate.json`.
 - **`test/config.test.ts`**: Zero-dependency `parseRuntimeConfig` and `isBitwardenProviderEnabled` tests verifying `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED` defaults to `false` and production Track 1 activation fails closed with `TRACK1_GATES_UNATTESTED` until Gates A–C are attested.
 - **`test/access-unlock.test.ts`**: `decideBitwardenRelease` and `selectLongTermCli` cover stored-state refusal, webpage withdrawal, the five-second abrupt-loss ceiling, submitted-login retention, explicit CLI selection, and reserved unlock-kind refusal (`UL-01`..`UL-06`).
+- **`test/approval-policy.test.ts`**: The approval-mode decision module covers active/expired allowance boundaries (exact expiry, one millisecond either side), reloads that never extend a time-boxed allowance, disconnect clearing everything, fail-closed behavior on corrupt policies and unusable clocks, request fields that cannot influence the decision, revision/merge convergence, composition where an access refusal wins over any allowance, and a source scan proving the module has no imports (`ADR-033`).
 
 ## Storage component boundary
 
@@ -121,7 +125,7 @@ Storage integration tests live in `test/repository/`. They run one contract agai
 
 ## Browser protocol subpath
 
-`@salir/gbb-common/browser` exports the pinned protocol/CBOR/Noise, owned secret buffers, opaque IDs and shared origin checks without host repository adapters, `telemetry`, `config`, or Bun/Node imports. Encoding uses browser APIs and audited noble utilities. The original host entrypoints and wire bytes are unchanged. `test/browser.test.ts` builds the subpath for a browser and checks independent vectors with Bun, Buffer and process absent; the managed [receiver proof](../browser-receiver/README.md) additionally runs it in real Chromium. This does not certify a production browser receiver or fresh human approval.
+`@salir/gbb-common/browser` exports the pinned protocol/CBOR/Noise, owned secret buffers, opaque IDs, shared origin checks and the pure approval-policy decision module without host repository adapters, `telemetry`, `config`, or Bun/Node imports. Encoding uses browser APIs and audited noble utilities. The original host entrypoints and wire bytes are unchanged. `test/browser.test.ts` builds the subpath for a browser and checks independent vectors with Bun, Buffer and process absent; the managed [receiver proof](../browser-receiver/README.md) additionally runs it in real Chromium. This does not certify a production browser receiver or fresh human approval.
 
 ## Receiver bootstrap and metadata pointer
 
