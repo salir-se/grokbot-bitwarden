@@ -1,8 +1,10 @@
 # Connecting Grok Bot to This Project
 
+**Primary product journey — selected design, not available setup:** open our access page, unlock Bitwarden, confirm the exact Grok Bot connection on both sides and keep the page connected while access is needed. Page closure/disconnect withdraws access; abrupt loss expires under the qualified short lease. Persistent availability optionally uses a local CLI. [The full journey](architecture/browser-session-access.md) owns this design. The executable instructions below still demonstrate only the existing non-secret companion; they do not install the new source or receiver.
+
 Verified against repository source and the linked platform documentation on 2026-12-02. Local MCP behavior is tested; a connection from a signed-in Grok Bot account has not been tested.
 
-## Recommended Starting Point
+## Currently executable developer starting point
 
 Run the Track 2 companion Worker locally, expose its port through an HTTPS tunnel, then add that URL as a custom connector in Grok Bot desktop. This requires neither a ZIP upload nor a marketplace listing. For stable shared use, deploy the same Worker under an operator-controlled HTTPS hostname.
 

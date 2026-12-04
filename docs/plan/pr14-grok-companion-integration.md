@@ -1,5 +1,7 @@
 # PR-14 — Authenticated Grok Bot companion integration
 
+**Product priority update:** [the selected browser-session/local-CLI journey](../architecture/browser-session-access.md) is the primary target. This PR-14 document retains the earlier metadata-only lane; it is not the complete primary journey or permission to expose native commands. The separate access-coordination profile needs source/account/receiver contracts, browser vault-client and live-lease qualification, then real Grok delivery/continuation evidence. Implementation remains paused.
+
 Date: 2026-12-03.
 
 Status: documentation plan only. The owner has paused implementation; this document does not resume it or authorize deployment, marketplace submission, account changes, tags or releases. US-25 is reserved for this workstream; release acceptance uses US-24 separately. The canonical requirements are GCI-01 through GCI-14 in [requirements](../spec/04-requirements.md), with the corresponding story in [acceptance criteria](../spec/05-user-stories-acceptance.md). The [roadmap](pr-train-roadmap.md) owns ordering, and [Proposed ADR-028](../adr/0028-authenticated-grok-companion-integration.md) records the companion boundary. Proposed decisions do not amend Accepted ADR bodies.

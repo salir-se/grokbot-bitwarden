@@ -1,11 +1,13 @@
 # Bitwarden native credential-provider integration for Grok Bot: spec pack
 
+**Primary user journey:** [browser-session temporary access, optional persistent local CLI](../architecture/browser-session-access.md). The owner selected this direction on 2026-12-03. It supersedes mandatory CLI/manual-token onboarding and the exclusively metadata-only future journey, while preserving the metadata-only companion as a limited profile. Browser vault-client compatibility, trusted two-sided account/receiver binding, fresh release approval and native browser isolation/continuation remain qualification obligations. Current runtime and deployment remain unchanged.
+
 Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-03. Owner: Oleksandr Kucherenko.
 Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](13-extension-autofill-profile.md#137-functional-local-sealed-profile). Bounded local protected-fill and managed-discovery evidence exists; production platform/key/approval, hosted fill and normal post-login continuation remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
 
 ## Authority and delivery boundary
 
-This pack specifies a **proposed first-party native provider**, requiring Grok Bot platform engineering and partner access. It is not a public MCP/plugin implementation plan. An optional public companion has a separate, non-secret scope and cannot claim native credential-fill parity.
+This pack specifies the primary browser-session/local-CLI access journey plus its proposed native receiver delivery boundary. The Cloudflare-hosted webpage and authenticated MCP can coordinate access; actual secret-safe browser fill still requires qualified Grok Bot platform context and receiver support. The existing public guidance companion and the earlier proposed metadata-only profile remain limited scopes. A public MCP connection alone cannot claim native credential-fill parity.
 
 The user's hard constraints remain binding: no password/TOTP/key exposure to the model, fresh explicit per-item human approval, and no regression of existing 1Password/Vault behavior. The proposed design cannot weaken those constraints. The user requested the extension-backed architecture direction. The detailed receiver/platform contracts remain proposed; Accepted ADR-010..014 retain their unaffected decisions and their bodies remain immutable. Proposed ADR-016 records the clauses requiring supersession. No production readiness is inferred.
 

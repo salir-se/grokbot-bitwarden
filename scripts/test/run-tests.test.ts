@@ -29,6 +29,11 @@ test("operator deployment profiles cannot redirect local test qualification", ()
     ok: true,
     value: { appEnv: "ci", configProfile: "local", grokbotEnv: "development" },
   });
+  expect(environment).toMatchObject({
+    APP_ENV: "ci",
+    CONFIG_PROFILE: "local",
+    GROKBOT_ENV: "development",
+  });
   expect(environment.E2E_VAULTWARDEN_URL).toBe(inherited.E2E_VAULTWARDEN_URL);
   expect(environment.MISE_ENV).toBe("ci");
   expect(inherited.CONFIG_PROFILE).toBe("production");
@@ -195,6 +200,13 @@ test("CI runs each pyramid layer independently and requires every lane before co
 
   // Then: every layer runs even after another fails, and the existing required gate joins all evidence.
   expect(workflow.env.MISE_ENV).toBe("ci");
+  const steps = workflow.jobs["pyramid-tests"].steps;
+  expect(
+    steps.find((step: any) => step.name === "Start Vaultwarden for real server probes").if,
+  ).toBe("matrix.layer == 'integration'");
+  expect(steps.find((step: any) => step.name === "Tear down Vaultwarden").if).toBe(
+    "always() && matrix.layer == 'integration'",
+  );
   expect(matrix["fail-fast"]).toBe(false);
   expect(matrix.matrix.layer).toEqual([...TEST_LAYERS]);
   expect(workflow.jobs["code-check"].needs).toEqual(["changes", "quality-check", "pyramid-tests"]);

@@ -6,12 +6,14 @@ _Generated from docs/spec/ on 2026-12-03 (DRAFT v4). Relative file links are reb
 
 # Bitwarden native credential-provider integration for Grok Bot: spec pack
 
+**Primary user journey:** [browser-session temporary access, optional persistent local CLI](architecture/browser-session-access.md). The owner selected this direction on 2026-12-03. It supersedes mandatory CLI/manual-token onboarding and the exclusively metadata-only future journey, while preserving the metadata-only companion as a limited profile. Browser vault-client compatibility, trusted two-sided account/receiver binding, fresh release approval and native browser isolation/continuation remain qualification obligations. Current runtime and deployment remain unchanged.
+
 Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-03. Owner: Oleksandr Kucherenko.
 Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](spec/13-extension-autofill-profile.md#137-functional-local-sealed-profile). Bounded local protected-fill and managed-discovery evidence exists; production platform/key/approval, hosted fill and normal post-login continuation remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
 
 ## Authority and delivery boundary
 
-This pack specifies a **proposed first-party native provider**, requiring Grok Bot platform engineering and partner access. It is not a public MCP/plugin implementation plan. An optional public companion has a separate, non-secret scope and cannot claim native credential-fill parity.
+This pack specifies the primary browser-session/local-CLI access journey plus its proposed native receiver delivery boundary. The Cloudflare-hosted webpage and authenticated MCP can coordinate access; actual secret-safe browser fill still requires qualified Grok Bot platform context and receiver support. The existing public guidance companion and the earlier proposed metadata-only profile remain limited scopes. A public MCP connection alone cannot claim native credential-fill parity.
 
 The user's hard constraints remain binding: no password/TOTP/key exposure to the model, fresh explicit per-item human approval, and no regression of existing 1Password/Vault behavior. The proposed design cannot weaken those constraints. The user requested the extension-backed architecture direction. The detailed receiver/platform contracts remain proposed; Accepted ADR-010..014 retain their unaffected decisions and their bodies remain immutable. Proposed ADR-016 records the clauses requiring supersession. No production readiness is inferred.
 
@@ -336,7 +338,6 @@ Implications: (a) the bot account is a headless identity; Agent Access needs a h
 **Primary product journey selected on 2026-12-03:** temporary access through our hosted webpage is the default. The user unlocks Bitwarden in the page, confirms the exact Grok Bot connection from both sides, leaves the page connected while needed and disconnects/closes it to withdraw access. A local CLI is an optional persistent-availability source, not default setup. No default local install, CLI/container or manual token copying is required. [The primary design](architecture/browser-session-access.md) and [BSA-01..12](spec/04-requirements.md#45-primary-browser-session-and-local-cli-access) define bounded close/liveness semantics, source-side browser custody and unchanged fresh per-release approval. The journey is selected; implementation, actual host integration and the browser UserClient approval surface remain unqualified.
 
 The access decision also checks a user-side unlock boundary. Closing the owner webpage, locking the vault, or withdrawing the unlock proof stops new releases. An abrupt loss with no event expires authority within five seconds of the last accepted proof. An already submitted website login stays submitted. The local CLI applies only after the owner explicitly selects it; that selection fences the webpage first. The CLI still cannot release without a current user-side unlock proof. Hardware key, Google authentication, and Bitwarden Authenticator are reserved unlock kinds and are not implemented. [UL-01..06](spec/04-requirements.md#46-user-side-unlock-boundary) and [US-28](spec/05-user-stories-acceptance.md#us-28-control-bitwarden-access-from-the-owner-webpage-m) state that check. It does not replace BSA-01..12.
-
 Status: **DRAFT v4 target proposal**. No ADR acceptance, product approval, platform commitment, or production activation is implied. The baseline below preserves TOTP in P2 and the existing 10k-connections-per-region NFR; brainstorming alternatives remain unapproved.
 
 Relay reliability correction: the local relay enforces its original five-second authentication deadline through admission, proof verification and registration; a disconnected session cannot be revived by a late completion. Coordinator outages fail the upgrade safely, and at most 16 pending client messages are retained per connection before a fixed policy close. This resource bound is provisional; native production activation remains gated.
@@ -1201,6 +1202,8 @@ Routing algorithm (normative):
 
 ## 6.2 RequestBitwardenConnect (NEW)
 
+The retained native tool schema below is unchanged. For the primary journey its Connect surface routes to the owner webpage; the separately versioned access-coordination MCP profile must define and qualify its own setup/status contract before implementation. This native schema is not an implemented public MCP login tool.
+
 Description: *Put a Connect Bitwarden card below your message: an optional shortcut that lets the user's Bitwarden logins fill on Grok Bot's computer after they approve each one in Bitwarden. Call only when GetCredentialProviderStatus says you may offer it and the user told you they use Bitwarden, or when the user asks to set up Bitwarden; offer once. When the user asks to disconnect, don't call this tool; point to Settings > Connect apps > Bitwarden > Disconnect. Tell the user the card is optional and they can type the login instead (RequestUserForm). Never paste a pairing token in chat. This does not end your turn; you are resumed automatically when they connect, then call GetCredentialProviderStatus again. When the user says they don't use Bitwarden call SetBitwardenPreference with declined true.*
 
 Input:
@@ -1231,7 +1234,7 @@ Output:
 Errors: `FEATURE_DISABLED`, `INVALID_ARGUMENT`, `RATE_LIMITED` (card offered > 1 per conversation). An explicit retry after failed pairing reuses the owner-bound `unconnected` metadata row with new keys and pairing generation. MVP permits one active Bitwarden connection per user: a concurrent/repeated Connect reuses the pending card/connection; a degraded connection is repaired or disconnected rather than creating a second pairing. Explicit user retry after a failed card is permitted and does not count as another unsolicited offer. A declined/not-using preference is enforced server-side for unsolicited offers; a direct owner setup request may still open the card.
 Resume event (system message to agent, not a tool result): `{"type":"credential_provider_connected","provider":"bitwarden","connection_id":"bwc_..."}` or `{"type":"credential_provider_connect_failed","provider":"bitwarden","code":"PAIRING_FAILED"}`.
 
-Card content requirements (UI): title "Connect Bitwarden"; steps 1) install/open Bitwarden Agent Access client using the exact managed `--relay` endpoint shown in Settings (`aac listen` today for sample-data validation), 2) copy the pairing token it prints, 3) paste into the secure field; disclosure text: "Grok Bot's secure fill component receives a login only after you approve it in Bitwarden, keeps it in memory for up to the displayed credential TTL (5 minutes by default, at most 15 minutes), and never shows it to the AI."
+Primary Connect UI requirements: title "Connect Bitwarden"; open the owner access page, unlock Bitwarden there, confirm both sides of the same receiving-account/source/receiver/scope challenge, then show that access requires the page to remain connected. Offer **Use local CLI for persistent availability** as an explicit alternative. Do not require installing a CLI or copying a pairing token in temporary mode. Explain fresh per-release approval, the displayed original credential expiry and source-lease cutoff, receiver-only destination plaintext and bounded abrupt-loss semantics. Native PSK-token field/manual-start cases below and in US-1 are retained technical adapter compatibility scenarios; they do not define default onboarding. This UI is a proposed surface, not a shipped Connect card or qualified Bitwarden consent integration.
 
 ## 6.3 SetBitwardenPreference (NEW)
 
@@ -1603,11 +1606,35 @@ Public health and synthetic guidance may remain anonymous. Protected account too
 
 The current MCP wire version remains pinned until compatibility testing explicitly changes it; reviewing newer authorization guidance does not upgrade the implementation. A signed delivery capability or webhook receipt can establish only the permitted delivery event, never a Bitwarden approval. The existing exact origin, original TTL, per-release human approval, receiver-only plaintext, pre-effect witness, terminal uncertainty and observation controls apply unchanged.
 
+## Proposed primary access-coordination profile
+
+The [primary browser-session/local-CLI design](architecture/browser-session-access.md) extends future MCP coordination beyond the earlier metadata-only lane. This section does not add a tool or change an existing schema. The three current companion tools and metadata-only profile continue to refuse native commands. Before implementation, freeze a distinct versioned access-coordination contract with the following authority boundaries; do not broaden metadata-only tools by accepting extra arguments.
+
+| Surface | Permitted operation / output | Required authority |
+| --- | --- | --- |
+| Secure owner page | Vault login/unlock, two-sided connection confirmation, explicit mode choice, fresh item-release decision and Disconnect | Authenticated owner plus same-challenge receiving-account/source/receiver/scope binding; secrets never enter MCP or chat |
+| Access-session status | Current mode, active/suspended/disconnected state, bounded freshness/expiry and fixed next actions | Authenticated owning principal; an opaque session reference is not authorization |
+| Scoped login intent / wait / cancellation | Correlated opaque intent and bounded approval/delivery/submission outcomes, never credential values | Current source generation/lease, exact owner/native operation context and independently enrolled receiver; cancellation never claims reversal of a completed effect |
+| Private source transport | Source-signed liveness/release proof and sealed individually approved item | Current confirmed page or CLI source; exact request/receiver/context binding, freshness and replay protection |
+| Receiver/controller | Existing opaque grant, exact-origin fill intent and bounded receipt | Existing independent receiver/bootstrap/operation permit, current source lease and preserved effect witness; never a public private-control proxy |
+
+Revalidate ownership, source generation and lease after awaited work and before projection/effect. Old session IDs, reconnects, second tabs and stale source messages cannot transfer authority. Missing source/receiver/context returns an existing bounded unavailable error; an unqualified approval profile retains `APPROVAL_POLICY_UNVERIFIED`. No new error codes, public tool names, transport-version changes or schemas are registered by this design. Definition of exact fields, bytes/depth/item/rate/deadline limits, secure enrollment and supported authentication profile is required before that profile is enabled. Two-sided connection confirmation does not create per-release approval or independently prove a native browser context.
+
 <!-- ===== docs/spec/07-architecture.md ===== -->
 
 # 7. Architecture, data, flows, state machines, invariants
 
+**Primary source architecture:** [the owner-page/local-CLI design](architecture/browser-session-access.md) makes the open browser page the default vault client and the CLI an optional persistent source. Cloudflare hosts the page, MCP and metadata/routing; it receives no independent vault-unlocking capability. The native receiver/controller diagrams below remain the secret-safe destination boundary, not a requirement to install a CLI for temporary access.
+
 Status: **DRAFT v4 proposal**. These designs resolve internal contract gaps; production controls remain proposed rather than owner-approved. Section 13.7 records the implemented local sealed prototype and its limits. The [extension profile](spec/13-extension-autofill-profile.md) and [proposed receiver decision](adr/0016-extension-backed-approved-item-autofill.md) define the target; the requirements-resolution ledger (section 12) records release gates. The legacy host-plaintext `FillBackend` interface is removed; this does not establish production platform, approval or input-isolation support.
+
+## 7.0 Primary owner-source lifecycle
+
+The default owner source is a page-owned Bitwarden vault client. The optional CLI implements the same source role when the owner needs availability without an open page. The source session has its own confirmed principal/scope/generation, distinct from MCP authentication, receiver transport epoch and per-login grants. Only the authenticated live source can sign release/liveness proof; Worker metadata cannot keep a vault unlocked or extend that authority.
+
+Temporary source access is `disconnected -> awaiting_confirmation -> active`; observed closure or Disconnect revokes/fences it, and missing source proof suspends it at the original lease expiry. Re-enable, reload/history restore, reconnect or mode transfer establishes a fresh generation after explicit owner action. One source owns a connection at a time; independent native operation contexts retain their existing isolation. Old grants/approvals do not cross generations.
+
+Usable effect authority is bounded by the minimum of source lease, original credential-grant expiry and operation permit. Existing independent pre-effect witnesses, uncertain-submission outcomes and observation quarantine remain authoritative. Closing the page withdraws further vault access; it does not retract a completed website effect or invalidate website cookies. The provisional five-second liveness ceiling, two-sided enrollment and honest close/background semantics are specified in [the primary design](architecture/browser-session-access.md#access-lifecycle-and-close-semantics).
 
 ## 7.1 Components
 
@@ -1617,7 +1644,7 @@ Status: **DRAFT v4 proposal**. These designs resolve internal contract gaps; pro
 | Cloudflare Tool Service / BitwardenProvider / D1/KV | Owner authorization, routing, metadata state/outbox/audit | Opaque handles, bounded outcomes and encrypted key envelopes only |
 | Host Fill Controller + Browser Broker (`packages/fill-executor`) | Capability/channel identity, operation intent, target binding and observation exclusion | Authenticated opaque receiver commands/receipts, never credential values |
 | Restricted Extension Credential Receiver | Agent Access RemoteClient, Noise state/decryption, transient items, raw discovery mappings, form fill and cleanup | Ciphertext to relay; metadata to controller; approved input only to bound destination form |
-| Owner's Bitwarden UserClient | Vault unlock, selection and fresh human approval | Approved item through E2E protocol, never vault export |
+| Owner-side vault client: open access page by default, local CLI optionally | Vault authentication/unlock, selection, fresh human approval and source-signed live authority; browser profile unqualified | One approved item through E2E transport; no cloud vault-unlocking capability |
 | External key authority | Receiver bootstrap/unwrap authorization independent of mutable cloud metadata | Reviewed receiver-bound key delivery; production mechanism gated |
 
 ```mermaid
@@ -1797,7 +1824,7 @@ Notifications: state/revision and `credential_notification` insertion share a DB
 
 All flows are proposed receiver-profile behavior; sample fixtures can exercise the contracts now, while real-vault use requires the capability, fresh-approval and key-bootstrap gates in chapter 13. Internal adapter operations are project-owned, not new upstream Bitwarden endpoints.
 
-### 7.3.1 Connect (PSK token)
+### 7.3.1 Native adapter pairing (PSK transport; default product onboarding uses the access page)
 
 ```mermaid
 sequenceDiagram
@@ -2149,6 +2176,8 @@ A real-client qualification record must identify the installed plugin and server
 <!-- ===== docs/spec/08-adrs.md ===== -->
 
 # 8. Architecture Decision Records
+
+**Primary journey decision:** [Proposed ADR-029](adr/0029-browser-session-primary-and-local-cli-access.md) records browser-session temporary access as default and a local CLI for optional persistent availability. The owner selected the product journey; source/account/receiver and approval/lifecycle qualification remains pending. Earlier CLI-first onboarding and exclusively metadata-only future planning do not override this new design.
 
 Status: **DRAFT v4 target alignment**. ADR-001–009 remain Proposed; ADR-010–014 are Accepted and their bodies remain immutable. [Proposed ADR-015](adr/0015-authenticated-relay-connection-gateways.md) was delivered by the merged relay PR #11. [Proposed ADR-016](adr/0016-extension-backed-approved-item-autofill.md) records the user-requested restricted receiver/opaque controller direction; capability contracts and production activation remain unapproved. On acceptance it supersedes only affected host-secret/raw-input and raw discovery-mapping clauses of the accepted decisions. The [ADR index](adr/README.md) is the complete status authority.
 
@@ -2949,6 +2978,8 @@ These are exact mismatches found by cross-checking `05-user-stories-acceptance.m
 
 # 12. Requirements resolution and implementation handoff
 
+**Source-mode decision update:** the owner selected [browser-session temporary access as primary, optional local CLI for persistent availability](architecture/browser-session-access.md). Mandatory CLI/manual-token setup and persistent cloud vault custody are not the baseline. This resolves the product journey; browser Bitwarden compatibility, two-sided principal/source/receiver proof, fresh release approval, bounded liveness and normal Grok post-login continuation remain unresolved qualification work. No implementation pause, native activation or publication gate is lifted. Session-wide standing approval was not selected.
+
 Date: 2026-12-02. Decision status: **DRAFT v4**. Scope: extension-backed target documentation and proposed verification; core/companion implementations and their bug-hunt results are tracked in the handoff. No native receiver, production configuration, external outreach or live-vault test is claimed by this revision.
 
 ## Recommended baseline
@@ -3050,6 +3081,8 @@ Execution order: preserve completed/open core PRs; qualify profile and align pub
 <!-- ===== docs/spec/13-extension-autofill-profile.md ===== -->
 
 # 13. Extension-backed approved-item autofill
+
+**Owner-side source update:** [the primary access journey](architecture/browser-session-access.md) uses an open owner webpage by default and a local CLI only for optional persistent availability. That source encrypts one freshly approved item to the restricted receiver described here. The page/CLI source and the destination receiver are different trust domains; page ownership does not confer native Grok browser access. Existing fixture evidence does not qualify the new source profile.
 
 **Revision:** DRAFT v4, 2026-12-02. **Direction:** requested by the user; implementation contracts and activation evidence remain proposed. This profile replaces the v3 raw-CDP password-typing baseline. The [new architecture decision](adr/0016-extension-backed-approved-item-autofill.md) records the affected decisions and alternatives. The bounded functional local implementation is described in 13.7; production platform and fill capabilities remain gated.
 

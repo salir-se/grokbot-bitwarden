@@ -1,5 +1,7 @@
 # C4 Architecture & Hosting Ownership Map
 
+**Primary product entry:** [browser-session access and optional local CLI](architecture/browser-session-access.md). The owner webpage is the default vault client; the optional CLI supplies persistent availability. Cloudflare hosts the webpage/authenticated MCP and source-session routing, without vault-unlocking keys. The diagrams below describe the retained native destination/control-plane boundary. Browser source, account binding and native installation/continuation remain unqualified.
+
 Date: 2026-12-02. **Proposed native target**, based on the [extension-backed approved-item profile](spec/13-extension-autofill-profile.md) and [proposed receiver boundary decision](adr/0016-extension-backed-approved-item-autofill.md). Native autofill is not implemented. Existing protocol, metadata repository, relay and non-secret companion foundations do not establish browser isolation or fresh human approval.
 
 The restricted Extension Credential Receiver terminates Agent Access, decrypts one approved item, and performs input and cleanup inside the managed browser. The host Fill Controller (`packages/fill-executor`) carries only opaque operations and receipts. Its current secret-bearing `FillBackend` contract remains a legacy stub awaiting migration. Accepted foundation decisions retain their historical text; the proposed decision identifies the specific changes required before activation.

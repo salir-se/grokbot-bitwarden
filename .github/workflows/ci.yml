@@ -153,7 +153,7 @@ jobs:
         if: contains(fromJSON('["browser","security","chaos"]'), matrix.layer)
         uses: ./.github/actions/setup-cft
       - name: Start Vaultwarden for real server probes
-        if: contains(fromJSON('["integration","security"]'), matrix.layer)
+        if: matrix.layer == 'integration'
         run: |
           docker compose -f infra/compose.local.yaml up -d --wait
           echo "E2E_VAULTWARDEN_URL=http://127.0.0.1:8088" >> "$GITHUB_ENV"
@@ -180,7 +180,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
       - name: Tear down Vaultwarden
-        if: always() && contains(fromJSON('["integration","security"]'), matrix.layer)
+        if: always() && matrix.layer == 'integration'
         run: docker compose -f infra/compose.local.yaml down -v
       - name: Clean up owned browser and peer fixtures
         if: always()

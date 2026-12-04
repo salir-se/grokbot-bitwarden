@@ -1,5 +1,7 @@
 # PR-Train Implementation Roadmap (`v0.1.0-rc.1`)
 
+**Primary product direction — 2026-12-03:** default to browser-session access through our webpage; optional local CLI provides availability without an open page. [The selected journey and sequencing](../architecture/browser-session-access.md#delivery-and-acceptance) and [Proposed ADR-029](../adr/0029-browser-session-primary-and-local-cli-access.md) govern source-mode design. PR-14's metadata-only lane is supporting work, not the complete journey. Qualify browser vault access and two-sided source binding, short-lease lifecycle and real native delivery/continuation before advertising the new flow. Existing PR numbers/dependencies and implementation pause remain intact; no new numbered delivery slot is reserved here.
+
 **Status (2026-12-03):** Implementation remains paused at the owner’s request. Documentation planning for the Grok Bot companion is authorized; implementation, deployment and publication are not resumed. The approved original train and requested v4 direction remain recorded below. PR-09 and PR-10 are merged local qualification; later security, operations, release and companion gates remain open. Completed PR IDs are retained; this is not approval to deploy.
 **Working Agreements:** [`AGENTS.md`](../../AGENTS.md)
 **Target Release Candidate:** `v0.1.0-rc.1` (Track 1 Native Provider Stack + Track 2 Public Cloudflare MCP Companion)

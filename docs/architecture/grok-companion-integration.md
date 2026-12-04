@@ -1,5 +1,7 @@
 # Authenticated Grok Bot companion integration
 
+**Primary-journey update:** [browser-session access with optional local CLI](browser-session-access.md) is now the selected product direction. The metadata-only companion below remains a limited profile. Its blanket future restriction on login coordination does not define the new proposed authenticated access-coordination profile, which requires separate schemas, two-sided source/account binding, fresh approval and qualified receiver/context before any sealed item delivery. No current tool gains new authority.
+
 **Status:** Proposed implementation design, 2026-12-03. This documentation authorizes no runtime deployment, connector installation, public listing, notification delivery or native activation. The existing public companion is still guidance-only. The paused implementation work remains paused.
 
 ## Evidence and selected baseline
