@@ -146,6 +146,7 @@ interface SessionRecord {
   state: PairingSessionState;
   connectionHandle: string;
   accountLabel: string;
+  accountRevision?: number;
   confirmationCodeHash: string;
   confirmationExpiresAt: number;
   wrongAttempts: number;
@@ -376,7 +377,11 @@ function readState(value: unknown): RoomState {
       !sessionId.startsWith("s.") ||
       !isRecord(raw) ||
       !isFiniteNumber(raw.handoffExpiresAt) ||
-      !isFiniteNumber(raw.lastSeenAt)
+      !isFiniteNumber(raw.lastSeenAt) ||
+      (raw.accountRevision !== undefined &&
+        (typeof raw.accountRevision !== "number" ||
+          !Number.isSafeInteger(raw.accountRevision) ||
+          raw.accountRevision < 0))
     ) {
       continue;
     }
@@ -395,6 +400,7 @@ function readState(value: unknown): RoomState {
         typeof raw.connectionHandle === "string" && HANDLE_RE.test(raw.connectionHandle)
           ? raw.connectionHandle
           : "",
+      accountRevision: raw.accountRevision === undefined ? 0 : (raw.accountRevision as number),
       accountLabel:
         typeof raw.accountLabel === "string" && ACCOUNT_LABEL_RE.test(raw.accountLabel)
           ? raw.accountLabel
@@ -474,6 +480,7 @@ type PageMessage =
   | { readonly type: "unlocked"; readonly label: string }
   | { readonly type: "bind" }
   | { readonly type: "disconnect" }
+  | { readonly type: "account.disconnect" }
   | {
       readonly type: "policy.set";
       readonly mode: "allow_all_timed";
@@ -490,19 +497,18 @@ type PageMessage =
   | { readonly type: "lock" };
 
 /** Only exactly-shaped messages count; everything else changes nothing. */
-function parsePageMessage(raw: string): PageMessage | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return null;
-  }
+function parsePageMessage(value: unknown): PageMessage | null {
   if (!isRecord(value) || typeof value.type !== "string") return null;
 
   if (value.type === "poll") {
     return Object.keys(value).length === 1 ? { type: "poll" } : null;
   }
-  if (value.type === "bind" || value.type === "disconnect" || value.type === "lock") {
+  if (
+    value.type === "bind" ||
+    value.type === "disconnect" ||
+    value.type === "account.disconnect" ||
+    value.type === "lock"
+  ) {
     return Object.keys(value).length === 1 ? { type: value.type } : null;
   }
   if (value.type === "unlocked") {
@@ -614,7 +620,12 @@ export class PairingRoom {
         : plainText(405, "Use POST /pair/bootstrap.", { allow: "POST" });
     }
 
-    if (path === "/pair/app.js" || path === "/pair/app.css" || path === "/pair/kdf-worker.js") {
+    if (
+      path === "/pair/app.js" ||
+      path === "/pair/app.css" ||
+      path === "/pair/kdf-worker.js" ||
+      path.startsWith("/pair/fonts/")
+    ) {
       if (request.method !== "GET")
         return plainText(405, "This file is read-only.", { allow: "GET" });
       return pairingAsset(path) ?? this.#notValid();
@@ -693,17 +704,28 @@ export class PairingRoom {
   async webSocketMessage(socket: PairingSocket, message: string | ArrayBuffer): Promise<void> {
     const sessionId = this.#attachment(socket);
     if (sessionId === null || typeof message !== "string") return;
-    const parsed = parsePageMessage(message);
+    let value: unknown;
+    try {
+      value = JSON.parse(message);
+    } catch {
+      return;
+    }
+    if (!isRecord(value)) return;
+    const revision = Object.hasOwn(value, "accountRevision") ? value.accountRevision : 0;
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+    delete value.accountRevision;
+    const parsed = parsePageMessage(value);
     if (parsed === null) return;
 
     await this.#load();
     const session = this.#state.sessions[sessionId];
     const now = this.#now();
-    if (!session || !this.#liveSession(sessionId, now)) {
+    if (!session || session.state === "revoked" || !this.#liveSession(sessionId, now)) {
       socket.close(1008);
       return;
     }
 
+    if (revision !== (session.accountRevision ?? 0)) return;
     session.lastSeenAt = now;
     switch (parsed.type) {
       case "poll":
@@ -735,14 +757,35 @@ export class PairingRoom {
         // issues a fresh code with a fresh lifetime and a fresh attempt count.
         if (session.state === "unlocked" || session.state === "awaiting_confirmation") {
           const code = confirmationCode(this.#random);
+          const codeHash = await sha256Hex(code);
+          if (
+            revision !== (session.accountRevision ?? 0) ||
+            !["unlocked", "awaiting_confirmation"].includes(session.state)
+          )
+            return;
           session.state = "awaiting_confirmation";
-          session.confirmationCodeHash = await sha256Hex(code);
+          session.confirmationCodeHash = codeHash;
           session.confirmationExpiresAt = now + CONFIRMATION_TTL_MS;
           session.wrongAttempts = 0;
           this.#displayCodes.set(sessionId, { code, expiresAt: session.confirmationExpiresAt });
           await this.#save();
           this.#broadcast(sessionId, now);
         }
+        return;
+      case "account.disconnect":
+        if ((session.accountRevision ?? 0) >= Number.MAX_SAFE_INTEGER) {
+          await this.#revoke(sessionId, now);
+          return;
+        }
+        session.accountRevision = (session.accountRevision ?? 0) + 1;
+        session.state = "opened";
+        session.accountLabel = "";
+        session.boundAt = null;
+        this.#voidConfirmation(sessionId, session);
+        session.policy = endAllOnDisconnect(session.policy);
+        session.requests = [];
+        await this.#save();
+        this.#broadcast(sessionId, now);
         return;
       case "disconnect":
         await this.#revoke(sessionId, now);
@@ -988,6 +1031,7 @@ export class PairingRoom {
     now: number,
   ): {
     type: "state";
+    accountRevision: number;
     openPages: number;
     handoffSvgPath: string;
     handoffExpiresInMs: number;
@@ -1008,6 +1052,7 @@ export class PairingRoom {
         : null;
     return {
       type: "state",
+      accountRevision: session?.accountRevision ?? 0,
       openPages: this.#openCopies(sessionId),
       handoffSvgPath: session?.handoffCode ? `/pair/qr/join/${session.handoffCode}.svg` : "",
       handoffExpiresInMs: session ? Math.max(0, session.handoffExpiresAt - now) : 0,
@@ -1082,12 +1127,20 @@ export class PairingRoom {
     );
     if (sessionId === undefined) return false;
     const session = this.#state.sessions[sessionId]!;
+    const revision = session.accountRevision ?? 0;
+    const expectedHash = session.confirmationCodeHash;
+    const codeHash = await sha256Hex(code.replace("-", ""));
+    if (
+      revision !== (session.accountRevision ?? 0) ||
+      expectedHash !== session.confirmationCodeHash
+    )
+      return false;
     const now = this.#now();
     if (
       session.state !== "awaiting_confirmation" ||
       now >= session.confirmationExpiresAt ||
       session.wrongAttempts >= MAX_CONFIRMATION_ATTEMPTS ||
-      !sameDigest(session.confirmationCodeHash, await sha256Hex(code.replace("-", "")))
+      !sameDigest(session.confirmationCodeHash, codeHash)
     ) {
       if (
         session.state === "awaiting_confirmation" &&

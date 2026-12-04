@@ -444,6 +444,116 @@ describe("the owner's approval mode on the session", () => {
     expect(remaining.expiresAtMs).toBe(START + 600_000);
   });
 
+  test("account disconnect returns every copy to login and fences old approvals and unlocks", async () => {
+    // Given: an active account with an allowance, a recorded request and another open copy.
+    const h = harness();
+    const { path, pair, connection } = await activePage(h);
+    const second = await h.openSocket(path);
+    await h.send(pair.server, { type: "policy.set", mode: "allow_all_until_disconnect" });
+    await requestLogin(h, connection);
+    const oldPolicy = h.lastState(pair.server).policy;
+
+    // When: the owner disconnects the account without abandoning the access page.
+    await h.send(pair.server, { type: "account.disconnect", accountRevision: 0 });
+
+    // Then: binding, account, approvals and requests are cleared for every copy.
+    const session = soleSession(h);
+    expect(session.state).toBe("opened");
+    expect(session.accountLabel).toBe("");
+    expect(session.boundAt).toBeNull();
+    expect(session.requests).toEqual([]);
+    expect((session.policy as { allowance: unknown }).allowance).toBeNull();
+    for (const socket of [pair.server, second.server]) {
+      expect(h.lastState(socket).state).toBe("opened");
+      expect(
+        (h.lastState(socket) as StateMessage & { accountRevision: number }).accountRevision,
+      ).toBe(1);
+    }
+
+    // And: an in-flight old unlock or stored allowance cannot reconnect or widen access.
+    await h.send(second.server, {
+      type: "unlocked",
+      account: { label: "Old account" },
+      accountRevision: 0,
+    });
+    await h.send(second.server, { type: "policy.sync", policy: oldPolicy, accountRevision: 0 });
+    expect(soleSession(h).state).toBe("opened");
+    expect((soleSession(h).policy as { allowance: unknown }).allowance).toBeNull();
+    expect((await requestLogin(h, connection)).request).toBeUndefined();
+
+    // When: the owner logs in again on the same page under the current revision.
+    expect((await h.room.handle(get(path))).status).toBe(200);
+    await h.send(pair.server, {
+      type: "unlocked",
+      account: { label: "New account" },
+      accountRevision: 1,
+    });
+
+    // Then: a fresh two-sided confirmation is required instead of resuming the old binding.
+    expect(h.lastState(pair.server).state).toBe("unlocked");
+    expect(h.lastState(pair.server).boundAt).toBeNull();
+    await h.send(pair.server, { type: "bind", accountRevision: 1 });
+    expect(h.lastState(pair.server).state).toBe("awaiting_confirmation");
+  });
+
+  test("account reset revision survives room reconstruction and rejects pre-reset work", async () => {
+    // Given: an account was disconnected and the Durable Object is reconstructed from storage.
+    const h = harness();
+    const { pair } = await activePage(h);
+    await h.send(pair.server, { type: "account.disconnect", accountRevision: 0 });
+    const restored = new PairingRoom(h.runtime, { random: counterRandom(), now: () => START });
+    const before = pair.server.received.length;
+
+    // When: the existing page polls with the current account revision.
+    await restored.webSocketMessage(
+      pair.server,
+      JSON.stringify({ type: "poll", accountRevision: 1 }),
+    );
+
+    // Then: it gets an answer and remains able to use the page after hibernation.
+    expect(pair.server.received.length).toBeGreaterThan(before);
+    expect(
+      (h.lastState(pair.server) as StateMessage & { accountRevision: number }).accountRevision,
+    ).toBe(1);
+
+    // And: an old unlock frame still cannot reconnect the account after reconstruction.
+    await restored.webSocketMessage(
+      pair.server,
+      JSON.stringify({ type: "unlocked", account: { label: "Old account" }, accountRevision: 0 }),
+    );
+    expect(h.lastState(pair.server).state).toBe("opened");
+  });
+
+  test.each([-1, 0.5, "1", null, Number.MAX_SAFE_INTEGER + 1])(
+    "corrupt persisted account revision %j fails closed",
+    async (accountRevision) => {
+      // Given: a stored account revision cannot be trusted after reconstruction.
+      const h = harness();
+      const { path } = await activePage(h);
+      const stored = h.runtime.records.get("room") as {
+        sessions: Record<string, Record<string, unknown>>;
+      };
+      Object.values(stored.sessions)[0]!.accountRevision = accountRevision;
+      const restored = new PairingRoom(h.runtime, { random: counterRandom(), now: () => START });
+      // When: the old page tries to return.
+      const response = await restored.handle(get(path));
+      // Then: it cannot regain access by resetting a corrupt revision to zero.
+      expect(response.status).toBe(404);
+    },
+  );
+
+  test("an account reset cannot reopen a permanently revoked page", async () => {
+    // Given: terminal revocation closed an active access page.
+    const h = harness();
+    const { path, pair } = await activePage(h);
+    await h.send(pair.server, { type: "disconnect" });
+    // When: a buffered account-disconnect frame arrives afterwards.
+    await h.send(pair.server, { type: "account.disconnect", accountRevision: 0 });
+    // Then: the page and its connection stay revoked permanently.
+    expect(soleSession(h).state).toBe("revoked");
+    expect((await h.room.handle(get(path))).status).toBe(410);
+  });
+
   test("disconnect ends the allowance and clears every request, for every open copy", async () => {
     // Given: an active page with an until-disconnect allowance and one recorded request
     const h = harness();

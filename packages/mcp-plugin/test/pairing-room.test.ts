@@ -493,6 +493,7 @@ describe("anonymous access page sessions", () => {
         state: "opened",
         connectionHandle: "",
         accountLabel: "",
+        accountRevision: 0,
         confirmationCodeHash: "",
         confirmationExpiresAt: 0,
         wrongAttempts: 0,

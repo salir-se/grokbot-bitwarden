@@ -21,7 +21,7 @@ Authentication: leave empty
 4. Choose Add plugin.
 5. Ask Grok Bot for a Bitwarden check-in. It shows a QR code and a link for your access page. Scan the code or open the link in a phone or another browser outside Grok Bot. The link expires in three minutes if you do not open it; ask again for a new one. Do not repeat the page address in chat.
 6. On the page, unlock Bitwarden: choose the region, then enter your account e-mail and master password, and a code if Bitwarden asks for one. The keys stay in that browser.
-7. Press Approve Grok Bot and read the six-digit code to Grok Bot. When it confirms, the page says: Access active while this page is connected.
+7. After unlocking, read the six-digit code to Grok Bot. When it confirms, the page says: Access active while this page is connected.
 8. Leave the page open while Grok Bot works. Choose Disconnect on the page to withdraw access.
 
 This connector never receives your master password, a vault key, or a vault item, and it does not fill a login into a website. It does not read a Bitwarden vault.`;

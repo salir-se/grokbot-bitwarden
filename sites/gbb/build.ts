@@ -2,6 +2,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
+  PAGE_FONT_NOTICE,
+  PAGE_FONTS,
+  pageFontCss,
+} from "../../packages/mcp-plugin/src/page-fonts.ts";
+import {
   CLI_COMMANDS,
   CLI_STDOUT,
   FAQ,
@@ -151,7 +156,8 @@ export async function buildSite() {
   <meta name="twitter:description" content="${PAGE_DESCRIPTION}">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Facts for answer engines">
   <script type="application/ld+json">${jsonForHtml(structuredData())}</script>
-  <style>${css}</style>
+  <style>${pageFontCss("/fonts")}
+${css}</style>
 </head>
 <body>
   <div id="root">${rendered}</div>
@@ -174,6 +180,9 @@ export async function writeSite(
 ) {
   const pages = site ?? (await buildSite());
   await mkdir(outDir, { recursive: true });
+  await mkdir(join(outDir, "fonts"), { recursive: true });
+  for (const font of PAGE_FONTS) await writeFile(join(outDir, "fonts", font.file), font.bytes);
+  await writeFile(join(outDir, "fonts", "NOTICE.txt"), PAGE_FONT_NOTICE);
   await writeFile(join(outDir, "index.html"), pages.html);
   await writeFile(join(outDir, "404.html"), pages.html);
   await writeFile(join(outDir, "install.js"), pages.script);

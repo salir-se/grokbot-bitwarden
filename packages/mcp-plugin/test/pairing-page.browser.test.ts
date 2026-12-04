@@ -3,8 +3,11 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { renderSVG } from "uqr";
+
 import { launchChromium } from "../../fill-executor/src/chromium-pipe.ts";
 import { accessPage, pairingAsset } from "../src/pairing-page.ts";
+import { tokenResponseFor } from "./fixtures/unlock-token.ts";
 
 /**
  * Real-browser smoke test: the actual access page HTML, script, style and
@@ -43,6 +46,8 @@ type StandInRoomState =
 
 /** Every socket connection, socket message, and request the stand-in server has seen. */
 const relay: {
+  accountRevision: number;
+  tokenReply: Record<string, unknown> | null;
   connections: number;
   messages: string[];
   sockets: Array<{ close(): void; send(message: string): void }>;
@@ -54,6 +59,8 @@ const relay: {
   /** Sends the current state message to every open copy, as the real room broadcasts. */
   broadcastState(): void;
 } = {
+  accountRevision: 0,
+  tokenReply: null,
   connections: 0,
   messages: [],
   sockets: [],
@@ -117,8 +124,9 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
   /** The fresh state message the real room sends on join and answers every poll with. */
   const stateMessage = () => ({
     type: "state",
+    accountRevision: relay.accountRevision,
     openPages: 1,
-    handoffSvgPath: "",
+    handoffSvgPath: "/pair/qr/join/synthetic.svg",
     handoffExpiresInMs: 120_000,
     state: relay.state,
     account: relay.state === "opened" ? null : relay.account,
@@ -144,17 +152,25 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         return new Response("websocket upgrade refused", { status: 501 });
       }
       if (path === "/vault/identity/accounts/prelogin/password") {
-        return new Response(JSON.stringify(PRELOGIN_REPLY), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
+        return new Response(
+          JSON.stringify(relay.tokenReply ? { kdf: 0, kdfIterations: 5_000 } : PRELOGIN_REPLY),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
       }
       if (path === "/vault/identity/connect/token") {
-        return new Response(JSON.stringify(WRONG_CREDENTIALS_BODY), {
-          status: 400,
+        return new Response(JSON.stringify(relay.tokenReply ?? WRONG_CREDENTIALS_BODY), {
+          status: relay.tokenReply ? 200 : 400,
           headers: { "content-type": "application/json" },
         });
       }
+      if (path === "/vault/api/sync") return Response.json({ ciphers: [] });
+      if (path === "/pair/qr/join/synthetic.svg")
+        return new Response(renderSVG("https://example.com/synthetic-ui-review"), {
+          headers: { "content-type": "image/svg+xml" },
+        });
       if (path === PAGE_PATH) return accessPage();
       const asset = pairingAsset(path);
       if (asset) return asset;
@@ -174,17 +190,35 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         // unlock report marks the session unlocked with the masked label, and a lock
         // report returns unlocked or waiting sessions to opened and suspends an
         // active one.
-        let parsed: { type?: string; account?: { label?: string } };
+        let parsed: { type?: string; accountRevision?: number; account?: { label?: string } };
         try {
-          parsed = JSON.parse(text) as { type?: string; account?: { label?: string } };
+          parsed = JSON.parse(text) as {
+            type?: string;
+            accountRevision?: number;
+            account?: { label?: string };
+          };
         } catch {
           return;
         }
+        if ((parsed.accountRevision ?? 0) !== relay.accountRevision) return;
         if (parsed.type === "poll") {
           ws.send(JSON.stringify(stateMessage()));
         } else if (parsed.type === "unlocked") {
           relay.state = "unlocked";
           relay.account = parsed.account?.label ?? null;
+          relay.broadcastState();
+        } else if (parsed.type === "bind") {
+          relay.state = "awaiting_confirmation";
+          ws.send(
+            JSON.stringify({
+              ...stateMessage(),
+              challenge: { code: "123456", expiresInMs: 120_000 },
+            }),
+          );
+        } else if (parsed.type === "account.disconnect") {
+          relay.accountRevision += 1;
+          relay.state = "opened";
+          relay.account = null;
           relay.broadcastState();
         } else if (parsed.type === "lock") {
           if (relay.state === "unlocked" || relay.state === "awaiting_confirmation") {
@@ -251,77 +285,6 @@ afterAll(async () => {
 
 describe("the access page in the pinned browser", () => {
   test.skipIf(!CHROMIUM)(
-    "shows the confirmation code prominently only while confirmation is waiting",
-    async () => {
-      // Given: an owner has opened the access page, before any confirmation is available.
-      const active = await ensureBrowser();
-      const connectionsBefore = relay.connections;
-      const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
-      const { sessionId } = await active.call("Target.attachToTarget", {
-        targetId,
-        flatten: true,
-      });
-      const readCode = async () =>
-        (
-          await active.call(
-            "Runtime.evaluate",
-            {
-              expression:
-                "({code:document.getElementById('challenge-code').textContent,visible:document.getElementById('challenge').getBoundingClientRect().height>0})",
-              returnByValue: true,
-            },
-            sessionId,
-          )
-        ).result.value as { code: string; visible: boolean };
-
-      try {
-        await active.call(
-          "Page.navigate",
-          { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
-          sessionId,
-        );
-        await waitFor("the page to connect", () => relay.connections > connectionsBefore, 5_000);
-        expect(await readCode()).toEqual({ code: "", visible: false });
-        const message = {
-          type: "state",
-          state: "awaiting_confirmation",
-          account: "Fixture account",
-          challenge: { code: "123456", expiresInMs: 120_000 },
-          openPages: 1,
-          handoffSvgPath: "",
-          handoffExpiresInMs: 0,
-          boundAt: null,
-          policy: { revision: 0, allowance: null },
-          mode: "ask_every_time",
-          requests: [],
-        };
-
-        // When: the owner has a fresh confirmation code to read to Grok Bot.
-        const socket = relay.sockets.at(-1)!;
-        socket.send(JSON.stringify(message));
-        await waitFor(
-          "the confirmation code",
-          async () => (await readCode()).code === "123-456",
-          5_000,
-        );
-
-        // Then: its dedicated code display is visible, rather than trapped in a hidden parent.
-        expect((await readCode()).visible).toBe(true);
-
-        // When: both sides have confirmed the connection.
-        socket.send(JSON.stringify({ ...message, state: "active", challenge: null }));
-        await waitFor("the code to clear", async () => (await readCode()).code === "", 5_000);
-
-        // Then: the previous confirmation code is no longer shown.
-        expect((await readCode()).visible).toBe(false);
-      } finally {
-        await active.call("Target.closeTarget", { targetId });
-      }
-    },
-    20_000,
-  );
-
-  test.skipIf(!CHROMIUM)(
     "connects, keeps polling, unlocks through the relay and reconnects without one CSP violation",
     async () => {
       // Given: the real page assets served with the page's strict headers, a server
@@ -360,9 +323,9 @@ describe("the access page in the pinned browser", () => {
         5_000,
       );
 
-      // And: the unlock form is present with the Lock button hidden
+      // And: the unlock form is present with the Disconnect button hidden
       const formPresent = await evaluate(
-        "({ href: location.href, form: !!document.getElementById('unlock-form'), region: !!document.getElementById('unlock-region'), email: !!document.getElementById('unlock-email'), password: !!document.getElementById('unlock-password'), lockHidden: document.getElementById('lock')?.hidden === true, status: document.getElementById('unlock-status')?.textContent ?? '' })",
+        "({ href: location.href, form: !!document.getElementById('unlock-form'), region: !!document.getElementById('unlock-region'), email: !!document.getElementById('unlock-email'), password: !!document.getElementById('unlock-password'), lockHidden: document.getElementById('disconnect')?.hidden === true, status: document.getElementById('unlock-status')?.textContent ?? '' })",
       );
       expect((formPresent.result?.value as { form: boolean }).form).toBe(true);
       expect((formPresent.result?.value as { lockHidden: boolean }).lockHidden).toBe(true);
@@ -462,146 +425,212 @@ describe("the access page in the pinned browser", () => {
   );
 
   test.skipIf(!CHROMIUM)(
-    "renders nothing whose hidden is set, including the unlock form once the room reports the vault unlocked",
+    "login exposes Disconnect and access controls, and Disconnect returns to a reusable login card",
     async () => {
-      // Given: the same stand-in room answering every poll with its fresh state, and a
-      // fresh page target with the error collectors installed before load
+      // Given: the real page, real derivation worker and a synthetic vault sign-in.
       const active = await ensureBrowser();
-      const origin = `http://127.0.0.1:${server!.port}`;
       relay.state = "opened";
       relay.account = null;
+      relay.tokenReply = await tokenResponseFor("browser-test-master", "owner@example.com");
       const connectionsBefore = relay.connections;
       const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
-      const { sessionId } = await active.call("Target.attachToTarget", {
-        targetId,
-        flatten: true,
-      });
+      const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
       await active.call("Page.enable", {}, sessionId);
       await active.call(
         "Page.addScriptToEvaluateOnNewDocument",
         { source: COLLECTORS_SOURCE },
         sessionId,
       );
-      await active.call("Page.navigate", { url: `${origin}${PAGE_PATH}` }, sessionId);
-
       const evaluate = async (expression: string) =>
-        (await active.call(
-          "Runtime.evaluate",
-          { expression, returnByValue: true, awaitPromise: true },
+        (await active.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId))
+          .result.value;
+      const visible = async (id: string) =>
+        (await evaluate(`document.getElementById('${id}').getClientRects().length > 0`)) as boolean;
+      const capture = async (state: string) => {
+        if (process.env.UI_VERIFY !== "1") return;
+        const output = join(import.meta.dir, "../../../.output/ui-review");
+        await mkdir(output, { recursive: true });
+        for (const [name, width, height] of [
+          ["desktop", 1440, 1000],
+          ["mobile", 390, 844],
+        ] as const) {
+          await active.call(
+            "Emulation.setDeviceMetricsOverride",
+            { width, height, deviceScaleFactor: 1, mobile: name === "mobile" },
+            sessionId,
+          );
+          expect(await evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
+          const { cssContentSize } = await active.call("Page.getLayoutMetrics", {}, sessionId);
+          const shot = await active.call(
+            "Page.captureScreenshot",
+            {
+              format: "png",
+              captureBeyondViewport: true,
+              clip: { x: 0, y: 0, width, height: Math.ceil(cssContentSize.height), scale: 1 },
+            },
+            sessionId,
+          );
+          await writeFile(
+            join(output, `account-${state}-${name}.png`),
+            Buffer.from(shot.data, "base64"),
+          );
+        }
+        await active.call(
+          "Emulation.setDeviceMetricsOverride",
+          { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false },
           sessionId,
-        )) as { result?: { value?: unknown } };
+        );
+      };
+      try {
+        await active.call(
+          "Page.navigate",
+          { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
+          sessionId,
+        );
+        await waitFor("the login page socket", () => relay.connections > connectionsBefore, 5_000);
 
-      // One element read the way the browser really renders it: its hidden flag, its
-      // computed display, and the boxes layout gave it.
-      const rendered = (id: string) =>
-        `(() => { const el = document.getElementById('${id}'); return el === null ? null : { hidden: el.hidden, display: getComputedStyle(el).display, boxes: el.getClientRects().length }; })()`;
-      const readElement = async (id: string) =>
-        (await evaluate(rendered(id))).result?.value as {
-          hidden: boolean;
-          display: string;
-          boxes: number;
-        };
+        const fonts = await active.call(
+          "Runtime.evaluate",
+          {
+            awaitPromise: true,
+            returnByValue: true,
+            expression: `(async () => { await document.fonts.ready; await Promise.all(['400 16px "Roboto Condensed"', '700 16px "Roboto Condensed"', '500 16px "Roboto Slab"'].map(face => document.fonts.load(face))); return [...document.fonts].map(face => ({family: face.family, status: face.status})); })()`,
+          },
+          sessionId,
+        );
+        expect(fonts.result.value).toHaveLength(3);
+        expect(
+          fonts.result.value.every((font: { status: string }) => font.status === "loaded"),
+        ).toBe(true);
 
-      // Then: the page's socket reaches the server
-      await waitFor(
-        "the sweep page's socket to connect",
-        () => relay.connections > connectionsBefore,
-        5_000,
-      );
+        // Then: the initial card offers login, without connection or access controls.
+        expect(await visible("unlock-form")).toBe(true);
+        for (const id of [
+          "approvals",
+          "session",
+          "disconnect",
+          "unlock-code-row",
+          "challenge",
+          "renew",
+          "durations",
+          "until-warning",
+          "allowance",
+          "stop-allowance",
+        ])
+          expect(await visible(id), id).toBe(false);
+        expect(
+          await evaluate(
+            "document.getElementById('approve') === null && document.getElementById('lock') === null",
+          ),
+        ).toBe(true);
 
-      // When: every element the page hides — by markup or through its own render code —
-      // is checked as the browser lays it out
-      const sweepIds = [
-        "unlock-code-row",
-        "challenge",
-        "durations",
-        "until-warning",
-        "allowance",
-        "stop-allowance",
-        "approve",
-        "renew",
-        "lock",
-      ];
+        await capture("login");
+        // When: another copy reports connected metadata without unlocking this browser.
+        relay.state = "active";
+        relay.broadcastState();
+        await Bun.sleep(20);
+        expect(await visible("unlock-form")).toBe(true);
+        expect(await visible("approvals")).toBe(false);
+        relay.state = "opened";
+        relay.broadcastState();
 
-      // Then: each is really not rendered: computed display none and zero layout boxes —
-      // no author display rule may beat the hidden attribute anywhere on this page
-      for (const id of sweepIds) {
-        const state = await readElement(id);
-        expect(state.hidden, id).toBe(true);
-        expect(state.display, id).toBe("none");
-        expect(state.boxes, id).toBe(0);
+        for (let cycle = 0; cycle < 2; cycle += 1) {
+          const bindCount = relay.messages.filter(
+            (text) => JSON.parse(text).type === "bind",
+          ).length;
+          // When: the owner logs in on this same page.
+          await evaluate(
+            `(() => { document.getElementById('unlock-email').value = 'owner@example.com'; document.getElementById('unlock-password').value = 'browser-test-master'; document.getElementById('unlock-form').dispatchEvent(new Event('submit', {bubbles:true,cancelable:true})); })()`,
+          );
+          await waitFor(
+            "the locally connected card",
+            async () => await visible("disconnect"),
+            5_000,
+          );
+
+          // Then: login is gone; Disconnect and access controls are visible, with automatic inline verification.
+          expect(await visible("unlock-form")).toBe(false);
+          expect(await visible("approvals")).toBe(true);
+          expect(await evaluate("document.getElementById('unlock-heading').textContent")).toBe(
+            "Bitwarden connected",
+          );
+          expect(await evaluate("document.getElementById('unlock-password').value")).toBe("");
+          await waitFor(
+            "automatic first-pairing confirmation",
+            async () => await visible("challenge"),
+            5_000,
+          );
+          expect(relay.messages.filter((text) => JSON.parse(text).type === "bind").length).toBe(
+            bindCount + 1,
+          );
+          expect(await evaluate("document.getElementById('challenge-code').textContent")).toBe(
+            "123-456",
+          );
+          relay.state = "active";
+          relay.broadcastState();
+          await waitFor(
+            "the old confirmation to disappear",
+            async () => !(await visible("challenge")),
+            5_000,
+          );
+
+          if (cycle === 0) await capture("connected");
+          // When: the owner disconnects during a transport outage on the first cycle.
+          if (cycle === 0) {
+            relay.sockets.at(-1)!.close();
+            await waitFor(
+              "the disconnected transport",
+              async () =>
+                (await evaluate("document.getElementById('connection').textContent")) ===
+                "Reconnecting",
+              5_000,
+            );
+          }
+          const oldRevision = relay.accountRevision;
+          expect(
+            await evaluate(
+              `(() => { document.getElementById('disconnect').click(); return {form:document.getElementById('unlock-form').hidden,access:document.getElementById('approvals').hidden,disconnect:document.getElementById('disconnect').hidden}; })()`,
+            ),
+          ).toEqual({ form: false, access: true, disconnect: true });
+          await waitFor(
+            "the shared account reset",
+            () => relay.accountRevision === oldRevision + 1,
+            5_000,
+          );
+          await waitFor(
+            "the reset snapshot",
+            async () =>
+              (await evaluate("document.getElementById('binding').textContent")) ===
+              "Not connected to Bitwarden yet",
+            5_000,
+          );
+
+          if (cycle === 0) await capture("disconnected");
+          // Then: the old snapshot cannot bring back the connected card or access controls.
+          relay.sockets.at(-1)!.send(
+            JSON.stringify({
+              type: "state",
+              accountRevision: oldRevision,
+              state: "active",
+              account: "old***@example.com",
+            }),
+          );
+          await Bun.sleep(20);
+          expect(await visible("unlock-form")).toBe(true);
+          expect(await visible("approvals")).toBe(false);
+        }
+        expect(
+          await evaluate(
+            "({errors:window.__pageErrors,rejections:window.__unhandledRejections,violations:window.__cspViolations})",
+          ),
+        ).toEqual({ errors: [], rejections: [], violations: [] });
+      } finally {
+        relay.tokenReply = null;
+        relay.state = "opened";
+        await active.call("Target.closeTarget", { targetId });
       }
-
-      // When: the room broadcasts that the vault was unlocked in this browser, the way
-      // the real room answers the page's unlock report
-      relay.state = "unlocked";
-      relay.account = "jo***@example.com";
-      relay.broadcastState();
-
-      // Then: the unlock form and its Unlock button hide through the page's own render
-      // path and are really not rendered, and only the Lock button remains
-      await waitFor(
-        "the unlock form to hide after the unlocked broadcast",
-        async () => (await readElement("unlock-form")).hidden === true,
-        5_000,
-      );
-      for (const id of ["unlock-form", "unlock-button"]) {
-        const state = await readElement(id);
-        expect(state.hidden, id).toBe(true);
-        expect(state.display, id).toBe("none");
-        expect(state.boxes, id).toBe(0);
-      }
-      const lock = await readElement("lock");
-      expect(lock.hidden).toBe(false);
-      expect(lock.boxes).toBeGreaterThan(0);
-      const binding = await evaluate("document.getElementById('binding')?.textContent ?? ''");
-      expect(binding.result?.value).toBe("Bitwarden unlocked as jo***@example.com");
-
-      // And: when the room moves on to active, the Approve button hides through the same
-      // path and is really not rendered, and the form stays gone
-      relay.state = "active";
-      relay.broadcastState();
-      await waitFor(
-        "the Approve button to hide after the active broadcast",
-        async () => (await readElement("approve")).hidden === true,
-        5_000,
-      );
-      const approve = await readElement("approve");
-      expect(approve.display).toBe("none");
-      expect(approve.boxes).toBe(0);
-      expect((await readElement("unlock-form")).boxes).toBe(0);
-
-      // When: the Lock button is pressed, and the stand-in room falls back as the real
-      // room does (an active session suspends)
-      await evaluate("document.getElementById('lock').click()");
-      await waitFor(
-        "the Lock button to hide after the lock fallback",
-        async () => (await readElement("lock")).hidden === true,
-        5_000,
-      );
-      const lockedLock = await readElement("lock");
-      expect(lockedLock.display).toBe("none");
-      expect(lockedLock.boxes).toBe(0);
-
-      // And: when the room reports the session revoked, the whole unlock section hides
-      relay.state = "revoked";
-      relay.broadcastState();
-      await waitFor(
-        "the unlock section to hide on the revoke broadcast",
-        async () => (await readElement("unlock")).hidden === true,
-        5_000,
-      );
-      const section = await readElement("unlock");
-      expect(section.display).toBe("none");
-      expect(section.boxes).toBe(0);
-
-      // And: none of it produced an uncaught error or a content-security-policy violation
-      const final = await evaluate(
-        "({ errors: window.__pageErrors, rejections: window.__unhandledRejections, violations: window.__cspViolations })",
-      );
-      expect(final.result?.value).toEqual({ errors: [], rejections: [], violations: [] });
     },
-    60_000,
+    30_000,
   );
 
   test.skipIf(!CHROMIUM)(

@@ -95,7 +95,7 @@ test("install page describes pairing, unlock and approval with the honest limits
     "The link expires in three minutes",
     "unlock Bitwarden: choose the region",
     "The keys stay in that browser",
-    "Press Approve Grok Bot and read the six-digit code to Grok Bot",
+    "After unlocking, read the six-digit code to Grok Bot",
     "Access active while this page is connected",
     "Choose Disconnect on the page to withdraw access",
   ]) {

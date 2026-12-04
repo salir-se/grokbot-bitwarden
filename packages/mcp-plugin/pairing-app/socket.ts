@@ -14,6 +14,7 @@ import { type SessionChallenge, type SessionState, sessionView } from "./view-mo
 
 interface StateMessage {
   type: "state";
+  accountRevision?: number;
   openPages: number;
   handoffSvgPath: string;
   handoffExpiresInMs: number;
@@ -37,9 +38,7 @@ const APPROVALS_DB = "gbb-access-approvals";
 export interface PairingPageElements {
   binding: Element | null;
   code: Element | null;
-  approve: HTMLButtonElement | null;
   renew: HTMLButtonElement | null;
-  disconnect: HTMLButtonElement | null;
   pages: Element | null;
   handoff: HTMLImageElement | null;
   status: Element | null;
@@ -142,6 +141,9 @@ function storePolicy(policy: unknown): void {
 export function startPairingPage(browser?: Window): {
   notifyBitwardenUnlocked(label: string): void;
   notifyBitwardenLocked(): void;
+  canConnect(): boolean;
+  disconnectBitwarden(): void;
+  onAccountReset(listener: () => void): void;
   onState(listener: (state: SessionState) => void): void;
   stop(): void;
 } {
@@ -187,9 +189,7 @@ export function startPairingPage(browser?: Window): {
   const elements: PairingPageElements = {
     binding: host.element("binding"),
     code: host.element("challenge-code"),
-    approve: host.element("approve") as HTMLButtonElement | null,
     renew: host.element("renew") as HTMLButtonElement | null,
-    disconnect: host.element("disconnect") as HTMLButtonElement | null,
     pages: host.element("pages"),
     handoff: host.element("handoff") as HTMLImageElement | null,
     status: host.element("connection"),
@@ -209,6 +209,11 @@ export function startPairingPage(browser?: Window): {
   let retryTimer: number | null = null;
   let stopped = false;
   let lastState: SessionState = "opened";
+  let accountRevision = 0;
+  let startBinding = false;
+  let pendingReset: number | null = null;
+  let pendingUnlock: string | null = null;
+  const resetListeners = new Set<() => void>();
   /** The code this page already showed; later messages may omit it. */
   let shownChallenge: SessionChallenge | null = null;
   /** The mode the server last reported; radio buttons follow it only when it changes. */
@@ -221,8 +226,10 @@ export function startPairingPage(browser?: Window): {
     if (elements.status) elements.status.textContent = text;
   }
 
-  function send(message: unknown): void {
-    if (socket && socket.readyState === 1) socket.send(JSON.stringify(message));
+  function send(message: unknown): boolean {
+    if (!socket || socket.readyState !== 1) return false;
+    socket.send(JSON.stringify({ ...(message as Record<string, unknown>), accountRevision }));
+    return true;
   }
 
   /** Renders one list item of pending requests, with Approve and Deny for the owner. */
@@ -315,9 +322,7 @@ export function startPairingPage(browser?: Window): {
       elements.code.textContent = view.code ?? "";
       if (elements.code.parentElement) elements.code.parentElement.hidden = view.code === null;
     }
-    if (elements.approve) elements.approve.hidden = !view.showApprove;
     if (elements.renew) elements.renew.hidden = !view.showRenew;
-    if (elements.disconnect) elements.disconnect.hidden = !view.showDisconnect;
     if (elements.pages) elements.pages.textContent = String(message.openPages);
     if (
       elements.handoff &&
@@ -327,6 +332,10 @@ export function startPairingPage(browser?: Window): {
       elements.handoff.setAttribute("src", message.handoffSvgPath);
     }
     renderApprovals(message);
+    if (message.state === "unlocked" && startBinding) {
+      startBinding = false;
+      send({ type: "bind" });
+    } else if (message.state === "active") startBinding = false;
   }
 
   function receive(raw: unknown): void {
@@ -337,8 +346,31 @@ export function startPairingPage(browser?: Window): {
       return;
     }
     if (!message || message.type !== "state") return;
+    const revision = message.accountRevision ?? 0;
+    if (!Number.isSafeInteger(revision) || revision < accountRevision) return;
+    if (revision > accountRevision) {
+      accountRevision = revision;
+      startBinding = false;
+      pendingUnlock = null;
+      shownChallenge = null;
+      if (pendingReset !== null && revision > pendingReset) pendingReset = null;
+      for (const listener of resetListeners) listener();
+    }
+    if (message.state === "revoked") {
+      pendingReset = null;
+      pendingUnlock = null;
+      startBinding = false;
+      render(message);
+      stop();
+      return;
+    }
+    if (pendingReset !== null) {
+      send({ type: "account.disconnect" });
+      return;
+    }
+    if (pendingUnlock !== null && send({ type: "unlocked", account: { label: pendingUnlock } }))
+      pendingUnlock = null;
     render(message);
-    if (message.state === "revoked") stop();
   }
 
   function connect(): void {
@@ -348,8 +380,15 @@ export function startPairingPage(browser?: Window): {
       showStatus("Connected");
       // Offer what this browser kept before the first poll, so a reload restores the
       // owner's allowance with its original expiry.
+      const revisionAtConnect = accountRevision;
       void loadStoredPolicy().then((policy) => {
-        if (policy !== null && policy !== undefined) send({ type: "policy.sync", policy });
+        if (
+          pendingReset === null &&
+          accountRevision === revisionAtConnect &&
+          policy !== null &&
+          policy !== undefined
+        )
+          send({ type: "policy.sync", policy });
       });
       const poll = () => {
         if (!socket || socket.readyState !== 1) return;
@@ -362,27 +401,15 @@ export function startPairingPage(browser?: Window): {
     socket.onclose = () => {
       if (pollTimer !== null) host.clearTimeout(pollTimer);
       if (stopped) return;
+      for (const listener of stateListeners) listener(lastState);
       showStatus(lastState === "revoked" ? "Disconnected" : "Reconnecting");
       retryTimer = host.setTimeout(connect, RETRY_MS);
     };
     socket.onerror = () => socket?.close();
   }
 
-  if (elements.approve) {
-    elements.approve.addEventListener("click", () => send({ type: "bind" }));
-  }
   if (elements.renew) {
-    // The same message the Approve press sends: the room voids the current challenge,
-    // expired, exhausted or still valid, and issues a fresh code for two more minutes.
     elements.renew.addEventListener("click", () => send({ type: "bind" }));
-  }
-  if (elements.disconnect) {
-    elements.disconnect.addEventListener("click", () => {
-      const agreed = host.confirm(
-        "Disconnect Grok Bot from Bitwarden? This page cannot be used again afterwards.",
-      );
-      if (agreed) send({ type: "disconnect" });
-    });
   }
   if (elements.modeAsk) {
     elements.modeAsk.addEventListener("change", () => {
@@ -438,6 +465,13 @@ export function startPairingPage(browser?: Window): {
     });
   }
 
+  function stop(): void {
+    stopped = true;
+    if (pollTimer !== null) host.clearTimeout(pollTimer);
+    if (retryTimer !== null) host.clearTimeout(retryTimer);
+    socket?.close();
+  }
+
   connect();
 
   return {
@@ -447,7 +481,9 @@ export function startPairingPage(browser?: Window): {
      * nothing can pretend to unlock today.
      */
     notifyBitwardenUnlocked(label: string): void {
-      send({ type: "unlocked", account: { label } });
+      startBinding = true;
+      pendingUnlock = label;
+      if (send({ type: "unlocked", account: { label } })) pendingUnlock = null;
     },
     /**
      * Tells the room that Bitwarden is locked in this browser again (the unlock work
@@ -456,17 +492,27 @@ export function startPairingPage(browser?: Window): {
      * suspends; other states change nothing.
      */
     notifyBitwardenLocked(): void {
+      pendingUnlock = null;
+      startBinding = false;
       send({ type: "lock" });
+    },
+    canConnect(): boolean {
+      return !stopped && pendingReset === null && socket?.readyState === 1;
+    },
+    disconnectBitwarden(): void {
+      startBinding = false;
+      pendingUnlock = null;
+      pendingReset = accountRevision;
+      shownChallenge = null;
+      send({ type: "account.disconnect" });
+    },
+    onAccountReset(listener: () => void): void {
+      resetListeners.add(listener);
     },
     /** Follows the room's session state; the unlock area renders from it. */
     onState(listener: (state: SessionState) => void): void {
       stateListeners.add(listener);
     },
-    stop(): void {
-      stopped = true;
-      if (pollTimer !== null) host.clearTimeout(pollTimer);
-      if (retryTimer !== null) host.clearTimeout(retryTimer);
-      socket?.close();
-    },
+    stop,
   };
 }

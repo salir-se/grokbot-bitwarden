@@ -34,3 +34,6 @@ bun run verify
 ```
 
 The hosted artifact is written under `.output/hosted-extension/`. It truthfully reports protected filling unavailable. No deployment, Chrome Web Store submission, real-vault connection, or activation is authorized by this checkpoint.
+
+
+Account-card refinement: local login immediately transitions to Disconnect and reveals access controls; Disconnect clears source keys and shared account/binding/approval state and returns to login. A persisted account revision fences stale tabs and hibernation, and queued reset intent survives reconnect. First verification now starts automatically and remains inline; no extra Lock or Connect action is shown.

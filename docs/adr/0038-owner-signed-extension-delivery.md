@@ -91,6 +91,16 @@ Website passkeys use WebAuthn requests and assertions, never a form-field value.
 - Qualify website-passkey assertions separately, preserving genuine user-presence/verification and counters.
 - Add supported organization/cipher-key profiles without weakening current refusal behavior.
 
+## Account card refinement selected by the owner
+
+The access page uses login → Disconnect → login as its two steady account states. Local key custody controls the presentation: successful local unlock immediately reveals Disconnect and the access-control card, while a room snapshot alone cannot reveal those controls. Initial connection verification starts automatically and its human-read code stays inline.
+
+The account-card action sends `account.disconnect`, distinct from terminal `disconnect` and page-close `lock`. It clears binding, identity label, challenge, allowances and requests while retaining the reusable page. A persisted `accountRevision` fences old page commands and snapshots and invalidates every current source generation. Missing revision denotes legacy zero; malformed persisted revisions fail closed. Reset intent survives transport reconnection, and the next login waits until it is acknowledged. Terminal revocation cannot be undone by this action.
+
+This owner-selected interaction refines the older separate Lock / Approve / terminal Disconnect presentation; the accepted historical decisions retain their original text. Website credential release and receiver qualification boundaries remain unchanged.
+
+The owner additionally requested distinctive typography: bundled Apache-2.0 Roboto Slab display and Roboto Condensed text faces replace installed-font defaults. The public assets retain source/output hashes and complete notices, and both page builds serve the same bytes from their own origin under the existing CSP boundary.
+
 ## Related Decisions
 
 - [Restricted extension custody and opaque controller](0016-extension-backed-approved-item-autofill.md) defines the destination secret boundary.

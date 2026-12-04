@@ -25,3 +25,5 @@ The site is a root workspace member, so one root install provides its React depe
 `smoke.test.tsx` and `worker.test.ts` in the tooling layer of the repository test pyramid.
 
 The smoke test renders the page with Bun and React, bundles the browser script with `Bun.build`, and checks the Grok Bot block, the CLI block, the canonical URL, and the answer-engine files.
+
+The install build vendors the shared page fonts under `/fonts/` with their full Apache-2.0 notices. Roboto Slab headings and Roboto Condensed text load from this origin, with system fallbacks; no runtime Google Fonts request is made. The companion serves identical bytes for its access page.

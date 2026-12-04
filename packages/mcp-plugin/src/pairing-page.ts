@@ -1,3 +1,4 @@
+import { PAIRING_KDF_WORKER_SCRIPT } from "./kdf-worker.bundle.ts";
 /**
  * Server-rendered HTML for the anonymous access page and its notices.
  *
@@ -5,8 +6,7 @@
  * code, styles, images and sockets from this origin only, and carries no inline script or
  * style. It uses anonymous session-secret mode and has no Bitwarden passkey (ADR-032).
  */
-
-import { PAIRING_KDF_WORKER_SCRIPT } from "./kdf-worker.bundle.ts";
+import { PAGE_FONT_NOTICE, PAGE_FONTS, pageFontCss } from "./page-fonts.ts";
 import { PAIRING_APP_SCRIPT } from "./pairing-app.bundle.ts";
 
 /**
@@ -24,7 +24,7 @@ export const ACCESS_PAGE_HEADERS: Readonly<Record<string, string>> = {
   // the browser shows escaped source instead of the page.
   "content-type": "text/html; charset=utf-8",
   "content-security-policy":
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -47,7 +47,10 @@ export const ACCESS_PAGE_SCRIPT = PAIRING_APP_SCRIPT;
  */
 export const ACCESS_PAGE_KDF_WORKER_SCRIPT = PAIRING_KDF_WORKER_SCRIPT;
 
-export const ACCESS_PAGE_STYLE = `:root { color-scheme: light; --paper: #f3f6f9; --surface: #fff; --ink: #0a171f; --muted: #555d6b; --line: #d8e2eb; --accent: #175ddc; --tint: #edf3ff; font-family: "Inter", "Segoe UI", system-ui, sans-serif; line-height: 1.65; color: var(--ink); background: var(--paper); font-synthesis: none; }
+export const ACCESS_PAGE_STYLE =
+  pageFontCss("/pair/fonts") +
+  `
+:root { color-scheme: light; --paper: #f3f6f9; --surface: #fff; --ink: #0a171f; --muted: #555d6b; --line: #d8e2eb; --accent: #175ddc; --tint: #edf3ff; font-family: "Roboto Condensed", "Arial Narrow", sans-serif; line-height: 1.65; color: var(--ink); background: var(--paper); font-synthesis: none; }
 * { box-sizing: border-box; }
 [hidden] {
   display: none !important;
@@ -64,8 +67,8 @@ a { color: var(--accent); text-underline-offset: .2em; }
 .access-layout { display: grid; grid-template-columns: 18rem minmax(0, 1fr); align-items: start; gap: 2rem; padding: 3rem 0; }
 .access-heading { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; align-items: start; column-gap: 2rem; position: relative; isolation: isolate; overflow: hidden; border-radius: 1rem; padding: 2rem; color: #fff; background: #175ddc; }
 .eyebrow { margin: 0 0 .65rem; color: var(--accent); font-size: .67rem; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }
-h1 { color: #0c3276; margin: 0 0 .8rem; font-size: clamp(2.4rem, 5vw, 3.2rem); font-weight: 650; line-height: 1.1; letter-spacing: -.055em; }
-h2 { margin: 0 0 .8rem; font-size: 1.2rem; font-weight: 650; line-height: 1.35; letter-spacing: -.025em; }
+h1 { font-family: "Roboto Slab", Georgia, serif; color: #0c3276; margin: 0 0 .8rem; font-size: clamp(2.4rem, 5vw, 3.2rem); font-weight: 650; line-height: 1.1; letter-spacing: -.035em; }
+h2 { font-family: "Roboto Slab", Georgia, serif; margin: 0 0 .8rem; font-size: 1.2rem; font-weight: 650; line-height: 1.35; letter-spacing: -.025em; }
 h3 { margin: 1.6rem 0 .7rem; font-size: .87rem; font-weight: 650; }
 p { margin: 0 0 1rem; }
 .intro-copy { max-width: 42rem; color: var(--muted); font-size: .88rem; }
@@ -85,10 +88,10 @@ p { margin: 0 0 1rem; }
 .control-stack { display: grid; min-width: 0; gap: 1.25rem; }
 .control-stack > section { border: 1px solid var(--line); border-radius: .9rem; padding: 1.65rem; background: var(--surface); }
 .section-step { margin: 0 0 .55rem; color: var(--accent); font-size: .66rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
-#unlock-copy, #unlock-note, #approvals > p, #binding { color: var(--muted); font-size: .82rem; }
+#unlock-copy, #unlock-note, #approvals > p, #binding { color: var(--muted); font-size: .95rem; }
 #unlock-note { padding-left: .9rem; border-left: 2px solid var(--line); }
 #unlock form { display: grid; grid-template-columns: 1fr; gap: 1rem; margin: 1.4rem 0 .7rem; max-width: 32rem; margin-inline: auto; }
-#unlock form > label { display: grid; gap: .4rem; color: var(--ink); font-size: .77rem; font-weight: 550; }
+#unlock form > label { display: grid; gap: .4rem; color: var(--ink); font-size: .9rem; font-weight: 550; }
 #unlock form > label:nth-child(3), #unlock-button { grid-column: 1 / -1; }
 #unlock input, #unlock select { width: 100%; min-width: 0; min-height: 2.9rem; padding: .7rem .8rem; border: 1px solid #aeb5bf; border-radius: .5rem; color: var(--ink); background: #fafbfd; font: inherit; font-size: .85rem; }
 #unlock input:hover, #unlock select:hover { border-color: var(--accent); }
@@ -105,14 +108,13 @@ button { display: inline-flex; justify-content: center; align-items: center; min
 button:hover { filter: brightness(1.12); }
 button:disabled { opacity: .6; cursor: wait; }
 #unlock-button { margin-top: .2rem; border-radius: .5rem; }
-#lock, #renew { margin-top: .8rem; border-color: var(--line); color: var(--ink); background: var(--surface); }
+#renew { margin-top: .8rem; border-color: var(--line); color: var(--ink); background: var(--surface); }
 #disconnect, #stop-allowance { margin-top: .5rem; border-color: #edbdc5; color: #a12233; background: #fff5f5; }
-#approve { margin-top: .7rem; }
 #challenge { margin: .8rem 0; padding: 1rem; border-radius: .6rem; background: var(--tint); font-size: .85rem; }
 #challenge-code { margin-left: .5rem; color: var(--accent); font-family: ui-monospace, monospace; font-size: 1.8rem; font-weight: 650; letter-spacing: .13em; }
 #approvals fieldset { display: grid; gap: .65rem; margin: 1.3rem 0 0; border: 0; padding: 0; }
 #approvals legend { margin-bottom: .7rem; color: var(--muted); font-size: .75rem; }
-#approvals label { display: flex; align-items: center; gap: .65rem; min-height: 3rem; border: 1px solid var(--line); border-radius: .5rem; padding: .7rem .85rem; font-size: .83rem; cursor: pointer; }
+#approvals label { display: flex; align-items: center; gap: .65rem; min-height: 3rem; border: 1px solid var(--line); border-radius: .5rem; padding: .7rem .85rem; font-size: .95rem; cursor: pointer; }
 #approvals label:has(input:checked) { border-color: var(--accent); background: var(--tint); }
 #approvals input[type="radio"] { flex-shrink: 0; width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
 #durations { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; padding-left: 1.2rem; }
@@ -134,7 +136,7 @@ footer p { margin: 0; }
 .notice p { color: var(--muted); }
 .access-heading::before { position: absolute; z-index: -1; right: -7rem; bottom: -22rem; width: 43rem; height: 43rem; border-radius: 50%; background: #0c3276; box-shadow: 0 0 0 6rem #0c327626; opacity: .35; content: ""; }
 .access-heading > div:first-child { max-width: 38rem; }
-.access-heading h1 { color: #fff; font-weight: 500; }
+.access-heading h1 { font-family: "Roboto Slab", Georgia, serif; color: #fff; font-weight: 500; }
 .access-heading .eyebrow, .access-heading .intro-copy, .access-heading .page-status { color: #fff; }
 .access-heading .intro-copy { opacity: .85; }
 .access-heading .mode { margin-top: 1rem; border-left-color: #ffffff70; color: #fff; background: #ffffff13; }
@@ -228,9 +230,9 @@ export function accessPage(): Response {
 <header class="access-heading"><div><p class="eyebrow">You decide what happens next</p><h1>Access page</h1><p class="intro-copy">This browser stores the page address locally and keeps a live connection open.</p></div><div class="page-status"><span>Page connection</span><p id="connection" role="status">Connecting</p></div><svg class="access-illustration" viewBox="0 0 160 110" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="47" height="87" rx="9"/><path d="M25 21h15M25 84h15"/><rect x="70" y="30" width="80" height="59" rx="7"/><path d="M70 46h80M100 89v11m-14 0h29M56 59h14"/><rect x="96" y="58" width="27" height="20" rx="3"/><path d="M102 58v-5a8 8 0 0 1 15 0v5"/></svg><p class="mode">This page uses anonymous session-secret mode. Anyone who has its address can open it.</p></header>
 <aside class="handoff-card" aria-labelledby="handoff-heading"><p class="eyebrow">On another device</p><h2 id="handoff-heading">Keep your access page close.</h2><p>Scan the code below with another browser. It changes often.</p><div class="qr-frame"><img id="handoff" alt="Code for another browser" width="240" height="240"></div><p class="copy-count">Open copies: <span id="pages">1</span></p><p class="private-note">The page address stays on this screen only, in the address bar. Keep it private.</p></aside>
 <div class="control-stack">
-<section id="unlock"><div class="unlock-heading"><svg class="section-art" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="6" y="6" width="36" height="34" rx="6"/><rect x="11" y="11" width="25" height="24" rx="3"/><circle cx="23" cy="23" r="6"/><path d="M23 14v3m0 12v3m-9-9h3m12 0h3m-15-6 2 2m8 8 2 2m0-12-2 2m-8 8-2 2M12 40v3h6v-3m13 0v3h6v-3"/></svg><p class="section-step">01 / Your vault, on this device</p><h2>Unlock Bitwarden</h2></div><p id="unlock-copy">Type your Bitwarden master password to unlock your vault in this browser. The password and the vault keys stay in this page's memory: nothing is stored on this site or in this browser, and the keys are wiped when you press Lock Bitwarden, disconnect, or close the page. Unlocking a suspended session resumes the connection. Classic accounts with authenticator-app or e-mail second factors work; other sign-in types are refused.</p><p id="unlock-note">Opening this page alone still does not finish pairing, and a Bitwarden passkey is not available here.</p><form id="unlock-form" autocomplete="off"><label>Region<select id="unlock-region" autocomplete="off"><option value="us">Bitwarden US (bitwarden.com)</option><option value="eu">Bitwarden EU (bitwarden.eu)</option></select></label><label>E-mail<input id="unlock-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><label>Master password<input id="unlock-password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><button id="unlock-button" type="submit">Unlock Bitwarden</button></form><p id="unlock-code-row" hidden><label id="unlock-code-label" for="unlock-code">Code</label> <input id="unlock-code" type="text" autocomplete="off" inputmode="numeric"> <button id="unlock-continue" type="button">Continue</button></p><p id="unlock-status" role="status"></p><button id="lock" type="button" hidden>Lock Bitwarden</button></section>
-<section id="session"><p class="section-step">02 / Confirm both sides</p><h2>Bitwarden connection</h2><p id="binding">Not connected to Bitwarden yet</p><p id="challenge" hidden>Code: <span id="challenge-code"></span></p><button id="approve" type="button" hidden>Approve Grok Bot</button><button id="renew" type="button" hidden>Show a new code</button><button id="disconnect" type="button">Disconnect</button></section>
-<section id="approvals"><p class="section-step">03 / Stay in control</p><h2>Approvals</h2><p>Choose when this page should ask you before Grok Bot uses a login. An allowance only skips asking you here; it never signs anything in and never releases a credential.</p><fieldset><legend>Approval mode</legend><label><input type="radio" name="approval-mode" id="mode-ask" checked> Ask me every time</label><label><input type="radio" name="approval-mode" id="mode-timed"> Allow everything for a while</label><span id="durations" hidden><label><input type="radio" name="approval-duration" id="duration-10-minutes"> 10 minutes</label><label><input type="radio" name="approval-duration" id="duration-1-hour"> 1 hour</label><label><input type="radio" name="approval-duration" id="duration-1-day"> 1 day</label></span><label><input type="radio" name="approval-mode" id="mode-until"> Allow everything until I disconnect</label><p id="until-warning" hidden>Danger: until disconnect has no timer. It stays on until you stop it here or press Disconnect.</p></fieldset><p id="allowance" hidden></p><button id="stop-allowance" type="button" hidden>Stop allowing</button><h3>Needs your decision</h3><ul id="request-list"></ul><p class="empty-note">No requests waiting. New requests will appear here.</p><h3>Activity</h3><ul id="activity-list"></ul><p class="empty-note">No decisions yet. Approved and denied requests will appear here.</p><p class="unavailable">A decision here records your choice only. Nothing is looked up in Bitwarden, released, or delivered, and no entry here means anyone signed in anywhere.</p></section>
+<section id="unlock"><div class="unlock-heading"><svg class="section-art" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="6" y="6" width="36" height="34" rx="6"/><rect x="11" y="11" width="25" height="24" rx="3"/><circle cx="23" cy="23" r="6"/><path d="M23 14v3m0 12v3m-9-9h3m12 0h3m-15-6 2 2m8 8 2 2m0-12-2 2m-8 8-2 2M12 40v3h6v-3m13 0v3h6v-3"/></svg><p class="section-step">Your vault, on this device</p><h2 id="unlock-heading">Connect Bitwarden</h2></div><p id="unlock-copy">Type your Bitwarden master password to unlock your vault in this browser. The password and the vault keys stay in this page's memory: nothing is stored on this site or in this browser, and the keys are wiped when you disconnect or close the page. Unlocking a suspended session resumes the connection. Classic accounts with authenticator-app or e-mail second factors work; other sign-in types are refused.</p><p id="unlock-note">Unlocking starts connection verification with Grok Bot. A Bitwarden passkey is not available here.</p><form id="unlock-form" autocomplete="off"><label>Region<select id="unlock-region" autocomplete="off"><option value="us">Bitwarden US (bitwarden.com)</option><option value="eu">Bitwarden EU (bitwarden.eu)</option></select></label><label>E-mail<input id="unlock-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><label>Master password<input id="unlock-password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><button id="unlock-button" type="submit">Unlock Bitwarden</button></form><p id="unlock-code-row" hidden><label id="unlock-code-label" for="unlock-code">Code</label> <input id="unlock-code" type="text" autocomplete="off" inputmode="numeric"> <button id="unlock-continue" type="button">Continue</button></p><p id="unlock-status" role="status"></p><button id="disconnect" type="button" hidden>Disconnect</button>
+<div id="session" hidden><p id="binding">Not connected to Bitwarden yet</p><p id="challenge" hidden>Code: <span id="challenge-code"></span></p><button id="renew" type="button" hidden>Show a new code</button></div></section>
+<section id="approvals" hidden><p class="section-step">Stay in control</p><h2>Approvals</h2><p>Choose when this page should ask you before Grok Bot uses a login. An allowance only skips asking you here; it never signs anything in and never releases a credential.</p><fieldset><legend>Approval mode</legend><label><input type="radio" name="approval-mode" id="mode-ask" checked> Ask me every time</label><label><input type="radio" name="approval-mode" id="mode-timed"> Allow everything for a while</label><span id="durations" hidden><label><input type="radio" name="approval-duration" id="duration-10-minutes"> 10 minutes</label><label><input type="radio" name="approval-duration" id="duration-1-hour"> 1 hour</label><label><input type="radio" name="approval-duration" id="duration-1-day"> 1 day</label></span><label><input type="radio" name="approval-mode" id="mode-until"> Allow everything until I disconnect</label><p id="until-warning" hidden>Danger: until disconnect has no timer. It stays on until you stop it here or press Disconnect.</p></fieldset><p id="allowance" hidden></p><button id="stop-allowance" type="button" hidden>Stop allowing</button><h3>Needs your decision</h3><ul id="request-list"></ul><p class="empty-note">No requests waiting. New requests will appear here.</p><h3>Activity</h3><ul id="activity-list"></ul><p class="empty-note">No decisions yet. Approved and denied requests will appear here.</p><p class="unavailable">A decision here records your choice only. Nothing is looked up in Bitwarden, released, or delivered, and no entry here means anyone signed in anywhere.</p></section>
 </div></main>`,
     200,
     true,
@@ -249,6 +251,14 @@ export function noticePage(status: 404 | 410 | 426, heading: string, text: strin
 
 /** The page's own script and stylesheet, or null for any other path. */
 export function pairingAsset(pathname: string): Response | null {
+  const font = PAGE_FONTS.find((font) => pathname === `/pair/fonts/${font.file}`);
+  if (font || pathname === "/pair/fonts/NOTICE.txt")
+    return new Response(font?.bytes ?? PAGE_FONT_NOTICE, {
+      headers: {
+        ...ACCESS_PAGE_HEADERS,
+        "content-type": font ? "font/woff2" : "text/plain; charset=utf-8",
+      },
+    });
   if (!Object.hasOwn(ASSETS, pathname)) return null;
   const asset = ASSETS[pathname]!;
   return new Response(asset.body, {
