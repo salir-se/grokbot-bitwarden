@@ -503,6 +503,17 @@ describe("the access page in the pinned browser", () => {
           fonts.result.value.every((font: { status: string }) => font.status === "loaded"),
         ).toBe(true);
 
+        // Then: support is offered as a readable yellow coffee button with the same destination.
+        const coffee = await evaluate(
+          `(() => {const a=document.querySelector('a.coffee-button');if(!a)return null;const style=getComputedStyle(a);return {background:style.backgroundColor,color:style.color,height:a.getBoundingClientRect().height,href:a.href};})()`,
+        );
+        expect(coffee).toMatchObject({
+          background: "rgb(255, 221, 0)",
+          color: "rgb(0, 0, 0)",
+          href: "https://buymeacoffee.com/salir",
+        });
+        expect(coffee.height).toBeGreaterThanOrEqual(44);
+
         // Then: the initial card offers login, without connection or access controls.
         expect(await visible("unlock-form")).toBe(true);
         for (const id of [

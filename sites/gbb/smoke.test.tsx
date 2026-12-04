@@ -63,6 +63,7 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   expect(COFFEE_LABEL).toBe("Buy me a coffee");
   expect(html).toContain(`href="${COFFEE_URL}"`);
   expect(html).toContain(COFFEE_LABEL);
+  expect(html).toContain('class="coffee-button"');
   expect(html).toContain('rel="noreferrer noopener"');
 
   // And: answer engines get the same facts in plain text

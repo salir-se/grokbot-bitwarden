@@ -1,3 +1,4 @@
+import { COFFEE_BUTTON_STYLE } from "./coffee-button.ts";
 import { PAIRING_KDF_WORKER_SCRIPT } from "./kdf-worker.bundle.ts";
 /**
  * Server-rendered HTML for the anonymous access page and its notices.
@@ -49,6 +50,7 @@ export const ACCESS_PAGE_KDF_WORKER_SCRIPT = PAIRING_KDF_WORKER_SCRIPT;
 
 export const ACCESS_PAGE_STYLE =
   pageFontCss("/pair/fonts") +
+  COFFEE_BUTTON_STYLE +
   `
 :root { color-scheme: light; --paper: #f3f6f9; --surface: #fff; --ink: #0a171f; --muted: #555d6b; --line: #d8e2eb; --accent: #175ddc; --tint: #edf3ff; font-family: "Roboto Condensed", "Arial Narrow", sans-serif; line-height: 1.65; color: var(--ink); background: var(--paper); font-synthesis: none; }
 * { box-sizing: border-box; }
@@ -199,7 +201,7 @@ const ASSETS: Readonly<Record<string, PageAsset>> = {
 };
 
 const COFFEE_LINK =
-  '<footer><p>Grokbot Bitwarden · Owner access</p><a href="https://buymeacoffee.com/salir" rel="noreferrer noopener">Buy me a coffee</a></footer>';
+  '<footer><p>Grokbot Bitwarden · Owner access</p><a class="coffee-button" href="https://buymeacoffee.com/salir" rel="noreferrer noopener"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-2 17H7L5 8Z" fill="#fff"/><path d="m4 4-1 4h18l-1-4H4Zm3-3h10l2 3H5l2-3Z" fill="#fff"/><path d="m6 12 1 9h10l1-9H6Z" fill="#ffdd00"/></svg><span>Buy me a coffee</span></a></footer>';
 const STYLE_SHEET = '<link rel="stylesheet" href="/pair/app.css">';
 const PAGE_SCRIPT = '<script src="/pair/app.js" defer></script>';
 

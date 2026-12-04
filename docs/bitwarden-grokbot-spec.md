@@ -546,6 +546,9 @@ The public install page is [https://gbb.salir.one](https://gbb.salir.one). It is
 
 Because Bitwarden Cloud's CORS allow-list rejects our page's origin, the access page reaches the Bitwarden cloud servers only through the Worker's fixed vault relay — three allow-listed calls to the US and EU regions under a closed header policy, best-effort per-address limits, and no storage, logging, or retries — as the owner approved in [ADR-034](adr/0034-narrow-vault-relay-for-the-access-page.md); the master password and vault keys stay in the owner's browser, and if Bitwarden ever admits our origin the relay is retired for the direct path.
 
+
+The install and access page support links use a yellow Buy Me a Coffee button with black text and a decorative cup, preserving the existing destination and keyboard focus without a third-party widget.
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -854,6 +857,7 @@ Status: owner-selected implementation roadmap; live Grok Bot activation remains 
 | --- | --- | --- |
 | WEB-06 | When the install or access page renders, it SHALL use the owner-selected Bitwarden blue/white visual language while identifying this product separately and preserving supported controls and capability explanations. | AC-39.1 |
 | WEB-07 | When either page renders at a 390-pixel viewport, it SHALL retain usable controls and readable content without document-level horizontal overflow. | AC-39.2 |
+| WEB-10 | When the support link renders on either page, it SHALL use a yellow button with black text and decorative coffee icon, preserve its destination and accessible label, and expose keyboard focus without third-party scripts. | AC-39.5 |
 | WEB-09 | When either page renders, it SHALL load the bundled display and text typefaces from its own origin, retain their permissive license notices, and preserve readable fallbacks without an external font service. | AC-39.4 |
 | WEB-08 | When a binding code is available, the access page SHALL show the code prominently; when no code is available, it SHALL hide the empty display without hiding a later code permanently. | AC-39.3 |
 
@@ -1348,6 +1352,8 @@ As a Vault Owner, I recognize the Bitwarden visual language, can follow setup, u
 - AC-39.3 Given a confirmation challenge arriving after page load, When the state updates, Then the six-digit display becomes visible; empty code placeholders remain hidden.
 
 - AC-39.4 Given the built install and access pages, When fonts load, Then real Chromium loads the bundled Roboto Slab and Roboto Condensed faces without CSP violations or horizontal mobile overflow, both deployments deliver matching pinned WOFF2 bytes and notices, and no external font service is requested.
+
+- AC-39.5 Given either public page, When its support footer renders, Then Buy me a coffee appears as a yellow button with black text, a decorative cup and visible keyboard focus, retains the existing destination, and remains usable on mobile without loading a third-party widget.
 
 ## US-40 Connect and disconnect Bitwarden with one account card [M]
 

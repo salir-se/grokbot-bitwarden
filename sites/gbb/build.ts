@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { COFFEE_BUTTON_STYLE } from "../../packages/mcp-plugin/src/coffee-button.ts";
 import {
   PAGE_FONT_NOTICE,
   PAGE_FONTS,
@@ -157,7 +158,8 @@ export async function buildSite() {
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Facts for answer engines">
   <script type="application/ld+json">${jsonForHtml(structuredData())}</script>
   <style>${pageFontCss("/fonts")}
-${css}</style>
+${css}
+${COFFEE_BUTTON_STYLE}</style>
 </head>
 <body>
   <div id="root">${rendered}</div>

@@ -173,8 +173,22 @@ export function InstallPage() {
       </main>
       <footer>
         <p className="origin">{SITE_ORIGIN}</p>
-        <a href={COFFEE_URL} rel="noreferrer noopener">
-          {COFFEE_LABEL}
+        <a className="coffee-button" href={COFFEE_URL} rel="noreferrer noopener">
+          <svg
+            aria-hidden="true"
+            focusable="false"
+            viewBox="0 0 24 28"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M5 8h14l-2 17H7L5 8Z" fill="#fff" />
+            <path d="m4 4-1 4h18l-1-4H4Zm3-3h10l2 3H5l2-3Z" fill="#fff" />
+            <path d="m6 12 1 9h10l1-9H6Z" fill="#ffdd00" />
+          </svg>
+          <span>{COFFEE_LABEL}</span>
         </a>
       </footer>
     </>

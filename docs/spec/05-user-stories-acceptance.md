@@ -476,6 +476,8 @@ As a Vault Owner, I recognize the Bitwarden visual language, can follow setup, u
 
 - AC-39.4 Given the built install and access pages, When fonts load, Then real Chromium loads the bundled Roboto Slab and Roboto Condensed faces without CSP violations or horizontal mobile overflow, both deployments deliver matching pinned WOFF2 bytes and notices, and no external font service is requested.
 
+- AC-39.5 Given either public page, When its support footer renders, Then Buy me a coffee appears as a yellow button with black text, a decorative cup and visible keyboard focus, retains the existing destination, and remains usable on mobile without loading a third-party widget.
+
 ## US-40 Connect and disconnect Bitwarden with one account card [M]
 
 As a Vault Owner, I use login and Disconnect as the two account states. Access controls appear only after this browser successfully unlocks Bitwarden; Disconnect restores login on the same page.

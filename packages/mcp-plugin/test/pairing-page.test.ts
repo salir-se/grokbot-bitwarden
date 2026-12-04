@@ -33,6 +33,7 @@ describe("anonymous access page", () => {
       expect(body).toContain(text);
     }
     expect(body).not.toContain("indexedDB");
+    expect(body).toContain('class="coffee-button"');
 
     // And: the binding ceremony has its own section with an Approve button that starts
     // hidden, a Show a new code button for the waiting state, and a Disconnect button
