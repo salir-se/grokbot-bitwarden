@@ -30,7 +30,7 @@ The gap is symmetrical. The page alone cannot prove anything to Grok Bot: whoeve
 
 ### Option 2: A fresh six-digit code the owner reads to Grok Bot (Selected)
 
-- **Pros**: Both sides provably reference the same challenge: the owner's Approve creates it moments before, Grok Bot's confirm must repeat it before it expires. The code is six digits, short enough to speak, worthless after 120 seconds and after five wrong tries. The room stores only its hash. The failure refusal is indistinguishable, so guessing is pointless. No new cryptography, no QR compare, no extra device.
+- **Pros**: Both sides provably reference the same challenge: the owner's Approve creates it moments before, Grok Bot's confirm must repeat it before it expires. The code is six digits, short enough to speak; the page shows it as two groups of three with a dash and the tool accepts either form, because Grok Bot is given what the owner reads out, worthless after 120 seconds and after five wrong tries. The room stores only its hash. The failure refusal is indistinguishable, so guessing is pointless. No new cryptography, no QR compare, no extra device.
 - **Cons**: The owner performs one extra read-aloud step. In anonymous session-secret mode the page-side control is still the bearer address (ADR-032), so the ceremony binds agreement between the two live sides; it does not make the page address stronger.
 
 ### Option 3: Compare a handshake fingerprint like the rendezvous-code pairing mode (deferred)

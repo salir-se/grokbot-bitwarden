@@ -35,7 +35,7 @@ Add the Worker's HTTPS `/mcp` URL (or install the thin package in `plugins/grok-
 ## Companion MCP Tools
 
 1. **`bitwarden_pairing_guide`** (public): A three-minute phone link and QR code for the secret access page, in anonymous session-secret mode and without a Bitwarden passkey, plus the opaque `connection` handle for the binding ceremony. The page stores its address in the browser, keeps a WebSocket open, and shows a QR code that changes often so another browser can join. It does not unlock Bitwarden.
-2. **`bitwarden_pairing_confirm`** (public, write): Confirms the six-digit code the owner read aloud from the access page for `{connection}`; returns exactly `{status:"bound"}`, and every refusal — wrong, expired or late code, unknown handle, other state, five wrong attempts — is one indistinguishable `PAIRING_NOT_CONFIRMED` error.
+2. **`bitwarden_pairing_confirm`** (public, write): Confirms the six-digit code the owner read aloud from the access page for `{connection}`, as six digits or as the page shows it (`123-456`); returns exactly `{status:"bound"}`, and every refusal — wrong, expired or late code, unknown handle, other state, five wrong attempts — is one indistinguishable `PAIRING_NOT_CONFIRMED` error.
 3. **`bitwarden_pairing_status`** (public, read-only): Returns exactly `{state}` (`opened`, `unlocked`, `awaiting_confirmation`, `active`, `suspended`, `revoked`, or `unknown`) for a connection handle.
 4. **`bitwarden_connection_status`** (public): Caller-supplied non-secret connection guidance clarifying Track 1 requirements.
 5. **`bitwarden_scrub_text`** (public): Runs `redactLeakedTokens` on diagnostic text before sharing.

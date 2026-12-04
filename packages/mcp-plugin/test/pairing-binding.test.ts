@@ -845,6 +845,28 @@ describe("binding through the public MCP endpoint", () => {
     expect((payload.error as { message: string }).message).toBe(NOT_CONFIRMED_MESSAGE);
   });
 
+  test("the confirmation code is accepted exactly as the page shows it, with the dash", async () => {
+    // Given: a room holding an awaiting_confirmation ceremony, and its code as the page displays it
+    const h = harness();
+    const { code, connection } = await codeCeremony(h);
+    const env = envWithRoom(h.room);
+    const shown = `${code.slice(0, 3)}-${code.slice(3)}`;
+    const wrongShown = code.startsWith("000") ? "111-111" : "000-000";
+
+    // When: Grok Bot passes a wrong code in the displayed form, then the right one
+    const wrong = await structured(
+      await callTool(env, "bitwarden_pairing_confirm", { connection, code: wrongShown }),
+    );
+    const attemptsAfterWrong = soleSession(h).wrongAttempts;
+    const bound = await callTool(env, "bitwarden_pairing_confirm", { connection, code: shown });
+
+    // Then: the wrong one is refused like any wrong code and counts as one attempt, and the right one binds
+    expect(wrong).toMatchObject({ ok: false, error: { code: "PAIRING_NOT_CONFIRMED" } });
+    expect(attemptsAfterWrong).toBe(1);
+    expect(bound.status).toBe(200);
+    expect(await structured(bound)).toEqual({ status: "bound" });
+  });
+
   test("every well-formed refusal returns one indistinguishable PAIRING_NOT_CONFIRMED error", async () => {
     // Given: one room with a ceremony, so wrong-code, unknown-connection and wrong-state
     // confirmations can all be driven through the endpoint
@@ -881,11 +903,14 @@ describe("binding through the public MCP endpoint", () => {
     const { code, connection } = await codeCeremony(h);
     const env = envWithRoom(h.room);
 
-    // When: a malformed handle, a five-digit code, a non-string code, a missing field and an
-    // unknown extra field are confirmed
+    // When: a malformed handle, a five-digit code, a misplaced or doubled dash, a non-string
+    // code, a missing field and an unknown extra field are confirmed
     const malformed = [
       { connection: "not-a-handle", code },
       { connection, code: "12345" },
+      { connection, code: "12-3456" },
+      { connection, code: "123--456" },
+      { connection, code: "1234-56" },
       { connection, code: 123456 },
       { code },
       { connection, code, extra: true },
