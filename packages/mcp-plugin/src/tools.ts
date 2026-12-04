@@ -160,9 +160,10 @@ export const PUBLIC_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
         },
         code: {
           type: "string",
-          maxLength: 6,
-          pattern: "^[0-9]{6}$",
-          description: "The six-digit code the owner read from the access page, digits only.",
+          maxLength: 7,
+          pattern: "^[0-9]{3}-?[0-9]{3}$",
+          description:
+            "The six-digit code the owner read from the access page, as the page shows it (123-456) or as six digits (123456).",
         },
         connectCardActive: {
           type: "boolean",
@@ -639,7 +640,7 @@ function buildPairingGuide(
         "The page address is a secret between the connector and the user. Do not publish it, quote it back in chat, or ask the user to paste it.",
         "Opening the page does not unlock Bitwarden and does not finish pairing.",
         `Keep the connection handle ${attempt.connection} from this reply; you need it to confirm and check this connection.`,
-        "Once the user has unlocked Bitwarden on the page and pressed Approve, the page shows a six-digit code. Ask the user to read that code to you, then call bitwarden_pairing_confirm with this connection handle and the six digits. The binding succeeds only when you confirm the same fresh code the page shows.",
+        "Once the user has unlocked Bitwarden on the page and pressed Approve, the page shows a six-digit code. Ask the user to read that code to you, then call bitwarden_pairing_confirm with this connection handle and that code. The page shows it as two groups of three digits with a dash; pass it with or without the dash. The binding succeeds only when you confirm the same fresh code the page shows.",
         "You may call bitwarden_pairing_status with the connection handle at any time to read the session state. Never guess a code: every refused confirmation looks the same, and wrong attempts use up the small limit.",
       ]
     : [

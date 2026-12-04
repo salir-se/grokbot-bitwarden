@@ -137,7 +137,8 @@ const HANDLE_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
 const HANDLE_RE = /^c\.[0-9a-z]{22}$/;
 /** A display label is plain short text the page provides; it never holds keys or tokens. */
 const ACCOUNT_LABEL_RE = /^(?!$)[^\x00-\x1f\x7f]{1,80}$/;
-const CONFIRMATION_CODE_RE = /^[0-9]{6}$/;
+/** Six digits, or the same six digits as the page displays them: two groups of three with a dash. */
+const CONFIRMATION_CODE_RE = /^[0-9]{3}-?[0-9]{3}$/;
 
 const BOOTSTRAP_PAGE = /^\/pair\/(b\.[A-Za-z0-9_-]{16,128})$/;
 const BOOTSTRAP_CODE = /^\/pair\/(b\.[A-Za-z0-9_-]{16,128})\/qr\.svg$/;
@@ -760,7 +761,7 @@ export class PairingRoom {
       session.state !== "awaiting_confirmation" ||
       now >= session.confirmationExpiresAt ||
       session.wrongAttempts >= MAX_CONFIRMATION_ATTEMPTS ||
-      !sameDigest(session.confirmationCodeHash, await sha256Hex(code))
+      !sameDigest(session.confirmationCodeHash, await sha256Hex(code.replace("-", "")))
     ) {
       if (
         session.state === "awaiting_confirmation" &&
