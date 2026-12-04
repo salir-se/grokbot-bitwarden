@@ -214,6 +214,9 @@ jobs:
                           "triggers": {"crons": ["0 4 * * *"]},
                           "d1_databases": [{"binding": "DB", "database_name": f"grokbot-bitwarden-db-{target}", "database_id": database}],
                           "kv_namespaces": [{"binding": "STATUS_KV", "id": namespace}]})
+                  else:
+                      config.update({"durable_objects": {"bindings": [{"name": "PAIRING_SESSIONS", "class_name": "PairingSessionDurableObject"}]},
+                          "migrations": [{"tag": "v1-pairing-sessions", "new_sqlite_classes": ["PairingSessionDurableObject"]}]})
                   (output / f"{worker}.json").write_text(json.dumps(config, sort_keys=True) + "\n")
               summary = f"Verified source {source}; manifest {expected}; environment {target}; Wrangler 4.170.0; dry_run={str(dry).lower()}; native activation OFF.\n"
               if env.get("GITHUB_STEP_SUMMARY"):

@@ -70,6 +70,15 @@ export function buildStagingWorkerConfig(input: StagingConfigInput): Record<stri
     },
   };
 
+  if (id === "mcp-plugin") {
+    config.durable_objects = {
+      bindings: [{ name: "PAIRING_SESSIONS", class_name: "PairingSessionDurableObject" }],
+    };
+    config.migrations = [
+      { tag: "v1-pairing-sessions", new_sqlite_classes: ["PairingSessionDurableObject"] },
+    ];
+  }
+
   if (id === "ap-relay") {
     config.durable_objects = {
       bindings: [
