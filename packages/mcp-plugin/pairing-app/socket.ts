@@ -23,6 +23,7 @@ export interface PairingPageElements {
   binding: Element | null;
   code: Element | null;
   approve: HTMLButtonElement | null;
+  renew: HTMLButtonElement | null;
   disconnect: HTMLButtonElement | null;
   pages: Element | null;
   handoff: HTMLImageElement | null;
@@ -93,6 +94,7 @@ export function startPairingPage(browser?: Window): {
     binding: host.element("binding"),
     code: host.element("challenge-code"),
     approve: host.element("approve") as HTMLButtonElement | null,
+    renew: host.element("renew") as HTMLButtonElement | null,
     disconnect: host.element("disconnect") as HTMLButtonElement | null,
     pages: host.element("pages"),
     handoff: host.element("handoff") as HTMLImageElement | null,
@@ -129,6 +131,7 @@ export function startPairingPage(browser?: Window): {
     if (elements.binding) elements.binding.textContent = view.message;
     if (elements.code) elements.code.textContent = view.code ?? "";
     if (elements.approve) elements.approve.hidden = !view.showApprove;
+    if (elements.renew) elements.renew.hidden = !view.showRenew;
     if (elements.disconnect) elements.disconnect.hidden = !view.showDisconnect;
     if (elements.pages) elements.pages.textContent = String(message.openPages);
     if (
@@ -176,6 +179,11 @@ export function startPairingPage(browser?: Window): {
 
   if (elements.approve) {
     elements.approve.addEventListener("click", () => send({ type: "bind" }));
+  }
+  if (elements.renew) {
+    // The same message the Approve press sends: the room voids the current challenge,
+    // expired, exhausted or still valid, and issues a fresh code for two more minutes.
+    elements.renew.addEventListener("click", () => send({ type: "bind" }));
   }
   if (elements.disconnect) {
     elements.disconnect.addEventListener("click", () => {

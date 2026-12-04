@@ -50,18 +50,21 @@ describe("the access page session view", () => {
     expect(view.code).toBe("013-507");
     expect(view.expiresIn).toBe("2:00");
     expect(view.showApprove).toBe(false);
+    expect(view.showRenew).toBe(true);
     expect(view.showDisconnect).toBe(true);
   });
 
-  test("an awaiting page whose code display was lost asks for a reload instead of a stale code", () => {
+  test("an awaiting page whose code display was lost offers a fresh code instead of a reload", () => {
     // Given: the server still awaits confirmation but no longer shows a code
     // When: the view is built
     const view = sessionView({ state: "awaiting_confirmation", account: null, challenge: null });
 
-    // Then: the page asks for a fresh ceremony instead of guessing
-    expect(view.message).toContain("Reload the page");
+    // Then: the page names the Show a new code control and never asks for a reload
+    expect(view.message).toContain("Show a new code");
+    expect(view.message).not.toContain("Reload");
     expect(view.code).toBeNull();
     expect(view.showApprove).toBe(false);
+    expect(view.showRenew).toBe(true);
   });
 
   test("an active page reports the live access, a suspended one asks to unlock again", () => {
@@ -77,11 +80,13 @@ describe("the access page session view", () => {
       challenge: null,
     });
 
-    // Then: each names its situation and neither approves anything new
+    // Then: each names its situation and neither approves or renews anything
     expect(active.message).toBe("Access active while this page is connected");
     expect(active.showApprove).toBe(false);
+    expect(active.showRenew).toBe(false);
     expect(suspended.message).toBe("Reconnect: unlock Bitwarden again to continue");
     expect(suspended.showApprove).toBe(false);
+    expect(suspended.showRenew).toBe(false);
   });
 
   test("a revoked page tells the owner to ask for a new link and offers no disconnect", () => {

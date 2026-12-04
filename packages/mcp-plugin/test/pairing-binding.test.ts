@@ -18,7 +18,7 @@ import {
  * Two-sided binding of a Grok Bot connection and the owner's Bitwarden vault: the page
  * reports the unlock, the owner approves one fresh code, and Grok Bot confirms that same
  * code before the session becomes active. Owner decision of 2026-12-04; requirement
- * section 4.12 and ADR-035 record the ceremony.
+ * section 4.13 and ADR-035 record the ceremony.
  */
 
 const START = 1_700_000_000_000;
@@ -368,7 +368,7 @@ describe("the owner approves a confirmation code", () => {
     expect(JSON.stringify(h.stored())).not.toContain(state.challenge!.code);
   });
 
-  test("bind is refused outside the unlocked state", async () => {
+  test("bind is refused outside the unlocked and awaiting states", async () => {
     // Given: an open page in the opened state
     const h = harness();
     const { pair } = await openedPage(h);
@@ -380,6 +380,101 @@ describe("the owner approves a confirmation code", () => {
     expect(h.lastState(pair.server).state).toBe("opened");
     expect(h.lastState(pair.server).challenge).toBeNull();
     expect(soleSession(h).confirmationCodeHash).toBe("");
+  });
+
+  test("Show a new code on a waiting page voids the old challenge and issues a fresh one", async () => {
+    // Given: an awaiting_confirmation page with a still-valid code
+    const h = harness();
+    const { pair, code, connection } = await codeCeremony(h);
+
+    // When: the page presses Show a new code while the first code is still valid
+    await h.send(pair.server, { type: "bind" });
+
+    // Then: the state stays awaiting_confirmation with a different code and a fresh lifetime
+    const state = h.lastState(pair.server);
+    expect(state.state).toBe("awaiting_confirmation");
+    expect(state.challenge!.code).not.toBe(code);
+    expect(state.challenge!.code).toMatch(/^[0-9]{6}$/);
+    expect(state.challenge!.expiresInMs).toBe(CONFIRMATION_TTL_MS);
+
+    // And: the old code can no longer bind, but it only costs one attempt of the fresh count
+    const old = await h.room.handle(
+      internalRequest("/pair/internal/confirm", { connection, code }),
+    );
+    expect(await old.json()).toEqual({ bound: false });
+    expect(soleSession(h).wrongAttempts).toBe(1);
+
+    // And: the fresh code binds on its first try
+    const fresh = await h.room.handle(
+      internalRequest("/pair/internal/confirm", { connection, code: state.challenge!.code }),
+    );
+    expect(await fresh.json()).toEqual({ bound: true });
+  });
+
+  test("a fresh code clears the attempt count and works after expiry without a reload", async () => {
+    // Given: a waiting page whose code expired and that also collected a wrong attempt
+    const h = harness();
+    const { pair, code, connection } = await codeCeremony(h);
+    h.advance(CONFIRMATION_TTL_MS + 1);
+    const expired = await h.room.handle(
+      internalRequest("/pair/internal/confirm", { connection, code }),
+    );
+    expect(await expired.json()).toEqual({ bound: false });
+
+    // When: the page presses Show a new code
+    await h.send(pair.server, { type: "bind" });
+
+    // Then: the fresh code binds even though the old ceremony had failed
+    const state = h.lastState(pair.server);
+    expect(state.state).toBe("awaiting_confirmation");
+    expect(state.challenge!.expiresInMs).toBe(CONFIRMATION_TTL_MS);
+    const bound = await h.room.handle(
+      internalRequest("/pair/internal/confirm", { connection, code: state.challenge!.code }),
+    );
+    expect(await bound.json()).toEqual({ bound: true });
+    expect(h.lastState(pair.server).state).toBe("active");
+  });
+
+  test("a fresh code clears the attempt count and works after five wrong tries", async () => {
+    // Given: a waiting page whose attempt limit is used up
+    const h = harness();
+    const { pair, code, connection } = await codeCeremony(h);
+    const wrongCode = code === "000000" ? "111111" : "000000";
+    for (let index = 0; index < MAX_CONFIRMATION_ATTEMPTS; index += 1) {
+      await h.room.handle(
+        internalRequest("/pair/internal/confirm", { connection, code: wrongCode }),
+      );
+    }
+    expect(soleSession(h).wrongAttempts).toBe(MAX_CONFIRMATION_ATTEMPTS);
+
+    // When: the page presses Show a new code
+    await h.send(pair.server, { type: "bind" });
+
+    // Then: the fresh code binds on its first confirmation
+    const state = h.lastState(pair.server);
+    expect(state.challenge!.code).not.toBe(code);
+    const bound = await h.room.handle(
+      internalRequest("/pair/internal/confirm", { connection, code: state.challenge!.code }),
+    );
+    expect(await bound.json()).toEqual({ bound: true });
+    expect(h.lastState(pair.server).state).toBe("active");
+  });
+
+  test("every open copy hears the fresh code after Show a new code", async () => {
+    // Given: a waiting page with a second open copy
+    const h = harness();
+    const { path, pair } = await codeCeremony(h);
+    const second = await h.openSocket(path);
+    const oldCode = h.lastState(pair.server).challenge!.code;
+
+    // When: the page presses Show a new code on the first copy
+    await h.send(pair.server, { type: "bind" });
+
+    // Then: both copies receive the same new code, different from the old one
+    expect(h.lastState(pair.server).challenge!.code).not.toBe(oldCode);
+    expect(h.lastState(pair.server).challenge!.code).toBe(
+      h.lastState(second.server).challenge!.code,
+    );
   });
 
   test("every open copy hears the new state after each change", async () => {

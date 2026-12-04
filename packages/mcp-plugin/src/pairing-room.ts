@@ -477,7 +477,10 @@ export class PairingRoom {
         }
         return;
       case "bind":
-        if (session.state === "unlocked") {
+        // Approve on an unlocked page starts the ceremony; Show a new code on a waiting
+        // page voids the current challenge - expired, exhausted or still valid - and
+        // issues a fresh code with a fresh lifetime and a fresh attempt count.
+        if (session.state === "unlocked" || session.state === "awaiting_confirmation") {
           const code = confirmationCode(this.#random);
           session.state = "awaiting_confirmation";
           session.confirmationCodeHash = await sha256Hex(code);
