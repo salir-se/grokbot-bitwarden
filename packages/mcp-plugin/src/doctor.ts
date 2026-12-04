@@ -308,6 +308,36 @@ async function checkPluginBundleStep(
   };
 }
 
+/** Durable Object classes wrangler.toml binds, and the classes a migration creates. */
+function durableObjects(parsed: Record<string, unknown>): {
+  bindings: Array<{ name: string; className: string }>;
+  created: Set<string>;
+} {
+  const section = parsed.durable_objects;
+  const rawBindings =
+    isPlainObject(section) && Array.isArray(section.bindings) ? section.bindings : [];
+  const bindings: Array<{ name: string; className: string }> = [];
+  for (const raw of rawBindings) {
+    if (!isPlainObject(raw)) continue;
+    if (typeof raw.name === "string" && typeof raw.class_name === "string") {
+      bindings.push({ name: raw.name, className: raw.class_name });
+    }
+  }
+
+  const created = new Set<string>();
+  for (const raw of Array.isArray(parsed.migrations) ? parsed.migrations : []) {
+    if (!isPlainObject(raw)) continue;
+    for (const key of ["new_sqlite_classes", "new_classes"]) {
+      const classes = raw[key];
+      if (!Array.isArray(classes)) continue;
+      for (const className of classes) {
+        if (typeof className === "string") created.add(className);
+      }
+    }
+  }
+  return { bindings, created };
+}
+
 async function checkWorkerConfigStep(
   repoRoot: string,
   env: Readonly<Record<string, string | undefined>>,
@@ -358,33 +388,64 @@ async function checkWorkerConfigStep(
     };
   }
 
+  const objects = durableObjects(parsed);
+  if (
+    isPlainObject(parsed.durable_objects) &&
+    (!Array.isArray(parsed.durable_objects.bindings) ||
+      objects.bindings.length !== parsed.durable_objects.bindings.length)
+  ) {
+    return {
+      name: "worker_config",
+      status: "fail",
+      summary: "Every wrangler.toml durable_objects binding needs a name and a class_name.",
+    };
+  }
+
   try {
     const entryModule = (await import(pathToFileURL(entryPath).href)) as Record<string, unknown>;
     const exportKeys = Object.keys(entryModule);
     const defaultExport = entryModule.default as { fetch?: unknown } | undefined;
+    const boundClasses = new Set(objects.bindings.map((binding) => binding.className));
 
-    if (
-      exportKeys.length !== 1 ||
-      exportKeys[0] !== "default" ||
-      typeof defaultExport?.fetch !== "function"
-    ) {
+    // Cloudflare treats every named export as part of the service, so the entry may expose
+    // the request handler and exactly the Durable Object classes the configuration binds.
+    const unbound = exportKeys.filter((key) => key !== "default" && !boundClasses.has(key));
+    if (typeof defaultExport?.fetch !== "function" || unbound.length > 0) {
       return {
         name: "worker_config",
         status: "fail",
         summary:
-          "Worker entrypoint must export only a default handler object with a fetch() method.",
-        details: { exportKeys },
+          "Worker entrypoint may export only the default handler object with a fetch() method and the Durable Object classes bound in wrangler.toml.",
+        details: { exportKeys, unbound },
       };
+    }
+
+    for (const binding of objects.bindings) {
+      if (typeof entryModule[binding.className] !== "function") {
+        return {
+          name: "worker_config",
+          status: "fail",
+          summary: `Durable Object "${binding.className}" is bound in wrangler.toml but is not exported by the Worker entrypoint.`,
+        };
+      }
+      if (!objects.created.has(binding.className)) {
+        return {
+          name: "worker_config",
+          status: "fail",
+          summary: `Durable Object "${binding.className}" is bound in wrangler.toml but no migration creates it.`,
+        };
+      }
     }
 
     return {
       name: "worker_config",
       status: "pass",
-      summary: `Worker "${parsed.name}" entrypoint "${parsed.main}" verified (default-only fetch handler).`,
+      summary: `Worker "${parsed.name}" entrypoint "${parsed.main}" verified (default fetch handler, ${objects.bindings.length} bound Durable Object class).`,
       details: {
         name: parsed.name,
         main: parsed.main,
         compatibilityDate: parsed.compatibility_date,
+        durableObjects: objects.bindings.map((binding) => binding.name),
       },
     };
   } catch (error) {
