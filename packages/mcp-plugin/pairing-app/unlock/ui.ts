@@ -85,6 +85,21 @@ function readElements(host: UnlockUiHost): UnlockElements {
   };
 }
 
+/**
+ * The master-password field is a text input wearing disc masking, so no browser or
+ * password manager sees a login form to save or refill; where a browser lacks the
+ * masking property the type returns to `password` at startup, so typed characters are
+ * never shown in the clear.
+ */
+function keepMasterPasswordMasked(password: HTMLInputElement | null): void {
+  if (!password) return;
+  const maskingSupported =
+    typeof CSS !== "undefined" &&
+    typeof CSS.supports === "function" &&
+    CSS.supports("-webkit-text-security", "disc");
+  if (!maskingSupported) password.type = "password";
+}
+
 /** Wires the unlock form, the Lock button and the lock-on-exit paths. */
 export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockController {
   const host = browser
@@ -109,6 +124,7 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
     }),
   });
   const elements = readElements(host);
+  keepMasterPasswordMasked(elements.password);
 
   let roomState: RoomState = "opened";
 

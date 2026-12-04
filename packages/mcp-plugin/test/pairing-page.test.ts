@@ -69,8 +69,13 @@ describe("anonymous access page", () => {
     expect(body).toContain('<select id="unlock-region" autocomplete="off">');
     expect(body).toContain('<option value="us">Bitwarden US (bitwarden.com)</option>');
     expect(body).toContain('<option value="eu">Bitwarden EU (bitwarden.eu)</option>');
-    expect(body).toContain('<input id="unlock-email" type="email" autocomplete="off"');
-    expect(body).toContain('<input id="unlock-password" type="password" autocomplete="off">');
+    expect(body).toContain(
+      '<input id="unlock-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore>',
+    );
+    expect(body).toContain(
+      '<input id="unlock-password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore>',
+    );
+    expect(body).not.toContain('<input id="unlock-password" type="password"');
     expect(body).toContain('<button id="unlock-button" type="submit">Unlock Bitwarden</button>');
     expect(body).toContain('<button id="lock" type="button" hidden>Lock Bitwarden</button>');
     expect(body).toContain('id="unlock-code-row" hidden');
@@ -122,6 +127,10 @@ describe("anonymous access page", () => {
     expect(ACCESS_PAGE_KDF_WORKER_SCRIPT).toContain("argon2id");
     expect(ACCESS_PAGE_STYLE).toContain("#handoff");
     expect(ACCESS_PAGE_STYLE).toContain("#unlock");
+    // And: the hidden attribute wins over every author display value, and the
+    // master-password field wears disc masking instead of being a password field
+    expect(ACCESS_PAGE_STYLE).toContain("[hidden] {\n  display: none !important;\n}");
+    expect(ACCESS_PAGE_STYLE).toContain("#unlock-password {\n  -webkit-text-security: disc;\n}");
   });
 
   test("tells a visitor why an address cannot be used, as text and without the page script", async () => {
