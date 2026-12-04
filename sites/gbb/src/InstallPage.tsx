@@ -41,7 +41,9 @@ export function InstallPage() {
         <h1>Install Grokbot Bitwarden</h1>
         <p>
           Copy one connector into Grok Bot, or run the CLI on your own machine. Both paths are the
-          public companion. Neither one reads a Bitwarden vault.
+          public companion. Neither one reads a Bitwarden vault. After the connector is added,
+          pairing starts from Grok Bot: ask it for a Bitwarden check-in, then unlock Bitwarden on
+          your access page and approve Grok Bot with a six-digit code.
         </p>
       </header>
       <main>
@@ -51,7 +53,8 @@ export function InstallPage() {
             Grok Bot desktop uses a custom remote connector. The server URL is{" "}
             <code>{MCP_URL}</code>. Its health field <code>secretHandling</code> is{" "}
             <code>none</code>. Adding the connector does not install native autofill and does not
-            approve a credential release.
+            approve a credential release. The copied steps then continue on your access page, where
+            you unlock Bitwarden and approve Grok Bot.
           </p>
           <CopyBlock label="Copy Grok Bot connector" text={GROK_CONNECTOR} />
         </section>

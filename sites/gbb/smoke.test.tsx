@@ -6,10 +6,18 @@ import {
   CLI_STDOUT,
   COFFEE_LABEL,
   COFFEE_URL,
+  FAQ,
   GROK_CONNECTOR,
   MCP_URL,
   SITE_ORIGIN,
 } from "./src/content.ts";
+
+function ldGraph(html: string) {
+  const script = /<script type="application\/ld\+json">(.*?)<\/script>/.exec(html);
+  if (!script) throw new Error("structured data script is missing");
+  const parsed = JSON.parse(script[1]!) as { "@graph": Array<Record<string, unknown>> };
+  return parsed["@graph"];
+}
 
 test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO and GEO", async () => {
   // Given: the public install site is built with Bun's React renderer
@@ -67,4 +75,71 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   expect(robots).toContain("Allow: /");
   expect(sitemap).toContain(`${SITE_ORIGIN}/`);
   expect(site.script.length).toBeGreaterThan(0);
+});
+
+test("install page describes pairing, unlock and approval with the honest limits", async () => {
+  // Given: the public install site is built with Bun's React renderer
+  const site = await buildSite();
+
+  // When: a browser or crawler reads the shipped HTML and answer-engine notes
+  const html = site.html;
+  const llms = site.llms;
+
+  // Then: the connector block keeps its dialog steps and adds the pairing journey
+  expect(html).toContain(GROK_CONNECTOR);
+  expect(GROK_CONNECTOR).toContain("1. Open Grok Bot.");
+  expect(GROK_CONNECTOR).toContain("4. Choose Add plugin.");
+  for (const step of [
+    "Ask Grok Bot for a Bitwarden check-in",
+    "Scan the code or open the link in a phone or another browser outside Grok Bot",
+    "The link expires in three minutes",
+    "unlock Bitwarden: choose the region",
+    "The keys stay in that browser",
+    "Press Approve Grok Bot and read the six-digit code to Grok Bot",
+    "Access active while this page is connected",
+    "Choose Disconnect on the page to withdraw access",
+  ]) {
+    expect(html).toContain(step);
+  }
+
+  // And: the closing statement states what the connector never receives and never does
+  expect(html).toContain("never receives your master password, a vault key, or a vault item");
+  expect(html).toContain("does not fill a login into a website");
+
+  // And: the two new FAQ answers carry the login decision and the supported accounts
+  expect(html).toContain("Can Grok Bot sign me in to a website?");
+  expect(html).toContain("The request appears there for you to Approve or Deny");
+  expect(html).toContain("cannot put the login into a page");
+  expect(html).toContain("Which Bitwarden accounts work on the access page?");
+  expect(html).toContain("self-hosted servers are not supported in this build");
+
+  // And: the older pinned sentences still hold beside the new ones
+  expect(html).toContain("secretHandling");
+  expect(html).toContain("does not read a Bitwarden vault");
+  expect(html).toContain(CLI_COMMANDS);
+  expect(html).toContain(CLI_STDOUT);
+  expect(html).toContain("does not unlock Bitwarden");
+  expect(html).toContain("Copy CLI commands");
+
+  // And: the HowTo keeps its two steps and the FAQPage lists every question with the new counts
+  const graph = ldGraph(html);
+  const howTo = graph.find((node) => node["@type"] === "HowTo") as {
+    step: Array<{ name: string; text: string }>;
+  };
+  expect(howTo.step.length).toBe(2);
+  expect(howTo.step[0]!.text).toBe(GROK_CONNECTOR);
+  const faqPage = graph.find((node) => node["@type"] === "FAQPage") as {
+    mainEntity: Array<{ name: string }>;
+  };
+  expect(faqPage.mainEntity.length).toBe(5);
+  expect(faqPage.mainEntity.map((entity) => entity.name)).toEqual(FAQ.map((item) => item.question));
+
+  // And: answer engines get the journey steps and the honest limits in plain text too
+  expect(llms).toContain("Ask Grok Bot for a Bitwarden check-in");
+  expect(llms).toContain("Access active while this page is connected");
+  expect(llms).toContain("Choose Disconnect on the page to withdraw access");
+  expect(llms).toContain("Can Grok Bot sign me in to a website?");
+  expect(llms).toContain("Which Bitwarden accounts work on the access page?");
+  expect(llms).toContain("cannot put the login into a page");
+  expect(llms).toContain("self-hosted servers are not supported in this build");
 });
