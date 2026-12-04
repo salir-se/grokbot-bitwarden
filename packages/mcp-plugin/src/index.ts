@@ -16,6 +16,7 @@ import {
   SECURITY_RESPONSE_HEADERS,
 } from "./protocol.ts";
 import { MCP_PLUGIN_TRACK } from "./tools.ts";
+import { createVaultRelay, VAULT_RELAY_CLIENT_HEADER } from "./vault-relay.ts";
 
 export {
   authenticateMcpRequest,
@@ -122,6 +123,18 @@ export type {
 
 const ALLOWED_MCP_CLIENTS = new Set<string>(["grokbot", "cursor", "local-dev"]);
 const PAIRING_NAMESPACE_NAME = "access-pages";
+
+/** One relay per isolate: its best-effort rate-limit windows live in memory only. */
+const vaultRelay = createVaultRelay();
+
+/** Forwards the fixed vault-relay allow-list (ADR-034) with a normalized caller address. */
+async function fetchVaultRelay(request: Request): Promise<Response> {
+  // Only the address Cloudflare reports may reach the relay limiter. A value the client put
+  // in the internal header is replaced, so a forged one cannot spread its requests.
+  const headers = new Headers(request.headers);
+  headers.set(VAULT_RELAY_CLIENT_HEADER, request.headers.get("cf-connecting-ip")?.trim() ?? "");
+  return await vaultRelay.handle(new Request(request, { headers }));
+}
 
 /** Serves the access pages, or refuses when the deployment has no pairing binding. */
 export function fetchPairing(request: Request, env?: McpPluginEnv): Promise<Response> {
@@ -351,6 +364,10 @@ export default {
           );
         }
         return await fetchPairing(request, env);
+      }
+
+      if (url.pathname.startsWith("/vault/identity/") || url.pathname.startsWith("/vault/api/")) {
+        return await fetchVaultRelay(request);
       }
 
       const auth = await authenticateMcpRequest(request, env);
