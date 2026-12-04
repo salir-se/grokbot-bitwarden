@@ -44,7 +44,7 @@ The room keeps a per-session access lifecycle: `opened` (the page as served toda
 
 At claim time the session also receives an opaque **connection handle** (`c.` plus twenty-two lowercase letters or digits), issued with the pairing link and returned by `bitwarden_pairing_guide` as `connection`. The handle never appears on the page; the page address never appears in a tool result. The handle alphabet excludes dashes so it can never collide with the diagnostic-redaction scanner's dash-shaped patterns.
 
-The page drives the room over its existing WebSocket with four exactly-shaped messages: `poll` (as before), `unlocked` with a validated plain-text label of at most eighty characters and no control characters, `bind` (from `unlocked` only), and `disconnect` (from any state). Wrong shapes and disallowed messages change nothing. Every change is broadcast to all open copies of that session, and the plain code reaches only that session's own sockets. The code is valid for exactly 120 seconds; the room persists only its SHA-256 hash and counts wrong attempts up to five; the display code itself is kept only while the object is warm, so a hibernation restart at worst stops showing the code on newly joined copies without weakening confirmation.
+The page drives the room over its existing WebSocket with four exactly-shaped messages: `poll` (as before), `unlocked` with a validated plain-text label of at most eighty characters and no control characters, `bind` (from `unlocked`, and equally from `awaiting_confirmation`, where it voids the current challenge — expired, attempt-exhausted, or still valid — and issues a fresh code with a fresh 120-second lifetime and a fresh attempt count, so the owner never reloads and never unlocks twice), and `disconnect` (from any state). Wrong shapes and disallowed messages change nothing. Every change is broadcast to all open copies of that session, and the plain code reaches only that session's own sockets. The code is valid for exactly 120 seconds; the room persists only its SHA-256 hash and counts wrong attempts up to five; the display code itself is kept only while the object is warm, so a hibernation restart at worst stops showing the code on newly joined copies — the page then offers the same Show a new code control — without weakening confirmation.
 
 Grok Bot's side gets two public MCP tools. `bitwarden_pairing_confirm` takes `{connection, code}` and succeeds only in `awaiting_confirmation` with an unexpired code, fewer than five wrong attempts, and a matching code, returning `{status:"bound"}` and nothing else; wrong code, expired code, unknown connection, wrong state and exhausted attempts all return one indistinguishable `PAIRING_NOT_CONFIRMED` error. `bitwarden_pairing_status` takes `{connection}` and returns `{state}` and nothing else. The tools reach the room through an injected port, and the Worker calls the room with an internal request that carries an internal header; the Worker strips that header from every public `/pair` request, so a client can never issue an internal command itself.
 
@@ -56,14 +56,15 @@ What each confirmation proves, in plain language: the owner's Approve proves tha
 
 - **The two-sided requirement is a working protocol**: states, messages, tools and errors are implemented and tested at room level, at the MCP endpoint, and in the real Cloudflare runtime.
 - **Guessing is useless**: one indistinguishable refusal, five attempts, 120 seconds, hash-only storage.
+- **The owner can always recover on the page**: an expired or exhausted code no longer strands the ceremony; one Show a new code press voids it and mints a fresh code with a fresh lifetime and count, without a reload or a second unlock.
 - **Secrets stay in their lanes**: the handle is not on the page, the page address is not in tool results, the label is the only page-provided string the room stores, and no key or token is ever stored or returned.
 - **The room survives itself**: storage validation keeps damaged records from crashing the object, and a revocation is permanent even for lingering sockets.
 
 ### Negative Consequences
 
-- **One more owner step**: reading a six-digit code aloud; an owner who waits too long needs a fresh ceremony.
-- **Anonymous mode still bounds the control**: whoever can act on the open page can also run the ceremony (ADR-032); the passkey-controlled mode remains the intended stronger control.
-- **An expired code strands the ceremony** until a copy closes or Disconnect is pressed; the page then falls back to `opened` and the owner starts again.
+- **One more owner step**: reading a six-digit code aloud; the Show a new code press removes the old reload-and-reunlock recovery, not the read-aloud step itself.
+- **Anonymous mode still bounds the control**: whoever can act on the open page can also run the ceremony and mint fresh codes (ADR-032); the passkey-controlled mode remains the intended stronger control, and Disconnect remains the hard stop.
+- **A stale confirmation still costs an attempt**: if Grok Bot confirms a code the owner already voided with Show a new code, that attempt counts against the fresh challenge like any wrong code; only attempts counted before the void disappear.
 
 ### Neutral Consequences
 
@@ -75,7 +76,8 @@ What each confirmation proves, in plain language: the owner's Approve proves tha
 ### Immediate Tasks
 
 - [x] Implement the session lifecycle, the connection handle, the code ceremony, the two MCP tools, the internal-command header stripping, and the page bundle in `packages/mcp-plugin`, with room-level, endpoint-level and local-workerd tests.
-- [x] Record the ceremony in requirements section 4.12, user story US-34, the PRD, and this record.
+- [x] Let the owner void a waiting challenge with one Show a new code press (owner decision follow-up of 2026-12-04): `bind` is accepted from `awaiting_confirmation` as well, so an expired or exhausted code never costs a reload or a second unlock.
+- [x] Record the ceremony in requirements section 4.13, user story US-35, the PRD, and this record.
 
 ### Future Considerations
 
@@ -91,8 +93,8 @@ What each confirmation proves, in plain language: the owner's Approve proves tha
 
 ## References
 
-- [Requirements section 4.12 — Binding the Grok Bot connection and the vault](../spec/04-requirements.md#412-binding-the-grok-bot-connection-and-the-vault)
-- [US-34 — Bind Grok Bot and Bitwarden with one code read aloud](../spec/05-user-stories-acceptance.md#us-34-bind-grok-bot-and-bitwarden-with-one-code-read-aloud-m)
+- [Requirements section 4.13 — Binding the Grok Bot connection and the vault](../spec/04-requirements.md#413-binding-the-grok-bot-connection-and-the-vault)
+- [US-35 — Bind Grok Bot and Bitwarden with one code read aloud](../spec/05-user-stories-acceptance.md#us-35-bind-grok-bot-and-bitwarden-with-one-code-read-aloud-m)
 - [The primary access design, "Access lifecycle and close semantics"](../architecture/browser-session-access.md)
 - [The pairing room implementation](../../packages/mcp-plugin/src/pairing-room.ts) and its [binding tests](../../packages/mcp-plugin/test/pairing-binding.test.ts)
 
