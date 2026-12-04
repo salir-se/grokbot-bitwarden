@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { buildSite } from "./build.ts";
 import {
   CLI_COMMANDS,
+  CLI_REASONS,
   CLI_STDOUT,
   COFFEE_LABEL,
   COFFEE_URL,
@@ -44,7 +45,7 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   expect(html).toContain(GROK_CONNECTOR);
   expect(html).toContain("https://gbb.salir.one/mcp");
   expect(html).not.toContain("workers.dev");
-  expect(html).toContain("Copy Grok Bot connector");
+  expect(html).toContain("Copy setup prompt");
   expect(html).toContain("secretHandling");
   expect(html).toContain("does not read a Bitwarden vault");
 
@@ -55,8 +56,11 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   expect(html).not.toContain("git clone");
   expect(html).not.toContain("packaging/public-cli");
   expect(html).toContain(CLI_STDOUT);
-  expect(html).toContain("Copy CLI commands");
+  expect(html).toContain("Copy version-check command");
   expect(html).toContain("does not unlock Bitwarden");
+  expect(CLI_REASONS.length).toBe(5);
+  for (const reason of CLI_REASONS) expect(html).toContain(reason.title);
+  expect(html).toContain("Planned local mode");
 
   // And: every public page offers the same Buy Me a Coffee link
   expect(COFFEE_URL).toBe("https://buymeacoffee.com/salir");
@@ -86,17 +90,20 @@ test("install page describes pairing, unlock and approval with the honest limits
   const html = site.html;
   const llms = site.llms;
 
-  // Then: the connector block keeps its dialog steps and adds the pairing journey
+  // Then: a pasteable prompt asks the agent to install the connector and keeps unlock with its owner
   expect(html).toContain(GROK_CONNECTOR);
-  expect(GROK_CONNECTOR).toContain("1. Open Grok Bot.");
-  expect(GROK_CONNECTOR).toContain("4. Choose Add plugin.");
+  expect(GROK_CONNECTOR).toContain("Set up Grokbot Bitwarden for me.");
+  expect(GROK_CONNECTOR).toContain("Configure the connector yourself");
+  expect(GROK_CONNECTOR).toContain(
+    "Never ask me to paste a master password, API key or session key into chat",
+  );
   for (const step of [
-    "Ask Grok Bot for a Bitwarden check-in",
-    "Scan the code or open the link in a phone or another browser outside Grok Bot",
+    "perform a Bitwarden check-in",
+    "outside your browser",
     "The link expires in three minutes",
     "unlock Bitwarden: choose the region",
     "The keys stay in that browser",
-    "After unlocking, read the six-digit code to Grok Bot",
+    "six-digit code",
     "Access active while this page is connected",
     "Choose Disconnect on the page to withdraw access",
   ]) {
@@ -114,13 +121,19 @@ test("install page describes pairing, unlock and approval with the honest limits
   expect(html).toContain("Which Bitwarden accounts work on the access page?");
   expect(html).toContain("self-hosted servers are not supported in this build");
 
-  // And: the older pinned sentences still hold beside the new ones
+  // And: the safety explanations state both protection and remaining trust
+  expect(html).toContain("Why should I trust this page?");
+  expect(html).toContain("trust the JavaScript we serve");
+  expect(html).toContain("Can an API key replace my master password?");
+  expect(html).toContain("Why are self-hosted servers unavailable?");
+
+  // And: capability limits stay visible beside the setup and local-mode benefits
   expect(html).toContain("secretHandling");
   expect(html).toContain("does not read a Bitwarden vault");
   expect(html).toContain(CLI_COMMANDS);
   expect(html).toContain(CLI_STDOUT);
   expect(html).toContain("does not unlock Bitwarden");
-  expect(html).toContain("Copy CLI commands");
+  expect(html).toContain("Copy version-check command");
 
   // And: the HowTo keeps its two steps and the FAQPage lists every question with the new counts
   const graph = ldGraph(html);
@@ -132,11 +145,11 @@ test("install page describes pairing, unlock and approval with the honest limits
   const faqPage = graph.find((node) => node["@type"] === "FAQPage") as {
     mainEntity: Array<{ name: string }>;
   };
-  expect(faqPage.mainEntity.length).toBe(5);
+  expect(faqPage.mainEntity.length).toBe(FAQ.length);
   expect(faqPage.mainEntity.map((entity) => entity.name)).toEqual(FAQ.map((item) => item.question));
 
   // And: answer engines get the journey steps and the honest limits in plain text too
-  expect(llms).toContain("Ask Grok Bot for a Bitwarden check-in");
+  expect(llms).toContain("perform a Bitwarden check-in");
   expect(llms).toContain("Access active while this page is connected");
   expect(llms).toContain("Choose Disconnect on the page to withdraw access");
   expect(llms).toContain("Can Grok Bot sign me in to a website?");

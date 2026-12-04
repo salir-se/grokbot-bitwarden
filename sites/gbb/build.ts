@@ -9,6 +9,7 @@ import {
 } from "../../packages/mcp-plugin/src/page-fonts.ts";
 import {
   CLI_COMMANDS,
+  CLI_REASONS,
   CLI_STDOUT,
   FAQ,
   GROK_CONNECTOR,
@@ -48,13 +49,13 @@ function structuredData() {
         step: [
           {
             "@type": "HowToStep",
-            name: "Add the Grok Bot connector",
+            name: "Paste the setup prompt into Grok Bot",
             text: GROK_CONNECTOR,
           },
           {
             "@type": "HowToStep",
-            name: "Run the CLI on your machine",
-            text: `${CLI_COMMANDS}\nExpected stdout: ${CLI_STDOUT}`,
+            name: "Unlock and confirm on your own device",
+            text: "Open the access page outside the agent browser, unlock Bitwarden there, then read the six-digit verification code to Grok Bot. Keep the page open and choose Disconnect to withdraw access.",
           },
         ],
       },
@@ -92,7 +93,13 @@ ${GROK_CONNECTOR}
 
 Server URL: ${MCP_URL}
 
-## Run the CLI on your machine
+## Planned local mode: five reasons
+
+${CLI_REASONS.map((reason, index) => `${index + 1}. ${reason.title}: ${reason.detail}`).join("\n")}
+
+The persistent local CLI is not available in this build. Persistent availability does not mean permanent access.
+
+## Optional CLI package version check
 
 ${CLI_COMMANDS}
 

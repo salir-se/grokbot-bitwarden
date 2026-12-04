@@ -802,7 +802,9 @@ describe("the access page in the pinned browser", () => {
       // Then: the page still connects, with no uncaught error and no policy violation
       await waitFor(
         "the refused-storage page's socket to connect",
-        () => relay.connections > throwing.connectionsBefore,
+        async () =>
+          relay.connections > throwing.connectionsBefore &&
+          (await readState(throwing.sessionId)).result?.value?.connection === "Connected",
         5_000,
       );
       const throwingState = (await readState(throwing.sessionId)).result?.value;
@@ -820,7 +822,9 @@ describe("the access page in the pinned browser", () => {
       // Then: the page still connects there too, equally clean
       await waitFor(
         "the no-IndexedDB page's socket to connect",
-        () => relay.connections > absent.connectionsBefore,
+        async () =>
+          relay.connections > absent.connectionsBefore &&
+          (await readState(absent.sessionId)).result?.value?.connection === "Connected",
         5_000,
       );
       const absentState = (await readState(absent.sessionId)).result?.value;

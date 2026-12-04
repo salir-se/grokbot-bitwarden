@@ -243,6 +243,20 @@ button:hover {
   scroll-margin-top: 2rem;
 }
 
+.cli-reasons {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem 2rem;
+  margin: 0;
+  padding-left: 1.3rem;
+}
+
+.cli-reasons li {
+  padding-left: 0.4rem;
+  margin-bottom: 1rem;
+}
+
 .section-intro p:not(.eyebrow) {
   color: var(--muted);
   font-size: 0.9rem;
@@ -495,6 +509,10 @@ footer a {
     grid-template-columns: 1fr;
     gap: 1rem;
     padding: 2.5rem 0;
+  }
+
+  .cli-reasons {
+    grid-template-columns: 1fr;
   }
 
   .section-intro .small-note {

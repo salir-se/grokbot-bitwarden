@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import {
   CLI_COMMANDS,
+  CLI_REASONS,
   CLI_STDOUT,
   COFFEE_LABEL,
   COFFEE_URL,
@@ -59,11 +60,11 @@ export function InstallPage() {
           <p className="eyebrow">A companion. A connection. Your control.</p>
           <h1>Install Grokbot Bitwarden</h1>
           <p className="hero-copy">
-            Connect the companion to Grok Bot. Then unlock Bitwarden on your own access page and
-            approve the connection with a six-digit code.
+            Paste one setup prompt into Grok Bot. Let the agent configure the connector, then open
+            your own access page to unlock Bitwarden and control approvals.
           </p>
           <a className="button-link" href="#grok-bot">
-            Set up the connector <span aria-hidden="true">↓</span>
+            Get the setup prompt <span aria-hidden="true">↓</span>
           </a>
         </div>
         <div className="hero-visual" aria-hidden="true">
@@ -101,8 +102,8 @@ export function InstallPage() {
           <li>
             <span>01</span>
             <div>
-              <strong>Connect Grok Bot</strong>
-              <p>Add the hosted companion with the steps below.</p>
+              <strong>Paste the setup prompt</strong>
+              <p>Let Grok Bot add the hosted companion with the instructions below.</p>
             </div>
           </li>
           <li>
@@ -128,39 +129,55 @@ export function InstallPage() {
         <section id="grok-bot" className="setup-section" tabIndex={-1}>
           <div className="section-intro">
             <p className="eyebrow">01 / The hosted companion</p>
-            <h2>Install in Grok Bot</h2>
+            <h2>Ask Grok Bot to set it up</h2>
             <p>
-              Grok Bot desktop uses a custom remote connector. The server URL is{" "}
-              <code>{MCP_URL}</code>. Its health field <code>secretHandling</code> is{" "}
-              <code>none</code>. Adding the connector does not install native autofill and does not
-              approve a credential release. The copied steps then continue on your access page,
-              where you unlock Bitwarden and approve Grok Bot.
+              Copy this prompt into your Grok Bot conversation. It tells the agent how to add
+              <code> {MCP_URL}</code>, verify the connector and guide you through pairing. If the
+              agent cannot change its settings, it will explain the manual step it needs.
             </p>
-            <p className="small-note">Keep passwords and pairing secrets out of chat.</p>
+            <p className="small-note">
+              You unlock on your own device. Keep passwords, API keys and pairing secrets out of
+              chat.
+            </p>
           </div>
-          <CopyBlock label="Copy Grok Bot connector" text={GROK_CONNECTOR} />
+          <CopyBlock label="Copy setup prompt" text={GROK_CONNECTOR} />
         </section>
         <section id="cli" className="setup-section">
           <div className="section-intro">
-            <p className="eyebrow">02 / On your machine</p>
-            <h2>Run the CLI on your machine</h2>
+            <p className="eyebrow">02 / Planned local mode</p>
+            <h2>Want more control? Choose local operation.</h2>
             <p>
-              Run <code>{CLI_COMMANDS}</code>. Bun installs that package and runs it on your
-              machine. The command prints <code>{CLI_STDOUT}</code>. It does not unlock Bitwarden.
-              The persistent local CLI, which would stay available after this webpage closes, is not
-              this command and is not available in this build.
+              The planned local CLI is for longer tasks and direct control of the device holding
+              your vault connection. These are five reasons to choose it when it is available.
+              Persistent availability never means permanent permission to use your secrets.
             </p>
           </div>
           <div>
-            <CopyBlock label="Copy CLI commands" text={CLI_COMMANDS} />
+            <p className="small-note">
+              Available today: a version check only. The command does not unlock Bitwarden or enable
+              persistent access. You do not need it for the web setup.
+            </p>
+            <CopyBlock label="Copy version-check command" text={CLI_COMMANDS} />
             <p className="expected-output">
               Expected stdout: <code>{CLI_STDOUT}</code>
             </p>
           </div>
+          <ol className="cli-reasons">
+            {CLI_REASONS.map((reason) => (
+              <li key={reason.title}>
+                <strong>{reason.title}</strong>
+                <p>{reason.detail}</p>
+              </li>
+            ))}
+          </ol>
         </section>
         <section id="facts">
-          <p className="eyebrow">Before you begin</p>
+          <p className="eyebrow">Security &amp; trust</p>
           <h2>A few things to know</h2>
+          <p>
+            Understand what stays on your device, what our service handles and what remains
+            unfinished before you connect a vault.
+          </p>
           <dl>
             {FAQ.map((item) => (
               <div key={item.question}>
@@ -169,6 +186,11 @@ export function InstallPage() {
               </div>
             ))}
           </dl>
+          <p>
+            Review the <a href="https://github.com/salir-se/grokbot-bitwarden">source code</a> and
+            Bitwarden&apos;s{" "}
+            <a href="https://bitwarden.com/help/cli/#using-an-api-key">API-key documentation</a>.
+          </p>
         </section>
       </main>
       <footer>
