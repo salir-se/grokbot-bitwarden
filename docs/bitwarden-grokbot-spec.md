@@ -534,7 +534,7 @@ The same public companion can be packed as `@salir/grokbot-bitwarden`. The first
 
 Staging Workers are `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging`. `bun run deploy:staging` publishes that pair from a maintainer machine. `.github/workflows/deploy.yml` publishes the same pair from `main` when `environment` is `staging` and `dry_run` is false. Presence audience and controllers stay empty, MCP OAuth stays unset, and the Tail Worker stays detached. Production Workers are not that target.
 
-The public install page is [https://gbb.salir.one](https://gbb.salir.one). It is a Bun React page. A visitor copies a Grok Bot custom connector whose server URL is [https://gbb.salir.one/mcp](https://gbb.salir.one/mcp), and copies `bunx @salir/grokbot-bitwarden-cli` so Bun installs that package and runs it on their machine. The page states that the companion does not read a Bitwarden vault and that the command prints `grokbot-bitwarden-cli 0.1.0` and does not unlock Bitwarden. Search and answer-engine metadata use the same facts. The install page and the access pages link to Buy me a coffee at [https://buymeacoffee.com/salir](https://buymeacoffee.com/salir). This page is not the browser-session vault client in the primary journey.
+The public install page is [https://gbb.salir.one](https://gbb.salir.one). It is a Bun React page. A visitor copies a Grok Bot custom connector whose server URL is [https://gbb.salir.one/mcp](https://gbb.salir.one/mcp), and copies `bunx @salir/grokbot-bitwarden-cli` so Bun installs that package and runs it on their machine. The page states that the companion does not read a Bitwarden vault and that the command prints `grokbot-bitwarden-cli 0.1.0` and does not unlock Bitwarden. Search and answer-engine metadata use the same facts. The install page and the access pages link to Buy me a coffee at [https://buymeacoffee.com/salir](https://buymeacoffee.com/salir). This page is not the browser-session vault client in the primary journey. A pairing link that has been opened leads to the same page address for five more minutes, and a page that nobody has kept open for 24 hours stops working.
 
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
@@ -706,7 +706,7 @@ The public install page is `https://gbb.salir.one`. Bun renders it with React. T
 
 ## 4.9 Pairing attempt page
 
-`bitwarden_pairing_guide` can issue one unguessable page link for three minutes. A phone is a preferred device, and the page opens outside the browser Grok Bot controls. After the owner opens it, that address is the secret for the access page. The browser stores it locally, a WebSocket tracks every open copy, and the page shows a QR code that changes every 30 seconds so another browser can join. The link does not unlock Bitwarden.
+`bitwarden_pairing_guide` can issue one unguessable page link for three minutes. A phone is a preferred device, and the page opens outside the browser Grok Bot controls. After the owner opens it, that address is the secret for the access page. The browser stores it locally, a WebSocket tracks every open copy, and the page shows a QR code that changes every 30 seconds so another browser can join. The link does not unlock Bitwarden. An opened link keeps leading to the same page address for five minutes and then stops working. A page that nobody has kept open for 24 hours stops working too, and the owner asks for a new link.
 
 This step is anonymous session-secret mode, specified in [ADR-032](adr/0032-anonymous-session-and-bitwarden-passkey-control.md). Whoever holds the session address can open the page. The connector does not know which Bitwarden account is present. The handoff QR carries a short-lived join code, not the long-term address. Grok Bot does not repeat the address in chat.
 
@@ -716,6 +716,8 @@ This step is anonymous session-secret mode, specified in [ADR-032](adr/0032-anon
 | PAIR-02 | When the owner does not open that URL within three minutes, the URL SHALL be invalid and a new call SHALL be required. | AC-31.2 |
 | PAIR-03 | When the page is open, it SHALL store the page address in IndexedDB, keep a WebSocket for every open copy, and show a handoff QR code that changes every 30 seconds. The page address SHALL NOT be listed on the public install page. | AC-31.3 |
 | PAIR-04 | When the pairing reply or the access page is shown, it SHALL describe the control as anonymous session-secret mode and SHALL state that a Bitwarden passkey is not available on that page. | AC-31.4 |
+| PAIR-05 | When a pairing link has been opened, it SHALL lead to the same page address for at most five more minutes and SHALL be invalid afterwards. | AC-31.5 |
+| PAIR-06 | When a page has had no open copy for 24 hours, its address SHALL be invalid and a new pairing link SHALL be required. | AC-31.6 |
 | PAIR-07 | When an access page is loaded, it SHALL NOT be framable by another site, SHALL send no referrer, and SHALL load its script, styles, images and socket from its own origin only. | AC-31.7 |
 
 ## 4.10 Proposed passkey-controlled mode
@@ -1095,12 +1097,14 @@ As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the
 
 ## US-31 Open the access page from a short-lived phone link [M]
 
-As a Vault Owner, I start pairing from Grok Bot. Grok Bot shows a QR code for a page I open on my phone, outside Grok Bot's browser. If I wait more than three minutes, that link dies and I ask for another. After I open it, the page remembers its address in this browser, notices every other open copy, and shows a QR code that keeps changing so I can open the same page in a second browser. The page address is a secret. This is anonymous session-secret mode: anyone who has that address can open the page, and the page does not know my Bitwarden account. The page does not unlock Bitwarden and does not ask for a passkey.
+As a Vault Owner, I start pairing from Grok Bot. Grok Bot shows a QR code for a page I open on my phone, outside Grok Bot's browser. If I wait more than three minutes, that link dies and I ask for another. After I open it, the page remembers its address in this browser, notices every other open copy, and shows a QR code that keeps changing so I can open the same page in a second browser. The page address is a secret. This is anonymous session-secret mode: anyone who has that address can open the page, and the page does not know my Bitwarden account. The page does not unlock Bitwarden and does not ask for a passkey. Once I open the link, it keeps working for five minutes in case the first load fails, and then it dies. If nobody keeps my page open for a day, its address stops working and I ask for a new link.
 
 - AC-31.1 Given a pairing request from Grok Bot, When the companion replies, Then the reply contains a QR image, a page URL, a three-minute expiry, and instructions to open the page on a phone outside Grok Bot's browser.
 - AC-31.2 Given the owner does not open the URL within three minutes, When the URL is opened, Then it is invalid and a new pairing request is required.
 - AC-31.3 Given the owner opened the page in time, When the page is shown, Then it stores the address with IndexedDB, opens a WebSocket, and shows a handoff QR code that expires after 30 seconds. The public install page does not list that address.
 - AC-31.4 Given the pairing reply or the open access page, When the owner reads it, Then it calls the control anonymous session-secret mode and says a Bitwarden passkey is not available.
+- AC-31.5 Given a pairing link that was opened, When it is opened again within five minutes, Then it leads to the same page address, and When it is opened after five minutes, Then it shows that it expired.
+- AC-31.6 Given a page with no open copy for 24 hours, When its address is opened, Then it is not valid and the owner asks Grok Bot for a new link.
 - AC-31.7 Given any access page, When a browser loads it, Then another site cannot frame it, it sends no referrer, and its script, styles, images and socket come from its own origin only.
 
 ## US-32 Require a Bitwarden passkey before the owner page can unlock or approve [M]
