@@ -23,6 +23,8 @@ import {
   unavailableMetadataPortError,
 } from "./metadata-port.ts";
 import type {
+  LoginRequestPortError,
+  LoginRequestView,
   PairingAttemptView,
   PairingSessionPort,
   PairingSessionState,
@@ -84,6 +86,9 @@ export type ToolErrorCode =
   | "NATIVE_OPERATION_FORBIDDEN"
   | "PAIRING_NOT_CONFIRMED"
   | "PAIRING_UNAVAILABLE"
+  | "REQUEST_NOT_FOUND"
+  | "SESSION_NOT_ACTIVE"
+  | "LOGIN_REQUEST_LIMITED"
   | MetadataErrorCode;
 
 export type ToolExecutionOutcome =
@@ -203,6 +208,76 @@ export const PUBLIC_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
         },
       },
       required: ["connection"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "bitwarden_request_login",
+    title: "Bitwarden Request Login",
+    description:
+      "Asks the owner's access page to decide one login for one https website. The request appears on the page, the owner approves or denies it, and an owner-set allowance approves it automatically. Returns {request:{id,website,reason,state}} and nothing else. No credential is looked up, released, or delivered: the reply records the decision only.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        connection: {
+          type: "string",
+          maxLength: 24,
+          pattern: "^c\\.[0-9a-z]{22}$",
+          description:
+            "Opaque connection handle (`connection`) from the bitwarden_pairing_guide reply.",
+        },
+        website: {
+          type: "string",
+          maxLength: 2048,
+          pattern: "^https://",
+          description:
+            "The https origin the login is for, without user info, path, query, or fragment.",
+        },
+        reason: {
+          type: "string",
+          maxLength: 200,
+          description: "Optional plain text shown to the owner next to the website.",
+        },
+      },
+      required: ["connection", "website"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "bitwarden_request_result",
+    title: "Bitwarden Request Result",
+    description:
+      "Read-only: returns {request:{id,website,reason,state}} with the current state of one login request - pending, auto_approved, approved, denied, or expired - and nothing else. No credential is involved at any point.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        connection: {
+          type: "string",
+          maxLength: 24,
+          pattern: "^c\\.[0-9a-z]{22}$",
+          description:
+            "Opaque connection handle (`connection`) from the bitwarden_pairing_guide reply.",
+        },
+        request: {
+          type: "string",
+          maxLength: 24,
+          pattern: "^r\\.[A-Za-z0-9_-]{22}$",
+          description: "Opaque request handle (`request.id`) from bitwarden_request_login.",
+        },
+      },
+      required: ["connection", "request"],
       additionalProperties: false,
     },
   },
@@ -954,7 +1029,20 @@ export function executeToolCall(
 export const PAIRING_NOT_CONFIRMED_MESSAGE =
   "The pairing was not confirmed. Ask the owner for the code currently shown on the access page, or issue a new pairing link with bitwarden_pairing_guide.";
 
-function pairingUnavailableResult(): McpToolCallResult {
+/**
+ * The one refusal every request-tool failure shares for unknown handles, unknown ids and
+ * any id of another connection: a guess learns nothing, byte for byte.
+ */
+export const REQUEST_NOT_FOUND_MESSAGE =
+  "No matching login request was found. Request the login again with bitwarden_request_login.";
+
+/** The limit refusals are fixed, so timing or counting gains nothing beyond the rule itself. */
+export const LOGIN_REQUEST_LIMITED_MESSAGE =
+  "Too many login requests were sent for this session. Ask the owner on the access page, then request again later.";
+
+export const SESSION_NOT_ACTIVE_PREFIX = "The access page session is not active; its state is ";
+
+function loginRequestUnavailableResult(): McpToolCallResult {
   return buildToolErrorResult(
     "PAIRING_UNAVAILABLE",
     "Access page sessions are not available from this deployment.",
@@ -963,10 +1051,62 @@ function pairingUnavailableResult(): McpToolCallResult {
   );
 }
 
+function loginRequestResult(request: LoginRequestView): McpToolCallResult {
+  // Exactly the decision record, and nothing else: no credential is looked up, released,
+  // or delivered, and no result ever implies that anyone signed in anywhere.
+  return buildToolSuccessResult({
+    request: {
+      id: request.id,
+      website: request.website,
+      reason: request.reason,
+      state: request.state,
+    },
+  });
+}
+
+function loginRequestRefusal(
+  error: LoginRequestPortError,
+  state?: PairingSessionState,
+): McpToolCallResult {
+  switch (error) {
+    case "not_found":
+      return buildToolErrorResult("REQUEST_NOT_FOUND", REQUEST_NOT_FOUND_MESSAGE, false, "none");
+    case "not_active":
+      return buildToolErrorResult(
+        "SESSION_NOT_ACTIVE",
+        `${SESSION_NOT_ACTIVE_PREFIX}${state ?? "unknown"}.`,
+        false,
+        "none",
+      );
+    case "limited":
+      return buildToolErrorResult(
+        "LOGIN_REQUEST_LIMITED",
+        LOGIN_REQUEST_LIMITED_MESSAGE,
+        false,
+        "none",
+      );
+    case "invalid_website":
+      return buildToolErrorResult(
+        "INVALID_ARGUMENT",
+        "The website must be an https origin without user info, path, query, or fragment.",
+        false,
+        "none",
+      );
+    case "invalid_reason":
+      return buildToolErrorResult(
+        "INVALID_ARGUMENT",
+        "The reason must be plain text of at most 200 characters.",
+        false,
+        "none",
+      );
+  }
+}
+
 /**
- * The two public binding tools. They reach the page session through the injected
+ * The public binding and request tools. They reach the page session through the injected
  * `pairingSession` port, the way `createPairingAttempt` reaches the room for the guide;
- * without a port the deployment has no pairing binding and nothing can be confirmed.
+ * without a port the deployment has no pairing binding and nothing can be confirmed or
+ * requested.
  */
 export async function executePairingToolCall(
   name: string,
@@ -974,7 +1114,10 @@ export async function executePairingToolCall(
   options: { readonly pairingSession?: PairingSessionPort | null } = {},
 ): Promise<ToolExecutionOutcome> {
   const tool =
-    name === "bitwarden_pairing_confirm" || name === "bitwarden_pairing_status"
+    name === "bitwarden_pairing_confirm" ||
+    name === "bitwarden_pairing_status" ||
+    name === "bitwarden_request_login" ||
+    name === "bitwarden_request_result"
       ? PUBLIC_TOOL_MAP.get(name)
       : undefined;
   if (!tool) {
@@ -999,7 +1142,7 @@ export async function executePairingToolCall(
   }
 
   const port = options.pairingSession ?? null;
-  if (!port) return { ok: true, result: pairingUnavailableResult() };
+  if (!port) return { ok: true, result: loginRequestUnavailableResult() };
   const connection = validated.value.connection as string;
 
   if (name === "bitwarden_pairing_status") {
@@ -1008,6 +1151,33 @@ export async function executePairingToolCall(
       ok: true,
       result: buildToolSuccessResult({ state: state satisfies PairingSessionState | "unknown" }),
     };
+  }
+
+  if (name === "bitwarden_request_login") {
+    const outcome = await port.requestLogin({
+      connection,
+      website: validated.value.website as string,
+      ...(typeof validated.value.reason === "string" ? { reason: validated.value.reason } : {}),
+    });
+    return outcome.ok
+      ? { ok: true, result: loginRequestResult(outcome.request) }
+      : {
+          ok: true,
+          result: loginRequestRefusal(outcome.error, outcome.state),
+        };
+  }
+
+  if (name === "bitwarden_request_result") {
+    const outcome = await port.requestResult({
+      connection,
+      requestId: validated.value.request as string,
+    });
+    return outcome.ok
+      ? { ok: true, result: loginRequestResult(outcome.request) }
+      : {
+          ok: true,
+          result: loginRequestRefusal(outcome.error, outcome.state),
+        };
   }
 
   const { bound } = await port.confirm({

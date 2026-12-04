@@ -337,7 +337,12 @@ async function handleToolsCall(
     return buildResultResponse(id, outcome.result, connectCardActive);
   }
 
-  if (params.name === "bitwarden_pairing_confirm" || params.name === "bitwarden_pairing_status") {
+  if (
+    params.name === "bitwarden_pairing_confirm" ||
+    params.name === "bitwarden_pairing_status" ||
+    params.name === "bitwarden_request_login" ||
+    params.name === "bitwarden_request_result"
+  ) {
     const outcome = await executePairingToolCall(params.name, rawArgs, {
       ...(options.pairingSession !== undefined ? { pairingSession: options.pairingSession } : {}),
     });

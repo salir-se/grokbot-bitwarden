@@ -209,12 +209,14 @@ describe("MCP OAuth protected-resource & auth contract (GCI-02 / AC-25.2)", () =
         result: { tools: Array<{ name: string }> };
       };
 
-      // Then: authenticated tools/list exposes all 8 tools
+      // Then: authenticated tools/list exposes all 10 tools
       expect(validRes.status).toBe(200);
       expect(validBody.result.tools.map((t) => t.name)).toEqual([
         "bitwarden_pairing_guide",
         "bitwarden_pairing_confirm",
         "bitwarden_pairing_status",
+        "bitwarden_request_login",
+        "bitwarden_request_result",
         "bitwarden_connection_status",
         "bitwarden_scrub_text",
         "bitwarden_owned_connection_status",

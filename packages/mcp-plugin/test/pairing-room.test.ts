@@ -497,6 +497,8 @@ describe("anonymous access page sessions", () => {
         confirmationExpiresAt: 0,
         wrongAttempts: 0,
         boundAt: null,
+        policy: { revision: 0, allowance: null },
+        requests: [],
       },
     });
   });
