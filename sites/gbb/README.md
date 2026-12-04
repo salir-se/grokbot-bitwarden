@@ -1,6 +1,6 @@
 # Grokbot Bitwarden install site
 
-Public page at `https://gbb.salir.one`. It gives copyable steps for the Grok Bot custom connector at `https://gbb.salir.one/mcp` and for `bunx @salir/grokbot-bitwarden-cli` on the owner's machine. The page links to Buy me a coffee at `https://buymeacoffee.com/salir`. Requests to `/mcp` are forwarded to the staging companion. The page does not read a Bitwarden vault.
+Public page at `https://gbb.salir.one`. It gives copyable steps for the Grok Bot custom connector at `https://gbb.salir.one/mcp` and for `bunx @salir/grokbot-bitwarden-cli` on the owner's machine. The page links to Buy me a coffee at `https://buymeacoffee.com/salir`. Requests to `/mcp`, `/pair/*`, `/vault/identity/*` and `/vault/api/*` are forwarded to the staging companion; the last two are the access page's route to its vault (ADR-034). The Worker code and `wrangler.toml` must agree on that list, and `worker.test.ts` fails when they do not. The page does not read a Bitwarden vault.
 
 ```mermaid
 flowchart LR

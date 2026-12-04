@@ -15,9 +15,12 @@ test("install site smoke covers the shipped Bun React page", async () => {
   const stderr = await new Response(child.stderr).text();
   const code = await child.exited;
 
-  // Then: the Grok Bot instructions, CLI instructions, and SEO facts pass together
+  // Then: the Grok Bot instructions, CLI instructions, SEO facts and host routing all pass together
   const report = `${stdout}\n${stderr}`;
   if (code !== 0) throw new Error(report.slice(-1500));
   expect(code).toBe(0);
-  expect(report).toContain("2 pass");
+
+  // And: every test of the site passed, however many it has
+  expect(Number(/\b(\d+) pass\b/.exec(report)?.[1])).toBeGreaterThanOrEqual(2);
+  expect(report).toContain("0 fail");
 });
