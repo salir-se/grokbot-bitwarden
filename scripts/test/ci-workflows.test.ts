@@ -1,0 +1,111 @@
+import { expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const root = resolve(import.meta.dir, "../..");
+const directory = join(root, ".github/workflows");
+const files = readdirSync(directory).filter((file) => file.endsWith(".yml"));
+const workflows = files.map((file) => {
+  const text = readFileSync(join(directory, file), "utf8");
+  return { file, text, parsed: Bun.YAML.parse(text) as any };
+});
+const steps = (job: any): any[] => job.steps ?? [];
+
+/**
+ * Jobs that deliberately never check out or run repository code. They hold write or deploy
+ * identity, so they configure their own isolated toolchain instead of the shared action.
+ */
+const ISOLATED_JOBS = new Set([
+  "release.yml#policy",
+  "release.yml#proposal",
+  "deploy.yml#dry-run",
+  "deploy.yml#promote",
+]);
+
+test("every workflow says which phase it belongs to and every job says what it does", () => {
+  // Given: the workflow list a reader sees in the Actions tab
+  // When: workflow and job display names are read
+  // Then: each workflow starts with its phase so the list reads in pipeline order
+  for (const { file, parsed } of workflows) {
+    expect(`${file}: ${parsed.name}`).toMatch(/: (CI|Release|Deploy|Shared) · \S/);
+
+    // And: no job falls back to its bare id as the check name
+    for (const [id, job] of Object.entries<any>(parsed.jobs))
+      expect(`${file}#${id}: ${typeof job.name}`).toBe(`${file}#${id}: string`);
+  }
+});
+
+test("checked-out jobs share one toolchain preamble instead of copy-pasted setup", () => {
+  // Given: every job in every workflow
+  for (const { file, parsed } of workflows) {
+    for (const [id, job] of Object.entries<any>(parsed.jobs)) {
+      const key = `${file}#${id}`;
+      const uses = steps(job).map((step) => String(step.uses ?? ""));
+
+      // When: the job is not one of the reviewed credential-isolated jobs
+      if (ISOLATED_JOBS.has(key)) continue;
+
+      // Then: mise, the Bun cache and the install come only from the shared action
+      expect(
+        `${key}: ${uses.filter((use) => /^(jdx\/mise-action|actions\/cache)@/.test(use))}`,
+      ).toBe(`${key}: `);
+      expect(
+        `${key}: ${steps(job).filter((step) => step.run?.trim() === "bun install --frozen-lockfile").length}`,
+      ).toBe(`${key}: 0`);
+    }
+  }
+});
+
+test("jobs holding publish identity never restore a cache", () => {
+  // Given: the jobs that can publish, release or deploy
+  const privileged = workflows.flatMap(({ file, parsed }) =>
+    Object.entries<any>(parsed.jobs)
+      .filter(([, job]) =>
+        Object.entries(job.permissions ?? {}).some(
+          ([scope, level]) => level === "write" && ["contents", "id-token"].includes(scope),
+        ),
+      )
+      .map(([id, job]) => ({ key: `${file}#${id}`, job })),
+  );
+  expect(privileged.length).toBeGreaterThan(0);
+
+  // When: their shared setup steps are inspected
+  for (const { key, job } of privileged) {
+    const setup = steps(job).find((step) => step.uses === "./.github/actions/setup-bun-workspace");
+
+    // Then: both caches are off wherever the shared action is used
+    if (setup) {
+      expect(`${key}: ${setup.with?.["mise-cache"]}`).toBe(`${key}: false`);
+      expect(`${key}: ${setup.with?.["bun-cache"]}`).toBe(`${key}: false`);
+    }
+    expect(`${key}: ${steps(job).some((step) => step.uses?.startsWith("actions/cache@"))}`).toBe(
+      `${key}: false`,
+    );
+  }
+});
+
+test("program logic lives in scripts, except the two reviewed trust anchors", () => {
+  // Given: every workflow's text
+  // When: embedded interpreters are searched for
+  const embedded = workflows.flatMap(({ file, text }) =>
+    [...text.matchAll(/bun - [^\n]*<<'BUN'|shell: python|python3 - /g)].map(() => file),
+  );
+
+  // Then: only the credentialed release proposal adapter (+ its input check) and the
+  // credentialed promotion verifier stay inline, because those jobs must not run repository code
+  expect(embedded.sort()).toEqual(["deploy.yml", "release.yml", "release.yml"]);
+});
+
+test("the shared setup action pins its third-party actions by commit", () => {
+  // Given: the composite action every checked-out job uses
+  const action = Bun.YAML.parse(
+    readFileSync(join(root, ".github/actions/setup-bun-workspace/action.yml"), "utf8"),
+  ) as any;
+
+  // When: its external actions are listed
+  const uses = action.runs.steps.map((step: any) => step.uses).filter(Boolean);
+
+  // Then: each is pinned to a full commit SHA and the install keeps the frozen lockfile
+  for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
+  expect(action.runs.steps.at(-1).run).toBe("bun install --frozen-lockfile");
+});

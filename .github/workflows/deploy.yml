@@ -1,4 +1,14 @@
-name: Verify and promote Cloudflare Workers
+# Deploy · Cloudflare Workers — manual only. Builds and verifies Worker bundles without
+# credentials, then either dry-runs them or publishes the exact verified bundles.
+#
+#   build (verify + bundle, no credentials) ──┬─> dry-run  (dry_run=true, default; no environment)
+#                                             └─> promote  (dry_run=false; protected environment,
+#                                                            exact source SHA + manifest digest)
+#
+# dry-run and promote never check out or run repository code: they share the inline promotion
+# verifier through YAML anchors (&promotion_*). Runbook: docs/runbooks/RB-RELAY-01.md
+# Map of every workflow: docs/architecture/ci-cd.md
+name: Deploy · Cloudflare Workers
 
 on:
   workflow_dispatch:
@@ -31,7 +41,7 @@ concurrency:
 
 jobs:
   build:
-    name: Credentialless verification and Worker bundles
+    name: Build · verify and bundle Workers without credentials
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -42,14 +52,15 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      # Builds what gets deployed: no restored caches.
+      - uses: ./.github/actions/setup-bun-workspace
         with:
-          cache: false
+          mise-cache: "false"
+          bun-cache: "false"
       - name: Provision required browser through the shared pinned fixture
         uses: ./.github/actions/setup-cft
-      - name: Install and verify without deployment identity
+      - name: Verify without deployment identity
         run: |
-          bun install --frozen-lockfile
           bun run verify
           bun audit
       - name: Bundle with pinned Wrangler and bind immutable source
@@ -72,7 +83,7 @@ jobs:
           fi
 
   dry-run:
-    name: Credentialless artifact verification (no deployment environment)
+    name: Dry run · verify the exact artifact without credentials
     if: ${{ inputs.dry_run }}
     needs: build
     runs-on: ubuntu-latest
@@ -245,7 +256,7 @@ jobs:
           wrangler deploy --no-bundle --dry-run --config "$RUNNER_TEMP/gbb-config/mcp-plugin.json"
 
   promote:
-    name: Protected exact-artifact publication
+    name: Promote · publish the exact verified artifact (protected)
     if: ${{ !inputs.dry_run }}
     needs: build
     runs-on: ubuntu-latest

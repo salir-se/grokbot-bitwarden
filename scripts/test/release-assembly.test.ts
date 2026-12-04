@@ -340,17 +340,29 @@ test("ADR-0022 correspondence/retention manifests and release-assembly.yml enfor
   );
   expect(relinkManifest.retention_policy.minimum_retention_months).toBeGreaterThanOrEqual(36);
 
-  // And: release-assembly.yml preserves release.yml, runs on workflow_dispatch + v* tags, tests both x64 and arm64, uploads retention bundle, and asserts Track 1 default-off.
+  // And: release-assembly.yml runs on workflow_dispatch + v* tags, verifies, gates, builds x64 and arm64 in one matrix, uploads the retention bundle, and asserts Track 1 default-off.
   expect(parsedAssembly.on.workflow_dispatch).toBeDefined();
   expect(parsedAssembly.on.push.tags).toEqual(["v*"]);
-  expect(parsedAssembly.jobs["build-x64"]["runs-on"]).toBe("ubuntu-latest");
-  expect(parsedAssembly.jobs["build-arm64"]["runs-on"]).toBe("ubuntu-24.04-arm");
-  expect(assemblyYaml).toContain("bun run verify");
+  expect(parsedAssembly.jobs.build.strategy.matrix.include).toEqual([
+    { target: "linux-x64", runner: "ubuntu-latest" },
+    { target: "linux-arm64", runner: "ubuntu-24.04-arm" },
+  ]);
+  expect(parsedAssembly.jobs.build.steps.map((step: any) => step.run ?? "").join("\n")).toContain(
+    "scripts/ci/check-native-smoke.ts",
+  );
+  expect(parsedAssembly.jobs.verify.uses).toBe("./.github/workflows/verify-source.yml");
+  expect(parsedAssembly.jobs.gates.needs).toBe("verify");
+  expect(parsedAssembly.jobs.build.needs).toBe("gates");
+  expect(parsedAssembly.jobs.assemble.needs).toBe("build");
   expect(assemblyYaml).toContain("bun run check:plugin");
   expect(assemblyYaml).toContain("wrangler deploy --dry-run");
-  expect(assemblyYaml).toContain("CREDENTIAL_PROVIDER_BITWARDEN_ENABLED");
-  expect(assemblyYaml).toContain("TRACK1_GATES_UNATTESTED");
+  expect(assemblyYaml).toContain("bun scripts/ci/track1-default-off.ts");
+  expect(assemblyYaml).toContain("scripts/ci/merge-release-bundle.ts");
   expect(assemblyYaml).toContain("adr-0022-retention-bundle");
-  expect(assemblyYaml).toContain("relink-retention-manifest.json");
-  expect(assemblyYaml).toContain("official-icu-correspondence.json");
+  const merge = await readFile(join(ROOT_DIR, "scripts/ci/merge-release-bundle.ts"), "utf8");
+  expect(merge).toContain("relink-retention-manifest.json");
+  expect(merge).toContain("official-icu-correspondence.json");
+  expect(await readFile(join(ROOT_DIR, "scripts/ci/track1-default-off.ts"), "utf8")).toContain(
+    "TRACK1_GATES_UNATTESTED",
+  );
 });

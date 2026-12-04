@@ -8,7 +8,8 @@ The first public registry publication is three packages: `@salir/grokbot-bitward
 
 ```mermaid
 flowchart TD
-  tag[Stable tag or recovery dispatch] --> verify[Verify the tagged source]
+  tag[Stable tag or recovery dispatch] --> accept[Accept only vX.Y.Z]
+  accept --> verify[Verify the tagged source with the shared verify workflow]
   verify --> pack[Build mcp, extension, and cli tarballs]
   pack --> smoke[Smoke-test those tarballs]
   smoke --> publish[Publish them with GitHub OIDC]
@@ -44,7 +45,7 @@ npm trusted publishing currently excludes self-hosted runners. `npm whoami` does
    git push origin v0.1.0
    ```
 
-3. Follow the [npm release workflow](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/npm-release.yml). Verification runs against the tag. The npm job then checks the version, runs `bun run build:npm-package -- --version "$VERSION"`, runs `bun run smoke:npm-package`, and publishes that exact tarball:
+3. Follow the [npm release workflow](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/npm-release.yml) (**Release · 2b Publish npm** in the Actions tab). The `Tag` job accepts only `vX.Y.Z`, then the shared [`verify-source.yml`](../../.github/workflows/verify-source.yml) runs `bun run verify` against the tag. The npm job then checks the version, runs `bun run build:npm-package -- --version "$VERSION"`, runs `bun run smoke:npm-package`, and publishes that exact tarball:
 
    ```bash
    npm publish "salir-grokbot-bitwarden-$VERSION.tgz" --access public --tag latest

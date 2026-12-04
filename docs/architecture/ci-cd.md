@@ -1,0 +1,76 @@
+# CI/CD map: what runs, when, and why
+
+[Testing strategy](testing-strategy.md) · [Candidate proposals](release-candidates.md) · [npm trusted publishing](npm-trusted-publishing.md) · [Workflows](../../.github/workflows/)
+
+Every workflow name starts with its phase, so the Actions tab lists them in pipeline order:
+
+| Workflow (Actions tab name) | File | Trigger | What it produces |
+| --- | --- | --- | --- |
+| **CI · Checks** | `ci.yml` | Pull request to `main`, push to `main`, manual | Pass/fail for docs, static checks and nine test layers; combined coverage |
+| **CI · E2E** | `e2e.yml` | Nightly 03:00 UTC, manual, or the `run-e2e` label on a pull request | End-to-end evidence against local Vaultwarden + pinned Chrome |
+| **Release · 1 Candidate PR** | `release.yml` | Push to `main` | A **draft** pull request bumping to the next `0.1.0-rc.N`. No tag, no release |
+| **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; a draft GitHub Release on tags |
+| **Release · 2b Publish npm** | `npm-release.yml` | Push of a stable `vX.Y.Z` tag, manual recovery | Three public npm packages, published with OIDC |
+| **Deploy · Cloudflare Workers** | `deploy.yml` | Manual only | A credential-free dry run, or publication of the exact verified Worker bundles |
+| **Shared · Verify source** | `verify-source.yml` | Called by 2a and 2b | `bun run verify` at the exact release source |
+
+## How a change travels
+
+```mermaid
+flowchart LR
+  pr[Pull request] --> checks[CI · Checks]
+  label[run-e2e label / nightly] --> e2e[CI · E2E]
+  checks -->|merge| main[(main)]
+  main --> checks
+  main --> rc[Release · 1 Candidate PR]
+  rc -->|human merges draft PR, then tags| tag{{v* tag}}
+  tag --> assemble[Release · 2a Assemble binaries]
+  tag -->|stable vX.Y.Z only| npm[Release · 2b Publish npm]
+  assemble --> verify[Shared · Verify source]
+  npm --> verify
+  main -->|operator dispatch| deploy[Deploy · Cloudflare Workers]
+```
+
+Tagging and deploying are human steps. No workflow creates a tag, and nothing deploys on push.
+
+## Inside each workflow
+
+Each workflow file starts with a comment that shows its job graph. Summary:
+
+- **CI · Checks:** `changes` decides which lanes a pull request needs. `Docs`, `Static` and `Tests · <layer>` (nine layers, `fail-fast: false`) run in parallel. `CI result` joins the static and test lanes, enforces the combined coverage floor, and writes a per-lane table to the run page. On push to `main`, every lane runs.
+- **Release · 1 Candidate PR:** `Policy` qualifies the pinned release-please offline, freezes the next candidate and dry-runs it read-only. `Proposal` is a fresh job with write identity that never checks out the repository. See [the runbook](release-candidates.md).
+- **Release · 2a Assemble binaries:** `Verify` → `Gates` (plugin bundle, notices drift, Worker dry-runs, Track 1 default-off) → `Build · linux-x64 / linux-arm64` (one matrix, each with a no-system-Bun smoke) → `Assemble` (merge, provenance, checksums, retention bundle, draft release).
+- **Release · 2b Publish npm:** `Tag` accepts only `vX.Y.Z` → `Verify` → `npm` builds, smoke-tests and publishes. The file name `npm-release.yml` is part of the npm trusted-publisher grant: do not rename it.
+- **Deploy · Cloudflare Workers:** `Build` verifies and bundles without credentials. Then `Dry run` (default) or `Promote` (protected environment, exact source SHA and manifest digest) runs.
+
+## Conventions
+
+- **One toolchain preamble.** Jobs that check out the repository use [`setup-bun-workspace`](../../.github/actions/setup-bun-workspace/action.yml): pinned mise tools, the Bun download cache and `bun install --frozen-lockfile`. Jobs that hold `contents: write`, `id-token: write` or build deployable bundles turn both caches off, so no restored state reaches them.
+- **Logic lives in scripts.** Multi-line programs belong in `scripts/` or `scripts/ci/`, with tests in `scripts/test/`. There are two reviewed exceptions: the release proposal adapter (`release.yml`) and the promotion verifier (`deploy.yml`). Both run in jobs with write or deploy identity that must never execute repository code, so the workflow file itself is the reviewed source. `scripts/test/ci-workflows.test.ts` enforces this list.
+- **Failures say what broke.** Scripts print a plain-language reason. The credentialed release adapter prints one fixed code and never upstream output ([codes](release-candidates.md#failure-codes)). Run pages carry a job-summary table written by `scripts/ci/job-summary.ts`.
+- **Names.** A workflow name is `<Phase> · <what>`. A job name is `<Stage> · <what it checks or produces>`. Every job has a name, so no check shows a bare job id.
+
+## Required status checks
+
+Branch protection refers to checks by job name. These are the current names:
+
+| Check | Old name |
+| --- | --- |
+| `CI result · all lanes + combined coverage` | `Bun fmt, check, test, audit, license & SOPS gate` |
+| `Static · format, types, audits, licenses, SOPS, workflows` | `Format, types, audit, license & SOPS checks` |
+| `Tests · <layer>` | `Tests (<layer>)` |
+| `Docs · links, Mermaid & package READMEs` | `Docs link & package README integrity` |
+
+Update the repository's required checks whenever a job name in this table changes.
+
+## Run the same checks locally
+
+```bash
+bun run format && bun run verify
+```
+
+```bash
+actionlint
+```
+
+Workflow structure tests run in the `tooling` test layer: `bun run test:tooling`.

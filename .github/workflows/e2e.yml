@@ -1,4 +1,7 @@
-name: E2E
+# CI · E2E — end-to-end against a local Vaultwarden, pinned Chrome (MV3) and canary traps.
+# Runs nightly, on demand, or on a pull request when the `run-e2e` label is added.
+# Map of every workflow: docs/architecture/ci-cd.md
+name: CI · E2E
 
 on:
   pull_request:
@@ -19,27 +22,14 @@ concurrency:
 
 jobs:
   e2e:
-    name: E2E (Vaultwarden + Chromium MV3 + Canary)
+    name: E2E · Vaultwarden + Chromium MV3 + canary
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-e2e'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          cache: true
-
-      - name: Cache Bun dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-
-      - name: Install dependencies (frozen lockfile)
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun-workspace
 
       - name: Provision pinned Chrome for Testing for PR-11 E2E
         uses: ./.github/actions/setup-cft

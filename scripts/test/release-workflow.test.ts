@@ -103,7 +103,7 @@ test("the actual workflow CLI adapter preserves proposal-only arguments and priv
   const output = join(directory, "args.json");
   await Bun.write(
     join(bin, "release-please.js"),
-    `await Bun.write(process.env.FIXTURE_ARGUMENTS, JSON.stringify(process.argv.slice(2))); console.log(process.env.GITHUB_TOKEN); console.error(process.env.GITHUB_TOKEN); process.exitCode = Number(process.env.FIXTURE_EXIT || 0);`,
+    `await Bun.write(process.env.FIXTURE_ARGUMENTS, JSON.stringify(process.argv.slice(2))); console.log(process.env.GITHUB_TOKEN); console.error(process.env.GITHUB_TOKEN); if (process.env.FIXTURE_STDERR) console.error(process.env.FIXTURE_STDERR); process.exitCode = Number(process.env.FIXTURE_EXIT || 0);`,
   );
   const preload = join(directory, "preload.ts");
   await Bun.write(
@@ -166,26 +166,51 @@ test("the actual workflow CLI adapter preserves proposal-only arguments and priv
         FIXTURE_MANIFEST: JSON.stringify({ ".": "0.1.0-rc.2" }),
       }),
     ).toEqual({ code: 0, text: "release-proposal: CLEAN\n" });
-    expect(
-      await run([process.execPath, "--preload", preload, adapter], { ...env, FIXTURE_EXIT: "2" }),
-    ).toEqual({ code: 1, text: "release-proposal: ERROR\n" });
-    for (const changed of [
-      { FIXTURE_REMOTE_SHA: "b".repeat(40) },
-      { FIXTURE_MANIFEST: JSON.stringify({ ".": "0.1.0-rc.2" }) },
-      { FIXTURE_MANIFEST: JSON.stringify({ ".": "1.0.0" }) },
-      { FIXTURE_MANIFEST: "[]" },
-      { FIXTURE_MANIFEST: "null" },
-      { FIXTURE_MANIFEST: JSON.stringify({ extra: "untrusted" }) },
-      { FIXTURE_HTTP_STATUS: "403" },
-      { SOURCE_SHA: "main" },
-      { RELEASE_CANDIDATE: "1.0.0" },
-      { RELEASE_CANDIDATE: "0.1.0-rc.9007199254740992" },
-      { GITHUB_REPOSITORY: "../private" },
-      { PROPOSAL_DRY_RUN: "unexpected" },
-    ])
+    // And: every failure prints one fixed code that says which check stopped the proposal,
+    // never the upstream output (which can carry the token)
+    const empty = join(directory, "empty-tool-directory");
+    await mkdir(empty);
+    for (const [changed, code] of [
+      [{ FIXTURE_EXIT: "2" }, "CLI"],
+      [
+        {
+          FIXTURE_EXIT: "1",
+          FIXTURE_STDERR: "GitHub Actions is not permitted to create or approve pull requests.",
+        },
+        "CLI_PR_CREATE_FORBIDDEN",
+      ],
+      [{ FIXTURE_REMOTE_SHA: "b".repeat(40) }, "STALE_SOURCE"],
+      [{ FIXTURE_MANIFEST: JSON.stringify({ ".": "0.1.0-rc.2" }) }, "COUNTER"],
+      [{ FIXTURE_MANIFEST: JSON.stringify({ ".": "1.0.0" }) }, "MANIFEST"],
+      [{ FIXTURE_MANIFEST: "[]" }, "MANIFEST"],
+      [{ FIXTURE_MANIFEST: "null" }, "MANIFEST"],
+      [{ FIXTURE_MANIFEST: JSON.stringify({ extra: "untrusted" }) }, "MANIFEST"],
+      [{ FIXTURE_HTTP_STATUS: "403" }, "GITHUB_API"],
+      [{ RELEASE_TOOL_DIRECTORY: empty }, "TOOL"],
+      [{ SOURCE_SHA: "main" }, "INPUT"],
+      [{ RELEASE_CANDIDATE: "1.0.0" }, "INPUT"],
+      [{ RELEASE_CANDIDATE: "0.1.0-rc.9007199254740992" }, "INPUT"],
+      [{ GITHUB_REPOSITORY: "../private" }, "INPUT"],
+      [{ PROPOSAL_DRY_RUN: "unexpected" }, "INPUT"],
+    ] as const)
       expect(
         await run([process.execPath, "--preload", preload, adapter], { ...env, ...changed }),
-      ).toEqual({ code: 1, text: "release-proposal: ERROR\n" });
+      ).toEqual({ code: 1, text: `release-proposal: ERROR ${code}\n` });
+
+    // And: on a runner the code also becomes an annotation and a job-summary line
+    const summary = join(directory, "summary.md");
+    const annotated = await run([process.execPath, "--preload", preload, adapter], {
+      ...env,
+      FIXTURE_REMOTE_SHA: "b".repeat(40),
+      GITHUB_ACTIONS: "true",
+      GITHUB_STEP_SUMMARY: summary,
+    });
+    expect(annotated.code).toBe(1);
+    expect(annotated.text).toContain(
+      "::error title=Release proposal failed (STALE_SOURCE)::main moved after this run started",
+    );
+    expect(annotated.text).not.toContain(token);
+    expect(await Bun.file(summary).text()).toContain("STALE_SOURCE");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

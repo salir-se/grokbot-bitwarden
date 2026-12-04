@@ -209,7 +209,12 @@ test("CI runs each pyramid layer independently and requires every lane before co
   );
   expect(matrix["fail-fast"]).toBe(false);
   expect(matrix.matrix.layer).toEqual([...TEST_LAYERS]);
-  expect(workflow.jobs["code-check"].needs).toEqual(["changes", "quality-check", "pyramid-tests"]);
+  expect(workflow.jobs["code-check"].needs).toEqual([
+    "changes",
+    "docs-check",
+    "quality-check",
+    "pyramid-tests",
+  ]);
   expect(
     workflow.jobs["pyramid-tests"].steps.some(
       (step: any) => step.if === "always()" && step.uses?.startsWith("actions/upload-artifact@"),

@@ -1,4 +1,12 @@
-name: CI
+# CI · Checks — runs on every pull request to main and every push to main.
+#
+#   changes ──┬─> docs ───────────────────────────┐
+#             ├─> static (format, types, audits…) ─┼─> result (static + tests green,
+#             └─> tests × 9 layers ────────────────┘            combined coverage, summary)
+#
+# On pull requests, docs/static/tests only run when their paths changed (see `changes`).
+# Map of every workflow: docs/architecture/ci-cd.md
+name: CI · Checks
 
 on:
   workflow_dispatch:
@@ -55,29 +63,18 @@ jobs:
               - "tools/release-please/**"
 
   docs-check:
-    name: Docs link & package README integrity
+    name: Docs · links, Mermaid & package READMEs
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          cache: true
-      - name: Cache Bun dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-      - name: Install dependencies (frozen lockfile)
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun-workspace
       - name: Check local Markdown links, Mermaid diagrams (pele) & package READMEs
         run: bun run check:docs
 
   quality-check:
-    name: Format, types, audit, license & SOPS checks
+    name: Static · format, types, audits, licenses, SOPS, workflows
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -85,18 +82,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          cache: true
-      - name: Cache Bun dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-      - name: Install dependencies (frozen lockfile)
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun-workspace
       - name: Format check (native bun fmt)
         run: bun run format:check
       - name: TypeScript typecheck (native bun check)
@@ -127,7 +113,7 @@ jobs:
           (cd packages/mcp-plugin && wrangler deploy --dry-run)
 
   pyramid-tests:
-    name: Tests (${{ matrix.layer }})
+    name: Tests · ${{ matrix.layer }}
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -138,17 +124,7 @@ jobs:
         layer: [unit, contract, protocol, integration, browser, security, chaos, load, tooling]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          cache: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun-workspace
       - name: Provision pinned Chrome only for browser-dependent layers
         if: contains(fromJSON('["browser","security","chaos"]'), matrix.layer)
         uses: ./.github/actions/setup-cft
@@ -188,16 +164,18 @@ jobs:
           if [ -n "${CHROMIUM_FIXTURE_DIR:-}" ]; then rm -rf -- "$CHROMIUM_FIXTURE_DIR"; fi
           if [ -n "${AAC_FIXTURE_DIR:-}" ]; then rm -rf -- "$AAC_FIXTURE_DIR"; fi
 
+  # Joins the static and test lanes, enforces the combined coverage floor and writes the run
+  # summary. Docs results are reported here too, but docs-check stays its own check.
   code-check:
-    name: Bun fmt, check, test, audit, license & SOPS gate
-    needs: [changes, quality-check, pyramid-tests]
+    name: CI result · all lanes + combined coverage
+    needs: [changes, docs-check, quality-check, pyramid-tests]
     if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: ./.github/actions/setup-bun-workspace
         with:
-          cache: true
+          install: "false"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: test-evidence-*
@@ -209,6 +187,18 @@ jobs:
             mv ".output/test-evidence/test-evidence-$layer" ".output/test-performance/$layer"
           done
           bun scripts/test-coverage.ts
+      - name: Summarize every lane on the run page
+        if: always()
+        env:
+          DOCS_RESULT: ${{ needs.docs-check.result }}
+          QUALITY_RESULT: ${{ needs.quality-check.result }}
+          TEST_RESULT: ${{ needs.pyramid-tests.result }}
+        run: |
+          bun scripts/ci/job-summary.ts "CI · Checks" "Docs=$DOCS_RESULT" \
+            "Static checks=$QUALITY_RESULT" "Tests (all layers)=$TEST_RESULT"
+          if [ -f .output/test-performance/summary.md ]; then
+            cat .output/test-performance/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Require static checks and every test layer to succeed
         env:
           QUALITY_RESULT: ${{ needs.quality-check.result }}

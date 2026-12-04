@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../..");
@@ -13,10 +14,12 @@ interface WorkflowStep {
 }
 
 interface WorkflowJob {
-  needs?: string;
+  needs?: string | string[];
+  uses?: string;
+  with?: Record<string, unknown>;
   "runs-on"?: string;
   permissions?: Record<string, string>;
-  steps: WorkflowStep[];
+  steps?: WorkflowStep[];
 }
 
 interface Workflow {
@@ -46,7 +49,7 @@ test("the npm job publishes the smoke-tested tarball with OIDC and no stored tok
   // When: the publish job is inspected
   // Then: a hosted runner publishes only after smoke, using a short-lived OIDC token
   expect(job).toBeDefined();
-  expect(job?.needs).toBe("verify");
+  expect(job?.needs).toEqual(["tag", "verify"]);
   expect(job?.["runs-on"]).toBe("ubuntu-24.04");
   expect(job?.permissions).toEqual({ contents: "read", "id-token": "write" });
   expect(smoke).toBeGreaterThanOrEqual(0);
@@ -70,15 +73,19 @@ test("the npm job publishes the smoke-tested tarball with OIDC and no stored tok
   expect(node?.uses).toBe("actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38");
   expect(String(node?.with?.["node-version"])).toBe("24");
   expect(steps.some((step) => step.run?.includes("npm@12.2.3"))).toBe(true);
-  expect(
-    steps.some((step) =>
-      step.uses?.startsWith("jdx/mise-action@3277a0f272901982804abc53abd93520db809be4"),
-    ),
-  ).toBe(true);
+  expect(steps.find((step) => step.uses === "./.github/actions/setup-bun-workspace")?.with).toEqual(
+    { "mise-cache": "false", "bun-cache": "false" },
+  );
   expect(workflow.on.push?.tags).toEqual(["v*.*.*"]);
   expect(workflow.on.pull_request).toBeUndefined();
   expect(workflow.on.workflow_dispatch?.inputs?.tag?.required).toBe(true);
-  expect(workflow.jobs.verify?.steps.some((step) => step.run === "bun run verify")).toBe(true);
+  expect(workflow.jobs.verify?.uses).toBe("./.github/workflows/verify-source.yml");
+  expect(workflow.jobs.verify?.needs).toBe("tag");
+  expect(workflow.jobs.verify?.with?.ref).toBe("refs/tags/${{ needs.tag.outputs.tag }}");
+  const shared = Bun.YAML.parse(
+    readFileSync(join(root, ".github/workflows/verify-source.yml"), "utf8"),
+  ) as Workflow;
+  expect(shared.jobs.verify?.steps?.some((step) => step.run === "bun run verify")).toBe(true);
   expect(JSON.stringify(workflow)).not.toMatch(
     /wrangler deploy|git tag|credential_provider_bitwarden/,
   );
@@ -98,12 +105,12 @@ test.each([
   ["v1.2.1\nexit 0", false],
 ])("the npm workflow accepts only a stable release tag (%s)", async (tag, valid) => {
   // Given: the workflow's own tag check
-  const validation = workflow.jobs.npm?.steps[0]?.run ?? "";
+  const validation = workflow.jobs.tag?.steps?.[0]?.run ?? "";
 
   // When: that check runs against the supplied tag
   const child = Bun.spawn(["bash", "-e", "-o", "pipefail", "-c", validation], {
     cwd: root,
-    env: { ...process.env, RELEASE_TAG: tag },
+    env: { ...process.env, RELEASE_TAG: tag, GITHUB_OUTPUT: "/dev/null" },
     stdout: "pipe",
     stderr: "pipe",
   });
