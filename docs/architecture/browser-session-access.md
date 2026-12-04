@@ -80,6 +80,12 @@ This profile intentionally extends the future metadata-only direction in [the ea
 
 Secure source enrollment must bind the page/CLI and actual receiver through the two confirmed principals. Session-scoped source signing keys and receiver enrollment prevent mutable server metadata from substituting a receiver or extending the source lease. The exact trusted Grok Bot confirmation surface, enrollment/attestation and browser-safe vault API profile remain qualification work. Our webpage is not an official Bitwarden OAuth consent screen. No stock mobile approval, native provider registration or self-service extension installation is inferred.
 
+## Owner control modes
+
+The access-page step is anonymous session-secret mode. The unguessable session address is the only control. The connector does not know which Bitwarden account is present. Opening that address does not log in, unlock, pair, or approve a release. The handoff QR joins another browser to the same page shell; it does not publish the long-term address.
+
+A passkey-controlled mode is proposed in [ADR-032](../adr/0032-anonymous-session-and-bitwarden-passkey-control.md). The owner's browser would complete Bitwarden's official login passkey before the page could unlock the vault or approve a release. With a PRF-capable passkey that the owner enabled for vault encryption, Bitwarden's own client decrypts the vault locally. This product does not receive the passkey private key, PRF output, master password, or vault key, and it does not implement the ceremony. A passkey saved in the vault, or a FIDO2 key used only as two-step login, is not this mode. Passkey login would not replace fresh per-release approval and would not mean the destination website is signed in.
+
 ## First website use
 
 Grok Bot opens the requested sign-in site in its qualified browser context, sends a bounded intent, and the owner source presents a fresh item-release decision. The request names the exact destination and receiver/account binding. The source checks the actual vault item and consent, then sends one correlated sealed item. The receiver checks the source generation/lease, exact origin, target and original TTL before filling. Metadata-only progress distinguishes approval pending, delivery, input/submission and separately verified sign-in. The bot then continues the original website task through a qualified observation boundary.

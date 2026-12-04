@@ -1,6 +1,8 @@
 # Connecting Grok Bot to This Project
 
-**Primary product journey — selected design, not available setup:** open our access page, unlock Bitwarden, confirm the exact Grok Bot connection on both sides and keep the page connected while access is needed. Page closure/disconnect withdraws access; abrupt loss expires under the qualified short lease. Persistent availability optionally uses a local CLI. [The full journey](architecture/browser-session-access.md) owns this design. The executable instructions below still demonstrate only the existing non-secret companion; they do not install the new source or receiver.
+The copyable public install steps for the current non-secret companion are at [https://gbb.salir.one](https://gbb.salir.one). The connector server URL on that page is [https://gbb.salir.one/mcp](https://gbb.salir.one/mcp). That page is not the browser-session vault client.
+
+**Primary product journey — selected design, not available setup:** open our access page, unlock Bitwarden, confirm the exact Grok Bot connection on both sides and keep the page connected while access is needed. Page closure/disconnect withdraws access; abrupt loss expires under the qualified short lease. Persistent availability optionally uses a local CLI. The current access-page step is anonymous session-secret control: whoever holds the unguessable page address can open it. A Bitwarden login passkey is a [proposed later control](adr/0032-anonymous-session-and-bitwarden-passkey-control.md) and is not part of the instructions below. [The full journey](architecture/browser-session-access.md) owns this design. The executable instructions below still demonstrate only the existing non-secret companion; they do not install the new source or receiver.
 
 Verified against repository source and the linked platform documentation on 2026-12-02. Local MCP behavior is tested; a connection from a signed-in Grok Bot account has not been tested.
 

@@ -68,6 +68,9 @@ The original reference tables retain HTTP checks recorded on 2026-12-02; status 
 | Password generator | https://bitwarden.com/help/generator/ |
 | Integrated authenticator (TOTP) | https://bitwarden.com/help/integrated-authenticator/ |
 | Storing passkeys | https://bitwarden.com/help/storing-passkeys/ |
+| Log in and unlock with passkeys | https://bitwarden.com/help/login-with-passkeys/ |
+| Passkey two-step login | https://bitwarden.com/help/setup-two-step-login-fido/ |
+| Passkeys for decryption (PRF) | https://contributing.bitwarden.com/architecture/deep-dives/passkeys/implementations/relying-party/prf |
 | SSH agent (future analogue of agent access) | https://bitwarden.com/help/ssh-agent/ |
 | Security white paper | https://bitwarden.com/help/bitwarden-security-white-paper/ |
 | Security FAQs | https://bitwarden.com/help/security-faqs/ |

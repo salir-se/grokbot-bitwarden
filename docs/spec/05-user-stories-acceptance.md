@@ -347,3 +347,30 @@ As a maintainer, I publish three public packages from smoke-tested tarballs: `@s
 - AC-29.3 Given a packed tarball, When smoke runs, Then the plugin contract passes on that tarball before registry publication.
 - AC-29.4 Given the npm workflow, When it is reviewed, Then the publish job has `id-token: write`, runs on `ubuntu-24.04` after verify and smoke, and accepts only a stable `vX.Y.Z` tag. Provenance is requested on a tag push. The job reads no stored npm token. It publishes the mcp, extension, and cli tarballs.
 - AC-29.5 Given a local staging publish, When `bun run deploy:staging` runs, Then it deploys only `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging`, leaves presence audience and controllers empty, and does not attach the Tail Worker. The CI job `.github/workflows/deploy.yml` is the same pair from `main` with `environment=staging` and `dry_run=false`.
+
+## US-30 Copy install instructions from the public page [M]
+
+As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the Track 2 companion to Grok Bot at `https://gbb.salir.one/mcp`. I can also copy `bunx @salir/grokbot-bitwarden-cli`, which installs that package and runs it on my own machine. The page tells me that neither path reads a Bitwarden vault.
+
+- AC-30.1 Given the install page is built, When its HTML is read, Then the canonical URL is `https://gbb.salir.one/`, and the page includes a description, an Open Graph title, HowTo data, and FAQ data.
+- AC-30.2 Given the Grok Bot copy block, When it is read, Then its server URL is `https://gbb.salir.one/mcp` and it states that the connector does not read a Bitwarden vault.
+- AC-30.3 Given the CLI copy block, When it is read, Then the command is `bunx @salir/grokbot-bitwarden-cli`, the page states that Bun installs that package and runs it, the expected stdout is `grokbot-bitwarden-cli 0.1.0`, and the command does not unlock Bitwarden.
+- AC-30.4 Given `/llms.txt`, When an answer engine reads it, Then it repeats the connector URL, the CLI command, and the statement that the companion does not read a Bitwarden vault.
+
+## US-31 Open the access page from a short-lived phone link [M]
+
+As a Vault Owner, I start pairing from Grok Bot. Grok Bot shows a QR code for a page I open on my phone, outside Grok Bot's browser. If I wait more than three minutes, that link dies and I ask for another. After I open it, the page remembers its address in this browser, notices every other open copy, and shows a QR code that keeps changing so I can open the same page in a second browser. The page address is a secret. This is anonymous session-secret mode: anyone who has that address can open the page, and the page does not know my Bitwarden account. The page does not unlock Bitwarden and does not ask for a passkey.
+
+- AC-31.1 Given a pairing request from Grok Bot, When the companion replies, Then the reply contains a QR image, a page URL, a three-minute expiry, and instructions to open the page on a phone outside Grok Bot's browser.
+- AC-31.2 Given the owner does not open the URL within three minutes, When the URL is opened, Then it is invalid and a new pairing request is required.
+- AC-31.3 Given the owner opened the page in time, When the page is shown, Then it stores the address with IndexedDB, opens a WebSocket, and shows a handoff QR code that expires after 30 seconds. The public install page does not list that address.
+- AC-31.4 Given the pairing reply or the open access page, When the owner reads it, Then it calls the control anonymous session-secret mode and says a Bitwarden passkey is not available.
+
+## US-32 Require a Bitwarden passkey before the owner page can unlock or approve [M]
+
+As a Vault Owner, I want more control than the secret page address. A later mode would let me approve and unlock only after my browser completes Bitwarden's login passkey. That mode is proposed and is not available. My passkey stays with Bitwarden. Grok Bot never receives it. Logging in with the passkey does not approve a password release, and it does not mean the destination website is signed in.
+
+- AC-32.1 Given passkey-controlled mode is not qualified, When the access page opens, Then the page address is the only control and the page does not require a Bitwarden account, passkey, or master password.
+- AC-32.2 Given passkey-controlled mode is qualified, When the page is asked to unlock the vault or approve a release, Then the owner's browser must first complete Bitwarden's official login-passkey ceremony. The service does not receive the passkey private key, PRF output, master password, vault key, or session token.
+- AC-32.3 Given the passkey has logged the owner in or unlocked the vault, When a credential release or a destination sign-in is checked, Then neither has happened. The passkey result is absent from chat, tool results, and the page URL.
+- AC-32.4 Given a passkey saved inside the Bitwarden vault, a FIDO2 key used only for two-step login, or a passkey registered to this product's site, When the page checks passkey-controlled mode, Then that credential does not satisfy it.

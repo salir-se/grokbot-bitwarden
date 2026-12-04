@@ -151,3 +151,40 @@ The first public registry publication is three packages: `@salir/grokbot-bitward
 | NPM-03 | When the packed tarball is smoke-tested, the Track 2 plugin contract SHALL pass on that tarball before any registry publication. | AC-29.3 / T-NPM-03 |
 | NPM-04 | When the npm workflow runs, it SHALL verify the tagged source, accept only a stable `vX.Y.Z` tag, and publish the mcp, extension, and cli tarballs with `id-token: write` on `ubuntu-24.04` after the smoke step. Provenance SHALL be requested for a tag push. The workflow SHALL read no stored npm token. | AC-29.4 / T-NPM-04 |
 | NPM-05 | When staging Workers are published, the command SHALL deploy only `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging`, leave presence audience and controllers empty, and attach no Tail Worker. | AC-29.5 |
+
+## 4.8 Public install page
+
+The public install page is `https://gbb.salir.one`. Bun renders it with React. The page copies a Grok Bot connector whose server URL is `https://gbb.salir.one/mcp`, and copies `bunx @salir/grokbot-bitwarden-cli` so Bun installs that package and runs it on the owner's machine. It does not read a Bitwarden vault, enable native autofill, or present the persistent local CLI as available.
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| WEB-01 | When the install page is built, the HTML SHALL name `https://gbb.salir.one/` as the canonical URL and SHALL include a description, an Open Graph title, HowTo data, and FAQ data. | AC-30.1 |
+| WEB-02 | When a visitor copies the Grok Bot block, the block SHALL name the server URL `https://gbb.salir.one/mcp` and SHALL state that the connector does not read a Bitwarden vault. | AC-30.2 |
+| WEB-03 | When a visitor copies the CLI block, the block SHALL be the command `bunx @salir/grokbot-bitwarden-cli`. The page SHALL state that Bun installs that package and runs it, SHALL show expected stdout `grokbot-bitwarden-cli 0.1.0`, and SHALL state that the command does not unlock Bitwarden. | AC-30.3 |
+| WEB-04 | When an answer engine reads `/llms.txt`, the file SHALL repeat the connector URL, the CLI command, and the statement that the companion does not read a Bitwarden vault. | AC-30.4 |
+
+## 4.9 Pairing attempt page
+
+`bitwarden_pairing_guide` can issue one unguessable page link for three minutes. A phone is a preferred device, and the page opens outside the browser Grok Bot controls. After the owner opens it, that address is the secret for the access page. The browser stores it locally, a WebSocket tracks every open copy, and the page shows a QR code that changes every 30 seconds so another browser can join. The link does not unlock Bitwarden.
+
+This step is anonymous session-secret mode, specified in [ADR-032](../adr/0032-anonymous-session-and-bitwarden-passkey-control.md). Whoever holds the session address can open the page. The connector does not know which Bitwarden account is present. The handoff QR carries a short-lived join code, not the long-term address. Grok Bot does not repeat the address in chat.
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| PAIR-01 | When Grok Bot calls `bitwarden_pairing_guide`, the reply SHALL include a QR image URL, a page URL, a three-minute expiry, and instructions to open the page on a phone outside Grok Bot's browser. | AC-31.1 |
+| PAIR-02 | When the owner does not open that URL within three minutes, the URL SHALL be invalid and a new call SHALL be required. | AC-31.2 |
+| PAIR-03 | When the page is open, it SHALL store the page address in IndexedDB, keep a WebSocket for every open copy, and show a handoff QR code that changes every 30 seconds. The page address SHALL NOT be listed on the public install page. | AC-31.3 |
+| PAIR-04 | When the pairing reply or the access page is shown, it SHALL describe the control as anonymous session-secret mode and SHALL state that a Bitwarden passkey is not available on that page. | AC-31.4 |
+
+## 4.10 Proposed passkey-controlled mode
+
+Anonymous session-secret mode is the current access-page control. A later mode would require the owner's Bitwarden login passkey before the page can unlock the vault or approve a release. That mode is proposed in [ADR-032](../adr/0032-anonymous-session-and-bitwarden-passkey-control.md) and is not implemented. Bitwarden's login passkey is the only candidate. A passkey saved inside the vault, a FIDO2 key used only for two-step login, and a passkey registered to this product's own site are different credentials.
+
+The ceremony stays in the owner's browser, with Bitwarden. This service does not receive the passkey private key, the PRF output, the master password, the vault key, or a Bitwarden session token. A passkey login or vault unlock does not approve a credential release and does not mean the destination website is signed in. Until the mode is qualified, hardware-key, Google-authentication, and Bitwarden Authenticator proofs on a release stay refused under UL-06.
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| PK-01 | While passkey-controlled mode is not qualified, the access page SHALL stay in anonymous session-secret mode and SHALL NOT require a Bitwarden account, passkey, or master password to open. | AC-32.1 |
+| PK-02 | When passkey-controlled mode is qualified, the owner's browser SHALL complete Bitwarden's official login-passkey ceremony before that page can unlock the vault or approve a release. The service SHALL NOT receive the passkey private key, PRF output, master password, vault key, or session token. | AC-32.2 |
+| PK-03 | When a Bitwarden passkey logs the owner in or unlocks the vault, that event SHALL NOT count as approval of a credential release, SHALL NOT count as the destination website being signed in, and SHALL NOT appear in chat, a tool result, or a page URL. | AC-32.3 |
+| PK-04 | A passkey saved inside the Bitwarden vault, a FIDO2 credential used only as two-step login, and a WebAuthn credential registered to this product's site SHALL NOT satisfy passkey-controlled mode. | AC-32.4 |
