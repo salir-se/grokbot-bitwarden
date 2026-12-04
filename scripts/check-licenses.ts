@@ -37,12 +37,26 @@ interface PackageLicense {
   license: string;
 }
 
+/** Workspace manifests whose dependencies Bun installs outside the root node_modules. */
+export async function workspaceInstallRoots(root: string) {
+  const manifest = await Bun.file(join(root, "package.json")).json();
+  const patterns: string[] = Array.isArray(manifest.workspaces) ? manifest.workspaces : [];
+  const found: string[] = [];
+  for (const pattern of patterns)
+    for (const entry of new Bun.Glob(join(pattern, "node_modules")).scanSync({
+      cwd: root,
+      onlyFiles: false,
+    }))
+      found.push(join(root, entry));
+  return found.sort();
+}
+
 /** Walk installed package boundaries, including Bun's isolated store; never recurse into assets. */
-export async function scanInstalledLicenses(nodeModules: string) {
+export async function scanInstalledLicenses(nodeModules: string, workspaceRoots: string[] = []) {
   const packages: PackageLicense[] = [];
   const visitedRoots = new Set<string>();
   const visitedPackages = new Set<string>();
-  const roots = [nodeModules];
+  const roots = [nodeModules, ...workspaceRoots];
   const children = async (directory: string) => {
     try {
       return await readdir(directory);
@@ -87,8 +101,10 @@ export async function scanInstalledLicenses(nodeModules: string) {
 }
 
 if (import.meta.main) {
+  const root = resolve(import.meta.dir, "..");
   const { packages, violations } = await scanInstalledLicenses(
-    resolve(import.meta.dir, "../node_modules"),
+    join(root, "node_modules"),
+    await workspaceInstallRoots(root),
   );
   if (violations.length > 0) {
     console.error(`Non-permitted or unknown license(s) detected (${violations.length}):`);

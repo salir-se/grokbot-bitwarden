@@ -1,0 +1,84 @@
+:root {
+  color: #1c1915;
+  background: #f6f3ec;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+}
+
+body > div,
+#root {
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.25rem 4rem;
+}
+
+h1,
+h2,
+dt {
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: 2.25rem;
+  margin: 0.2rem 0 0.8rem;
+}
+
+h2 {
+  font-size: 1.35rem;
+  margin-top: 2rem;
+}
+
+.origin,
+code {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.origin {
+  margin: 0;
+  color: #5c5346;
+}
+
+.copy {
+  display: grid;
+  gap: 0.6rem;
+}
+
+pre {
+  margin: 0;
+  padding: 1rem;
+  overflow: auto;
+  background: #fffdf8;
+  border: 1px solid #d9d0c1;
+  border-radius: 0.4rem;
+}
+
+button {
+  justify-self: start;
+  font: inherit;
+  padding: 0.45rem 0.8rem;
+  color: #fffdf8;
+  background: #243226;
+  border: 0;
+  border-radius: 0.35rem;
+}
+
+dt {
+  margin-top: 1rem;
+}
+
+dd {
+  margin: 0.3rem 0 0;
+}
+
+a {
+  color: #1f4d38;
+}
+
+footer {
+  margin-top: 3rem;
+}

@@ -1,0 +1,20 @@
+name = "grokbot-bitwarden-install-staging"
+account_id = "d8b075b339931566e0dd70a5e11c5bac"
+main = "src/worker.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "404-page"
+html_handling = "auto-trailing-slash"
+run_worker_first = ["/mcp", "/pair", "/pair/*"]
+
+[[services]]
+binding = "MCP"
+service = "grokbot-bitwarden-mcp-plugin-staging"
+
+[[routes]]
+pattern = "gbb.salir.one"
+custom_domain = true

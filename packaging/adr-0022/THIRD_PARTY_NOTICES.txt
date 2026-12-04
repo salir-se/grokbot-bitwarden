@@ -27,8 +27,9 @@ Workspace Packages:
 - @salir/gbb-key-authority@0.1.0 (packages/key-authority) | License: Apache-2.0
 - @salir/gbb-login-lab@0.1.0 (packages/login-lab) | License: Apache-2.0
 - @salir/gbb-mcp-plugin@0.1.0 (packages/mcp-plugin) | License: Apache-2.0
+- @salir/gbb-install-site@0.1.0 (sites/gbb) | License: Apache-2.0
 
-Locked npm Packages (79 entries from bun.lock):
+Locked npm Packages (85 entries from bun.lock):
 - @cloudflare/workers-types -> @cloudflare/workers-types@5.20261201.1 | License: MIT OR Apache-2.0 | Scope: dev/tooling | Integrity: sha512-L34Vr3QDacBmZY9nVxyqU/dj6XNgl/c+MduZDcxlwE9f4qH7uifcyIfDHmdekn6XFL0VMzpj6Z7QVnuFZ30pug==
 - @drizzle-team/brocli -> @drizzle-team/brocli@0.10.2 | License: Apache-2.0 | Scope: dev/tooling | Integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==
 - @esbuild-kit/core-utils -> @esbuild-kit/core-utils@3.3.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-sPRAnw9CdSsRmEtnsl2WXWdyquogVpB3yZ3dgwJfe8zrOzTsV7cJvmwrKVa+0ma5BoiGJ+BoqkMvawbayKUsqQ==
@@ -66,16 +67,22 @@ Locked npm Packages (79 entries from bun.lock):
 - @noble/hashes -> @noble/hashes@2.4.0 | License: MIT | Scope: runtime | Integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==
 - @types/bun -> @types/bun@1.4.5 | License: MIT | Scope: dev/tooling | Integrity: sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q==
 - @types/node -> @types/node@26.6.11 | License: MIT | Scope: dev/tooling | Integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==
+- @types/react -> @types/react@19.2.7 | License: MIT | Scope: dev/tooling | Integrity: sha512-MWtvHrGZLFttgeEj28VXHxpmwYbor/ATPYbBfSFZEIRK0ecCFLl2Qo55z52Hss+UV9CRN7trSeq1zbgx7YDWWg==
+- @types/react-dom -> @types/react-dom@19.2.3 | License: MIT | Scope: dev/tooling | Integrity: sha512-jp2L/eY6fn+KgVVQAOqYItbF0VY/YApe5Mz2F0aykSO8gx31bYCZyvSeYxCHKvzHG5eZjc+zyaS5BrBWya2+kQ==
 - buffer-from -> buffer-from@1.1.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-E+XQCRwSbaaiChtv6k6Dwgc+bx+Bs6vuKJHHl5kox/BaKbhiXzqQOwK4cO22yElGp2OCmjwVhT3HmxgyPGnJfQ==
 - bun-types -> bun-types@1.4.5 | License: MIT | Scope: dev/tooling | Integrity: sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg==
 - cborg -> cborg@7.0.0 | License: Apache-2.0 | Scope: runtime | Integrity: sha512-YYXJ+ozY26INm46oz2P+iOww/LhrfgPz2CuHaskDcitt0rKyh6LlWhNCfMlxxcdD+k7m0TspkRvcPPXAGYzZ8w==
+- csstype -> csstype@3.2.4 | License: MIT | Scope: dev/tooling | Integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==
 - drizzle-kit -> drizzle-kit@0.31.11 | License: MIT | Scope: dev/tooling | Integrity: sha512-YCYqxTLIB2OCqf6w9/Vef13baBVbwQIPcbT4Y56AfO6B9ajZhDhD8Jkveg/hJvT/iuMloKD/IYYkyMMNhr7Kqg==
 - drizzle-orm -> drizzle-orm@0.45.4 | License: Apache-2.0 | Scope: runtime | Integrity: sha512-NiM1YZpJ2UxyeE67DpDDZ+Tsw4YLX3trSlkNT7Tm9eKoUNb1LvaAaQzXgYQsWs+AQ9TUmmwMmBOCXuqqxUWKKQ==
 - esbuild -> esbuild@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg==
 - fsevents -> fsevents@2.3.3 | License: MIT | Scope: dev/tooling | Integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==
 - get-tsconfig -> get-tsconfig@4.14.3 | License: MIT | Scope: dev/tooling | Integrity: sha512-++QEw4DIY7WGoukz+/+A/8dGYPT9l9yIadnmSgZ8Rjr3YVSVDipQSO9CdnJo9ePqFqUUqh+wk9uIaoiAwsiPkA==
 - pele -> pele@1.13.0 | License: MIT | Scope: dev/tooling | Integrity: sha512-Ie8UKY9x00MsuR3jO6AzUwzK2Z6MIV3Tf4EDdITiuk8Uaz8K7g0R082WqsqNaSU8DdgkrRvZThzhit83mi/uiw==
+- react -> react@19.2.1 | License: MIT | Scope: runtime | Integrity: sha512-DGrYcCWK7tvYMnWh79yrPHt+vdx9tY+1gPZa7nJQtO/p8bLTDaHp4dzwEhQB7pZ4Xe3ok4XKuEPrVuc+wlpkmw==
+- react-dom -> react-dom@19.2.1 | License: MIT | Scope: runtime | Integrity: sha512-ibrK8llX2a4eOskq1mXKu/TGZj9qzomO+sNfO98M6d9zIPOEhlBkMkBUBLd1vgS0gQsLDBzA+8jJBVXDnfHmJg==
 - resolve-pkg-maps -> resolve-pkg-maps@1.0.0 | License: MIT | Scope: dev/tooling | Integrity: sha512-seS2Tj26TBVOC2NIc2rOe2y2ZO7efxITtLZcGSOnHHNOQ7CkiUBfw0Iw2ck6xkIhPwLhKNLS8BO+hEpngQlqzw==
+- scheduler -> scheduler@0.27.0 | License: MIT | Scope: runtime | Integrity: sha512-eNv+WrVbKu1f3vbYJT/xtiF5syA5HPIMtf9IgY/nKg0sWqzAUEvqY/xm7OcZc/qafLx/iO9FgOmeSAp4v5ti/Q==
 - source-map -> source-map@0.6.1 | License: BSD-3-Clause | Scope: dev/tooling | Integrity: sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==
 - source-map-support -> source-map-support@0.5.21 | License: MIT | Scope: dev/tooling | Integrity: sha512-uBHU3L3czsIyYXKX88fdrGovxdSCoTGDRZ6SYXtSRxLZUzHg5P/66Ht6uoUlHu9EZod+inXhKo3qQgwXUT/y1w==
 - tsx -> tsx@4.23.15 | License: MIT | Scope: dev/tooling | Integrity: sha512-Yiex1Ovn8z2xPpOWckIiysV1SSyRMY9BkLF++q0yKiDxCqRhosKfMg3janKkiLBwZ5c/YryloKwGZcrEmtwxKw==

@@ -5,7 +5,8 @@
   "description": "Bitwarden native credential-provider integration & Agent Access stack for Grok Bot",
   "license": "Apache-2.0",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "sites/*"
   ],
   "type": "module",
   "scripts": {
@@ -26,6 +27,8 @@
     "generate:spec": "bun run scripts/generate-spec.ts",
     "check:spec": "bun run scripts/generate-spec.ts --check",
     "build:workers": "bun run scripts/build-worker-artifacts.ts",
+    "build:site": "bun sites/gbb/build.ts",
+    "smoke:site": "bun test scripts/test/install-site.test.ts",
     "mcp:doctor": "bun run packages/mcp-plugin/src/doctor.ts",
     "check:plugin": "bun run scripts/check-plugin-bundle.ts",
     "build:npm-package": "bun scripts/build-npm-package.ts",

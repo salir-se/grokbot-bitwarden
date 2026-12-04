@@ -1,0 +1,25 @@
+# Grokbot Bitwarden install site
+
+Public page at `https://gbb.salir.one`. It gives copyable steps for the Grok Bot custom connector at `https://gbb.salir.one/mcp` and for `bunx @salir/grokbot-bitwarden-cli` on the owner's machine. The page links to Buy me a coffee at `https://buymeacoffee.com/salir`. Requests to `/mcp` are forwarded to the staging companion. The page does not read a Bitwarden vault.
+
+```mermaid
+flowchart LR
+  visitor[Visitor] --> page[Install page]
+  page --> grok[Grok Bot connector steps]
+  page --> cli[Local CLI steps]
+  page --> facts[SEO and answer-engine facts]
+```
+
+## Build and test
+
+```bash
+bun install --frozen-lockfile
+bun run build:site
+bun run smoke:site
+```
+
+The site is a root workspace member, so one root install provides its React dependencies.
+`bun run smoke:site` runs `scripts/test/install-site.test.ts`, which executes
+`smoke.test.tsx` and `worker.test.ts` in the tooling layer of the repository test pyramid.
+
+The smoke test renders the page with Bun and React, bundles the browser script with `Bun.build`, and checks the Grok Bot block, the CLI block, the canonical URL, and the answer-engine files.
