@@ -166,7 +166,7 @@ The public install page is `https://gbb.salir.one`. Bun renders it with React. T
 
 ## 4.9 Pairing attempt page
 
-`bitwarden_pairing_guide` can issue one unguessable page link for three minutes. A phone is a preferred device, and the page opens outside the browser Grok Bot controls. After the owner opens it, that address is the secret for the access page. The browser stores it locally, a WebSocket tracks every open copy, and the page shows a QR code that changes every 30 seconds so another browser can join. The link does not unlock Bitwarden.
+`bitwarden_pairing_guide` can issue one unguessable page link for three minutes. A phone is a preferred device, and the page opens outside the browser Grok Bot controls. After the owner opens it, that address is the secret for the access page. The browser stores it locally, a WebSocket tracks every open copy, and the page shows a QR code that changes every 30 seconds so another browser can join. The link does not unlock Bitwarden. An opened link keeps leading to the same page address for five minutes and then stops working. A page that nobody has kept open for 24 hours stops working too, and the owner asks for a new link.
 
 This step is anonymous session-secret mode, specified in [ADR-032](../adr/0032-anonymous-session-and-bitwarden-passkey-control.md). Whoever holds the session address can open the page. The connector does not know which Bitwarden account is present. The handoff QR carries a short-lived join code, not the long-term address. Grok Bot does not repeat the address in chat.
 
@@ -176,6 +176,8 @@ This step is anonymous session-secret mode, specified in [ADR-032](../adr/0032-a
 | PAIR-02 | When the owner does not open that URL within three minutes, the URL SHALL be invalid and a new call SHALL be required. | AC-31.2 |
 | PAIR-03 | When the page is open, it SHALL store the page address in IndexedDB, keep a WebSocket for every open copy, and show a handoff QR code that changes every 30 seconds. The page address SHALL NOT be listed on the public install page. | AC-31.3 |
 | PAIR-04 | When the pairing reply or the access page is shown, it SHALL describe the control as anonymous session-secret mode and SHALL state that a Bitwarden passkey is not available on that page. | AC-31.4 |
+| PAIR-05 | When a pairing link has been opened, it SHALL lead to the same page address for at most five more minutes and SHALL be invalid afterwards. | AC-31.5 |
+| PAIR-06 | When a page has had no open copy for 24 hours, its address SHALL be invalid and a new pairing link SHALL be required. | AC-31.6 |
 | PAIR-07 | When an access page is loaded, it SHALL NOT be framable by another site, SHALL send no referrer, and SHALL load its script, styles, images and socket from its own origin only. | AC-31.7 |
 
 ## 4.10 Proposed passkey-controlled mode

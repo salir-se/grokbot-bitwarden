@@ -360,12 +360,14 @@ As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the
 
 ## US-31 Open the access page from a short-lived phone link [M]
 
-As a Vault Owner, I start pairing from Grok Bot. Grok Bot shows a QR code for a page I open on my phone, outside Grok Bot's browser. If I wait more than three minutes, that link dies and I ask for another. After I open it, the page remembers its address in this browser, notices every other open copy, and shows a QR code that keeps changing so I can open the same page in a second browser. The page address is a secret. This is anonymous session-secret mode: anyone who has that address can open the page, and the page does not know my Bitwarden account. The page does not unlock Bitwarden and does not ask for a passkey.
+As a Vault Owner, I start pairing from Grok Bot. Grok Bot shows a QR code for a page I open on my phone, outside Grok Bot's browser. If I wait more than three minutes, that link dies and I ask for another. After I open it, the page remembers its address in this browser, notices every other open copy, and shows a QR code that keeps changing so I can open the same page in a second browser. The page address is a secret. This is anonymous session-secret mode: anyone who has that address can open the page, and the page does not know my Bitwarden account. The page does not unlock Bitwarden and does not ask for a passkey. Once I open the link, it keeps working for five minutes in case the first load fails, and then it dies. If nobody keeps my page open for a day, its address stops working and I ask for a new link.
 
 - AC-31.1 Given a pairing request from Grok Bot, When the companion replies, Then the reply contains a QR image, a page URL, a three-minute expiry, and instructions to open the page on a phone outside Grok Bot's browser.
 - AC-31.2 Given the owner does not open the URL within three minutes, When the URL is opened, Then it is invalid and a new pairing request is required.
 - AC-31.3 Given the owner opened the page in time, When the page is shown, Then it stores the address with IndexedDB, opens a WebSocket, and shows a handoff QR code that expires after 30 seconds. The public install page does not list that address.
 - AC-31.4 Given the pairing reply or the open access page, When the owner reads it, Then it calls the control anonymous session-secret mode and says a Bitwarden passkey is not available.
+- AC-31.5 Given a pairing link that was opened, When it is opened again within five minutes, Then it leads to the same page address, and When it is opened after five minutes, Then it shows that it expired.
+- AC-31.6 Given a page with no open copy for 24 hours, When its address is opened, Then it is not valid and the owner asks Grok Bot for a new link.
 - AC-31.7 Given any access page, When a browser loads it, Then another site cannot frame it, it sends no referrer, and its script, styles, images and socket come from its own origin only.
 
 ## US-32 Require a Bitwarden passkey before the owner page can unlock or approve [M]
