@@ -63,6 +63,7 @@ Generated via the `brainstorming-orchestrator` skill:
 - [Standalone Runtime Distribution Evidence](analysis/standalone-bun-runtime-distribution.md) — pinned Bun/runtime inventory, owner-selected narrow exception and unfinished publication qualification.
 - [Bun 1.4.5 Native Inventory Evidence](analysis/bun-1.4.5-runtime-inventory-evidence.md) — inspected source and license inputs, GNU runtime exception evidence, separate ICU roles and unresolved artifact gates; includes a candidate/input manifest.
 - [Bun 1.4.5 Source and Replacement Proof](analysis/bun-1.4.5-runtime-relink-evidence.md) — actual x64 source rebuild, native TinyCC replacement and standalone application outcomes, with hashes and remaining publication gates.
+- [Bitwarden Browser Login and Origin Access](analysis/bitwarden-browser-login-and-origin.md) — pinned-source login/unlock protocol, key hierarchy, second factors, cloud CORS measurements for `gbb.salir.one` (both regions), SDK/Argon2 licensing and the relay/self-hosted/CLI options list.
 
 ## 5. Well-Architected Framework Review (`docs/well-architected/`)
 Generated via the `well-architected` skill across all 6 cloud-agnostic pillars (43 gaps identified: 23 High, 18 Medium, 2 Low):
@@ -78,3 +79,4 @@ Historical brainstorming, audits and Well-Architected reports preserve evidence 
 - [Reference implementation review](analysis/grok-integration-reference-review.md) — six pinned projects, verified licenses, reusable patterns and evidence limits.
 - [Authenticated companion design](architecture/grok-companion-integration.md) — metadata/authentication/native-release boundaries and planned UX.
 - [Proposed architecture decision](adr/0028-authenticated-grok-companion-integration.md) and [PR-14 implementation plan](plan/pr14-grok-companion-integration.md).
+
