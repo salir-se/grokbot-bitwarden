@@ -104,7 +104,9 @@ bun test packages/mcp-plugin/test/pairing-room.test.ts packages/mcp-plugin/test/
 # Run the page unlock controller, worker derivation and form wiring
 bun test packages/mcp-plugin/test/unlock-controller.test.ts packages/mcp-plugin/test/kdf-worker.test.ts packages/mcp-plugin/test/unlock-ui.test.ts
 
-# Run the page in the pinned browser: form renders, worker derives, zero CSP violations
+# Run the page in the pinned browser: the socket connects and keeps polling, unlock
+# reaches the relay, the socket reconnects, refused IndexedDB cannot stop it, and no
+# CSP violation anywhere
 bun test packages/mcp-plugin/test/pairing-page.browser.test.ts
 
 # Against a real local vault (container from infra/compose.local.yaml on a free port):

@@ -69,9 +69,11 @@ export interface PairingPageHost {
 function defaultHost(browser: {
   location: { pathname: string; protocol: string; host: string };
   document: Document;
-  window: { confirm(message?: string): boolean };
-  setTimeout: typeof setTimeout;
-  clearTimeout: typeof clearTimeout;
+  window: {
+    confirm(message?: string): boolean;
+    setTimeout(handler: () => void, ms: number): number;
+    clearTimeout(handle: number): void;
+  };
 }): PairingPageHost {
   return {
     location: browser.location,
@@ -82,8 +84,11 @@ function defaultHost(browser: {
       const protocol = browser.location.protocol === "https:" ? "wss:" : "ws:";
       return new WebSocket(protocol + "//" + browser.location.host + path);
     },
-    setTimeout: browser.setTimeout,
-    clearTimeout: browser.clearTimeout,
+    // The timers are read from the window so every call keeps the window as its
+    // receiver: a browser throws "Illegal invocation" when a window method runs on
+    // another object, which broke the liveness poll, the reconnect and every cancel.
+    setTimeout: (handler, ms) => browser.window.setTimeout(handler, ms),
+    clearTimeout: (handle) => browser.window.clearTimeout(handle),
   };
 }
 
@@ -138,31 +143,44 @@ export function startPairingPage(browser?: Window): {
   notifyBitwardenUnlocked(label: string): void;
   stop(): void;
 } {
-  const host = browser
-    ? defaultHost({
-        location: browser.location,
-        document: browser.document,
-        window: browser,
-        setTimeout: browser.setTimeout.bind(browser),
-        clearTimeout: browser.clearTimeout.bind(browser),
-      })
-    : defaultHost({
-        location: location,
-        document: document,
-        window: window,
-        setTimeout: setTimeout,
-        clearTimeout: clearTimeout,
-      });
+  // The page runs in the real window unless a test injects one; the host reads the
+  // timers from that window so they always run with the window as their receiver.
+  const source = browser ?? window;
+  const host = defaultHost({
+    location: source.location,
+    document: source.document,
+    window: source,
+  });
 
-  // The address is the only way back to this page, so this browser keeps it.
-  const request = indexedDB.open("gbb-access", 1);
-  request.onupgradeneeded = () => request.result.createObjectStore("session");
-  request.onsuccess = () => {
-    const database = request.result;
-    const transaction = database.transaction("session", "readwrite");
-    transaction.objectStore("session").put(host.location.pathname, "current");
-    transaction.oncomplete = () => database.close();
-  };
+  // This browser keeps the page address, the only way back to this page, for the day
+  // something offers a way back from it. Nothing reads the stored address yet, so a
+  // browser that refuses IndexedDB works exactly the same.
+  try {
+    const request = indexedDB.open("gbb-access", 1);
+    request.onupgradeneeded = () => {
+      try {
+        request.result.createObjectStore("session");
+      } catch {
+        // An unusable store costs nothing today.
+      }
+    };
+    request.onerror = () => {
+      // Refused storage is answered silently; the page stays usable regardless.
+    };
+    request.onsuccess = () => {
+      try {
+        const database = request.result;
+        const transaction = database.transaction("session", "readwrite");
+        transaction.objectStore("session").put(host.location.pathname, "current");
+        transaction.oncomplete = () => database.close();
+      } catch {
+        // A store that misbehaves costs the same: nothing today.
+      }
+    };
+  } catch {
+    // A browser without IndexedDB at all works the same; the owner finds the page again
+    // through the address bar and the history, as before.
+  }
 
   const elements: PairingPageElements = {
     binding: host.element("binding"),

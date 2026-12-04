@@ -34,14 +34,19 @@ export interface UnlockPageHooks {
 /** The page's own elements, found once; every missing element simply stays silent. */
 function defaultHost(browser: {
   document: Document;
-  window: { addEventListener(type: string, handler: () => void): void };
-  fetch: FetchLike;
+  window: {
+    addEventListener(type: string, handler: () => void): void;
+    fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  };
   worker: (url: string) => WorkerLike;
 }): UnlockUiHost {
   return {
     element: (id) => browser.document.getElementById(id),
     worker: browser.worker,
-    fetch: (input, init) => browser.fetch(input, init),
+    // Fetch is read from the window so every call keeps the window as its receiver:
+    // a browser throws "Illegal invocation" when a window method runs on another
+    // object, which broke every unlock attempt of the real page.
+    fetch: (input, init) => browser.window.fetch(input, init),
     onPageHide: (handler) => browser.window.addEventListener("pagehide", handler),
   };
 }
@@ -86,7 +91,6 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
     ? defaultHost({
         document: browser.document,
         window: browser,
-        fetch: browser.fetch as FetchLike,
         // A real Window exposes the Worker constructor as a property; the test host
         // injects a fake instead.
         worker: (url) =>
@@ -95,7 +99,6 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
     : defaultHost({
         document: document,
         window: window,
-        fetch: fetch as FetchLike,
         worker: (url) => new Worker(url) as unknown as WorkerLike,
       });
 
