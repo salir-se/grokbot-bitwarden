@@ -13,7 +13,7 @@ import {
   type PairingSocket,
   REQUEST_TTL_MS,
 } from "../src/pairing-room.ts";
-import { REQUEST_NOT_FOUND_MESSAGE } from "../src/tools.ts";
+import { REQUEST_LOGIN_NOT_FOUND_MESSAGE, REQUEST_NOT_FOUND_MESSAGE } from "../src/tools.ts";
 
 /**
  * Owner-verified login requests and the owner's approval modes on the access page: the
@@ -1016,7 +1016,7 @@ describe("the request tools through the public MCP endpoint", () => {
     expect(limited).toMatchObject({ ok: false, error: { code: "LOGIN_REQUEST_LIMITED" } });
     expect(unknownHandle).toMatchObject({
       ok: false,
-      error: { code: "REQUEST_NOT_FOUND", message: REQUEST_NOT_FOUND_MESSAGE },
+      error: { code: "REQUEST_NOT_FOUND", message: REQUEST_LOGIN_NOT_FOUND_MESSAGE },
     });
     expect(deepPath).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENT" } });
 
@@ -1039,6 +1039,52 @@ describe("the request tools through the public MCP endpoint", () => {
       }),
     );
     expect(badResult).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENT" } });
+    const unknownResult = await structured(
+      await callTool(env, "bitwarden_request_result", {
+        connection: "c.nothingnothingnothing0",
+        request: "r.nothingnothingnothing0",
+      }),
+    );
+    expect(unknownResult).toMatchObject({
+      ok: false,
+      error: { code: "REQUEST_NOT_FOUND", message: REQUEST_NOT_FOUND_MESSAGE },
+    });
+  });
+
+  test("bitwarden_request_login answers its own page-oriented refusal when no page can decide, byte for byte", async () => {
+    // Given: a pairing link whose page the owner never opened, and a handle no session holds
+    const h = harness();
+    const attempt = await createLink(h);
+    const env = envWithRoom(h.room);
+
+    // When: Grok Bot asks for a login through the unopened page and through the unknown handle
+    const unopened = await structured(
+      await callTool(env, "bitwarden_request_login", {
+        connection: attempt.connection,
+        website: "https://example.com",
+      }),
+    );
+    const unknown = await structured(
+      await callTool(env, "bitwarden_request_login", {
+        connection: "c.nothingnothingnothing0",
+        website: "https://example.com",
+      }),
+    );
+
+    // Then: both answer one indistinguishable REQUEST_NOT_FOUND carrying the page-oriented message
+    expect(unopened).toMatchObject({
+      ok: false,
+      error: { code: "REQUEST_NOT_FOUND", message: REQUEST_LOGIN_NOT_FOUND_MESSAGE },
+    });
+    expect(unknown).toMatchObject({
+      ok: false,
+      error: { code: "REQUEST_NOT_FOUND", message: REQUEST_LOGIN_NOT_FOUND_MESSAGE },
+    });
+
+    // And: the two answers are byte for byte the same, so guessing learns nothing
+    expect(JSON.stringify(unopened)).toBe(JSON.stringify(unknown));
+
+    // And: bitwarden_request_result keeps its own fixed message for an unknown request id
     const unknownResult = await structured(
       await callTool(env, "bitwarden_request_result", {
         connection: "c.nothingnothingnothing0",
