@@ -21,6 +21,7 @@ Add the Worker's HTTPS `/mcp` URL (or install the thin package in `plugins/grok-
 5. **Loopback-Only Local Metadata Adapter (`local-metadata-adapter.ts`)**: Opt-in (`MCP_LOCAL_ADAPTER_ENABLED=true`, default `false`), binds strictly `127.0.0.1` or `::1`, validates `Host` and `Origin`, requires timing-safe private Bearer capability (`MCP_LOCAL_ADAPTER_TOKEN`), and exposes only allowlisted Track 2 metadata operations and `/health`.
 6. **Access Page Rendering (`pairing-page.ts`)**: Server-rendered HTML for the anonymous access page and its notices. The page address is a bearer secret, so the page cannot be framed, sends no referrer, is never cached, and under a `default-src 'none'` content security policy loads its script, stylesheet, images and socket from this origin only; nothing is inline. It states anonymous session-secret mode, says that no Bitwarden passkey is available, and carries the Buy me a coffee link.
 7. **Anonymous Access Page Sessions (`pairing-room.ts`)**: One `PairingSessionDurableObject` room holds every pairing link and page address. A link lives three minutes unopened and, once opened, leads to one secret page address for five more minutes; a page with no open copy for 24 hours is removed. The room hibernates between page polls instead of running timers, limits link creation (20 per client per minute, 500 unused at once, keyed by the caller address Cloudflare reports while forged values are replaced), and shows a handoff code that changes every 30 seconds. Nothing here unlocks Bitwarden. The `PAIRING_SESSIONS` binding and its migration are declared in the package `wrangler.toml`, in the verified promotion block of `.github/workflows/deploy.yml`, and in the local staging publisher, and the Worker entry exports the class. `bitwarden_pairing_guide` issues links through these routes; without the binding every `/pair` route answers `503 PAIRING_UNAVAILABLE`.
+8. **Narrow Vault Relay (`vault-relay.ts`, `ADR-034`)**: Because Bitwarden Cloud's CORS allow-list rejects the page's origin, the Worker relays exactly three allow-listed calls for the access page — identity `POST accounts/prelogin/password`, identity `POST connect/token`, api `GET sync` — to the `us` or `eu` cloud hosts named by the required `x-vault-region` header, and contacts nothing else (self-hosted vaults are out of scope). It forwards only the request body (capped at 64 KiB → fixed 413), `content-type`, `device-type`, and `authorization` (api route only), sets `bitwarden-client-name: grokbot-bitwarden`, `bitwarden-client-version: 0.1.0`, and `accept: application/json` itself, and drops every other request header and all query strings; the page receives the upstream status and body plus `content-type`, `cache-control: no-store`, and `x-content-type-options: nosniff` and no other upstream header. Any unknown path or method is answered with the Worker's usual 404 before any upstream call; unreachable upstreams become a fixed 502, attempted once, never retried. Best-effort per-address limits (10 `connect/token`, 30 prelogin, 120 sync per minute, keyed by the caller address Cloudflare reports with forged internal values replaced) live in memory per isolate and are never persisted. The relay never logs a body or header, never stores anything, and is unreachable from the MCP tool surface; the upstream `fetch` is injected so no test touches the network.
 
 ## Endpoints
 
@@ -28,6 +29,7 @@ Add the Worker's HTTPS `/mcp` URL (or install the thin package in `plugins/grok-
 - `GET /.well-known/oauth-protected-resource` — RFC 9728 OAuth protected-resource metadata (`configured`, `resource`, `authorization_servers`, `scopes_supported`).
 - `POST /mcp` — Streamable HTTP JSON-RPC 2.0 MCP endpoint negotiating `2025-03-26` (default), `2025-06-18`, and `2026-07-28`, returning `instructions`, `structuredContent`, and tool `annotations`.
 - `/pair/...` — Anonymous access page sessions (`ADR-032`): `POST /pair/bootstrap` issues one three-minute link, the link redirects to a secret page address, and that page keeps a hibernating WebSocket and a 30-second handoff code for other browsers. Without the `PAIRING_SESSIONS` binding every `/pair` route answers `503 PAIRING_UNAVAILABLE`.
+- `/vault/identity/<path>` and `/vault/api/<path>` — The narrow vault relay (`ADR-034`): `POST /vault/identity/accounts/prelogin/password`, `POST /vault/identity/connect/token`, and `GET /vault/api/sync`, each with the required `x-vault-region: us|eu` header, forwarded to the Bitwarden Cloud hosts of that region and to nothing else. Every other relay path or method answers `404 NOT_FOUND` before any upstream call; a body over 64 KiB answers `413`, a body on the sync route answers a fixed `400`, an unreachable upstream answers a fixed `502`, and exhausted per-address limits answer `429` with `retry-after`.
 
 ## Companion MCP Tools
 
@@ -49,6 +51,7 @@ flowchart TB
   AGENT["[External] Grok Bot / Cursor MCP Client"]:::ext
   PORT_EXT["[External] Metadata Backend / OAuth JWKS"]:::ext
   OWNER["[External] Vault Owner browser"]:::ext
+  BW["[External] Bitwarden Cloud identity & api - us/eu"]:::ext
 
   subgraph MCP["Container: packages/mcp-plugin (Worker & Loopback Adapter)"]
     HTTP["[Component] Hardened HTTP Router\n/health, /.well-known, POST /mcp"]:::edge
@@ -56,13 +59,18 @@ flowchart TB
     PROTO["[Component] JSON-RPC & Negotiation\n(protocol.ts)"]:::comp
     TOOLS["[Component] Schema Guard, Idempotency & Tools\n(tools.ts, metadata-port.ts)"]:::comp
     PAIR["[Component] Access page sessions\npairing-room.ts, pairing-page.ts"]:::comp
+    RELAY["[Component] Narrow vault relay\nvault-relay.ts"]:::comp
     LOCAL["[Component] Opt-In Loopback Adapter\n(local-metadata-adapter.ts)"]:::comp
     GUARD["[Component] SEC-5 Token Redactor\n(@salir/gbb-common)"]:::comp
   end
 
   AGENT <-->|"HTTPS Streamable HTTP MCP"| HTTP
   OWNER <-->|"HTTPS pages and WebSocket polls"| HTTP
+  OWNER <-->|"Three allow-listed vault calls"| RELAY
   HTTP --> PAIR
+  HTTP --> RELAY
+  RELAY -->|"Fixed 404/400/413/429/502 refusals\nbefore any upstream call"| OWNER
+  RELAY -->|"identity prelogin & token grant,\napi sync - nothing else"| BW
   AGENT -.->|"Loopback HTTP (dev opt-in)"| LOCAL
   HTTP --> AUTH
   HTTP --> PROTO
@@ -84,6 +92,9 @@ bun test packages/mcp-plugin/test/pairing-page.test.ts
 
 # Run the access page session room, including one run in local workerd
 bun test packages/mcp-plugin/test/pairing-room.test.ts packages/mcp-plugin/test/pairing-room.outcome.test.ts
+
+# Run the narrow vault relay, including one run in local workerd
+bun test packages/mcp-plugin/test/vault-relay.test.ts packages/mcp-plugin/test/vault-relay.outcome.test.ts
 
 # Run MCP preflight doctor CLI
 bun run mcp:doctor -- --json
