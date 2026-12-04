@@ -53,7 +53,7 @@ Before deploying `grokbot-bitwarden-mcp-plugin` to `staging` or `production`, pr
 
 ## 4. Worker Promotion & Tail Worker Attachment
 
-1. Promote `ap-relay` and `mcp-plugin` through **Verify and promote Cloudflare Workers** ([`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml)) following [Verified Worker Promotion](./verified-worker-promotion.md):
+1. Promote `ap-relay` and `mcp-plugin` through **Deploy · Cloudflare Workers** ([`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml)) following [Verified Worker Promotion](./verified-worker-promotion.md):
    - First run `dry_run=true`, record `source_sha` and `manifest_sha256`.
    - After review, dispatch `dry_run=false` targeting `staging` first, then `production`.
 2. Deploy and attach the standalone `SEC-1` Tail Worker (`packages/ap-relay/src/tail-worker.ts`) as a Tail Consumer on `grokbot-bitwarden-mcp-plugin-<environment>` (see [RB-RELAY-01 §4.C](./RB-RELAY-01.md#c-deploying-and-attaching-the-standalone-tail-worker)).

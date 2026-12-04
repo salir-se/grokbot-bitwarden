@@ -1,0 +1,38 @@
+name: Set up the Bun workspace
+description: >-
+  One place for the toolchain preamble every checked-out job repeats: pinned mise tools
+  (Bun, Wrangler, actionlint, ...), the Bun download cache and a frozen-lockfile install.
+  Jobs that hold publish or release identity turn the caches off so no restored state
+  can reach them.
+inputs:
+  mise-cache:
+    description: Restore and save the mise tool cache.
+    required: false
+    default: "true"
+  bun-cache:
+    description: Restore and save the Bun download cache (only used when install is true).
+    required: false
+    default: "true"
+  install:
+    description: Run `bun install --frozen-lockfile` in the workspace root.
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Install pinned tools with mise
+      uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      with:
+        cache: ${{ inputs.mise-cache == 'true' }}
+    - name: Restore the Bun download cache
+      if: inputs.install == 'true' && inputs.bun-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+        restore-keys: |
+          bun-${{ runner.os }}-${{ runner.arch }}-
+    - name: Install dependencies (frozen lockfile)
+      if: inputs.install == 'true'
+      shell: bash
+      run: bun install --frozen-lockfile

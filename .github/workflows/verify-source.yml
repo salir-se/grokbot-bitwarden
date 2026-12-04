@@ -1,0 +1,34 @@
+# Shared · Verify source — the full local gate (`bun run verify`) at an exact ref.
+#
+# Called by the tag-driven release workflows so they verify the tagged source the same way:
+#   release-assembly.yml (Release · 2a) and npm-release.yml (Release · 2b).
+# Runs with read-only permissions and no credentials.
+# Map of every workflow: docs/architecture/ci-cd.md
+name: Shared · Verify source
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Exact commit SHA or fully qualified ref (refs/tags/vX.Y.Z) to verify.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify · bun run verify at the release source
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun-workspace
+      - name: Format, types, all test layers, docs, licenses and SOPS (bun run verify)
+        run: bun run verify

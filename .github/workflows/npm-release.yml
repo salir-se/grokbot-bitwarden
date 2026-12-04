@@ -1,4 +1,11 @@
-name: npm release
+# Release · 2b Publish npm — publishes the three public companion packages to npm.
+#
+#   tag (validate vX.Y.Z) ──> verify (Shared · Verify source) ──> npm (build, smoke, OIDC publish)
+#
+# Triggered by pushing a stable tag vX.Y.Z, or dispatched to recover an existing tag.
+# The file name is part of the npm trusted-publisher grant: do not rename this file.
+# Runbook: docs/architecture/npm-trusted-publishing.md · Map: docs/architecture/ci-cd.md
+name: Release · 2b Publish npm
 
 on:
   push:
@@ -18,65 +25,59 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
+  tag:
+    name: Tag · accept only a stable vX.Y.Z
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 5
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Validate release tag
+        id: tag
         run: |
-          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Choose a stable release tag (vX.Y.Z)."; exit 1; }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: refs/tags/${{ inputs.tag || github.ref_name }}
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          cache: true
-      - name: Cache Bun dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Verify the tagged source
-        run: bun run verify
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error title=Not a stable tag::Choose a stable release tag (vX.Y.Z)."; exit 1; }
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: Verify
+    needs: tag
+    uses: ./.github/workflows/verify-source.yml
+    with:
+      ref: refs/tags/${{ needs.tag.outputs.tag }}
 
   npm:
-    needs: verify
+    name: npm · build, smoke-test and publish with OIDC
+    needs: [tag, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RELEASE_TAG: ${{ needs.tag.outputs.tag }}
     steps:
-      - name: Validate release tag
-        run: |
-          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Choose a stable release tag (vX.Y.Z)."; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          ref: refs/tags/${{ needs.tag.outputs.tag }}
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           package-manager-cache: false
       - name: Install the pinned npm CLI
         run: npm install --global npm@12.2.3
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      # Publish identity: no restored caches.
+      - uses: ./.github/actions/setup-bun-workspace
         with:
-          cache: true
+          mise-cache: "false"
+          bun-cache: "false"
       - name: Check that the tag matches package.json
         run: |
           version="${RELEASE_TAG#v}"
-          test "$(jq -r .version package.json)" = "$version" || { echo "Tag $RELEASE_TAG does not match package.json"; exit 1; }
+          test "$(jq -r .version package.json)" = "$version" || { echo "::error title=Version mismatch::Tag $RELEASE_TAG does not match package.json"; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
       - name: Build the public npm packages
         run: bun run build:public-packages -- --version "$VERSION"
       - name: Smoke-test the public npm packages
@@ -89,3 +90,10 @@ jobs:
           npm publish ".output/public-npm/mcp/package/salir-grokbot-bitwarden-mcp-$VERSION.tgz" --access public --tag latest
           npm publish ".output/public-npm/extension/package/salir-grokbot-bitwarden-extension-$VERSION.tgz" --access public --tag latest
           npm publish ".output/public-npm/cli/package/salir-grokbot-bitwarden-cli-$VERSION.tgz" --access public --tag latest
+      - name: Summarize the publication
+        run: |
+          {
+            echo "### Release · 2b Publish npm: published $RELEASE_TAG"
+            echo
+            for package in mcp extension cli; do echo "- \`@salir/grokbot-bitwarden-$package@$VERSION\` (dist-tag \`latest\`)"; done
+          } >> "$GITHUB_STEP_SUMMARY"

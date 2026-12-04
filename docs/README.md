@@ -13,6 +13,7 @@ All project documentation lives under `docs/`:
 ## 0. Engineering & Security Standards (`docs/architecture/`)
 Adopted from `salir-se/salir` and tailored to `grokbot-bitwarden` (Bun + `mise` + Cloudflare + `sops`/`age` + Flashwright):
 - [Environment Configuration Principles](architecture/environment-configuration.md) — `APP_ENV` vs `CONFIG_PROFILE`, `.env.example.d/*.env` registry, `arktype` validation, masking, and expand→migrate→contract rules
+- [CI/CD Map](architecture/ci-cd.md) — every workflow, its trigger and job graph, shared setup, failure codes and required status checks
 - [Candidate Proposal Runbook](architecture/release-candidates.md) — pinned RC-only draft proposals, repository permission restriction and separate artifact publication gates
 - [npm Trusted Publishing](architecture/npm-trusted-publishing.md) — OIDC publication of the mcp, browser extension, and cli packages from `npm-release.yml`
 - [Environment & Secrets Runbook](architecture/environment-and-secrets.md) — Project-unique `.secrets/age.key`, `secrets/*.enc.json`, `mise` env switching, `wrangler deploy --secrets-file`, and rotation
