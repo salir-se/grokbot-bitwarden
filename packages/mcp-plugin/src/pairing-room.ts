@@ -1,3 +1,15 @@
+import {
+  ALLOWANCE_DURATION_NAMES,
+  type AllowanceDuration,
+  approvalModeOf,
+  decideApproval,
+  DEFAULT_APPROVAL_POLICY,
+  endAllOnDisconnect,
+  grantTimedAllowance,
+  grantUntilDisconnect,
+  mergeApprovalPolicies,
+  stopAllowance,
+} from "@salir/gbb-common";
 import { renderSVG } from "uqr";
 
 import { ACCESS_PAGE_HEADERS, accessPage, noticePage, pairingAsset } from "./pairing-page.ts";
@@ -41,13 +53,75 @@ export type PairingSessionState =
 
 export const CONFIRMATION_TTL_MS = 120_000;
 export const MAX_CONFIRMATION_ATTEMPTS = 5;
+/** A pending login request waits exactly three minutes for the owner's decision. */
+export const REQUEST_TTL_MS = 180_000;
+/** At most three requests may wait for the owner at once. */
+export const MAX_PENDING_LOGIN_REQUESTS = 3;
+/** At most twenty requests may be created per rolling hour per session. */
+export const MAX_LOGIN_REQUESTS_PER_HOUR = 20;
+export const RATE_HOUR_MS = 3_600_000;
 
-/** How Grok Bot's side of the binding reaches the room: confirm or read the state. */
+/** The life of one login request: it is decided by the owner or by an active allowance. */
+export type LoginRequestState = "pending" | "auto_approved" | "approved" | "denied" | "expired";
+
+export const LOGIN_REQUEST_STATES: ReadonlySet<string> = new Set<LoginRequestState>([
+  "pending",
+  "auto_approved",
+  "approved",
+  "denied",
+  "expired",
+]);
+
+/**
+ * Everything a login request ever exposes — to the page and to a tool. A request records
+ * the owner's decision and nothing else: no credential is looked up, released, or
+ * delivered, and no result ever implies that anyone signed in anywhere.
+ */
+export interface LoginRequestView {
+  readonly id: string;
+  readonly website: string;
+  readonly reason: string;
+  readonly state: LoginRequestState;
+}
+
+/** The room's own record adds exactly the two times the page's countdowns need. */
+interface LoginRequestRecord extends LoginRequestView {
+  /** Pending ages to expired in place; the other states are final. */
+  state: LoginRequestState;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+}
+
+/** Why a login-request command failed; `not_active` carries the session's state alone. */
+export type LoginRequestPortError =
+  "not_found" | "not_active" | "limited" | "invalid_website" | "invalid_reason";
+
+/** How Grok Bot's side of the binding reaches the room: confirm, read the state, and ask for a login. */
 export interface PairingSessionPort {
   confirm(input: { readonly connection: string; readonly code: string }): Promise<{
     readonly bound: boolean;
   }>;
   status(connection: string): Promise<{ readonly state: PairingSessionState | "unknown" }>;
+  requestLogin(input: {
+    readonly connection: string;
+    readonly website: string;
+    readonly reason?: string;
+  }): Promise<
+    | { readonly ok: true; readonly request: LoginRequestView }
+    | {
+        readonly ok: false;
+        readonly error: LoginRequestPortError;
+        readonly state?: PairingSessionState;
+      }
+  >;
+  requestResult(input: { readonly connection: string; readonly requestId: string }): Promise<
+    | { readonly ok: true; readonly request: LoginRequestView }
+    | {
+        readonly ok: false;
+        readonly error: LoginRequestPortError;
+        readonly state?: PairingSessionState;
+      }
+  >;
 }
 
 export interface PairingAttemptView {
@@ -76,6 +150,10 @@ interface SessionRecord {
   confirmationExpiresAt: number;
   wrongAttempts: number;
   boundAt: number | null;
+  /** The owner's approval policy as plain JSON; corrupt values fail closed to ask every time. */
+  policy: unknown;
+  /** The newest requests first, at most the hourly limit, each exactly the record shape. */
+  requests: LoginRequestRecord[];
 }
 
 interface ClientWindow {
@@ -139,6 +217,11 @@ const HANDLE_RE = /^c\.[0-9a-z]{22}$/;
 const ACCOUNT_LABEL_RE = /^(?!$)[^\x00-\x1f\x7f]{1,80}$/;
 /** Six digits, or the same six digits as the page displays them: two groups of three with a dash. */
 const CONFIRMATION_CODE_RE = /^[0-9]{3}-?[0-9]{3}$/;
+/** A request handle is as unguessable as the page address; guessing learns nothing. */
+const REQUEST_ID_RE = /^r\.[A-Za-z0-9_-]{22}$/;
+/** A login names an https origin only: no user info, path, query, or fragment. */
+const WEBSITE_MAX_LENGTH = 2048;
+const REASON_MAX_LENGTH = 200;
 
 const BOOTSTRAP_PAGE = /^\/pair\/(b\.[A-Za-z0-9_-]{16,128})$/;
 const BOOTSTRAP_CODE = /^\/pair\/(b\.[A-Za-z0-9_-]{16,128})\/qr\.svg$/;
@@ -148,6 +231,9 @@ const SESSION_PAGE = /^\/pair\/(s\.[A-Za-z0-9_-]{16,128})$/;
 const SESSION_SOCKET = /^\/pair\/(s\.[A-Za-z0-9_-]{16,128})\/ws$/;
 const INTERNAL_CONFIRM = "/pair/internal/confirm";
 const INTERNAL_STATUS = "/pair/internal/status";
+/** The Worker's internal commands for login requests; a public request can never carry the header. */
+const INTERNAL_REQUEST_LOGIN = "/pair/internal/request-login";
+const INTERNAL_REQUEST_RESULT = "/pair/internal/request-result";
 
 const SESSION_STATES: ReadonlySet<string> = new Set<PairingSessionState>([
   "opened",
@@ -178,6 +264,87 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * The https origin a request may name: no user info, no path, query, or fragment; the
+ * stored value is the normalized origin. Anything else is refused before it is stored.
+ */
+function parseWebsite(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > WEBSITE_MAX_LENGTH) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.search !== "" ||
+    url.hash !== "" ||
+    (url.pathname !== "/" && url.pathname !== "") ||
+    url.hostname === ""
+  ) {
+    return null;
+  }
+  return url.origin;
+}
+
+/** Control characters never reach a request; after removal the reason stays bounded. */
+function parseReason(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > REASON_MAX_LENGTH + REASON_MAX_LENGTH) {
+    return null;
+  }
+  const cleaned = value.replaceAll(/[\u0000-\u001f\u007f]/g, "");
+  return cleaned.length <= REASON_MAX_LENGTH ? cleaned : null;
+}
+
+/** Only a record of the exact shape, with exactly one lifetime, is ever kept. */
+function isLoginRequestRecord(value: unknown): value is LoginRequestRecord {
+  if (!isRecord(value)) return false;
+  const keys = Object.keys(value).sort();
+  const expected = ["createdAt", "expiresAt", "id", "reason", "state", "website"].sort();
+  if (keys.length !== expected.length || expected.some((key) => !keys.includes(key))) return false;
+  return (
+    typeof value.id === "string" &&
+    REQUEST_ID_RE.test(value.id) &&
+    parseWebsite(value.website) === value.website &&
+    typeof value.reason === "string" &&
+    value.reason.length <= REASON_MAX_LENGTH &&
+    !/[\u0000-\u001f\u007f]/.test(value.reason) &&
+    typeof value.state === "string" &&
+    LOGIN_REQUEST_STATES.has(value.state) &&
+    isFiniteNumber(value.createdAt) &&
+    isFiniteNumber(value.expiresAt) &&
+    value.expiresAt - value.createdAt === REQUEST_TTL_MS
+  );
+}
+
+/** A pending request past its window reads, and is stored, as expired. */
+function sweepRequests(session: SessionRecord, now: number): boolean {
+  let changed = false;
+  for (const request of session.requests) {
+    if (request.state === "pending" && now >= request.expiresAt) {
+      request.state = "expired";
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function requestView(record: LoginRequestRecord): LoginRequestView {
+  return { id: record.id, website: record.website, reason: record.reason, state: record.state };
+}
+
+/** The rolling-hour count needs only the newest requests: at most twenty exist per hour. */
+function pruneRequests(session: SessionRecord): void {
+  if (session.requests.length > MAX_LOGIN_REQUESTS_PER_HOUR) {
+    session.requests = session.requests.slice(0, MAX_LOGIN_REQUESTS_PER_HOUR);
+  }
 }
 
 function emptyState(): RoomState {
@@ -245,6 +412,17 @@ function readState(value: unknown): RoomState {
           ? Math.floor(raw.wrongAttempts)
           : 0,
       boundAt: isFiniteNumber(raw.boundAt) ? raw.boundAt : null,
+      // A stored policy is kept only when the approval module accepts its shape; anything
+      // else fails closed to ask every time.
+      policy:
+        isRecord(raw.policy) && decideApproval(raw.policy, { nowMs: 0 }).reason !== "invalid_policy"
+          ? raw.policy
+          : DEFAULT_APPROVAL_POLICY,
+      requests: Array.isArray(raw.requests)
+        ? raw.requests
+            .flatMap((entry) => (isLoginRequestRecord(entry) ? [entry] : []))
+            .slice(0, MAX_LOGIN_REQUESTS_PER_HOUR)
+        : [],
     };
   }
 
@@ -295,7 +473,20 @@ type PageMessage =
   | { readonly type: "poll" }
   | { readonly type: "unlocked"; readonly label: string }
   | { readonly type: "bind" }
-  | { readonly type: "disconnect" };
+  | { readonly type: "disconnect" }
+  | {
+      readonly type: "policy.set";
+      readonly mode: "allow_all_timed";
+      readonly duration: AllowanceDuration;
+    }
+  | { readonly type: "policy.set"; readonly mode: "allow_all_until_disconnect" }
+  | { readonly type: "policy.stop" }
+  | { readonly type: "policy.sync"; readonly policy: unknown }
+  | {
+      readonly type: "request.decide";
+      readonly id: string;
+      readonly decision: "approve" | "denied";
+    };
 
 /** Only exactly-shaped messages count; everything else changes nothing. */
 function parsePageMessage(raw: string): PageMessage | null {
@@ -325,6 +516,46 @@ function parsePageMessage(raw: string): PageMessage | null {
     const label = account.label;
     if (typeof label !== "string" || !ACCOUNT_LABEL_RE.test(label)) return null;
     return { type: "unlocked", label };
+  }
+  if (value.type === "policy.set") {
+    if (value.mode === "allow_all_timed") {
+      if (
+        Object.keys(value).length !== 3 ||
+        !ALLOWANCE_DURATION_NAMES.includes(value.duration as AllowanceDuration)
+      ) {
+        return null;
+      }
+      return {
+        type: "policy.set",
+        mode: "allow_all_timed",
+        duration: value.duration as AllowanceDuration,
+      };
+    }
+    if (value.mode === "allow_all_until_disconnect") {
+      return Object.keys(value).length === 2
+        ? { type: "policy.set", mode: "allow_all_until_disconnect" }
+        : null;
+    }
+    return null;
+  }
+  if (value.type === "policy.stop") {
+    return Object.keys(value).length === 1 ? { type: "policy.stop" } : null;
+  }
+  if (value.type === "policy.sync") {
+    return Object.keys(value).length === 2 && isRecord(value.policy)
+      ? { type: "policy.sync", policy: value.policy }
+      : null;
+  }
+  if (value.type === "request.decide") {
+    if (
+      Object.keys(value).length !== 3 ||
+      typeof value.id !== "string" ||
+      !REQUEST_ID_RE.test(value.id) ||
+      (value.decision !== "approve" && value.decision !== "denied")
+    ) {
+      return null;
+    }
+    return { type: "request.decide", id: value.id, decision: value.decision };
   }
   return null;
 }
@@ -402,6 +633,24 @@ export class PairingRoom {
       });
     }
 
+    if (path === INTERNAL_REQUEST_LOGIN || path === INTERNAL_REQUEST_RESULT) {
+      if (!request.headers.has(PAIRING_INTERNAL_HEADER)) return this.#notValid();
+      if (request.method !== "POST") return plainText(405, "Use POST.", { allow: "POST" });
+      const body = (await request.json().catch(() => null)) as unknown;
+      if (!isRecord(body)) return this.#notValid();
+      await this.#load();
+      if (path === INTERNAL_REQUEST_LOGIN) {
+        return Response.json(
+          await this.#requestLogin(
+            body.connection,
+            body.website,
+            body.reason === undefined ? undefined : body.reason,
+          ),
+        );
+      }
+      return Response.json(await this.#requestResult(body.connection, body.requestId));
+    }
+
     const state = await this.#load();
     const now = this.#now();
 
@@ -461,6 +710,8 @@ export class PairingRoom {
           session.handoffCode = token(this.#random);
           session.handoffExpiresAt = now + HANDOFF_TTL_MS;
         }
+        // A poll is also when a pending request visibly ages past its window.
+        sweepRequests(session, now);
         await this.#save();
         socket.send(JSON.stringify(this.#stateMessage(sessionId, now)));
         return;
@@ -495,6 +746,50 @@ export class PairingRoom {
       case "disconnect":
         await this.#revoke(sessionId, now);
         return;
+      case "policy.set": {
+        // The owner's mode lives on the session and may change in any state; it never
+        // moves the session state, and only a page socket can send this message.
+        session.policy =
+          parsed.mode === "allow_all_timed"
+            ? grantTimedAllowance(session.policy, { nowMs: now, duration: parsed.duration })
+            : grantUntilDisconnect(session.policy, now);
+        await this.#save();
+        this.#broadcast(sessionId, now);
+        return;
+      }
+      case "policy.stop":
+        session.policy = stopAllowance(session.policy);
+        await this.#save();
+        this.#broadcast(sessionId, now);
+        return;
+      case "policy.sync": {
+        // A copy offers what its browser kept: merging converges the copies and can never
+        // widen approval, so a corrupt or stale offer changes nothing when it should not.
+        const merged = mergeApprovalPolicies(session.policy, parsed.policy, now);
+        if (JSON.stringify(merged) !== JSON.stringify(session.policy)) {
+          session.policy = merged;
+          await this.#save();
+          this.#broadcast(sessionId, now);
+        }
+        return;
+      }
+      case "request.decide": {
+        // Only a pending, unexpired request of this session can be decided, and the
+        // decision is recorded as the owner's choice and nothing more.
+        const changed = sweepRequests(session, now);
+        const request = session.requests.find((candidate) => candidate.id === parsed.id);
+        if (request && request.state === "pending" && now < request.expiresAt) {
+          request.state = parsed.decision === "approve" ? "approved" : "denied";
+          await this.#save();
+          this.#broadcast(sessionId, now);
+          return;
+        }
+        if (changed) {
+          await this.#save();
+          this.#broadcast(sessionId, now);
+        }
+        return;
+      }
     }
   }
 
@@ -628,6 +923,8 @@ export class PairingRoom {
       confirmationExpiresAt: 0,
       wrongAttempts: 0,
       boundAt: null,
+      policy: { ...DEFAULT_APPROVAL_POLICY },
+      requests: [],
     };
     await this.#save();
     return this.#redirect(sessionId);
@@ -679,6 +976,9 @@ export class PairingRoom {
     account: string | null;
     challenge: { code: string; expiresInMs: number } | null;
     boundAt: string | null;
+    policy: unknown;
+    mode: string;
+    requests: Array<Record<string, unknown>>;
   } {
     const session = this.#state.sessions[sessionId];
     const state = session?.state ?? "opened";
@@ -702,6 +1002,9 @@ export class PairingRoom {
         session?.boundAt !== undefined && session.boundAt !== null
           ? new Date(session.boundAt).toISOString()
           : null,
+      policy: session?.policy ?? DEFAULT_APPROVAL_POLICY,
+      mode: approvalModeOf(session?.policy ?? DEFAULT_APPROVAL_POLICY, now),
+      requests: session ? session.requests.map((record) => ({ ...record })) : [],
     };
   }
 
@@ -734,6 +1037,10 @@ export class PairingRoom {
     session.confirmationExpiresAt = 0;
     session.wrongAttempts = 0;
     session.boundAt = null;
+    // Disconnect ends everything the owner set: the allowance goes under a revision no
+    // stale copy can beat, and no request of this page is kept.
+    session.policy = endAllOnDisconnect(session.policy);
+    session.requests = [];
     this.#displayCodes.delete(sessionId);
     await this.#save();
 
@@ -788,6 +1095,103 @@ export class PairingRoom {
       (candidate) => candidate.connectionHandle === connection,
     );
     return session?.state ?? "unknown";
+  }
+
+  /** The session a connection handle names, or null; the handle is checked first. */
+  #sessionOf(connection: unknown): SessionRecord | null {
+    if (typeof connection !== "string" || !HANDLE_RE.test(connection)) return null;
+    return (
+      Object.values(this.#state.sessions).find(
+        (candidate) => candidate.connectionHandle === connection,
+      ) ?? null
+    );
+  }
+
+  /**
+   * Grok Bot asks for a login. The website and reason are checked before anything is
+   * stored; only an active session may ask; the pending and hourly limits refuse the
+   * rest; and an active allowance answers at once instead of waiting for the owner. The
+   * record is the decision only — nothing is looked up, released, or delivered.
+   */
+  async #requestLogin(
+    connection: unknown,
+    website: unknown,
+    reason?: unknown,
+  ): Promise<
+    | { request: LoginRequestView }
+    | {
+        error: {
+          code:
+            | "REQUEST_NOT_FOUND"
+            | "SESSION_NOT_ACTIVE"
+            | "LOGIN_REQUEST_LIMITED"
+            | "INVALID_WEBSITE"
+            | "INVALID_REASON";
+          state?: PairingSessionState;
+        };
+      }
+  > {
+    const sessionId =
+      typeof connection === "string" && HANDLE_RE.test(connection)
+        ? Object.keys(this.#state.sessions).find(
+            (key) => this.#state.sessions[key]!.connectionHandle === connection,
+          )
+        : undefined;
+    if (sessionId === undefined) return { error: { code: "REQUEST_NOT_FOUND" } };
+    const session = this.#state.sessions[sessionId]!;
+    const origin = parseWebsite(website);
+    if (origin === null) return { error: { code: "INVALID_WEBSITE" } };
+    const cleanReason = parseReason(reason ?? "");
+    if (cleanReason === null) return { error: { code: "INVALID_REASON" } };
+    const now = this.#now();
+
+    const aged = sweepRequests(session, now);
+    if (session.state !== "active") {
+      if (aged) await this.#save();
+      return { error: { code: "SESSION_NOT_ACTIVE", state: session.state } };
+    }
+    const pending = session.requests.filter((request) => request.state === "pending");
+    const withinHour = session.requests.filter((request) => request.createdAt > now - RATE_HOUR_MS);
+    if (
+      pending.length >= MAX_PENDING_LOGIN_REQUESTS ||
+      withinHour.length >= MAX_LOGIN_REQUESTS_PER_HOUR
+    ) {
+      if (aged) await this.#save();
+      return { error: { code: "LOGIN_REQUEST_LIMITED" } };
+    }
+
+    const decision = decideApproval(session.policy, { nowMs: now });
+    const record: LoginRequestRecord = {
+      id: `r.${token(this.#random)}`,
+      website: origin,
+      reason: cleanReason,
+      state: decision.promptOwner ? "pending" : "auto_approved",
+      createdAt: now,
+      expiresAt: now + REQUEST_TTL_MS,
+    };
+    session.requests.unshift(record);
+    pruneRequests(session);
+    await this.#save();
+    this.#broadcast(sessionId, now);
+    return { request: requestView(record) };
+  }
+
+  /** The current state of one request of this connection; anything else is not found. */
+  async #requestResult(
+    connection: unknown,
+    requestId: unknown,
+  ): Promise<
+    | { request: LoginRequestView }
+    | { error: { code: "REQUEST_NOT_FOUND"; state?: PairingSessionState } }
+  > {
+    const session = this.#sessionOf(connection);
+    if (!session || typeof requestId !== "string" || !REQUEST_ID_RE.test(requestId)) {
+      return { error: { code: "REQUEST_NOT_FOUND" } };
+    }
+    if (sweepRequests(session, this.#now())) await this.#save();
+    const record = session.requests.find((candidate) => candidate.id === requestId);
+    if (!record) return { error: { code: "REQUEST_NOT_FOUND" } };
+    return { request: requestView(record) };
   }
 
   #disconnected(): Response {

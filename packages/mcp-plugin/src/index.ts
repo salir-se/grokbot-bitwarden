@@ -9,6 +9,9 @@
 import { authenticateMcpRequest, buildProtectedResourceMetadata } from "./auth.ts";
 import type { McpPluginEnv } from "./metadata-port.ts";
 import {
+  LOGIN_REQUEST_STATES,
+  type LoginRequestPortError,
+  type LoginRequestView,
   PAIRING_CLIENT_HEADER,
   PAIRING_INTERNAL_HEADER,
   PAIRING_ORIGIN,
@@ -85,12 +88,19 @@ export type {
 } from "./metadata-port.ts";
 export {
   CONFIRMATION_TTL_MS,
+  LOGIN_REQUEST_STATES,
   MAX_CONFIRMATION_ATTEMPTS,
+  MAX_LOGIN_REQUESTS_PER_HOUR,
+  MAX_PENDING_LOGIN_REQUESTS,
   PAIRING_CLIENT_HEADER,
   PAIRING_INTERNAL_HEADER,
   PAIRING_SESSION_STATES,
+  REQUEST_TTL_MS,
 } from "./pairing-room.ts";
 export type {
+  LoginRequestPortError,
+  LoginRequestState,
+  LoginRequestView,
   PairingAttemptView,
   PairingSessionPort,
   PairingSessionState,
@@ -190,6 +200,52 @@ export function fetchPairing(request: Request, env?: McpPluginEnv): Promise<Resp
  * header over a request a public client can never construct, because `fetchPairing` strips
  * that header from anything that arrives from outside.
  */
+const LOGIN_REQUEST_PORT_ERRORS: ReadonlyMap<string, LoginRequestPortError> = new Map([
+  ["REQUEST_NOT_FOUND", "not_found"],
+  ["SESSION_NOT_ACTIVE", "not_active"],
+  ["LOGIN_REQUEST_LIMITED", "limited"],
+  ["INVALID_WEBSITE", "invalid_website"],
+  ["INVALID_REASON", "invalid_reason"],
+]);
+
+/** Only an exactly-shaped request view is trusted; anything else reads as not found. */
+function isLoginRequestView(value: unknown): value is LoginRequestView {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    Object.keys(record).length === 4 &&
+    typeof record.id === "string" &&
+    typeof record.website === "string" &&
+    typeof record.reason === "string" &&
+    typeof record.state === "string" &&
+    LOGIN_REQUEST_STATES.has(record.state)
+  );
+}
+
+/** An unrecognized failure reads as not-found, so probing learns nothing. */
+function requestError(payload: Record<string, unknown> | null): {
+  readonly ok: false;
+  readonly error: LoginRequestPortError;
+  readonly state?: PairingSessionState;
+} {
+  const error = payload?.error;
+  const code =
+    error && typeof error === "object" && !Array.isArray(error)
+      ? (error as Record<string, unknown>).code
+      : undefined;
+  if (typeof code !== "string" || !LOGIN_REQUEST_PORT_ERRORS.has(code)) {
+    return { ok: false, error: "not_found" };
+  }
+  const state = (error as Record<string, unknown>).state;
+  return {
+    ok: false,
+    error: LOGIN_REQUEST_PORT_ERRORS.get(code)!,
+    ...(typeof state === "string" && PAIRING_SESSION_STATES.has(state)
+      ? { state: state as PairingSessionState }
+      : {}),
+  };
+}
+
 function pairingSessionPort(env?: McpPluginEnv): PairingSessionPort | null {
   const sessions = env?.PAIRING_SESSIONS;
   if (!sessions) return null;
@@ -219,6 +275,22 @@ function pairingSessionPort(env?: McpPluginEnv): PairingSessionPort | null {
             ? (state as PairingSessionState)
             : "unknown",
       };
+    },
+    async requestLogin({ connection, website, reason }) {
+      const payload = await command("/pair/internal/request-login", {
+        connection,
+        website,
+        ...(reason !== undefined ? { reason } : {}),
+      });
+      const request = payload?.request;
+      if (isLoginRequestView(request)) return { ok: true, request };
+      return requestError(payload);
+    },
+    async requestResult({ connection, requestId }) {
+      const payload = await command("/pair/internal/request-result", { connection, requestId });
+      const request = payload?.request;
+      if (isLoginRequestView(request)) return { ok: true, request };
+      return requestError(payload);
     },
   };
 }

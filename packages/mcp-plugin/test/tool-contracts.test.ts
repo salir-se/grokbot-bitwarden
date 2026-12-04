@@ -32,14 +32,18 @@ async function postJsonRpc(
 }
 
 describe("MCP tool schema, annotations, protocol negotiation & error contracts", () => {
-  test("all 8 tools declare title, annotations, additionalProperties: false, maxLength, and canonical vocabulary", () => {
+  test("all 10 tools declare title, annotations, additionalProperties: false, maxLength, and canonical vocabulary", () => {
     // Given: the full public and authenticated MCP tool catalog
-    expect(PUBLIC_MCP_TOOLS).toHaveLength(5);
+    expect(PUBLIC_MCP_TOOLS).toHaveLength(7);
     expect(AUTHENTICATED_MCP_TOOLS).toHaveLength(3);
-    expect(MCP_TOOLS).toHaveLength(8);
+    expect(MCP_TOOLS).toHaveLength(10);
 
-    const manualTools = new Set(["bitwarden_cancel_metadata_wait", "bitwarden_pairing_confirm"]);
-    const oneShotTools = new Set(["bitwarden_pairing_confirm"]);
+    const manualTools = new Set([
+      "bitwarden_cancel_metadata_wait",
+      "bitwarden_pairing_confirm",
+      "bitwarden_request_login",
+    ]);
+    const oneShotTools = new Set(["bitwarden_pairing_confirm", "bitwarden_request_login"]);
     for (const tool of MCP_TOOLS) {
       // When: inspecting each tool's metadata and JSON schema
       // Then: it declares title, description, annotations, and strict object schema bounds
