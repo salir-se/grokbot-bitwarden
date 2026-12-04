@@ -20,17 +20,18 @@ Add the Worker's HTTPS `/mcp` URL (or install the thin package in `plugins/grok-
    - Enforces `additionalProperties: false`, `maxLength`, `default`, `pattern`, and canonical `idempotency_key` SHA-256 fingerprint conflict detection (`IDEMPOTENCY_CONFLICT`).
 5. **Loopback-Only Local Metadata Adapter (`local-metadata-adapter.ts`)**: Opt-in (`MCP_LOCAL_ADAPTER_ENABLED=true`, default `false`), binds strictly `127.0.0.1` or `::1`, validates `Host` and `Origin`, requires timing-safe private Bearer capability (`MCP_LOCAL_ADAPTER_TOKEN`), and exposes only allowlisted Track 2 metadata operations and `/health`.
 6. **Access Page Rendering (`pairing-page.ts`)**: Server-rendered HTML for the anonymous access page and its notices. The page address is a bearer secret, so the page cannot be framed, sends no referrer, is never cached, and under a `default-src 'none'` content security policy loads its script, stylesheet, images and socket from this origin only; nothing is inline. It states anonymous session-secret mode, says that no Bitwarden passkey is available, and carries the Buy me a coffee link.
-7. **Anonymous Access Page Sessions (`pairing-room.ts`)**: One `PairingSessionDurableObject` room holds every pairing link and page address. A link lives three minutes unopened and, once opened, leads to one secret page address for five more minutes; a page with no open copy for 24 hours is removed. The room hibernates between page polls instead of running timers, limits link creation (20 per client per minute, 500 unused at once, keyed by the caller address Cloudflare reports while forged values are replaced), and shows a handoff code that changes every 30 seconds. Nothing here unlocks Bitwarden. The `PAIRING_SESSIONS` binding and its migration are declared in the package `wrangler.toml`, in the verified promotion block of `.github/workflows/deploy.yml`, and in the local staging publisher, and the Worker entry exports the class.
+7. **Anonymous Access Page Sessions (`pairing-room.ts`)**: One `PairingSessionDurableObject` room holds every pairing link and page address. A link lives three minutes unopened and, once opened, leads to one secret page address for five more minutes; a page with no open copy for 24 hours is removed. The room hibernates between page polls instead of running timers, limits link creation (20 per client per minute, 500 unused at once, keyed by the caller address Cloudflare reports while forged values are replaced), and shows a handoff code that changes every 30 seconds. Nothing here unlocks Bitwarden. The `PAIRING_SESSIONS` binding and its migration are declared in the package `wrangler.toml`, in the verified promotion block of `.github/workflows/deploy.yml`, and in the local staging publisher, and the Worker entry exports the class. `bitwarden_pairing_guide` issues links through these routes; without the binding every `/pair` route answers `503 PAIRING_UNAVAILABLE`.
 
 ## Endpoints
 
 - `GET /health` — Public non-secret health metadata (`service: "mcp-plugin"`, `secretHandling: "none"`).
 - `GET /.well-known/oauth-protected-resource` — RFC 9728 OAuth protected-resource metadata (`configured`, `resource`, `authorization_servers`, `scopes_supported`).
 - `POST /mcp` — Streamable HTTP JSON-RPC 2.0 MCP endpoint negotiating `2025-03-26` (default), `2025-06-18`, and `2026-07-28`, returning `instructions`, `structuredContent`, and tool `annotations`.
+- `/pair/...` — Anonymous access page sessions (`ADR-032`): `POST /pair/bootstrap` issues one three-minute link, the link redirects to a secret page address, and that page keeps a hibernating WebSocket and a 30-second handoff code for other browsers. Without the `PAIRING_SESSIONS` binding every `/pair` route answers `503 PAIRING_UNAVAILABLE`.
 
 ## Companion MCP Tools
 
-1. **`bitwarden_pairing_guide`** (public): Step-by-step non-secret instructions for pairing Bitwarden Agent Access (`aac listen`).
+1. **`bitwarden_pairing_guide`** (public): A three-minute phone link and QR code for the secret access page, in anonymous session-secret mode and without a Bitwarden passkey. The page stores its address in the browser, keeps a WebSocket open, and shows a QR code that changes often so another browser can join. It does not unlock Bitwarden.
 2. **`bitwarden_connection_status`** (public): Caller-supplied non-secret connection guidance clarifying Track 1 requirements.
 3. **`bitwarden_scrub_text`** (public): Runs `redactLeakedTokens` on diagnostic text before sharing.
 4. **`bitwarden_owned_connection_status`** (authenticated, `companion:status:read`): Aggregate live/stale/unknown owner connection projection from `MetadataPort`.
@@ -47,17 +48,21 @@ flowchart TB
 
   AGENT["[External] Grok Bot / Cursor MCP Client"]:::ext
   PORT_EXT["[External] Metadata Backend / OAuth JWKS"]:::ext
+  OWNER["[External] Vault Owner browser"]:::ext
 
   subgraph MCP["Container: packages/mcp-plugin (Worker & Loopback Adapter)"]
     HTTP["[Component] Hardened HTTP Router\n/health, /.well-known, POST /mcp"]:::edge
     AUTH["[Component] OAuth JWT & Two-Tier Auth\n(auth.ts)"]:::comp
     PROTO["[Component] JSON-RPC & Negotiation\n(protocol.ts)"]:::comp
     TOOLS["[Component] Schema Guard, Idempotency & Tools\n(tools.ts, metadata-port.ts)"]:::comp
+    PAIR["[Component] Access page sessions\npairing-room.ts, pairing-page.ts"]:::comp
     LOCAL["[Component] Opt-In Loopback Adapter\n(local-metadata-adapter.ts)"]:::comp
     GUARD["[Component] SEC-5 Token Redactor\n(@salir/gbb-common)"]:::comp
   end
 
   AGENT <-->|"HTTPS Streamable HTTP MCP"| HTTP
+  OWNER <-->|"HTTPS pages and WebSocket polls"| HTTP
+  HTTP --> PAIR
   AGENT -.->|"Loopback HTTP (dev opt-in)"| LOCAL
   HTTP --> AUTH
   HTTP --> PROTO
@@ -77,8 +82,8 @@ bun test packages/mcp-plugin --coverage
 # Run the access page
 bun test packages/mcp-plugin/test/pairing-page.test.ts
 
-# Run the access page session room
-bun test packages/mcp-plugin/test/pairing-room.test.ts
+# Run the access page session room, including one run in local workerd
+bun test packages/mcp-plugin/test/pairing-room.test.ts packages/mcp-plugin/test/pairing-room.outcome.test.ts
 
 # Run MCP preflight doctor CLI
 bun run mcp:doctor -- --json

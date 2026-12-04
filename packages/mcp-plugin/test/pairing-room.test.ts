@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import mcpWorker, { type McpPluginEnv } from "../src/index.ts";
 import {
   BOOTSTRAP_TTL_MS,
   CLAIMED_LINK_GRACE_MS,
@@ -558,5 +559,103 @@ describe("anonymous access page sessions", () => {
     expect(Object.keys(harness(runtime).stored().bootstraps)).toHaveLength(1);
     expect(socket.readyState).toBe(3);
     expect(runtime.alarm).toBeGreaterThan(Date.now());
+  });
+});
+
+describe("access page routes in the Worker", () => {
+  function namespace(room: PairingRoom) {
+    return {
+      PAIRING_SESSIONS: {
+        idFromName: () => "access-pages",
+        get: () => ({ fetch: (request: Request) => room.handle(request) }),
+      },
+    };
+  }
+
+  test("the Worker refuses access page routes when no pairing namespace is bound", async () => {
+    // Given: a deployment without the pairing Durable Object binding
+    const response = await mcpWorker.fetch(bootstrapPost());
+    const guide = await mcpWorker.fetch(
+      new Request("https://mcp.example.com/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "bitwarden_pairing_guide", arguments: {} },
+        }),
+      }),
+    );
+
+    // Then: the page is reported unavailable and the guide offers no link, instead of failing silently
+    expect(response.status).toBe(503);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+      "PAIRING_UNAVAILABLE",
+    );
+    const payload = JSON.parse((await guide.json()).result.content[0].text) as Record<
+      string,
+      unknown
+    >;
+    expect(payload.pairingLinkAvailable).toBe(false);
+    expect(payload.pageUrl).toBeUndefined();
+    expect(String(payload.instructionsForGrokBot)).toContain("live pairing link is unavailable");
+  });
+
+  test("the Worker lets only the address Cloudflare reports reach the link limiter", async () => {
+    // Given: a room that records which caller address each request arrives with
+    const seen: string[] = [];
+    const env: McpPluginEnv = {
+      PAIRING_SESSIONS: {
+        idFromName: () => "access-pages",
+        get: () => ({
+          fetch: (request: Request) => {
+            seen.push(request.headers.get(PAIRING_CLIENT_HEADER) ?? "");
+            return Promise.resolve(new Response(null, { status: 204 }));
+          },
+        }),
+      },
+    };
+
+    // When: a client forges the internal address, with and without the one Cloudflare reports
+    const forged = { [PAIRING_CLIENT_HEADER]: "203.0.113.9" };
+    await mcpWorker.fetch(
+      new Request(`${PAIRING_ORIGIN}/pair/bootstrap`, { method: "POST", headers: forged }),
+      env,
+    );
+    await mcpWorker.fetch(
+      new Request(`${PAIRING_ORIGIN}/pair/bootstrap`, {
+        method: "POST",
+        headers: { ...forged, "cf-connecting-ip": "198.51.100.4" },
+      }),
+      env,
+    );
+
+    // Then: the forged value never reaches the room
+    expect(seen).toEqual(["", "198.51.100.4"]);
+  });
+
+  test("the Worker routes access page requests through the bound namespace", async () => {
+    // Given: a Worker bound to one pairing room
+    const h = harness();
+
+    // When: a link is created through the Worker and other methods and paths are tried
+    const created = await mcpWorker.fetch(bootstrapPost("203.0.113.8"), namespace(h.room));
+    const rejected = await mcpWorker.fetch(
+      new Request(`${PAIRING_ORIGIN}/pair/bootstrap`, { method: "PUT" }),
+      namespace(h.room),
+    );
+    const bare = await mcpWorker.fetch(new Request(`${PAIRING_ORIGIN}/pair`), namespace(h.room));
+    const script = await mcpWorker.fetch(
+      new Request(`${PAIRING_ORIGIN}/pair/app.js`),
+      namespace(h.room),
+    );
+
+    // Then: the bound room serves the page routes and nothing else is let through
+    expect(created.status).toBe(200);
+    expect(Object.keys(h.stored().bootstraps)).toHaveLength(1);
+    expect(rejected.status).toBe(405);
+    expect(bare.status).toBe(404);
+    expect(script.status).toBe(200);
   });
 });
