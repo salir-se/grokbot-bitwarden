@@ -20,6 +20,7 @@ ignorePatterns = [
   "**/*.enc.json",
   ".env.*.enc.json",
   "packages/mcp-plugin/src/pairing-app.bundle.ts",
+  "packages/mcp-plugin/src/kdf-worker.bundle.ts",
 ]
 
 [test]

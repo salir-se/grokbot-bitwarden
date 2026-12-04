@@ -81,6 +81,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@salir/gbb-common": "workspace:*",
+        "hash-wasm": "^4.13.0",
         "uqr": "^0.1.3",
       },
     },
