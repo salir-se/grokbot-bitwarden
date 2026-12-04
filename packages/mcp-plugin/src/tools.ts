@@ -1030,11 +1030,19 @@ export const PAIRING_NOT_CONFIRMED_MESSAGE =
   "The pairing was not confirmed. Ask the owner for the code currently shown on the access page, or issue a new pairing link with bitwarden_pairing_guide.";
 
 /**
- * The one refusal every request-tool failure shares for unknown handles, unknown ids and
- * any id of another connection: a guess learns nothing, byte for byte.
+ * The fixed refusal `bitwarden_request_result` answers for unknown handles, unknown ids
+ * and any id of another connection: a guess learns nothing, byte for byte.
  */
 export const REQUEST_NOT_FOUND_MESSAGE =
   "No matching login request was found. Request the login again with bitwarden_request_login.";
+
+/**
+ * The fixed refusal `bitwarden_request_login` answers when no access page can decide the
+ * login — an unknown handle and a page the owner never opened say the same bytes, so a
+ * guess learns nothing, and the message points at the page instead of re-asking in a loop.
+ */
+export const REQUEST_LOGIN_NOT_FOUND_MESSAGE =
+  "No access page is open for this connection, so nothing can decide the login. Ask the owner to open the page from the pairing link. Once bitwarden_pairing_status reports an active session, call bitwarden_request_login again.";
 
 /** The limit refusals are fixed, so timing or counting gains nothing beyond the rule itself. */
 export const LOGIN_REQUEST_LIMITED_MESSAGE =
@@ -1064,13 +1072,19 @@ function loginRequestResult(request: LoginRequestView): McpToolCallResult {
   });
 }
 
+/**
+ * Turns a room refusal into the tool's fixed error result. The not-found text is the one
+ * part that differs per tool, so the caller names it; the code stays `REQUEST_NOT_FOUND`
+ * for every tool, and no failure ever names its reason.
+ */
 function loginRequestRefusal(
   error: LoginRequestPortError,
   state?: PairingSessionState,
+  notFoundMessage: string = REQUEST_NOT_FOUND_MESSAGE,
 ): McpToolCallResult {
   switch (error) {
     case "not_found":
-      return buildToolErrorResult("REQUEST_NOT_FOUND", REQUEST_NOT_FOUND_MESSAGE, false, "none");
+      return buildToolErrorResult("REQUEST_NOT_FOUND", notFoundMessage, false, "none");
     case "not_active":
       return buildToolErrorResult(
         "SESSION_NOT_ACTIVE",
@@ -1163,7 +1177,13 @@ export async function executePairingToolCall(
       ? { ok: true, result: loginRequestResult(outcome.request) }
       : {
           ok: true,
-          result: loginRequestRefusal(outcome.error, outcome.state),
+          // This tool alone says what a missing page means; the code stays REQUEST_NOT_FOUND
+          // so a foreign handle stays indistinguishable from a page never opened.
+          result: loginRequestRefusal(
+            outcome.error,
+            outcome.state,
+            REQUEST_LOGIN_NOT_FOUND_MESSAGE,
+          ),
         };
   }
 
