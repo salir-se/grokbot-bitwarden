@@ -12,3 +12,4 @@ export * from "./discovery.ts";
 export * from "./managed-peer.ts";
 export * from "./discovery-authorization.ts";
 export { sanitizeDiscoveryItemName, validateSearchBitwardenItemsInput } from "./validators.ts";
+export * from "./approval-policy.ts";

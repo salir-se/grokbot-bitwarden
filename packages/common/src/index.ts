@@ -14,3 +14,4 @@ export * from "./discovery.ts";
 export * from "./telemetry.ts";
 export * from "./config.ts";
 export * from "./access-unlock.ts";
+export * from "./approval-policy.ts";
