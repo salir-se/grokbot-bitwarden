@@ -15,7 +15,7 @@ You are interacting with the **Track 2 Public MCP Companion** (`grok-bitwarden`)
 
 ## 2. Cloud-vs-Local Boundary
 
-- **Hosted Cloud Companion (`https://.../mcp`)**: Serves non-secret guidance (`bitwarden_pairing_guide`, `bitwarden_connection_status`, `bitwarden_scrub_text`) and, when authenticated via OAuth, bounded owned metadata projections (`bitwarden_owned_connection_status`, `bitwarden_metadata_diagnostics`, `bitwarden_cancel_metadata_wait`).
+- **Hosted Cloud Companion (`https://.../mcp`)**: Serves non-secret guidance (`bitwarden_pairing_guide`, `bitwarden_pairing_confirm`, `bitwarden_pairing_status`, `bitwarden_connection_status`, `bitwarden_scrub_text`) and, when authenticated via OAuth, bounded owned metadata projections (`bitwarden_owned_connection_status`, `bitwarden_metadata_diagnostics`, `bitwarden_cancel_metadata_wait`).
 - **Local Development Metadata Adapter**: When explicitly enabled by an operator for local development, binds strictly to loopback (`127.0.0.1` or `::1`) with a private operator bearer token. A laptop loopback address is never reachable by a cloud-hosted Grok Bot without an approved HTTPS route or tunnel.
 - Neither the cloud companion nor the local adapter exposes private authority sockets, Browser Host management, CDP, or shell execution.
 
@@ -26,7 +26,9 @@ When the user asks for **"Bitwarden check-in"** (or asks about Bitwarden readine
 1. Check authenticated owned status (`bitwarden_owned_connection_status`) if available; otherwise use `bitwarden_connection_status` for non-secret troubleshooting guidance (never treat caller-supplied state as live vault truth).
 2. Report the exact metadata `source`, `freshness` (`live`, `stale`, or `unknown`), `sampledAt`, `expiresAt`, and `safeNextActions`.
 3. If the user needs setup steps, call `bitwarden_pairing_guide`. Show its QR image and tell the user to open the page on a phone or another browser outside Grok Bot. The link expires in three minutes if it is not opened; call the tool again for a new one. Do not repeat the page address in chat. After the page is open, its own changing QR code joins another browser to the same page. Opening the page does not unlock Bitwarden. The page uses anonymous session-secret mode, so anyone who has its address can open it, and it has no Bitwarden passkey.
-4. If the user wants to stop waiting for metadata updates, use `bitwarden_cancel_metadata_wait` (which cancels only the companion metadata wait, never a credential effect).
+4. Keep the reply's `connection` handle. After the user has unlocked Bitwarden on the page and pressed **Approve Grok Bot**, the page shows a six-digit code for two minutes. Ask the user to read that code to you, then call `bitwarden_pairing_confirm` with the `connection` handle and the six digits. Binding succeeds only with `{status:"bound"}`. Never guess a code: a wrong, expired, or late code, an unknown handle, or too many attempts all return the same `PAIRING_NOT_CONFIRMED` error, and wrong attempts count toward the small limit. If confirmation fails, ask the user to read the code currently shown on the page or to start the ceremony again.
+5. You may call `bitwarden_pairing_status` with the `connection` handle to read the session state (`opened`, `unlocked`, `awaiting_confirmation`, `active`, `suspended`, `revoked`, or `unknown`). Active access survives only while the owner's page is connected; closing it suspends access, and Disconnect revokes it for good.
+6. If the user wants to stop waiting for metadata updates, use `bitwarden_cancel_metadata_wait` (which cancels only the companion metadata wait, never a credential effect).
 
 ## 4. Unavailable Native Actions (Track 2 Refusal Boundary)
 

@@ -71,7 +71,7 @@ Perform this smoke check using a dedicated test Grok Bot account (keep test cred
 1. **Install plugin / register `/mcp` connector:**
    - Add the headerless URL (`https://<mcp-host>/mcp?client=grokbot`) in Grok Bot / Cursor. Confirm `mcp.json` contains **zero** static `Authorization` headers or tokens.
 2. **Unauthenticated discovery:**
-   - Call `initialize` and `tools/list` without OAuth credentials; confirm `protocolVersion` negotiation, `instructions`, and **exactly 3 public tools**.
+   - Call `initialize` and `tools/list` without OAuth credentials; confirm `protocolVersion` negotiation, `instructions`, and **exactly 5 public tools**.
 3. **OAuth consent & authenticated discovery:**
    - Complete the OAuth 2.1 PKCE login flow; confirm `tools/list` now exposes all 6 Track 2 tools with `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`).
 4. **Owned status & wait cancellation:**
