@@ -320,6 +320,61 @@ describe("mcp:doctor preflight diagnostics", () => {
     expect(resMissingToml.checks.find((c) => c.name === "worker_config")?.status).toBe("fail");
   });
 
+  test("accepts a bound Durable Object class and refuses unbound, missing or unmigrated ones", async () => {
+    // Given: five repositories whose Worker entry and Wrangler configuration disagree differently
+    const entry = (classes: string) =>
+      `${classes}export default { fetch() { return new Response("ok"); } };\n`;
+    const toml = (objects: string) =>
+      `name = "fixture"\nmain = "src/worker.ts"\ncompatibility_date = "2026-12-01"\n\n${objects}`;
+    const binding =
+      '[[durable_objects.bindings]]\nname = "PAIRING_SESSIONS"\nclass_name = "PairingSessionDurableObject"\n\n';
+    const migration =
+      '[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["PairingSessionDurableObject"]\n';
+    const class_ = "export class PairingSessionDurableObject {}\n";
+
+    const agreed = createTempRepoFixture();
+    writeFileSync(join(agreed, "packages/mcp-plugin/wrangler.toml"), toml(binding + migration));
+    writeFileSync(join(agreed, "packages/mcp-plugin/src/worker.ts"), entry(class_));
+
+    const unboundClass = createTempRepoFixture();
+    writeFileSync(join(unboundClass, "packages/mcp-plugin/wrangler.toml"), toml(""));
+    writeFileSync(join(unboundClass, "packages/mcp-plugin/src/worker.ts"), entry(class_));
+
+    const missingClass = createTempRepoFixture();
+    writeFileSync(
+      join(missingClass, "packages/mcp-plugin/wrangler.toml"),
+      toml(binding + migration),
+    );
+    writeFileSync(join(missingClass, "packages/mcp-plugin/src/worker.ts"), entry(""));
+
+    const unmigrated = createTempRepoFixture();
+    writeFileSync(join(unmigrated, "packages/mcp-plugin/wrangler.toml"), toml(binding));
+    writeFileSync(join(unmigrated, "packages/mcp-plugin/src/worker.ts"), entry(class_));
+
+    const malformed = createTempRepoFixture();
+    writeFileSync(
+      join(malformed, "packages/mcp-plugin/wrangler.toml"),
+      toml('[[durable_objects.bindings]]\nname = "PAIRING_SESSIONS"\n'),
+    );
+    writeFileSync(join(malformed, "packages/mcp-plugin/src/worker.ts"), entry(""));
+
+    // When: the doctor checks each repository's worker configuration
+    const checks = [];
+    for (const repo of [agreed, unboundClass, missingClass, unmigrated, malformed]) {
+      const report = await runMcpDoctor({}, { repoRoot: repo, env: {} });
+      checks.push(report.checks.find((check) => check.name === "worker_config"));
+    }
+
+    // Then: only the agreeing repository passes, and each disagreement is named
+    expect(checks[0]?.status).toBe("pass");
+    expect(checks[0]?.details?.durableObjects).toEqual(["PAIRING_SESSIONS"]);
+    expect(checks.slice(1).map((check) => check?.status)).toEqual(["fail", "fail", "fail", "fail"]);
+    expect(checks[1]?.summary).toContain("may export only");
+    expect(checks[2]?.summary).toContain("not exported");
+    expect(checks[3]?.summary).toContain("no migration");
+    expect(checks[4]?.summary).toContain("name and a class_name");
+  });
+
   test("passes live endpoint_probe with injected probeEndpoint returning security headers and tool annotations", async () => {
     // Given: an injectable endpoint probe returning compliant /health, initialize, and tools/list responses
     let capturedTargets: { endpointUrl: string; healthUrl: string; mcpUrl: string } | undefined;
