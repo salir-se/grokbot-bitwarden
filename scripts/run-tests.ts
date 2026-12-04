@@ -333,10 +333,13 @@ export async function runTests(layer: TestLayer | "all", flags: string[] = []) {
   for (const entry of slow) console.log(`${entry.ms.toFixed(2)}ms ${entry.file} > ${entry.name}`);
   for (const entry of report.tests.filter((entry) => entry.status === "fail"))
     console.error(`FAIL ${entry.file} > ${entry.name}`);
-  if (exitCode)
+  if (exitCode) {
+    for (const phase of collect.result().phases)
+      console.log(`GBB_TEST_PHASE ${phase.phase} ${phase.ms.toFixed(2)}`);
     console.error(
       "test gate failed; use direct bun test on the reported file for private diagnostics",
     );
+  }
   if (coverageError) console.error(coverageError);
   return exitCode;
 }

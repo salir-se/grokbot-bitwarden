@@ -40,6 +40,19 @@ const E2E_VAULTWARDEN_URL = process.env.E2E_VAULTWARDEN_URL;
 const MIGRATIONS_DIR = resolve(import.meta.dir, "../../../migrations");
 const RELAY_ENTRY = resolve(import.meta.dir, "../../ap-relay/src/worker.ts");
 
+function noteRejection(kind: "request" | "status", value: unknown) {
+  const code =
+    value &&
+    typeof value === "object" &&
+    "error" in value &&
+    typeof (value as { error?: { code?: unknown } }).error?.code === "string"
+      ? (value as { error: { code: string } }).error.code
+      : "none";
+  const phase = `${kind}-${code.toLowerCase().replaceAll("_", ".")}`;
+  if (/^[a-z][a-z.-]{0,63}$/.test(phase))
+    console.log(`GBB_TEST_PHASE ${JSON.stringify({ phase, ms: 1 })}`);
+}
+
 async function waitUntil<T>(
   read: () => T | Promise<T>,
   accepts: (value: T) => boolean,
@@ -752,6 +765,11 @@ describe("PR-11 Canary & Security Regression E2E Suite", () => {
       });
 
       // Then: request is rejected with HOST_MISMATCH before any peer/UserClient request or browser input occurs
+      if (
+        injectedRequest.ok !== false ||
+        (injectedRequest as { error?: { code?: string } }).error?.code !== "HOST_MISMATCH"
+      )
+        noteRejection("request", injectedRequest);
       expect(injectedRequest).toMatchObject({
         ok: false,
         error: { code: "HOST_MISMATCH" },
@@ -795,6 +813,11 @@ describe("PR-11 Canary & Security Regression E2E Suite", () => {
             }),
           (value) => value.ok === false || value.state !== "pending",
         );
+        if (
+          crossStatus.ok !== false ||
+          (crossStatus as { error?: { code?: string } }).error?.code !== "GRANT_GONE"
+        )
+          noteRejection("status", crossStatus);
         expect(crossStatus).toMatchObject({ ok: false, error: { code: "GRANT_GONE" } });
         expect(mismatchedPeer.lab.counters.input).toBe(0);
       } finally {
