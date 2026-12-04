@@ -19,6 +19,7 @@ Add the Worker's HTTPS `/mcp` URL (or install the thin package in `plugins/grok-
    - Rejects non-empty `Content-Encoding` (`415`), validates/fast-rejects `Content-Length` (`400`/`413`) before streaming, enforces the 65,536-byte streaming UTF-8 cap, and catches unexpected exceptions with a sanitized `500` JSON-RPC `-32603` boundary.
    - Enforces `additionalProperties: false`, `maxLength`, `default`, `pattern`, and canonical `idempotency_key` SHA-256 fingerprint conflict detection (`IDEMPOTENCY_CONFLICT`).
 5. **Loopback-Only Local Metadata Adapter (`local-metadata-adapter.ts`)**: Opt-in (`MCP_LOCAL_ADAPTER_ENABLED=true`, default `false`), binds strictly `127.0.0.1` or `::1`, validates `Host` and `Origin`, requires timing-safe private Bearer capability (`MCP_LOCAL_ADAPTER_TOKEN`), and exposes only allowlisted Track 2 metadata operations and `/health`.
+6. **Access Page Rendering (`pairing-page.ts`)**: Server-rendered HTML for the anonymous access page and its notices. The page address is a bearer secret, so the page cannot be framed, sends no referrer, is never cached, and under a `default-src 'none'` content security policy loads its script, stylesheet, images and socket from this origin only; nothing is inline. It states anonymous session-secret mode, says that no Bitwarden passkey is available, and carries the Buy me a coffee link.
 
 ## Endpoints
 
@@ -71,6 +72,9 @@ flowchart TB
 ```bash
 # Run all unit, contract, auth, integration, and local-adapter tests with coverage
 bun test packages/mcp-plugin --coverage
+
+# Run the access page
+bun test packages/mcp-plugin/test/pairing-page.test.ts
 
 # Run MCP preflight doctor CLI
 bun run mcp:doctor -- --json

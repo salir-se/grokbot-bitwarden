@@ -534,7 +534,7 @@ The same public companion can be packed as `@salir/grokbot-bitwarden`. The first
 
 Staging Workers are `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging`. `bun run deploy:staging` publishes that pair from a maintainer machine. `.github/workflows/deploy.yml` publishes the same pair from `main` when `environment` is `staging` and `dry_run` is false. Presence audience and controllers stay empty, MCP OAuth stays unset, and the Tail Worker stays detached. Production Workers are not that target.
 
-The public install page is [https://gbb.salir.one](https://gbb.salir.one). It is a Bun React page. A visitor copies a Grok Bot custom connector whose server URL is [https://gbb.salir.one/mcp](https://gbb.salir.one/mcp), and copies `bunx @salir/grokbot-bitwarden-cli` so Bun installs that package and runs it on their machine. The page states that the companion does not read a Bitwarden vault and that the command prints `grokbot-bitwarden-cli 0.1.0` and does not unlock Bitwarden. Search and answer-engine metadata use the same facts. This page is not the browser-session vault client in the primary journey.
+The public install page is [https://gbb.salir.one](https://gbb.salir.one). It is a Bun React page. A visitor copies a Grok Bot custom connector whose server URL is [https://gbb.salir.one/mcp](https://gbb.salir.one/mcp), and copies `bunx @salir/grokbot-bitwarden-cli` so Bun installs that package and runs it on their machine. The page states that the companion does not read a Bitwarden vault and that the command prints `grokbot-bitwarden-cli 0.1.0` and does not unlock Bitwarden. Search and answer-engine metadata use the same facts. The install page and the access pages link to Buy me a coffee at [https://buymeacoffee.com/salir](https://buymeacoffee.com/salir). This page is not the browser-session vault client in the primary journey.
 
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
@@ -702,6 +702,7 @@ The public install page is `https://gbb.salir.one`. Bun renders it with React. T
 | WEB-02 | When a visitor copies the Grok Bot block, the block SHALL name the server URL `https://gbb.salir.one/mcp` and SHALL state that the connector does not read a Bitwarden vault. | AC-30.2 |
 | WEB-03 | When a visitor copies the CLI block, the block SHALL be the command `bunx @salir/grokbot-bitwarden-cli`. The page SHALL state that Bun installs that package and runs it, SHALL show expected stdout `grokbot-bitwarden-cli 0.1.0`, and SHALL state that the command does not unlock Bitwarden. | AC-30.3 |
 | WEB-04 | When an answer engine reads `/llms.txt`, the file SHALL repeat the connector URL, the CLI command, and the statement that the companion does not read a Bitwarden vault. | AC-30.4 |
+| WEB-05 | When the install page or an access page is shown, the HTML SHALL include a link labeled Buy me a coffee whose address is `https://buymeacoffee.com/salir`. | AC-30.5 |
 
 ## 4.9 Pairing attempt page
 
@@ -715,6 +716,7 @@ This step is anonymous session-secret mode, specified in [ADR-032](adr/0032-anon
 | PAIR-02 | When the owner does not open that URL within three minutes, the URL SHALL be invalid and a new call SHALL be required. | AC-31.2 |
 | PAIR-03 | When the page is open, it SHALL store the page address in IndexedDB, keep a WebSocket for every open copy, and show a handoff QR code that changes every 30 seconds. The page address SHALL NOT be listed on the public install page. | AC-31.3 |
 | PAIR-04 | When the pairing reply or the access page is shown, it SHALL describe the control as anonymous session-secret mode and SHALL state that a Bitwarden passkey is not available on that page. | AC-31.4 |
+| PAIR-07 | When an access page is loaded, it SHALL NOT be framable by another site, SHALL send no referrer, and SHALL load its script, styles, images and socket from its own origin only. | AC-31.7 |
 
 ## 4.10 Proposed passkey-controlled mode
 
@@ -1089,6 +1091,7 @@ As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the
 - AC-30.2 Given the Grok Bot copy block, When it is read, Then its server URL is `https://gbb.salir.one/mcp` and it states that the connector does not read a Bitwarden vault.
 - AC-30.3 Given the CLI copy block, When it is read, Then the command is `bunx @salir/grokbot-bitwarden-cli`, the page states that Bun installs that package and runs it, the expected stdout is `grokbot-bitwarden-cli 0.1.0`, and the command does not unlock Bitwarden.
 - AC-30.4 Given `/llms.txt`, When an answer engine reads it, Then it repeats the connector URL, the CLI command, and the statement that the companion does not read a Bitwarden vault.
+- AC-30.5 Given the install page or an access page, When its HTML is read, Then it links to `https://buymeacoffee.com/salir` with the label Buy me a coffee.
 
 ## US-31 Open the access page from a short-lived phone link [M]
 
@@ -1098,6 +1101,7 @@ As a Vault Owner, I start pairing from Grok Bot. Grok Bot shows a QR code for a 
 - AC-31.2 Given the owner does not open the URL within three minutes, When the URL is opened, Then it is invalid and a new pairing request is required.
 - AC-31.3 Given the owner opened the page in time, When the page is shown, Then it stores the address with IndexedDB, opens a WebSocket, and shows a handoff QR code that expires after 30 seconds. The public install page does not list that address.
 - AC-31.4 Given the pairing reply or the open access page, When the owner reads it, Then it calls the control anonymous session-secret mode and says a Bitwarden passkey is not available.
+- AC-31.7 Given any access page, When a browser loads it, Then another site cannot frame it, it sends no referrer, and its script, styles, images and socket come from its own origin only.
 
 ## US-32 Require a Bitwarden passkey before the owner page can unlock or approve [M]
 
