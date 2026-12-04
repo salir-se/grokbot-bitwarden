@@ -180,7 +180,8 @@ Operator infrastructure secrets (Cloudflare API tokens, the npm token, the OpenT
 │   └── mcp-plugin/            # Track 2 Cloudflare Workers Streamable HTTP MCP companion
 ├── schemas/                   # Canonical Draft 2020-12 JSON Schemas for tool contracts
 ├── scripts/                   # Docs/pele Mermaid validator, permissive-license audit, SOPS guard
-└── secrets/                   # Encrypted operator JSON secrets & non-secret template
+├── secrets/                   # Encrypted operator JSON secrets & non-secret template
+└── sites/                     # Public install page source (gbb.salir.one), root workspace member
 ```
 
 Every package in `packages/*` ships its own `README.md` with responsibilities, C4 architecture diagram, and test commands (enforced automatically in CI).

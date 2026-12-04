@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { scanInstalledLicenses } from "../check-licenses.ts";
+import { scanInstalledLicenses, workspaceInstallRoots } from "../check-licenses.ts";
 
 async function installManifest(path: string, name: string, license: string | undefined) {
   await mkdir(path, { recursive: true });
@@ -110,5 +110,46 @@ test("license gate accepts only well-formed SPDX combinations of already permitt
   } finally {
     // And: no temporary package manifests remain.
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("license gate covers dependencies installed in each workspace's own node_modules", async () => {
+  // Given: a repository whose site workspace installs its packages outside the root node_modules.
+  const root = await mkdtemp(join(tmpdir(), "gbb-license-workspaces-"));
+  try {
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ workspaces: ["packages/*", "sites/*"] }),
+    );
+    await installManifest(join(root, "node_modules", "root-tool"), "root-tool", "ISC");
+    await installManifest(join(root, "sites", "gbb", "node_modules", "react"), "react", "MIT");
+    await installManifest(
+      join(root, "sites", "gbb", "node_modules", "react", "node_modules", "scheduler"),
+      "scheduler",
+      "MIT",
+    );
+    await installManifest(
+      join(root, "packages", "common", "node_modules", "forbidden"),
+      "forbidden",
+      "GPL-3.0",
+    );
+    // And: one workspace has no installed dependencies at all.
+    await mkdir(join(root, "sites", "empty"), { recursive: true });
+
+    // When: the gate scans the root install plus every workspace install root it discovers.
+    const workspaceRoots = await workspaceInstallRoots(root);
+    const result = await scanInstalledLicenses(join(root, "node_modules"), workspaceRoots);
+
+    // Then: site and package workspace dependencies are checked alongside the root tree.
+    expect(result.packages.map((pkg) => pkg.name).sort()).toEqual([
+      "forbidden",
+      "react",
+      "root-tool",
+      "scheduler",
+    ]);
+    expect(result.violations.map((item) => item.name)).toEqual(["forbidden"]);
+  } finally {
+    // And: all temporary repository state is removed.
+    await rm(root, { recursive: true, force: true });
   }
 });
