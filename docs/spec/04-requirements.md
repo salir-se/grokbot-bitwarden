@@ -162,6 +162,7 @@ The public install page is `https://gbb.salir.one`. Bun renders it with React. T
 | WEB-02 | When a visitor copies the Grok Bot block, the block SHALL name the server URL `https://gbb.salir.one/mcp` and SHALL state that the connector does not read a Bitwarden vault. | AC-30.2 |
 | WEB-03 | When a visitor copies the CLI block, the block SHALL be the command `bunx @salir/grokbot-bitwarden-cli`. The page SHALL state that Bun installs that package and runs it, SHALL show expected stdout `grokbot-bitwarden-cli 0.1.0`, and SHALL state that the command does not unlock Bitwarden. | AC-30.3 |
 | WEB-04 | When an answer engine reads `/llms.txt`, the file SHALL repeat the connector URL, the CLI command, and the statement that the companion does not read a Bitwarden vault. | AC-30.4 |
+| WEB-05 | When the install page or an access page is shown, the HTML SHALL include a link labeled Buy me a coffee whose address is `https://buymeacoffee.com/salir`. | AC-30.5 |
 
 ## 4.9 Pairing attempt page
 
@@ -175,6 +176,7 @@ This step is anonymous session-secret mode, specified in [ADR-032](../adr/0032-a
 | PAIR-02 | When the owner does not open that URL within three minutes, the URL SHALL be invalid and a new call SHALL be required. | AC-31.2 |
 | PAIR-03 | When the page is open, it SHALL store the page address in IndexedDB, keep a WebSocket for every open copy, and show a handoff QR code that changes every 30 seconds. The page address SHALL NOT be listed on the public install page. | AC-31.3 |
 | PAIR-04 | When the pairing reply or the access page is shown, it SHALL describe the control as anonymous session-secret mode and SHALL state that a Bitwarden passkey is not available on that page. | AC-31.4 |
+| PAIR-07 | When an access page is loaded, it SHALL NOT be framable by another site, SHALL send no referrer, and SHALL load its script, styles, images and socket from its own origin only. | AC-31.7 |
 
 ## 4.10 Proposed passkey-controlled mode
 
