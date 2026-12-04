@@ -11,3 +11,6 @@ export * from "./protocol.ts";
 export * from "./bootstrap.ts";
 export * from "./fill.ts";
 export * from "./discovery.ts";
+export * from "./telemetry.ts";
+export * from "./config.ts";
+export * from "./access-unlock.ts";

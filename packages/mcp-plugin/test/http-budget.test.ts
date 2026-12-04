@@ -138,4 +138,145 @@ describe("public MCP request byte budget", () => {
     expect(response.status).toBe(400);
     expect(await response.text()).not.toContain(sensitive);
   });
+
+  test("rejects non-empty Content-Encoding with 415 before reading the body", async () => {
+    // Given: a POST /mcp request claiming gzip encoding with an unreadable stream
+    let reads = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull() {
+        reads += 1;
+        throw new Error("Should not stream compressed body");
+      },
+    });
+
+    // When: the Worker inspects Content-Encoding before streaming
+    const response = await post(body, { "content-encoding": "gzip" });
+
+    // Then: it rejects with 415 and security headers without streaming the body
+    expect(response.status).toBe(415);
+    expect(reads).toBe(0);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
+  test("fast-rejects oversized or malformed Content-Length before streaming", async () => {
+    // Given: requests with overstated Content-Length > 65536 and malformed Content-Length
+    let reads = 0;
+    const createUnreadStream = () =>
+      new ReadableStream<Uint8Array>({
+        pull() {
+          reads += 1;
+          throw new Error("Stream must not be read");
+        },
+      });
+
+    // When: Content-Length exceeds 65,536 bytes
+    const oversizedRes = await post(createUnreadStream(), { "content-length": "65537" });
+    // And: Content-Length is negative, non-numeric, or conflicting
+    const badClRes = await post(createUnreadStream(), { "content-length": "10, 20" });
+    const negativeClRes = await post(createUnreadStream(), { "content-length": "-5" });
+
+    // Then: all fail before reading chunks with deterministic status and security headers
+    expect(oversizedRes.status).toBe(413);
+    expect(badClRes.status).toBe(400);
+    expect(negativeClRes.status).toBe(400);
+    expect(reads).toBe(0);
+    for (const res of [oversizedRes, badClRes, negativeClRes]) {
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+  });
+
+  test("enforces query-string restrictions and security headers across all routes", async () => {
+    // Given: allowlisted /mcp?client=... variants and disallowed query strings on /mcp, /health, and /.well-known
+    const allowedMcp = await worker.fetch(
+      new Request(`${endpoint}?client=grokbot`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: ping,
+      }),
+    );
+    expect(allowedMcp.status).toBe(200);
+    expect(allowedMcp.headers.get("cache-control")).toBe("no-store");
+    expect(allowedMcp.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const disallowedRequests = [
+      new Request(`${endpoint}?client=grokbot&client=cursor`, { method: "POST" }),
+      new Request(`${endpoint}?token=secret-value`, { method: "POST" }),
+      new Request(`${endpoint}?client=unknown`, { method: "POST" }),
+      new Request("https://mcp.example.com/health?probe=1"),
+      new Request("https://mcp.example.com/.well-known/oauth-protected-resource?foo=bar"),
+    ];
+
+    // When: each disallowed query is handled by the Worker
+    for (const req of disallowedRequests) {
+      const res = await worker.fetch(req);
+      const text = await res.text();
+
+      // Then: each returns fixed non-echoing 400 with no-store and nosniff headers
+      expect(res.status).toBe(400);
+      expect(text).not.toContain("secret-value");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+  });
+
+  test("catches unexpected internal errors in top-level boundary without leaking stack or env", async () => {
+    // Given: a Request whose url getter throws unexpectedly inside fetch()
+    const poisonedRequest = new Proxy(new Request(endpoint, { method: "GET" }), {
+      get(target, prop, receiver) {
+        if (prop === "url") {
+          throw new Error("SECRET_INTERNAL_STACK_DETAIL");
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    // When: the Worker handles the poisoned request
+    const res = await worker.fetch(poisonedRequest);
+    const raw = await res.text();
+
+    // Then: a sanitized 500 JSON-RPC -32603 INTERNAL envelope is returned with security headers
+    expect(res.status).toBe(500);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(raw).not.toContain("SECRET_INTERNAL_STACK_DETAIL");
+    expect(JSON.parse(raw)).toEqual({
+      jsonrpc: "2.0",
+      id: null,
+      error: {
+        code: -32603,
+        message: "Internal error",
+        data: {
+          code: "INTERNAL",
+          isSafeToRetry: false,
+        },
+      },
+    });
+  });
+
+  test("returns 405 on non-GET /health and /.well-known and 401 on invalid auth on unknown routes", async () => {
+    // Given: non-GET requests to /health and /.well-known plus an unknown route with invalid auth
+    const postHealth = await worker.fetch(
+      new Request("https://mcp.example.com/health", { method: "POST" }),
+    );
+    const postWellKnown = await worker.fetch(
+      new Request("https://mcp.example.com/.well-known/oauth-protected-resource", {
+        method: "POST",
+      }),
+    );
+    const badAuthUnknown = await worker.fetch(
+      new Request("https://mcp.example.com/unknown", {
+        headers: { authorization: "Bearer invalid" },
+      }),
+    );
+
+    // Then: method errors return 405 with Allow: GET and invalid auth returns 401
+    expect(postHealth.status).toBe(405);
+    expect(postHealth.headers.get("allow")).toBe("GET");
+    expect(postWellKnown.status).toBe(405);
+    expect(postWellKnown.headers.get("allow")).toBe("GET");
+    expect(badAuthUnknown.status).toBe(401);
+  });
 });

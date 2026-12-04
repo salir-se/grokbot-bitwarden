@@ -36,6 +36,11 @@ jobs:
               - "scripts/check-docs-links.ts"
             code:
               - "packages/**"
+              - "plugins/**"
+              - "packaging/**"
+              - "infra/**"
+              - ".env.example.d/**"
+              - "migrations/**"
               - "scripts/**"
               - "schemas/**"
               - "secrets/**"
@@ -110,8 +115,16 @@ jobs:
         run: bun run check:licenses
       - name: SOPS encrypted secrets gate
         run: bun run check:secrets
+      - name: Validate Track 2 companion plugin bundle lockstep
+        run: bun run check:plugin
       - name: Lint GitHub Actions workflows (actionlint)
         run: actionlint
+      - name: Verify Cloudflare Worker config & bundle dry-runs
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          (cd packages/ap-relay && wrangler deploy --dry-run)
+          (cd packages/mcp-plugin && wrangler deploy --dry-run)
 
   pyramid-tests:
     name: Tests (${{ matrix.layer }})

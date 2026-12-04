@@ -14,6 +14,7 @@ All project documentation lives under `docs/`:
 Adopted from `salir-se/salir` and tailored to `grokbot-bitwarden` (Bun + `mise` + Cloudflare + `sops`/`age` + Flashwright):
 - [Environment Configuration Principles](architecture/environment-configuration.md) — `APP_ENV` vs `CONFIG_PROFILE`, `.env.example.d/*.env` registry, `arktype` validation, masking, and expand→migrate→contract rules
 - [Candidate Proposal Runbook](architecture/release-candidates.md) — pinned RC-only draft proposals, repository permission restriction and separate artifact publication gates
+- [npm Trusted Publishing](architecture/npm-trusted-publishing.md) — OIDC publication of the mcp, browser extension, and cli packages from `npm-release.yml`
 - [Environment & Secrets Runbook](architecture/environment-and-secrets.md) — Project-unique `.secrets/age.key`, `secrets/*.enc.json`, `mise` env switching, `wrangler deploy --secrets-file`, and rotation
 - [Security Principles (OWASP ASVS 5.0 / CASA Tier 2)](architecture/security-principles.md) — 8 north-star engineering controls mapped to `packages/common` and `SEC-1..19`
 - [Security & Resilience Principle Catalogue (190 principles)](architecture/security-principle-catalogue.md) — ISO 27001 / DORA / NIST CSF v2 / CIS v8 / AI-01..AI-12 reference catalogue (verbatim for `MET-07` traceability)

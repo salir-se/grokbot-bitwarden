@@ -28,13 +28,13 @@ This runs (in `< 300 ms`):
 - `bun test` (unit & security tests)
 - `bun run scripts/check-docs-links.ts` (broken local Markdown links, package `README.md` presence, and full Mermaid 12.1.0 validation via `pele`)
 - `bun run scripts/check-licenses.ts` (hard-fails on GPL/AGPL/LGPL dependencies)
-- `bun run scripts/check-sops-secrets.ts` (verifies every secret under `secrets/` is fully SOPS-encrypted JSON)
+- `bun run scripts/check-sops-secrets.ts` (verifies root `*.enc.json` files are fully SOPS-encrypted JSON)
 
 ## Contribution Standards
 
 - **Commits:** Follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `refactor:`) — `release-please` generates changelogs and SemVer releases automatically.
 - **Vocabulary & Specs:** Read [`docs/vocabulary.md`](docs/vocabulary.md) before changing domain terms, tool schemas, or UI copy.
 - **Every Package Needs a C4 `README.md`:** Any new workspace under `packages/*` must include a `README.md` explaining responsibilities, a Mermaid C4 overview, and how it is tested.
-- **Secrets & Privacy:** Never commit `.secrets/age.key`, `.env*` files, or plaintext credentials. Operator secrets must be SOPS-encrypted under `secrets/*.enc.json` ([runbook](docs/architecture/environment-and-secrets.md)).
+- **Secrets & Privacy:** Never commit `.secrets/age.key`, plaintext `.env` files, or plaintext credentials. Operator secrets are the committed SOPS files `.env.global.enc.json`, `.env.staging.enc.json`, `.env.production.enc.json`, and `.env.ci.enc.json` ([runbook](docs/architecture/environment-and-secrets.md)).
 - **Permissive Licenses Only:** Only Apache-2.0, MIT, BSD, or ISC dependencies are permitted (`ADR-010`, `ADR-012`).
 - **Security Issues:** Report vulnerabilities privately via [`SECURITY.md`](SECURITY.md).

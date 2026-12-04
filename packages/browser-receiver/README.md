@@ -1,5 +1,7 @@
 # `@salir/gbb-browser-receiver`
 
+The public npm package `@salir/grokbot-bitwarden-extension` ships `extension/manifest.json` and `extension/background.js`. That service worker loads with a browser global and does not read vault data. This workspace package remains the local sealed receiver.
+
 Restricted MV3 receiver with a functional **local sealed profile** and the earlier named synthetic capability proof for the [extension-owned credential boundary](../../docs/spec/13-extension-autofill-profile.md). It executes the pinned Agent Access v0.11.0 classical codec in a real Chromium service worker, receives an encrypted synthetic item and exposes only opaque grant metadata. It is not a production receiver, stock Bitwarden extension integration or native Grok Bot installation. The local sealed profile uses independently provisioned random material; the public-fixture profile remains a separate proof with no fallback from sealed mode.
 
 ## Responsibilities and architecture
@@ -42,10 +44,13 @@ Pinned `CredentialData` permits optional `username`, `password`, `totp`, `uri`, 
 bun run packages/browser-receiver/build.ts
 bun test packages/browser-receiver/test/receiver.test.ts
 bun test packages/browser-receiver/test/browser.integration.test.ts
+bun run assemble:release
 bun run verify
 ```
 
-The build prepares `dist/manifest.json`, `worker.js`, a static owned-tab probe, optional `content-script.js` and a SHA-256 build receipt. The pinned `artifact_sha256` covers the sorted hash map of the complete resource set; `worker_sha256` alone is diagnostic. Browser Host independently checks privileges and every resource, including missing/extra/symlink files. The build installs nothing and produces no signed release or production configuration; packaging/signing/update distribution and ZIP publication remain separate.
+`buildReceiver(outdir?, options?)` in `packages/browser-receiver/build.ts` prepares `dist/manifest.json`, `worker.js`, a static owned-tab probe, optional `content-script.js` and a SHA-256 build receipt. Additive `BuildReceiverOptions` support `authority`, `buildId`, `fillOrigins`, and `target?: "browser"` while preserving default `local-synthetic-v1` output filenames and `manifest.json`/`build-receipt.json` hashes. The pinned `artifact_sha256` covers the sorted hash map of the complete resource set; `worker_sha256` alone is diagnostic. Browser Host independently checks privileges and every resource, including missing/extra/symlink files. Running `build.ts` directly installs nothing and produces no signed release or production configuration.
+
+For ADR-0022 release assembly, `bun run assemble:release` (`scripts/assemble-release.ts`) packages the default JS-only `local-synthetic-v1` output into deterministic `gbb-browser-receiver-mv3.zip` (sorted entries, fixed DOS timestamps, `embeds_bun_runtime: false`, `contains_private_authority_roots: false`, `production: false`) alongside `artifact-inventory-browser-receiver.json` and separate JS-only SPDX 2.3 and CycloneDX 1.5 SBOMs (`sbom-browser-receiver-mv3.spdx.json`, `sbom-browser-receiver-mv3.cdx.json`). Public signing and marketplace distribution remain separate operator gates.
 
 The integration requires an installed Chromium (`CHROMIUM_BIN` or the existing Playwright Chromium cache) and the approved Wrangler CLI. Missing Chromium is a failure, not a passing skip. It creates a disposable profile and a real local Worker/DO relay, sends synthetic credentials over the real pinned encrypted protocol, verifies no Bun/Buffer/process globals, checks metadata secrecy and cross-context denial, then uses **ServiceWorker.stopAllWorkers/startWorker** to terminate/start the actual MV3 worker. It proves old handles/epoch are unavailable and a new encrypted request succeeds. It also maps an owned extension page's numeric Chrome tab ID through `chrome.tabs.getCurrent/query`, distinct from its CDP target string, without broad tabs permissions. Every owned process, socket and scratch directory is removed.
 

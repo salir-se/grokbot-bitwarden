@@ -108,10 +108,10 @@ See [docs/architecture-hosting-map.md](docs/architecture-hosting-map.md) for the
 
 ## Local Development Quick Start (Single Laptop, Zero Cloud Required)
 
-Prerequisites: [`mise`](https://mise.jdx.dev/) automatically installs and activates the toolchain (`bun`, `wrangler`, `lefthook`, `sops`, `age`, Gitleaks 8.30.1 and TruffleHog 3.100.1) from [`.mise.toml`](.mise.toml) on folder enter/trust. Direct **`bun` (`package.json` scripts)** is the primary task runner. Docker is **not** required for default development — only for the optional self-hosted Vaultwarden E2E container.
+Prerequisites: [`mise`](https://mise.jdx.dev/) automatically installs and activates the toolchain (`bun`, `wrangler`, OpenTofu `1.12.6`, `lefthook`, `sops`, `age`, Gitleaks 8.30.1 and TruffleHog 3.100.1) from [`.mise.toml`](.mise.toml) on folder enter/trust. Direct **`bun` (`package.json` scripts)** is the primary task runner. Docker is **not** required for default development — only for the optional self-hosted Vaultwarden E2E container.
 
 ```bash
-# 1. Clone and trust the project toolchain (mise installs pinned bun, wrangler, lefthook, sops, age)
+# 1. Clone and trust the project toolchain (mise installs pinned bun, wrangler, opentofu, lefthook, sops, age)
 git clone git@github.com:salir-se/grokbot-bitwarden.git
 cd grokbot-bitwarden
 mise trust .mise.toml && mise install
@@ -139,7 +139,7 @@ mise run dev:down
 
 ### Encrypted Operator Secrets (`mise` + `sops` + `age`)
 
-Operator infrastructure secrets (Cloudflare API tokens, Axiom OTLP tokens) use a **project-unique `age` key** stored in git-ignored `.secrets/age.key` and encrypted JSON files under `secrets/*.enc.json`. See [`secrets/README.md`](secrets/README.md) and [`docs/architecture/environment-and-secrets.md`](docs/architecture/environment-and-secrets.md).
+Operator infrastructure secrets (Cloudflare API tokens, the npm token, the OpenTofu state passphrase) use the age key in git-ignored `.secrets/age.key` and encrypted JSON files at the repository root (`.env.global.enc.json`, `.env.staging.enc.json`, `.env.production.enc.json`, `.env.ci.enc.json`). See [`secrets/README.md`](secrets/README.md) and [`docs/architecture/environment-and-secrets.md`](docs/architecture/environment-and-secrets.md).
 
 ---
 
@@ -148,7 +148,7 @@ Operator infrastructure secrets (Cloudflare API tokens, Axiom OTLP tokens) use a
 | Concern                                        | Choice                                                                                    | Notes                                                                                                                                                                                                                     |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Runtime, Formatter, Typecheck, Test, Audit** | **100% Native Bun (`1.4.5`)**                                                             | `bun fmt`, `bun check`, `bun test`, `bun audit` configured via [`.bunfig.toml`](.bunfig.toml) — zero Biome, Prettier, or `tsc`                                                                                            |
-| **Toolchain Guarantee**                        | **`mise`** ([`.mise.toml`](.mise.toml))                                                   | Auto-installs pinned `bun`, `wrangler`, `lefthook`, `sops`, `age` on folder enter and in CI (`jdx/mise-action`); primary task automation lives in `package.json` `scripts`                                                |
+| **Toolchain Guarantee**                        | **`mise`** ([`.mise.toml`](.mise.toml))                                                   | Auto-installs pinned `bun`, `wrangler`, OpenTofu `1.12.6`, `lefthook`, `sops`, `age` on folder enter and in CI (`jdx/mise-action`); primary task automation lives in `package.json` `scripts`                             |
 | **Git Hooks**                                  | **`lefthook`** ([`.lefthook.yml`](.lefthook.yml))                                         | Parallel `pre-commit` (`~40 ms`) and `pre-push` quality & security gates                                                                                                                                                  |
 | **Primary Cloud Infra**                        | **Cloudflare** ([`ADR-013`](docs/adr/0013-cloudflare-first-production-infrastructure.md)) | Workers, Durable Objects (WebSocket Hibernation), D1 (SQLite), KV, Workers Observability + optional Axiom OTLP                                                                                                            |
 | **Browser E2E**                                | **Flashwright** + local **Vaultwarden**                                                   | Fast Chromium CDP E2E against `login-lab` and disposable self-hosted test vaults                                                                                                                                          |
@@ -168,9 +168,9 @@ Operator infrastructure secrets (Cloudflare API tokens, Axiom OTLP tokens) use a
 ├── .github/workflows/         # SHA-pinned CI, Vaultwarden E2E, Cloudflare deploy & release-please
 ├── .lefthook.yml              # Pre-commit & pre-push automated gates (direct bun calls)
 ├── .mise.toml                 # Pinned toolchain & non-Bun infra tasks (mise)
-├── .sops.yaml                 # SOPS + age encryption rules for secrets/*.enc.json
+├── .sops.yaml                 # SOPS + age encryption rules for root *.enc.json
 ├── docs/                      # Full documentation hub (specs, ADRs, Well-Architected, audit, PR-train)
-├── infra/                     # Digest-pinned local Vaultwarden E2E compose file
+├── infra/                     # OpenTofu Cloudflare tokens and local Vaultwarden E2E compose file
 ├── migrations/                # Rollback-safe Cloudflare D1 / SQLite migrations (0001_initial_schema.sql)
 ├── packages/
 │   ├── ap-relay/              # Cloudflare Workers + Durable Objects WebSocket Hibernation relay
@@ -206,6 +206,8 @@ Every package in `packages/*` ships its own `README.md` with responsibilities, C
 Install Git hooks with `mise run hooks:install`. Normal commits privately format changed staged blobs while preserving unstaged edits, then run both offline secret scanners on the final added/modified staged file blobs. Normal pushes scan outgoing historical blobs/messages before the full quality gate, including new branches and merges. Both hooks stop before later checks if formatting or scanning fails. Missing/erroring scanners block; no credential verification or update check runs. Hook output includes only fixed status/counts. See [recovery, public fixture allowances and the external-development-only TruffleHog license exception](docs/architecture/environment-and-secrets.md#offline-secret-scanning-in-git-hooks). Application dependency licensing remains permissive-only.
 
 Release automation currently prepares **draft `0.1.0-rc.N` proposals only**. It publishes no tags, GitHub Releases or binary/extension assets. GitHub still disallows bot-created PRs; this change does not enable that setting. Follow the [candidate operator runbook](docs/architecture/release-candidates.md) for exact qualification, permissions and remaining publication gates. The [isolated external release tool](tools/release-please/README.md) is not imported or shipped with the application; its existing automation license boundary does not broaden the app dependency gate.
+
+The public Track 2 companion has a separate [npm trusted publishing](docs/architecture/npm-trusted-publishing.md) workflow. A GitHub-hosted job publishes the smoke-tested `@salir/grokbot-bitwarden-mcp`, `@salir/grokbot-bitwarden-extension`, and `@salir/grokbot-bitwarden-cli` tarballs with OpenID Connect after a maintainer pushes a stable tag. That workflow reads no stored npm token. Worker promotion and `credential_provider_bitwarden` stay on their existing gates.
 
 1. Follow **Conventional Commits** (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `test:`) so `release-please` identifies release-worthy changes and builds `CHANGELOG.md` within the reviewed RC window.
 2. Every new workspace package under `packages/*` must include a `README.md` (responsibilities, C4 Mermaid diagram, test commands) and follow [`docs/architecture/testing-strategy.md`](docs/architecture/testing-strategy.md).

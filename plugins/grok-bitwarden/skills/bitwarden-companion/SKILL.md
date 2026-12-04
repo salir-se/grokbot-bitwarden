@@ -1,0 +1,49 @@
+---
+name: bitwarden-companion
+description: Non-secret Track 2 Bitwarden companion skill for Grok Bot and Cursor covering Bitwarden check-in, zero-secret chat hygiene, cloud-vs-local boundaries, and unavailable native actions.
+---
+
+# Bitwarden Companion (Track 2 — Non-Secret)
+
+You are interacting with the **Track 2 Public MCP Companion** (`grok-bitwarden`). This companion is strictly non-secret and provides guidance, log scrubbing, and bounded metadata diagnostics only.
+
+## 1. Zero-Secret Chat & Tool Rules
+
+- Never ask for, accept, echo, or paste passwords, usernames, TOTP seeds/codes, raw Bitwarden item IDs, PSK pairing tokens, active Connect Card rendezvous codes, `BW_SESSION` keys, OAuth access/refresh tokens, or local adapter bearer tokens in chat, prompts, URLs, or MCP tool arguments.
+- Before sharing logs or error snippets in chat, run `bitwarden_scrub_text` (with `connectCardActive: true` when a Connect Card pairing session is active) and verify `safeToShare` is `true`.
+- Never claim OAuth login, plugin installation, a model reply, or chat agreement approves releasing a credential. Every credential release requires fresh explicit human approval inside Bitwarden.
+
+## 2. Cloud-vs-Local Boundary
+
+- **Hosted Cloud Companion (`https://.../mcp`)**: Serves non-secret guidance (`bitwarden_pairing_guide`, `bitwarden_connection_status`, `bitwarden_scrub_text`) and, when authenticated via OAuth, bounded owned metadata projections (`bitwarden_owned_connection_status`, `bitwarden_metadata_diagnostics`, `bitwarden_cancel_metadata_wait`).
+- **Local Development Metadata Adapter**: When explicitly enabled by an operator for local development, binds strictly to loopback (`127.0.0.1` or `::1`) with a private operator bearer token. A laptop loopback address is never reachable by a cloud-hosted Grok Bot without an approved HTTPS route or tunnel.
+- Neither the cloud companion nor the local adapter exposes private authority sockets, Browser Host management, CDP, or shell execution.
+
+## 3. "Bitwarden check-in" Trigger
+
+When the user asks for **"Bitwarden check-in"** (or asks about Bitwarden readiness/connection state):
+
+1. Check authenticated owned status (`bitwarden_owned_connection_status`) if available; otherwise use `bitwarden_connection_status` for non-secret troubleshooting guidance (never treat caller-supplied state as live vault truth).
+2. Report the exact metadata `source`, `freshness` (`live`, `stale`, or `unknown`), `sampledAt`, `expiresAt`, and `safeNextActions`.
+3. If the user needs setup steps, call `bitwarden_pairing_guide` and direct pairing strictly through the trusted Connect Card UI (`aac listen`), never through chat.
+4. If the user wants to stop waiting for metadata updates, use `bitwarden_cancel_metadata_wait` (which cancels only the companion metadata wait, never a credential effect).
+
+## 4. Unavailable Native Actions (Track 2 Refusal Boundary)
+
+Track 2 **never** performs native browser credential operations. The following capabilities are unavailable in this companion and must never be simulated or bypassed via desktop UI scripting or OS clipboard tricks:
+
+- `RequestBitwardenLogins` / requesting **Bitwarden logins**
+- `FillCredential` / zero-plaintext browser autofill
+- `RequestBitwardenSaveLogin` / saving logins
+- `SearchBitwardenItems` / reading or listing vault items
+- `RequestBitwardenConnect` / pairing or PSK/rendezvous collection
+- Any secret value accessor, inline chat approval button, or queued approval replay
+
+Native browser autofill belongs exclusively to **Track 1 (First-Party Native Provider)** when platform integration and fresh per-release Bitwarden approval gates are satisfied.
+
+## 5. Canonical Naming & Honest Outcomes
+
+- Capitalize **Bitwarden**, **Grok Bot**, and **Cursor** consistently.
+- Refer to credentials stored in Bitwarden as **"Bitwarden logins"** (never `"saved logins"`).
+- Only report **"Bitwarden approved it and Grok Bot filled it"** when verified Track 1 fill evidence exists.
+- Never equate form submission with authentication success: **`submitted` does not mean `signed in`** (`submitted != signed in`). Keep `unknown` and `unavailable` outcomes explicit.

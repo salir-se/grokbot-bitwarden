@@ -194,6 +194,14 @@ Locations: common strict-fill tests, both real repository adapter contracts, aut
 
 Locations: common discovery/managed-peer/authorization tests, receiver module/task/sealed integration tests, independent authority policy/daemon contracts, managed FUC tests and controller/Broker tests. `native-discovery.integration.test.ts` is the complete compiled local journey; the MV3 discovery component fixture alone is not that evidence. Real-vault approval, upstream discovery implementation, hosted installation/isolation and production activation remain unqualified.
 
+## 9.14 PR-11, PR-12 and PR-13 repo-local executable qualification
+
+These suites run locally against repo-local fixtures without weakening `SEC-1`, `SEC-2`, or Track 1 Gates A–C:
+
+- **PR-11 Security and lifecycle E2E (`packages/e2e-tests`):** `test/security-canary.e2e.test.ts` and `test/lifecycle-recovery.e2e.test.ts` execute real `ap-relay`, `OpaqueController`, `BrowserHost`, restricted Chromium MV3 receiver, `LocalKeyAuthority`, `FakeUserClient`, and `login-lab` flows covering canary password and RFC 6238 TOTP zero-leak (`T-SEC-01`), prompt-injection host mismatch before peer send (`T-SEC-06`), 5-denial pause rate limiting (`SEC-11`), `APPROVAL_POLICY_UNVERIFIED` fail-closed gate (`SEC-2`), MV3 service-worker stop/restart epoch fencing (`T-EXP-04`), lost fill acknowledgment persistence across SQLite restore (`SUBMISSION_UNKNOWN`), and unconfirmed target cleanup quarantine, alongside optional Vaultwarden `/alive` checks gated on `E2E_VAULTWARDEN_URL`.
+- **PR-12 Observability and feature-flag verification:** telemetry tests verify allow-listed fields, token scrubbing, and alert-event coverage. Config tests verify `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED` defaults to false and blocks production enablement until Track 1 Gates A–C close.
+- **PR-13 Release assembly and ADR-0022 verification (`scripts/test/release-assembly.test.ts`):** Executes `bun run assemble:release` offline to verify `linux-x64` and `linux-arm64` ELF64 targets, empty-`PATH` native `linux-x64` smoke, deterministic receiver and plugin archives, target-specific inventories, SPDX 2.3 and CycloneDX 1.5 SBOMs, `THIRD_PARTY_NOTICES.txt` (all 24 native candidates plus `gcc-13` and `bun.lock`), correspondence and retention manifests, `CHECKSUMS.sha256`, and `provenance.intoto.jsonl`. Native `linux-arm64` runtime smoke executes on an `arm64` runner when available in `.github/workflows/release-assembly.yml`, or records `pending_native_target_runner`.
+
 ## Companion integration qualification — proposed
 
 The cases below are planned; no new runtime tests were executed by this specification change. The [PR-14 plan](../plan/pr14-grok-companion-integration.md) owns sequencing, prerequisites and qualification receipts. Use only owned disposable accounts/fixtures until separate real-account actions are explicitly authorized. Keep raw tokens, transcripts, screenshots and secret-bearing failure diagnostics out of evidence artifacts; report fixed outcomes and candidate identities.
@@ -237,6 +245,12 @@ The owner-selected [browser-default/local-CLI journey](../architecture/browser-s
 | T-BSA-10 | Actual local process plus browser fixtures prove optional CLI availability, page closure in each mode, duplicate tabs, lock/sleep/exit/reconnect, interrupted transfer and exactly one authoritative source. | BSA-10 / AC-26.10 / AC-27.1..4 |
 | T-BSA-11 | A source-bound real host journey obtains approval, fills the exact site, verifies sign-in separately and continues the original task; status remains truthful under close and lost submission receipts, with no automatic repeat effect. | BSA-11 / AC-26.11 |
 | T-BSA-12 | Source-bound compatibility matrix records actual CORS/auth/2FA/KDF/cloud/EU/self-hosted/browser/host results, resource/lifecycle measurements and licensed artifacts; unsupported profiles refuse. No hosted-decryption fallback or KDF downgrade is selected. | BSA-12 / AC-26.12 |
+| T-UL-01 | A retained record, MCP token, or reconnect yields no secret and no new release. | UL-01 / AC-28.1 |
+| T-UL-02 | Observed webpage close, vault lock, and unlock withdrawal fence immediately. | UL-02 / AC-28.2 |
+| T-UL-03 | Abrupt loss remains allowed at five seconds and expires on the next millisecond. | UL-03 / AC-28.3 |
+| T-UL-04 | An already submitted website login stays submitted. | UL-04 / AC-28.4 |
+| T-UL-05 | Explicit CLI selection fences the webpage first and survives a later page close; two authoritative sources are refused. | UL-05 / AC-28.5 |
+| T-UL-06 | Reserved hardware-key, Google-authentication, and Bitwarden Authenticator proofs are refused without a provider call. | UL-06 / AC-28.6 |
 
 Measure background liveness and false suspensions before selecting heartbeat cadence; five seconds remains a provisional qualification ceiling, not a passed latency claim. Unit/contract fixtures cover bindings and parsers, real local integration covers Worker/DO and source lifecycle, browser tests cover memory/storage/lifecycle and cryptographic release, and actual qualified Grok host E2E covers receiving browser isolation and post-login continuation. Browser events cannot make physical-close revocation instantaneous, and successful website logout is not an acceptance requirement of page closure.
 

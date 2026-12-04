@@ -131,7 +131,11 @@ describe("private controller presence authority", () => {
       );
       const request = new Request(endpoint, {
         method: "POST",
-        headers: { "content-type": "application/json", "content-length": "1" },
+        headers: {
+          "content-type": "application/json",
+          "content-length": "1",
+          "x-relay-signature": "A".repeat(86) + "==",
+        },
         body,
       });
       Object.defineProperty(request, "cf", {
@@ -280,4 +284,76 @@ describe("private controller presence authority", () => {
     expect(response.status).toBe(403);
     expect(await response.text()).toBe("");
   });
+
+  test.each([
+    {
+      label: "missing x-relay-signature",
+      headers: { "content-type": "application/json" },
+      status: 403,
+    },
+    {
+      label: "malformed x-relay-signature",
+      headers: { "content-type": "application/json", "x-relay-signature": "not-valid-base64" },
+      status: 403,
+    },
+    {
+      label: "non-digit content-length",
+      headers: {
+        "content-type": "application/json",
+        "content-length": "12abc",
+        "x-relay-signature": "A".repeat(86) + "==",
+      },
+      status: 403,
+    },
+    {
+      label: "content-length above 8192 bytes",
+      headers: {
+        "content-type": "application/json",
+        "content-length": "8193",
+        "x-relay-signature": "A".repeat(86) + "==",
+      },
+      status: 413,
+    },
+  ])(
+    "pre-stream check rejects $label without consuming request.body",
+    async ({ headers, status }) => {
+      // Given: a verified mTLS request whose stream fails if read
+      const identity = await controller();
+      const env = {
+        ...relayFixture().env,
+        PRESENCE_CONTROLLERS: identity.config,
+        PRESENCE_AUDIENCE: origin,
+      };
+      let reads = 0;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(streamController) {
+            reads++;
+            streamController.enqueue(new TextEncoder().encode("{}"));
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const request = new Request(endpoint, { method: "POST", headers, body });
+      Object.defineProperty(request, "cf", {
+        value: {
+          tlsClientAuth: {
+            certPresented: "1",
+            certVerified: "SUCCESS",
+            certRevoked: "0",
+            certFingerprintSHA256: cert,
+          },
+        },
+      });
+
+      // When: the request hits controlPresence pre-stream validation
+      const response = await worker.fetch(request, env);
+
+      // Then: the expected rejection is returned without reading or locking request.body
+      expect(response.status).toBe(status);
+      expect(await response.text()).toBe("");
+      expect(reads).toBe(0);
+      expect(request.bodyUsed).toBe(false);
+    },
+  );
 });

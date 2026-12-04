@@ -1,41 +1,125 @@
 /**
  * @salir/gbb-mcp-plugin
- * Track 2 Public Streamable HTTP MCP Companion hosted on Cloudflare Workers (ADR-013).
+ * Track 2 Public Streamable HTTP MCP Companion hosted on Cloudflare Workers (ADR-013, ADR-028).
  * Strictly non-secret scope: guides pairing, checks status, scrubs diagnostic text,
- * and never handles plaintext passwords, TOTP seeds, or BW_SESSION keys.
+ * serves authenticated owner-scoped metadata projections, and never handles plaintext passwords,
+ * TOTP seeds, or BW_SESSION keys.
  */
 
-import { handleMcpPostRequest } from "./protocol.ts";
+import { authenticateMcpRequest, buildProtectedResourceMetadata } from "./auth.ts";
+import type { McpPluginEnv } from "./metadata-port.ts";
+import {
+  buildAuthErrorResponse,
+  handleMcpPostRequest,
+  JSON_RPC_INTERNAL_ERROR,
+  SECURITY_RESPONSE_HEADERS,
+} from "./protocol.ts";
 import { MCP_PLUGIN_TRACK } from "./tools.ts";
 
 export {
+  authenticateMcpRequest,
+  buildProtectedResourceMetadata,
+  buildWwwAuthenticateHeader,
+  isValidTrustedNativeContext,
+  MCP_COMPANION_SCOPES,
+  normalizeConfiguredIssuer,
+  normalizeConfiguredResourceOrigin,
+  parseBearerAuthorizationHeader,
+  recheckAuthContext,
+  verifyJwtAccessToken,
+} from "./auth.ts";
+export type {
+  AuthContext,
+  AuthIngressResult,
+  McpCompanionScope,
+  ProtectedResourceMetadata,
+  TokenVerifier,
+  TokenVerifierResult,
+} from "./auth.ts";
+export {
+  canonicalJsonStringify,
+  computeIdempotencyFingerprint,
+  createServiceBindingMetadataPort,
+  DurableObjectIdempotencyStore,
+  InMemoryIdempotencyStore,
+  resolveIdempotencyStore,
+  resolveMetadataPort,
+  sanitizeCancelMetadataWait,
+  sanitizeMetadataDiagnostics,
+  sanitizeOwnedConnectionStatus,
+  unavailableMetadataPortError,
+} from "./metadata-port.ts";
+export type {
+  CancelMetadataWaitCommand,
+  CancelMetadataWaitResult,
+  IdempotencyRecord,
+  IdempotencyStore,
+  McpIdempotencyNamespace,
+  McpIdempotencyStub,
+  McpPluginEnv,
+  MetadataApprovalState,
+  MetadataDeliveryState,
+  MetadataDiagnosticsQuery,
+  MetadataDiagnosticsResult,
+  MetadataErrorCode,
+  MetadataErrorNextAction,
+  MetadataFreshness,
+  MetadataPort,
+  MetadataPortError,
+  MetadataPortResult,
+  MetadataSubmissionState,
+  OwnedConnectionState,
+  OwnedConnectionStatus,
+  OwnedConnectionStatusQuery,
+  TrustedNativeContext,
+} from "./metadata-port.ts";
+export {
+  buildAuthErrorResponse,
   handleMcpPostRequest,
   isValidJsonRpcId,
+  JSON_RPC_INTERNAL_ERROR,
   JSON_RPC_INVALID_PARAMS,
   JSON_RPC_INVALID_REQUEST,
   JSON_RPC_METHOD_NOT_FOUND,
   JSON_RPC_PARSE_ERROR,
+  MAX_MCP_REQUEST_BYTES,
+  MCP_INITIALIZE_INSTRUCTIONS,
   MCP_PROTOCOL_VERSION,
   MCP_SERVER_NAME,
   MCP_SERVER_VERSION,
+  SECURITY_RESPONSE_HEADERS,
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
 } from "./protocol.ts";
-export type { JsonRpcId } from "./protocol.ts";
+export type { HandleMcpOptions, JsonRpcId, SupportedMcpProtocolVersion } from "./protocol.ts";
 export {
+  AUTHENTICATED_MCP_TOOLS,
+  buildToolErrorResult,
+  executeAuthenticatedToolCall,
   executeToolCall,
+  getRequiredScopeForTool,
+  isForbiddenNativeToolName,
+  isOwnedToolName,
   MAX_SCAN_NODES,
   MCP_PLUGIN_TRACK,
   MCP_TOOLS,
+  PUBLIC_MCP_TOOLS,
   scanArgumentsForLeakedTokens,
 } from "./tools.ts";
 export type {
+  AuthenticatedToolOutcome,
   ConnectionStatusState,
   LeakedTokenKind,
+  McpToolAnnotations,
   McpToolCallResult,
   McpToolDefinition,
+  McpToolPropertySchema,
   McpToolTextContent,
   PairingClientType,
+  ToolErrorCode,
   ToolExecutionOutcome,
 } from "./tools.ts";
+
+const ALLOWED_MCP_CLIENTS = new Set<string>(["grokbot", "cursor", "local-dev"]);
 
 export interface McpHealthResponse {
   readonly ok: true;
@@ -53,37 +137,189 @@ export function buildMcpHealthResponse(): McpHealthResponse {
   };
 }
 
+function jsonWithSecurityHeaders(
+  payload: unknown,
+  status: number,
+  extraHeaders: Readonly<Record<string, string>> = {},
+): Response {
+  return Response.json(payload, {
+    status,
+    headers: {
+      ...SECURITY_RESPONSE_HEADERS,
+      ...extraHeaders,
+    },
+  });
+}
+
+function badQueryResponse(): Response {
+  return jsonWithSecurityHeaders(
+    {
+      ok: false,
+      error: {
+        code: "INVALID_QUERY",
+        message: "Query parameters are not allowed on this route.",
+        isSafeToRetry: false,
+      },
+    },
+    400,
+  );
+}
+
+function isAllowedMcpQuery(requestUrl: string, url: URL): boolean {
+  if (!requestUrl.includes("?") && url.search.length === 0) {
+    return true;
+  }
+
+  const keys = Array.from(url.searchParams.keys());
+  if (keys.length !== 1 || keys[0] !== "client") {
+    return false;
+  }
+
+  const clients = url.searchParams.getAll("client");
+  return clients.length === 1 && clients[0] !== undefined && ALLOWED_MCP_CLIENTS.has(clients[0]);
+}
+
+function hasAnyQuery(requestUrl: string, url: URL): boolean {
+  return requestUrl.includes("?") || url.search.length > 0;
+}
+
 export default {
-  async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
+  async fetch(request: Request, env?: McpPluginEnv): Promise<Response> {
+    try {
+      const url = new URL(request.url);
 
-    if (url.pathname === "/health") {
-      return Response.json(buildMcpHealthResponse());
-    }
+      if (url.pathname === "/health") {
+        if (hasAnyQuery(request.url, url)) {
+          return badQueryResponse();
+        }
 
-    if (url.pathname === "/mcp") {
-      if (request.method !== "POST") {
-        return Response.json(
-          {
-            ok: false,
-            error: {
-              code: "METHOD_NOT_ALLOWED",
-              message: "Streamable HTTP MCP endpoint requires POST /mcp.",
+        const auth = await authenticateMcpRequest(request, env);
+        if (auth.present && !auth.authenticated) {
+          return buildAuthErrorResponse(
+            auth.status,
+            auth.error,
+            auth.message,
+            env,
+            auth.requiredScope,
+          );
+        }
+
+        if (request.method !== "GET") {
+          return jsonWithSecurityHeaders(
+            {
+              ok: false,
+              error: {
+                code: "METHOD_NOT_ALLOWED",
+                message: "Health endpoint requires GET /health.",
+                isSafeToRetry: false,
+              },
             },
-          },
-          {
-            status: 405,
-            headers: { allow: "POST" },
-          },
+            405,
+            { allow: "GET" },
+          );
+        }
+
+        return jsonWithSecurityHeaders(buildMcpHealthResponse(), 200);
+      }
+
+      if (url.pathname === "/.well-known/oauth-protected-resource") {
+        if (hasAnyQuery(request.url, url)) {
+          return badQueryResponse();
+        }
+
+        const auth = await authenticateMcpRequest(request, env);
+        if (auth.present && !auth.authenticated) {
+          return buildAuthErrorResponse(
+            auth.status,
+            auth.error,
+            auth.message,
+            env,
+            auth.requiredScope,
+          );
+        }
+
+        if (request.method !== "GET") {
+          return jsonWithSecurityHeaders(
+            {
+              ok: false,
+              error: {
+                code: "METHOD_NOT_ALLOWED",
+                message: "Protected resource metadata requires GET.",
+                isSafeToRetry: false,
+              },
+            },
+            405,
+            { allow: "GET" },
+          );
+        }
+
+        return jsonWithSecurityHeaders(buildProtectedResourceMetadata(env), 200);
+      }
+
+      if (url.pathname === "/mcp") {
+        if (!isAllowedMcpQuery(request.url, url)) {
+          return badQueryResponse();
+        }
+
+        if (request.method !== "POST") {
+          const auth = await authenticateMcpRequest(request, env);
+          if (auth.present && !auth.authenticated) {
+            return buildAuthErrorResponse(
+              auth.status,
+              auth.error,
+              auth.message,
+              env,
+              auth.requiredScope,
+            );
+          }
+
+          return jsonWithSecurityHeaders(
+            {
+              ok: false,
+              error: {
+                code: "METHOD_NOT_ALLOWED",
+                message: "Streamable HTTP MCP endpoint requires POST /mcp.",
+              },
+            },
+            405,
+            { allow: "POST" },
+          );
+        }
+
+        return await handleMcpPostRequest(request, env);
+      }
+
+      const auth = await authenticateMcpRequest(request, env);
+      if (auth.present && !auth.authenticated) {
+        return buildAuthErrorResponse(
+          auth.status,
+          auth.error,
+          auth.message,
+          env,
+          auth.requiredScope,
         );
       }
 
-      return handleMcpPostRequest(request);
+      return jsonWithSecurityHeaders(
+        { ok: false, error: { code: "NOT_FOUND", message: "Route not found" } },
+        404,
+      );
+    } catch {
+      return jsonWithSecurityHeaders(
+        {
+          jsonrpc: "2.0",
+          id: null,
+          error: {
+            code: JSON_RPC_INTERNAL_ERROR,
+            message: "Internal error",
+            data: {
+              code: "INTERNAL",
+              isSafeToRetry: false,
+            },
+          },
+        },
+        500,
+      );
     }
-
-    return Response.json(
-      { ok: false, error: { code: "NOT_FOUND", message: "Route not found" } },
-      { status: 404 },
-    );
   },
 };

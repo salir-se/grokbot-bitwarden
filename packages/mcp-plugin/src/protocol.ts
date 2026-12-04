@@ -1,16 +1,38 @@
 import { redactLeakedTokens } from "@salir/gbb-common";
 
-import { executeToolCall, MCP_TOOLS } from "./tools.ts";
+import { type AuthContext, authenticateMcpRequest, buildWwwAuthenticateHeader } from "./auth.ts";
+import type { IdempotencyStore, McpPluginEnv } from "./metadata-port.ts";
+import {
+  executeAuthenticatedToolCall,
+  executeToolCall,
+  getRequiredScopeForTool,
+  isForbiddenNativeToolName,
+  isOwnedToolName,
+  MCP_TOOLS,
+  PUBLIC_MCP_TOOLS,
+} from "./tools.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26" as const;
+export const SUPPORTED_MCP_PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2026-07-28"] as const;
+export type SupportedMcpProtocolVersion = (typeof SUPPORTED_MCP_PROTOCOL_VERSIONS)[number];
+
 export const MCP_SERVER_NAME = "grokbot-bitwarden-mcp-plugin" as const;
 export const MCP_SERVER_VERSION = "0.1.0" as const;
+export const MCP_INITIALIZE_INSTRUCTIONS =
+  "Track 2 non-secret Bitwarden companion. Never paste PSK pairing tokens, rendezvous codes, or BW_SESSION keys into chat or tool inputs. Native browser autofill requires the Track 1 native provider with fresh per-release human approval in Bitwarden; form submission does not confirm sign-in.";
+
 export const MAX_MCP_REQUEST_BYTES = 65_536;
 
 export const JSON_RPC_PARSE_ERROR = -32700 as const;
 export const JSON_RPC_INVALID_REQUEST = -32600 as const;
 export const JSON_RPC_METHOD_NOT_FOUND = -32601 as const;
 export const JSON_RPC_INVALID_PARAMS = -32602 as const;
+export const JSON_RPC_INTERNAL_ERROR = -32603 as const;
+
+export const SECURITY_RESPONSE_HEADERS: Readonly<Record<string, string>> = {
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+};
 
 export type JsonRpcId = string | number | null;
 
@@ -26,6 +48,9 @@ interface JsonRpcErrorBody {
   readonly message: string;
   readonly data?: Record<string, unknown>;
 }
+
+const SUPPORTED_PROTOCOL_SET = new Set<string>(SUPPORTED_MCP_PROTOCOL_VERSIONS);
+const POSITIVE_INTEGER_RE = /^\d+$/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -49,13 +74,18 @@ function buildSafeJsonResponse(
   payload: unknown,
   status: number,
   connectCardActive: boolean,
+  extraHeaders: Readonly<Record<string, string>> = {},
 ): Response {
   const serialized = JSON.stringify(payload);
   const { redacted } = redactLeakedTokens(serialized, { connectCardActive });
 
   return new Response(redacted, {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      ...SECURITY_RESPONSE_HEADERS,
+      ...extraHeaders,
+    },
   });
 }
 
@@ -64,6 +94,7 @@ function buildErrorResponse(
   error: JsonRpcErrorBody,
   status: number,
   connectCardActive: boolean,
+  extraHeaders: Readonly<Record<string, string>> = {},
 ): Response {
   return buildSafeJsonResponse(
     {
@@ -73,6 +104,7 @@ function buildErrorResponse(
     },
     status,
     connectCardActive,
+    extraHeaders,
   );
 }
 
@@ -85,6 +117,34 @@ function buildResultResponse(id: JsonRpcId, result: unknown, connectCardActive: 
     },
     200,
     connectCardActive,
+  );
+}
+
+export function buildAuthErrorResponse(
+  status: 401 | 403,
+  error: "invalid_token" | "insufficient_scope",
+  message: string,
+  env?: McpPluginEnv,
+  requiredScope?: string,
+): Response {
+  return buildSafeJsonResponse(
+    {
+      ok: false,
+      error: {
+        code: status === 401 ? "UNAUTHORIZED" : "FORBIDDEN",
+        oauthError: error,
+        message,
+        isSafeToRetry: false,
+      },
+    },
+    status,
+    true,
+    {
+      "www-authenticate": buildWwwAuthenticateHeader(env, {
+        error,
+        ...(requiredScope !== undefined ? { scope: requiredScope } : {}),
+      }),
+    },
   );
 }
 
@@ -104,7 +164,53 @@ function parseJsonRpcRequest(parsed: unknown): JsonRpcRequest | null {
   return parsed as unknown as JsonRpcRequest;
 }
 
-function handleToolsCall(id: JsonRpcId, params: unknown): Response {
+function negotiateProtocolVersion(
+  params: unknown,
+):
+  | { readonly ok: true; readonly version: SupportedMcpProtocolVersion }
+  | { readonly ok: false; readonly message: string } {
+  if (params === undefined) {
+    return { ok: true, version: MCP_PROTOCOL_VERSION };
+  }
+
+  if (!isPlainObject(params)) {
+    return {
+      ok: false,
+      message: "initialize `params` must be an object when provided.",
+    };
+  }
+
+  if (params.protocolVersion === undefined) {
+    return { ok: true, version: MCP_PROTOCOL_VERSION };
+  }
+
+  if (typeof params.protocolVersion !== "string") {
+    return {
+      ok: false,
+      message: "initialize `params.protocolVersion` must be a string when provided.",
+    };
+  }
+
+  if (SUPPORTED_PROTOCOL_SET.has(params.protocolVersion)) {
+    return {
+      ok: true,
+      version: params.protocolVersion as SupportedMcpProtocolVersion,
+    };
+  }
+
+  return { ok: true, version: MCP_PROTOCOL_VERSION };
+}
+
+async function handleToolsCall(
+  id: JsonRpcId,
+  params: unknown,
+  authContext: AuthContext | null,
+  env?: McpPluginEnv,
+  options: {
+    readonly idempotencyStore?: IdempotencyStore | null;
+    readonly nowSeconds?: () => number;
+  } = {},
+): Promise<Response> {
   if (!isPlainObject(params) || typeof params.name !== "string" || params.name.length === 0) {
     return buildErrorResponse(
       id,
@@ -144,6 +250,89 @@ function handleToolsCall(id: JsonRpcId, params: unknown): Response {
   }
 
   const connectCardActive = rawArgs.connectCardActive === true;
+
+  if (isOwnedToolName(params.name)) {
+    if (!authContext) {
+      return buildAuthErrorResponse(
+        401,
+        "invalid_token",
+        "Authentication is required to call owned companion tools.",
+        env,
+      );
+    }
+
+    const requiredScope = getRequiredScopeForTool(params.name);
+    if (requiredScope !== null && !authContext.scopes.has(requiredScope)) {
+      return buildAuthErrorResponse(
+        403,
+        "insufficient_scope",
+        `Missing required OAuth scope: ${requiredScope}`,
+        env,
+        requiredScope,
+      );
+    }
+
+    const outcome = await executeAuthenticatedToolCall(params.name, rawArgs, {
+      authContext,
+      ...(env !== undefined ? { env } : {}),
+      ...(options.idempotencyStore !== undefined
+        ? { idempotencyStore: options.idempotencyStore }
+        : {}),
+      ...(options.nowSeconds !== undefined ? { nowSeconds: options.nowSeconds } : {}),
+    });
+
+    if ("httpStatus" in outcome) {
+      return buildAuthErrorResponse(
+        outcome.httpStatus,
+        outcome.error,
+        outcome.message,
+        env,
+        outcome.requiredScope,
+      );
+    }
+
+    if (!outcome.ok) {
+      const errorBody: JsonRpcErrorBody =
+        outcome.matchedKinds !== undefined
+          ? {
+              code: JSON_RPC_INVALID_PARAMS,
+              message: outcome.message,
+              data: {
+                code: outcome.code,
+                matchedKinds: outcome.matchedKinds,
+              },
+            }
+          : {
+              code: JSON_RPC_INVALID_PARAMS,
+              message: outcome.message,
+            };
+
+      return buildErrorResponse(id, errorBody, 200, true);
+    }
+
+    return buildResultResponse(id, outcome.result, connectCardActive);
+  }
+
+  if (isForbiddenNativeToolName(params.name)) {
+    const outcome = executeToolCall(params.name, rawArgs);
+    if (!outcome.ok) {
+      return buildErrorResponse(
+        id,
+        {
+          code: JSON_RPC_INVALID_PARAMS,
+          message: outcome.message,
+          ...(outcome.matchedKinds !== undefined
+            ? { data: { code: outcome.code, matchedKinds: outcome.matchedKinds } }
+            : {}),
+        },
+        200,
+        true,
+      );
+    }
+
+    return buildResultResponse(id, outcome.result, connectCardActive);
+  }
+
   const outcome = executeToolCall(params.name, rawArgs);
 
   if (!outcome.ok) {
@@ -202,8 +391,19 @@ async function readBoundedBody(
   }
 }
 
-export async function handleMcpPostRequest(request: Request): Promise<Response> {
+export interface HandleMcpOptions {
+  readonly idempotencyStore?: IdempotencyStore | null;
+  readonly nowSeconds?: () => number;
+  readonly overrideAuthContext?: AuthContext | null;
+}
+
+export async function handleMcpPostRequest(
+  request: Request,
+  env?: McpPluginEnv,
+  options: HandleMcpOptions = {},
+): Promise<Response> {
   if (!hasJsonContentType(request)) {
+    await request.body?.cancel().catch(() => {});
     return buildErrorResponse(
       null,
       {
@@ -213,6 +413,66 @@ export async function handleMcpPostRequest(request: Request): Promise<Response> 
       415,
       true,
     );
+  }
+
+  const contentEncoding = request.headers.get("content-encoding");
+  if (contentEncoding !== null && contentEncoding.trim().length > 0) {
+    await request.body?.cancel().catch(() => {});
+    return buildErrorResponse(
+      null,
+      {
+        code: JSON_RPC_INVALID_REQUEST,
+        message: "Unsupported Media Type: Content-Encoding is not supported.",
+      },
+      415,
+      true,
+    );
+  }
+
+  const rawContentLength = request.headers.get("content-length");
+  if (rawContentLength !== null) {
+    const trimmedLength = rawContentLength.trim();
+    if (!POSITIVE_INTEGER_RE.test(trimmedLength)) {
+      await request.body?.cancel().catch(() => {});
+      return buildErrorResponse(
+        null,
+        {
+          code: JSON_RPC_INVALID_REQUEST,
+          message: "Invalid Request: Content-Length header is malformed.",
+        },
+        400,
+        true,
+      );
+    }
+
+    if (BigInt(trimmedLength) > BigInt(MAX_MCP_REQUEST_BYTES)) {
+      await request.body?.cancel().catch(() => {});
+      return buildErrorResponse(
+        null,
+        {
+          code: JSON_RPC_INVALID_REQUEST,
+          message: "Request body exceeds the 65,536-byte limit.",
+        },
+        413,
+        true,
+      );
+    }
+  }
+
+  const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1_000));
+  let authContext: AuthContext | null = null;
+
+  if (options.overrideAuthContext !== undefined) {
+    authContext = options.overrideAuthContext;
+  } else {
+    const auth = await authenticateMcpRequest(request, env, nowSeconds());
+    if (auth.present && !auth.authenticated) {
+      await request.body?.cancel().catch(() => {});
+      return buildAuthErrorResponse(auth.status, auth.error, auth.message, env, auth.requiredScope);
+    }
+    if (auth.authenticated) {
+      authContext = auth.context;
+    }
   }
 
   const body = await readBoundedBody(request);
@@ -230,6 +490,7 @@ export async function handleMcpPostRequest(request: Request): Promise<Response> 
       true,
     );
   }
+
   let parsed: unknown;
 
   try {
@@ -258,34 +519,56 @@ export async function handleMcpPostRequest(request: Request): Promise<Response> 
   }
 
   if (rpcRequest.id === undefined) {
-    return new Response(null, { status: 202 });
+    return new Response(null, {
+      status: 202,
+      headers: SECURITY_RESPONSE_HEADERS,
+    });
   }
 
   const id: JsonRpcId = rpcRequest.id;
 
   switch (rpcRequest.method) {
-    case "initialize":
+    case "initialize": {
+      const negotiated = negotiateProtocolVersion(rpcRequest.params);
+      if (!negotiated.ok) {
+        return buildErrorResponse(
+          id,
+          {
+            code: JSON_RPC_INVALID_PARAMS,
+            message: negotiated.message,
+          },
+          200,
+          true,
+        );
+      }
+
       return buildResultResponse(
         id,
         {
-          protocolVersion: MCP_PROTOCOL_VERSION,
+          protocolVersion: negotiated.version,
           capabilities: { tools: {} },
           serverInfo: {
             name: MCP_SERVER_NAME,
             version: MCP_SERVER_VERSION,
           },
+          instructions: MCP_INITIALIZE_INSTRUCTIONS,
         },
         false,
       );
+    }
 
     case "ping":
       return buildResultResponse(id, {}, false);
 
     case "tools/list":
-      return buildResultResponse(id, { tools: MCP_TOOLS }, false);
+      return buildResultResponse(
+        id,
+        { tools: authContext !== null ? MCP_TOOLS : PUBLIC_MCP_TOOLS },
+        false,
+      );
 
     case "tools/call":
-      return handleToolsCall(id, rpcRequest.params);
+      return await handleToolsCall(id, rpcRequest.params, authContext, env, options);
 
     default: {
       const safeMethod = redactLeakedTokens(rpcRequest.method, {

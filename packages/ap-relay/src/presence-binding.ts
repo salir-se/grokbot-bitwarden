@@ -1,13 +1,23 @@
 import type { DurableObjectState } from "@cloudflare/workers-types";
 
 import { internalRequest, peerStub, type PresenceCommand } from "./core/presence-control.ts";
+import {
+  buildGuardErrorEnvelope,
+  evaluateGuardCheck,
+  getGuardDiagnostics,
+  isValidGuardCheckInput,
+  isValidGuardOutcomeInput,
+  isValidGuardPolicyInput,
+  recordGuardOutcome,
+  updateGuardPolicy,
+} from "./core/request-guard.ts";
 import type { RelayEnv } from "./durable-objects.ts";
 
 interface Binding {
   command: PresenceCommand;
   revoked: boolean;
 }
-/** One connection's durable authority; generation/revocation evidence is never expired with a lease. */
+/** One connection's durable authority; generation/revocation and guard evidence are never expired with a lease. */
 export class PresenceBindingDurableObject {
   constructor(
     private readonly ctx: DurableObjectState,
@@ -18,6 +28,11 @@ export class PresenceBindingDurableObject {
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (request.method !== "POST") return new Response(null, { status: 404 });
+
+    if (path.startsWith("/guard/")) {
+      return await this.handleGuard(path, request);
+    }
+
     const value = (await request.json()) as PresenceCommand & {
       fingerprint?: string;
       relaySession?: string;
@@ -119,6 +134,91 @@ export class PresenceBindingDurableObject {
         return new Response(null, { status: 403 });
       return response;
     }
+    return new Response(null, { status: 404 });
+  }
+
+  private async handleGuard(path: string, request: Request): Promise<Response> {
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return Response.json(
+        {
+          ok: false,
+          ...buildGuardErrorEnvelope({
+            code: "INVALID_ARGUMENT",
+            message: "Guard request body must be valid JSON",
+          }),
+        },
+        { status: 400 },
+      );
+    }
+
+    if (path === "/guard/check") {
+      if (!isValidGuardCheckInput(raw)) {
+        return Response.json(
+          {
+            ok: false,
+            allowed: false,
+            ...buildGuardErrorEnvelope({
+              code: "INVALID_ARGUMENT",
+              message: "Invalid guard_check payload",
+            }),
+          },
+          { status: 400 },
+        );
+      }
+      const result = await this.ctx.blockConcurrencyWhile(() =>
+        evaluateGuardCheck(this.ctx.storage, raw, this.now()),
+      );
+      return Response.json(result);
+    }
+
+    if (path === "/guard/outcome") {
+      if (!isValidGuardOutcomeInput(raw)) {
+        return Response.json(
+          {
+            ok: false,
+            ...buildGuardErrorEnvelope({
+              code: "INVALID_ARGUMENT",
+              message: "Invalid guard_outcome payload",
+            }),
+          },
+          { status: 400 },
+        );
+      }
+      const result = await this.ctx.blockConcurrencyWhile(() =>
+        recordGuardOutcome(this.ctx.storage, raw, this.now()),
+      );
+      return Response.json(result);
+    }
+
+    if (path === "/guard/policy") {
+      if (!isValidGuardPolicyInput(raw)) {
+        return Response.json(
+          {
+            ok: false,
+            ...buildGuardErrorEnvelope({
+              code: "INVALID_ARGUMENT",
+              message: "Invalid guard_policy payload",
+            }),
+          },
+          { status: 400 },
+        );
+      }
+      const result = await this.ctx.blockConcurrencyWhile(() =>
+        updateGuardPolicy(this.ctx.storage, raw, this.now()),
+      );
+      return Response.json(result);
+    }
+
+    if (path === "/guard/diagnostics") {
+      const result = await this.ctx.blockConcurrencyWhile(() =>
+        getGuardDiagnostics(this.ctx.storage, this.now()),
+      );
+      return Response.json(result);
+    }
+
     return new Response(null, { status: 404 });
   }
 }

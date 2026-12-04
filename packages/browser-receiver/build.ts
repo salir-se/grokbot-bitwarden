@@ -8,13 +8,16 @@ import {
   normalizeHttpsOrigin,
 } from "@salir/gbb-common/browser";
 
+export interface BuildReceiverOptions {
+  authority?: AuthorityPublicConfiguration;
+  buildId?: string;
+  fillOrigins?: readonly string[] | undefined;
+  target?: "browser";
+}
+
 export async function buildReceiver(
   outdir = resolve(import.meta.dir, "dist"),
-  options: {
-    authority?: AuthorityPublicConfiguration;
-    buildId?: string;
-    fillOrigins?: readonly string[] | undefined;
-  } = {},
+  options: BuildReceiverOptions = {},
 ) {
   const fillOrigins = options.fillOrigins ?? [];
   if (
@@ -27,20 +30,26 @@ export async function buildReceiver(
     (fillOrigins.length > 0 && !options.authority)
   )
     throw new Error("Receiver fill origins invalid");
+  const localConfig = {
+    ...(options.authority !== undefined ? { authority: options.authority } : {}),
+    ...(options.buildId !== undefined ? { buildId: options.buildId } : {}),
+    ...(options.fillOrigins !== undefined ? { fillOrigins: options.fillOrigins } : {}),
+  };
+  await mkdir(outdir, { recursive: true });
   const result = await Bun.build({
     entrypoints: [join(import.meta.dir, "src/worker.ts")],
-    target: "browser",
+    target: options.target ?? "browser",
     format: "esm",
     outdir,
     naming: "worker.js",
     minify: false,
-    define: { GBB_LOCAL_CONFIG: JSON.stringify(options) },
+    define: { GBB_LOCAL_CONFIG: JSON.stringify(localConfig) },
   });
   if (!result.success) throw new Error("Receiver browser build failed");
   if (fillOrigins.length) {
     const content = await Bun.build({
       entrypoints: [join(import.meta.dir, "src/content-script.ts")],
-      target: "browser",
+      target: options.target ?? "browser",
       format: "iife",
       outdir,
       naming: "content-script.js",
@@ -69,7 +78,6 @@ export async function buildReceiver(
       extension_pages: "script-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:*",
     },
   };
-  await mkdir(outdir, { recursive: true });
   await writeFile(
     join(outdir, "probe.html"),
     "<!doctype html><title>Local receiver capability proof</title>\n",

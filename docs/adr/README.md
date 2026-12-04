@@ -36,7 +36,7 @@ The owner selected [browser-session temporary access as primary and a local CLI 
 | [ADR-025](0025-local-managed-discovery-and-targeted-release.md) | Local managed discovery and exact-item release | Proposed, local implementation authorized | 2026-12-02 | Independent consent/quota, receiver-only raw IDs and explicit fixture decisions |
 | [ADR-028](0028-authenticated-grok-companion-integration.md) | Authenticated Grok Bot companion integration | Proposed | 2026-12-03 | Metadata-only packaging/authentication/local routing, independent native approval and qualification |
 | [ADR-029](./0029-browser-session-primary-and-local-cli-access.md) | Browser-session primary journey and optional local CLI access | Proposed; product direction selected | 2026-12-03 | Owner source, two-sided confirmation, MCP coordination and bounded revocation |
-
+| [ADR-030](0030-npm-trusted-publishing.md) | npm trusted publishing for the public companion | Proposed | 2026-12-03 | OIDC publication of the mcp, browser extension, and cli packages; candidate proposals stay unchanged |
 | [ADR-031](0031-independent-test-pyramid-jobs-and-timing-evidence.md) | Independent test pyramid jobs and complete timing evidence | Accepted, owner selected | 2026-12-03 | Parallel test layers, exact combined coverage and every result above 100 ms |
 
 ## 2. Technology Radar Summary
@@ -67,7 +67,7 @@ The owner selected [browser-session temporary access as primary and a local CLI 
 | 022 | Standalone runtime redistribution / ASSESS | Owner selected a narrow pinned Bun-runtime exception; complete inventory/source/notice qualification is required before publication. |
 | 023 | Fenced local receiver fill / TRIAL | Independent effect witnesses and receiver-only native/AJAX input; retain observation exclusion and discard final targets. |
 | 029 | Browser-owned temporary vault source / ASSESS | Owner-selected primary journey; optional persistent CLI, source-signed live leases and separately qualified opaque MCP coordination; no cloud unlocking custody. |
-
+| 030 | npm OIDC for the public companion / TRIAL | Hosted-runner publication of the smoke-tested mcp, extension, and cli packages. Stable graduation stays with the candidate policy. |
 | 031 | Independent test jobs / ADOPT | Real security checks remain required; combined coverage uses source-bound function identities and missing load evidence stays explicit. |
 
 ## 3. Y-Statement Summaries
@@ -102,7 +102,7 @@ The owner selected [browser-session temporary access as primary and a local CLI 
 - **ADR-023:** To implement restore-safe local fill without host credentials or leaked page copies, use independently witnessed receiver operations and pre-navigation fenced targets, accepting strict site compatibility and final target discard instead of ordinary Grok Bot browsing continuity.
 
 - **ADR-029:** To make temporary setup browser-only and page closure withdraw access, use an owner-page vault client with short source-signed leases and an optional persistent local CLI, accepting browser compatibility, fresh-approval and native delivery qualification. The metadata-only companion remains a limited profile.
-
+- **ADR-030:** To publish the mcp, browser extension, and cli packages without a stored npm token, use GitHub OIDC on the smoke-tested tarballs, accepting a maintainer grant and a separate stable-tag decision.
 - **ADR-031:** To optimize each test layer independently, run separate required jobs and join complete timing/coverage evidence, accepting artifact exchange and qualified function-identity collection.
 
 ## 4. ADR Dependency Graph
@@ -121,6 +121,7 @@ ADR-012 CI/hooks, ADR-013 Cloudflare, ADR-014 metadata permission boundary.
 ADR-016 on acceptance supersedes only their specifically affected clauses.
 ADR-012 CI/hooks -> ADR-019 offline development scans
 ADR-012 CI/hooks -> ADR-031 independent test jobs and timing evidence
+ADR-021 candidate boundary -> ADR-030 public companion npm OIDC
 ADR-003 bootstrap + ADR-016 receiver boundary -> ADR-020 independent enrollment and live leases
 ADR-012 release evidence -> ADR-021 draft-only candidate proposals
 ADR-010 license constraint + ADR-012 release evidence -> ADR-022 runtime distribution proposal
@@ -132,6 +133,6 @@ ADR-004 fresh approval + ADR-020 live leases + ADR-028 companion -> ADR-029 brow
 
 The user-requested offline development safeguard is documented in [ADR-019: Gitleaks and TruffleHog in Git hooks](./0019-offline-secret-scanners-in-git-hooks.md) (**Proposed**). It adds local staged/outgoing-history scanning and a narrow external-development-tool license exception without changing production gates.
 
-The [independent enrollment and live-lease decision](0020-independent-receiver-enrollment-and-live-leases.md) records the functional local receiver/controller profile. The [standalone distribution proposal](0022-standalone-runtime-distribution-policy.md) records the owner-selected narrow runtime qualification and its unfinished publication conditions. The [local receiver fill decision](0023-local-receiver-fill-and-independent-effect-witness.md) records independent pre-effect witnesses, fenced targets and conservative post-input observation withholding; it does not qualify hosted post-login browsing. ADR-024 is reserved for the operational boundary workstream; ADR-025 records the local managed discovery vertical; ADR-026 is reserved for security E2E and ADR-027 for release assembly. The [authenticated companion proposal](0028-authenticated-grok-companion-integration.md) records metadata-only integration; the primary [browser-session/local-CLI decision](0029-browser-session-primary-and-local-cli-access.md) uses ADR-029; ADR-030 is reserved for the parallel npm publication workstream; next unreserved ADR number: **ADR-032**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
+The [independent enrollment and live-lease decision](0020-independent-receiver-enrollment-and-live-leases.md) records the functional local receiver/controller profile. The [standalone distribution proposal](0022-standalone-runtime-distribution-policy.md) records the owner-selected narrow runtime qualification and its unfinished publication conditions. The [local receiver fill decision](0023-local-receiver-fill-and-independent-effect-witness.md) records independent pre-effect witnesses, fenced targets and conservative post-input observation withholding; it does not qualify hosted post-login browsing. ADR-024 is reserved for the operational boundary workstream; ADR-025 records the local managed discovery vertical; ADR-026 is reserved for security E2E and ADR-027 for release assembly. The [authenticated companion proposal](0028-authenticated-grok-companion-integration.md) records metadata-only integration; the primary [browser-session/local-CLI decision](0029-browser-session-primary-and-local-cli-access.md) uses ADR-029; the [public companion npm decision](0030-npm-trusted-publishing.md) records OIDC publication of the mcp, browser extension, and cli packages; next unreserved ADR number: **ADR-032**. ADR-015 was delivered by the merged relay PR and must not be reused. See [ADR conventions](../../.agents/skills/adr-architect/SKILL.md) and the [extension profile](../spec/13-extension-autofill-profile.md) for capability and activation evidence.
 
 The first-candidate automation refinement is recorded in [ADR-021: proposal-only candidate policy](./0021-proposal-only-release-candidate-policy.md) (**Proposed**). It prepares draft RC proposals without approving publication or changing GitHub permissions.

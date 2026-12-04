@@ -1,3 +1,14 @@
+# Cloudflare Worker configuration for @salir/gbb-ap-relay (Track 1 relay + presence DOs).
+#
+# Placeholder & Promotion Contract (docs/runbooks/verified-worker-promotion.md):
+# - All synthetic zero IDs below allow credentialless `wrangler deploy --dry-run` and local
+#   `wrangler dev` execution without cloud credentials (ADR-011).
+# - Real staging/production deployments MUST use `.github/workflows/deploy.yml`, which replaces
+#   the synthetic IDs from protected GitHub Environment variables (`CLOUDFLARE_ACCOUNT_ID`,
+#   `CLOUDFLARE_D1_DATABASE_ID`, `CLOUDFLARE_STATUS_KV_ID`) and preserves all 3 DO bindings/migrations.
+# - The standalone SEC-1 Tail Worker (`src/tail-worker.ts`) is deployed and attached separately as a
+#   Tail Consumer (see docs/runbooks/RB-RELAY-01.md) so the 2-bundle promotion manifest stays fixed.
+
 name = "grokbot-bitwarden-ap-relay"
 main = "src/worker.ts"
 compatibility_date = "2025-07-01"
@@ -16,12 +27,15 @@ new_sqlite_classes = ["PeerRelayDurableObject"]
 
 [[d1_databases]]
 binding = "DB"
+# Operator promotion overrides database_name to `grokbot-bitwarden-db-<environment>` and injects
+# `CLOUDFLARE_D1_DATABASE_ID`; never commit real production database UUIDs here.
 database_name = "grokbot-bitwarden-db"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "../../migrations"
 
 [[kv_namespaces]]
 binding = "STATUS_KV"
+# Operator promotion injects `CLOUDFLARE_STATUS_KV_ID`; stores retention:last-run job health only.
 id = "00000000000000000000000000000000"
 
 [triggers]
@@ -38,6 +52,10 @@ new_sqlite_classes = ["ConnectionGatewayDurableObject"]
 
 [vars]
 APP_ENV = "production"
+# Paired presence authority variables (docs/spec/07-architecture.md §7.8):
+# - PRESENCE_AUDIENCE: exact canonical https:// origin of this relay deployment (empty denies all).
+# - PRESENCE_CONTROLLERS: JSON map of controller_id -> { public_key, cert_sha256, users[] }.
+# Leave empty in git; deploy.yml injects both from GitHub Environment vars on promotion.
 PRESENCE_AUDIENCE = ""
 PRESENCE_CONTROLLERS = "{}"
 

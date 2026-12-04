@@ -1,33 +1,28 @@
-# Encrypted Project Secrets (`mise` + `sops` + `age`)
+# Operator secret schema
 
-- **Local private keys & plaintext secrets:** stored strictly inside **`.secrets/`** (git-ignored; never committed).
-- **Project-unique `age` key:** stored at **`.secrets/age.key`** (not shared across user profile or other repos). `mise.toml` sets `SOPS_AGE_KEY_FILE` and `MISE_SOPS_AGE_KEY_FILE` to `{{config_root}}/.secrets/age.key` automatically.
-- **Committed encrypted secrets:** stored as **JSON** under **`secrets/*.enc.json`** (e.g., `secrets/dev.enc.json`, `secrets/prod.enc.json`).
+Encrypted operator secrets live at the repository root as `.env.{environment}.enc.json`. This directory is the plaintext schema only.
 
-> **Important:** End-user Bitwarden credentials are **never** stored here (`SEC-1`..`SEC-4`). This directory is strictly for operator/CI infrastructure secrets (Cloudflare, Axiom, deploy tokens).
+| Root file | What it holds | Who loads it |
+| --- | --- | --- |
+| `.env.global.enc.json` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_MASTER_API_TOKEN`, `NPM_PUBLISH_TOKEN`, `TFSTATE_ENCRYPTION_PASSPHRASE` | `.mise.toml` for every environment |
+| `.env.staging.enc.json` | `CLOUDFLARE_API_TOKEN` for `salir.one` | default mise env (`staging`) |
+| `.env.production.enc.json` | `CLOUDFLARE_API_TOKEN` for `salir.se` | `MISE_ENV=production` |
+| `.env.ci.enc.json` | Secrets shared with every GitHub Actions pipeline | `.mise.toml`, together with the global file |
 
-## Quick Start
+`CLOUDFLARE_MASTER_API_TOKEN` is the OpenTofu admin credential copied from Salir. Wrangler does not read it. Wrangler reads `CLOUDFLARE_API_TOKEN` plus the account id. OpenTofu creates the staging and production tokens and `scripts/cf-token-seal.ts` stores new values back into those two files. See [infra/cloudflare/README.md](../infra/cloudflare/README.md).
 
-1. **Generate the project-unique `age` keypair:**
-   ```bash
-   mise run secrets:keygen
-   ```
-   This creates `.secrets/age.key` (`chmod 600`) and prints the public key (`age1...`).
-2. **Add the public key (`age1...`) to [`.sops.yaml`](../.sops.yaml).**
-3. **Create and encrypt a JSON secrets file** (from `secrets/example.json`):
-   ```bash
-   cp secrets/example.json secrets/dev.enc.json
-   # edit secrets/dev.enc.json with real values, then encrypt in-place:
-   sops -e -i secrets/dev.enc.json
-   ```
-4. **Edit encrypted JSON secrets in-place:**
-   ```bash
-   sops secrets/dev.enc.json
-   ```
-5. **Automatic terminal loading via `mise`:**
-   - `mise.toml` configures `_.file = { path = "secrets/dev.enc.json", redact = true }`, so entering the repo automatically decrypts `secrets/dev.enc.json` into your shell for `wrangler`, `tofu`, etc. while redacting values from `mise` output.
-   - In GitHub Actions, store the private key in repository secret `SOPS_AGE_KEY` and run `sops exec-env secrets/prod.enc.json '<command>'`.
+`NPM_PUBLISH_TOKEN` is global. npm trusted publishing does not read it.
 
-## Guardrails
-- `.gitignore` excludes `.secrets/` completely.
-- `lefthook` `pre-commit` & `pre-push` run `scripts/check-sops-secrets.ts`, blocking any unencrypted file under `secrets/` (except `README.md` and `example.json`).
+`.env.ci.enc.json` starts with no secret keys. Add a pipeline secret with `sops .env.ci.enc.json`. GitHub Actions decrypts it with the `SOPS_AGE_KEY` repository secret. Do not put the age private key in that file.
+
+The private age key for this checkout is git-ignored `.secrets/age.key`. `.sops.yaml` encrypts the root files to the Salir recipient.
+
+```bash
+bun run check:secrets
+sops .env.global.enc.json
+sops .env.staging.enc.json
+sops .env.production.enc.json
+sops .env.ci.enc.json
+```
+
+Never print decrypted values. `secrets/example.json` is placeholders only.

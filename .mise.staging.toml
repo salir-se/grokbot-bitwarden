@@ -1,0 +1,5 @@
+# Staging (salir.one Cloudflare token). Selected by .miserc.toml unless overridden.
+[env]
+APP_ENV = "local"
+CONFIG_PROFILE = "staging"
+_.file = [{ path = ".env.staging.enc.json", redact = true }]

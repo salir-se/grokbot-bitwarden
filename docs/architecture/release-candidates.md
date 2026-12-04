@@ -29,6 +29,8 @@ Keep Cloudflare build/verification separate from credentialed promotion, and app
 
 A stable version, a different version window or automated release creation requires an explicit reviewed policy revision with tests, not a human version override. No feature flag is added by this policy.
 
+The public Track 2 companion has a separate [npm trusted publishing](npm-trusted-publishing.md) workflow, `.github/workflows/npm-release.yml`. A maintainer authorizes `salir-se/grokbot-bitwarden` and that workflow filename on npm. The workflow publishes the smoke-tested `@salir/grokbot-bitwarden` tarball when a human pushes a matching stable tag or dispatches recovery for an existing tag. This candidate workflow, Worker promotion, and `credential_provider_bitwarden` stay as they are.
+
 ## Evidence and recovery
 
 Local tests run the actual trusted setup in separate workspace/toolchain directories with isolated global mise state and a private `GITHUB_ENV`, then use the real manager to confirm the exact pin resolves from the tool directory. They also execute the actual workflow verifier and CLI adapter, including tampered hashes, extra files, symlinks, invalid SHA/counters, a forged next-counter output, moved source, upstream errors and output privacy. The upstream qualifier uses the real 17.6.0 parser, manifest/strategy and package updater with synthetic SCM boundaries, proving `rc.1`, `rc.2` for fix/feature/breaking inputs, draft proposals, and RC precedence over two stable override sources. No GitHub writes are performed by those tests.

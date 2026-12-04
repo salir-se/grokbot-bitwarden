@@ -1,27 +1,39 @@
 # `@salir/gbb-mcp-plugin`
 
-Track 2 **Public Streamable HTTP MCP Companion** hosted on **Cloudflare Workers** ([`ADR-013`](../../docs/adr/0013-cloudflare-first-production-infrastructure.md), [`docs/analysis/grokbot-platform-integration-analysis.md`](../../docs/analysis/grokbot-platform-integration-analysis.md)).
+Track 2 **Streamable HTTP MCP Companion** hosted on **Cloudflare Workers** ([`ADR-013`](../../docs/adr/0013-cloudflare-first-production-infrastructure.md), [`ADR-028`](../../docs/adr/0028-authenticated-grok-companion-integration.md), [`docs/architecture/grok-companion-integration.md`](../../docs/architecture/grok-companion-integration.md)).
 
-Add the Worker's HTTPS `/mcp` URL as a Grok Bot custom connector; there is no plugin archive or live service URL supplied here. For a laptop instance, use an HTTPS tunnel. See the [connection guide](../../docs/grokbot-connection-guide.md) for setup, hosting, publication, and the native-provider boundary. The current endpoint has no authentication, OAuth service, interactive Connect Card, or live-vault status lookup; use synthetic non-secret inputs only.
+Add the Worker's HTTPS `/mcp` URL (or install the thin package in `plugins/grok-bitwarden/`) for Grok Bot or Cursor. See the [connection guide](../../docs/grokbot-connection-guide.md) for setup, hosting, publication, and the Track 1 native-provider boundary.
 
 ## Responsibilities
 
-1. **Strictly Non-Secret Companion Scope**: Provides Bitwarden onboarding guidance, pairing status checks, and diagnostic log scrubbing for public Grok Bot / Cursor MCP clients.
-2. **Explicit Boundary**: Never receives, stores, or returns plaintext passwords, TOTP seeds, or raw `BW_SESSION` keys (`SEC-1`, `SEC-5`). Native zero-plaintext browser autofill belongs exclusively to Track 1 (`packages/fill-executor`).
-3. **Automatic Leaked-Token Protection (`SEC-5` / `T-SEC-03`)**: Every input argument and serialized HTTP response passes through `redactLeakedTokens` from `@salir/gbb-common`. Requests smuggling `psk_token`, `bw_session`, or active `rendezvous_code` values are rejected without echoing raw tokens.
+1. **Strictly Non-Secret Companion Scope**: Provides Bitwarden onboarding guidance, diagnostic log scrubbing, and optional OAuth-authenticated owner metadata projections. Never receives, stores, or returns plaintext passwords, TOTP seeds, notes, raw Bitwarden `credentialId` values, or `BW_SESSION` keys (`SEC-1`, `SEC-5`, `GCI-06`).
+2. **Track 1 / Track 2 Authority Boundary (`GCI-05`)**: Native zero-plaintext browser autofill belongs exclusively to Track 1 (`packages/fill-executor`). `RequestBitwardenLogins`, `FillCredential`, `RequestBitwardenSaveLogin`, `SearchBitwardenItems`, `RequestBitwardenConnect`, `SetBitwardenPreference`, and any native/CDP/Shell/pairing/PSK tool calls are explicitly refused with `NATIVE_OPERATION_FORBIDDEN` (`isError: true`, `isSafeToRetry: false`).
+3. **OAuth Resource Protection & Two-Tier Trust (`GCI-02`, `GCI-03`)**:
+   - Unauthenticated `tools/list` returns only the 3 public guidance/scrub tools; authenticated `tools/list` returns all 6 tools.
+   - Invalid `Authorization` headers fail immediately with `HTTP 401` and `WWW-Authenticate` on every route.
+   - Owned tools enforce Bearer JWT (`EdDSA`, `ES256`, `RS256`) `iss`/`aud`/`exp`/`nbf`/scope verification before reading `MetadataPort` and recheck auth after awaited reads before returning data.
+   - Tier 1 (`bitwarden_owned_connection_status`) returns aggregate owner status only; Tier 2 (`bitwarden_metadata_diagnostics`, `bitwarden_cancel_metadata_wait`) additionally requires server-verified `trustedContext` (`conversationId`, `agentId`, `browserId`), failing closed with `MISSING_TRUSTED_CONTEXT` otherwise.
+4. **HTTP & Schema Hardening**:
+   - Sets `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` on all 2xx/4xx/5xx responses.
+   - Restricts `/mcp` queries to empty or a single `?client=<grokbot|cursor|local-dev>`, and rejects any query params on `/health` and `/.well-known/oauth-protected-resource`.
+   - Rejects non-empty `Content-Encoding` (`415`), validates/fast-rejects `Content-Length` (`400`/`413`) before streaming, enforces the 65,536-byte streaming UTF-8 cap, and catches unexpected exceptions with a sanitized `500` JSON-RPC `-32603` boundary.
+   - Enforces `additionalProperties: false`, `maxLength`, `default`, `pattern`, and canonical `idempotency_key` SHA-256 fingerprint conflict detection (`IDEMPOTENCY_CONFLICT`).
+5. **Loopback-Only Local Metadata Adapter (`local-metadata-adapter.ts`)**: Opt-in (`MCP_LOCAL_ADAPTER_ENABLED=true`, default `false`), binds strictly `127.0.0.1` or `::1`, validates `Host` and `Origin`, requires timing-safe private Bearer capability (`MCP_LOCAL_ADAPTER_TOKEN`), and exposes only allowlisted Track 2 metadata operations and `/health`.
 
 ## Endpoints
 
-- `GET /health` — Returns non-secret Track 2 health metadata (`service: "mcp-plugin"`, `secretHandling: "none"`).
-- `POST /mcp` — Streamable HTTP JSON-RPC 2.0 MCP endpoint (`protocolVersion: "2025-03-26"`) supporting `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`. Non-POST requests return `405 Method Not Allowed`.
-
-Request bodies are limited to **65,536 actual UTF-8 bytes**, including the JSON envelope. The Worker counts streamed bytes before JSON parsing, cancels oversized uploads, and returns a fixed `413` error without echoing the request. Missing or misleading `Content-Length` does not bypass the limit. Unreadable or invalid UTF-8 bodies return a fixed `400` error.
+- `GET /health` — Public non-secret health metadata (`service: "mcp-plugin"`, `secretHandling: "none"`).
+- `GET /.well-known/oauth-protected-resource` — RFC 9728 OAuth protected-resource metadata (`configured`, `resource`, `authorization_servers`, `scopes_supported`).
+- `POST /mcp` — Streamable HTTP JSON-RPC 2.0 MCP endpoint negotiating `2025-03-26` (default), `2025-06-18`, and `2026-07-28`, returning `instructions`, `structuredContent`, and tool `annotations`.
 
 ## Companion MCP Tools
 
-1. **`bitwarden_pairing_guide`**: Returns step-by-step instructions for pairing Bitwarden Agent Access (`aac listen`) with Grok Bot via the Connect Card without pasting secrets into chat.
-2. **`bitwarden_connection_status`**: Returns structured non-secret status guidance (`unpaired`, `paired`, `locked`, `offline`, `noise_desync`) clarifying that Track 1 native provider is required for zero-plaintext autofill and listing safe next actions.
-3. **`bitwarden_scrub_text`**: Runs `redactLeakedTokens` on user-provided diagnostic text (with optional `connectCardActive`) and returns redacted text plus `matchedKinds` so users and agents can verify logs are clean before sharing.
+1. **`bitwarden_pairing_guide`** (public): Step-by-step non-secret instructions for pairing Bitwarden Agent Access (`aac listen`).
+2. **`bitwarden_connection_status`** (public): Caller-supplied non-secret connection guidance clarifying Track 1 requirements.
+3. **`bitwarden_scrub_text`** (public): Runs `redactLeakedTokens` on diagnostic text before sharing.
+4. **`bitwarden_owned_connection_status`** (authenticated, `companion:status:read`): Aggregate live/stale/unknown owner connection projection from `MetadataPort`.
+5. **`bitwarden_metadata_diagnostics`** (authenticated + server `trustedContext`, `companion:status:read`): Non-secret request delivery/approval/submission diagnostics with `idempotency_key` support.
+6. **`bitwarden_cancel_metadata_wait`** (authenticated + server `trustedContext`, `companion:wait:cancel`): Cancels only the companion's metadata wait/subscription without retracting native effects.
 
 ## Architecture Overview (C4 Component View)
 
@@ -32,28 +44,37 @@ flowchart TB
   classDef ext fill:#999999,stroke:#6B6B6B,color:#FFFFFF
 
   AGENT["[External] Grok Bot / Cursor MCP Client"]:::ext
+  PORT_EXT["[External] Metadata Backend / OAuth JWKS"]:::ext
 
-  subgraph MCP["Container: packages/mcp-plugin (Cloudflare Worker)"]
-    HTTP["[Component] Streamable HTTP MCP Endpoint\n/health, POST /mcp"]:::edge
-    TOOLS["[Component] Non-Secret Companion Tools\npairing_guide, connection_status, scrub_text"]:::comp
+  subgraph MCP["Container: packages/mcp-plugin (Worker & Loopback Adapter)"]
+    HTTP["[Component] Hardened HTTP Router\n/health, /.well-known, POST /mcp"]:::edge
+    AUTH["[Component] OAuth JWT & Two-Tier Auth\n(auth.ts)"]:::comp
+    PROTO["[Component] JSON-RPC & Negotiation\n(protocol.ts)"]:::comp
+    TOOLS["[Component] Schema Guard, Idempotency & Tools\n(tools.ts, metadata-port.ts)"]:::comp
+    LOCAL["[Component] Opt-In Loopback Adapter\n(local-metadata-adapter.ts)"]:::comp
     GUARD["[Component] SEC-5 Token Redactor\n(@salir/gbb-common)"]:::comp
   end
 
   AGENT <-->|"HTTPS Streamable HTTP MCP"| HTTP
-  HTTP --> TOOLS
-  HTTP --> GUARD
+  AGENT -.->|"Loopback HTTP (dev opt-in)"| LOCAL
+  HTTP --> AUTH
+  HTTP --> PROTO
+  LOCAL --> PROTO
+  PROTO --> TOOLS
+  AUTH --> TOOLS
   TOOLS --> GUARD
+  TOOLS -->|"Read-only metadata projection"| PORT_EXT
 ```
 
 ## How We Test It
 
 ```bash
-# Run unit, contract, and T-SEC-03 security tests with coverage
+# Run all unit, contract, auth, integration, and local-adapter tests with coverage
 bun test packages/mcp-plugin --coverage
 
-# Run full workspace verification gate (format, typecheck, tests, docs/Mermaid, licenses, secrets)
-bun run format && bun run verify
+# Run MCP preflight doctor CLI
+bun run mcp:doctor -- --json
 
-# Run locally with Wrangler
-wrangler dev --config packages/mcp-plugin/wrangler.toml
+# Dry-run Cloudflare Worker deployment
+(cd packages/mcp-plugin && wrangler deploy --dry-run)
 ```

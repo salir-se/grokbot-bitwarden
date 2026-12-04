@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "bitwarden-companion": {
+      "url": "https://mcp.grokbot-bitwarden.example/mcp?client=grokbot"
+    }
+  }
+}

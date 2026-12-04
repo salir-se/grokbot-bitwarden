@@ -1,6 +1,28 @@
 import { redactLeakedTokens } from "@salir/gbb-common";
 import type { RedactionResult } from "@salir/gbb-common";
 
+import {
+  type AuthContext,
+  isValidTrustedNativeContext,
+  type McpCompanionScope,
+  recheckAuthContext,
+} from "./auth.ts";
+import {
+  computeIdempotencyFingerprint,
+  type IdempotencyStore,
+  type McpPluginEnv,
+  type MetadataErrorCode,
+  type MetadataErrorNextAction,
+  type MetadataPort,
+  type MetadataPortError,
+  resolveIdempotencyStore,
+  resolveMetadataPort,
+  sanitizeCancelMetadataWait,
+  sanitizeMetadataDiagnostics,
+  sanitizeOwnedConnectionStatus,
+  unavailableMetadataPortError,
+} from "./metadata-port.ts";
+
 export const MCP_PLUGIN_TRACK = "track2_public_mcp_companion" as const;
 
 export const MAX_SCAN_NODES = 10_000 as const;
@@ -11,12 +33,30 @@ export type PairingClientType = "cli" | "desktop";
 
 export type ConnectionStatusState = "unpaired" | "paired" | "locked" | "offline" | "noise_desync";
 
+export interface McpToolAnnotations {
+  readonly readOnlyHint: boolean;
+  readonly destructiveHint: boolean;
+  readonly idempotentHint: boolean;
+  readonly openWorldHint: boolean;
+}
+
+export interface McpToolPropertySchema {
+  readonly type: "string" | "boolean";
+  readonly description: string;
+  readonly enum?: ReadonlyArray<string>;
+  readonly default?: string | boolean;
+  readonly maxLength?: number;
+  readonly pattern?: string;
+}
+
 export interface McpToolDefinition {
   readonly name: string;
+  readonly title: string;
   readonly description: string;
+  readonly annotations: McpToolAnnotations;
   readonly inputSchema: {
     readonly type: "object";
-    readonly properties: Readonly<Record<string, unknown>>;
+    readonly properties: Readonly<Record<string, McpToolPropertySchema>>;
     readonly required?: ReadonlyArray<string>;
     readonly additionalProperties: false;
   };
@@ -29,7 +69,12 @@ export interface McpToolTextContent {
 
 export interface McpToolCallResult {
   readonly content: ReadonlyArray<McpToolTextContent>;
+  readonly structuredContent?: Readonly<Record<string, unknown>>;
+  readonly isError?: boolean;
 }
+
+export type ToolErrorCode =
+  "INVALID_ARGUMENT" | "MISSING_TRUSTED_CONTEXT" | "NATIVE_OPERATION_FORBIDDEN" | MetadataErrorCode;
 
 export type ToolExecutionOutcome =
   | { readonly ok: true; readonly result: McpToolCallResult }
@@ -37,24 +82,45 @@ export type ToolExecutionOutcome =
       readonly ok: false;
       readonly code: "INVALID_PARAMS" | "LEAKED_TOKEN_REJECTED";
       readonly message: string;
+      readonly isSafeToRetry: false;
       readonly matchedKinds?: ReadonlyArray<LeakedTokenKind>;
     };
 
-export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
+export type AuthenticatedToolOutcome =
+  | ToolExecutionOutcome
+  | {
+      readonly ok: false;
+      readonly httpStatus: 401 | 403;
+      readonly error: "invalid_token" | "insufficient_scope";
+      readonly message: string;
+      readonly requiredScope?: string;
+    };
+
+export const PUBLIC_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
     name: "bitwarden_pairing_guide",
+    title: "Bitwarden Pairing Guide",
     description:
       "Returns step-by-step instructions for pairing Bitwarden Agent Access (`aac listen`) with Grok Bot without pasting secrets into chat.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: "object",
       properties: {
         clientType: {
           type: "string",
           enum: ["cli", "desktop"],
+          default: "cli",
+          maxLength: 16,
           description: "Optional Bitwarden UserClient type (defaults to cli).",
         },
         connectCardActive: {
           type: "boolean",
+          default: false,
           description: "Whether a Grok Bot Connect Card pairing session is currently active.",
         },
       },
@@ -63,18 +129,28 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   },
   {
     name: "bitwarden_connection_status",
+    title: "Bitwarden Connection Status Guidance",
     description:
       "Returns structured non-secret status guidance explaining Track 1 native provider requirements and safe next actions for Bitwarden logins.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: "object",
       properties: {
         connectionState: {
           type: "string",
           enum: ["unpaired", "paired", "locked", "offline", "noise_desync"],
+          default: "unpaired",
+          maxLength: 32,
           description: "Optional observed non-secret connection state.",
         },
         connectCardActive: {
           type: "boolean",
+          default: false,
           description: "Whether a Grok Bot Connect Card pairing session is currently active.",
         },
       },
@@ -83,18 +159,27 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   },
   {
     name: "bitwarden_scrub_text",
+    title: "Bitwarden Diagnostic Text Scrubber",
     description:
       "Scans diagnostic text with SEC-5 leaked-token redaction and returns redacted text plus matched token kinds so users and agents can verify logs are clean before sharing.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: "object",
       properties: {
         text: {
           type: "string",
+          maxLength: 32_768,
           description: "Diagnostic text or log snippet to scrub before sharing.",
         },
         connectCardActive: {
           type: "boolean",
-          description: "When true, also redacts active XXX-XXX-XXX rendezvous codes.",
+          default: false,
+          description: "When true, also redacts active 9-character hyphenated rendezvous codes.",
         },
       },
       required: ["text"],
@@ -102,6 +187,125 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     },
   },
 ];
+
+export const AUTHENTICATED_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
+  {
+    name: "bitwarden_owned_connection_status",
+    title: "Bitwarden Owned Connection Status",
+    description:
+      "Returns server-authenticated aggregate Bitwarden companion connection status, freshness, and safe next actions for the verified owner without secrets or vault item details.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        connectionId: {
+          type: "string",
+          maxLength: 64,
+          pattern: "^bwc_[0-9A-HJKMNP-TV-Z]{26}$",
+          description: "Optional opaque Bitwarden connection handle (`bwc_<ULID>`).",
+        },
+        includeGuidance: {
+          type: "boolean",
+          default: true,
+          description: "Whether to include non-secret safe next actions.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "bitwarden_metadata_diagnostics",
+    title: "Bitwarden Metadata Diagnostics",
+    description:
+      "Returns non-secret request delivery, approval, and submission diagnostics bound to both verified owner identity and server-verified native context.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        requestId: {
+          type: "string",
+          maxLength: 64,
+          pattern: "^bwr_[0-9A-HJKMNP-TV-Z]{26}$",
+          description: "Optional opaque request handle (`bwr_<ULID>`).",
+        },
+        connectionId: {
+          type: "string",
+          maxLength: 64,
+          pattern: "^bwc_[0-9A-HJKMNP-TV-Z]{26}$",
+          description: "Optional opaque connection handle (`bwc_<ULID>`).",
+        },
+        idempotency_key: {
+          type: "string",
+          maxLength: 128,
+          pattern: "^[A-Za-z0-9._:-]{1,128}$",
+          description: "Optional idempotency key bound to the canonical request fingerprint.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "bitwarden_cancel_metadata_wait",
+    title: "Cancel Bitwarden Metadata Wait",
+    description:
+      "Cancels only the companion's metadata wait or subscription for an opaque request handle without retracting native credential effects.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        requestId: {
+          type: "string",
+          maxLength: 64,
+          pattern: "^bwr_[0-9A-HJKMNP-TV-Z]{26}$",
+          description: "Opaque request handle (`bwr_<ULID>`) whose metadata wait is cancelled.",
+        },
+        reason: {
+          type: "string",
+          maxLength: 120,
+          default: "user_cancelled",
+          description: "Optional short non-secret cancellation reason.",
+        },
+        idempotency_key: {
+          type: "string",
+          maxLength: 128,
+          pattern: "^[A-Za-z0-9._:-]{1,128}$",
+          description: "Optional idempotency key bound to the canonical request fingerprint.",
+        },
+      },
+      required: ["requestId"],
+      additionalProperties: false,
+    },
+  },
+];
+
+export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
+  ...PUBLIC_MCP_TOOLS,
+  ...AUTHENTICATED_MCP_TOOLS,
+];
+
+const PUBLIC_TOOL_MAP = new Map(PUBLIC_MCP_TOOLS.map((tool) => [tool.name, tool]));
+const AUTHENTICATED_TOOL_MAP = new Map(AUTHENTICATED_MCP_TOOLS.map((tool) => [tool.name, tool]));
+
+const OWNED_TOOL_SCOPES: Readonly<Record<string, McpCompanionScope>> = {
+  bitwarden_owned_connection_status: "companion:status:read",
+  bitwarden_metadata_diagnostics: "companion:status:read",
+  bitwarden_cancel_metadata_wait: "companion:wait:cancel",
+};
 
 const VALID_CLIENT_TYPES = new Set<string>(["cli", "desktop"]);
 const VALID_CONNECTION_STATES = new Set<string>([
@@ -111,6 +315,55 @@ const VALID_CONNECTION_STATES = new Set<string>([
   "offline",
   "noise_desync",
 ]);
+
+const FORBIDDEN_NATIVE_TOOL_NAMES = new Set<string>([
+  "requestbitwardenlogins",
+  "fillcredential",
+  "requestbitwardensavelogin",
+  "searchbitwardenitems",
+  "requestbitwardenconnect",
+  "setbitwardenpreference",
+  "getcredentialproviderstatus",
+  "request_bitwarden_logins",
+  "fill_credential",
+  "request_bitwarden_save_login",
+  "search_bitwarden_items",
+  "request_bitwarden_connect",
+  "set_bitwarden_preference",
+  "get_credential_provider_status",
+  "bitwarden_request_logins",
+  "bitwarden_fill_credential",
+  "bitwarden_save_login",
+  "bitwarden_search_items",
+  "bitwarden_connect",
+  "bitwarden_set_preference",
+]);
+
+const FORBIDDEN_NATIVE_PREFIX_RE =
+  /^(?:native|cdp|shell|bash|exec|terminal|broker|authority|pairing|psk|autofill|fill|vault_write|browser_control)(?:$|[._:-])/i;
+const FORBIDDEN_NATIVE_TOKEN_RE =
+  /(?:^|_|-)(?:cdp|shell|psk|autofill|secret|fill_credential|request_logins|save_login|set_preference|pairing_submit|pairing_token|browser_host|key_authority)(?:$|_|-)/i;
+
+export function isOwnedToolName(name: string): boolean {
+  return AUTHENTICATED_TOOL_MAP.has(name);
+}
+
+export function getRequiredScopeForTool(name: string): McpCompanionScope | null {
+  return OWNED_TOOL_SCOPES[name] ?? null;
+}
+
+export function isForbiddenNativeToolName(name: string): boolean {
+  if (PUBLIC_TOOL_MAP.has(name) || AUTHENTICATED_TOOL_MAP.has(name)) {
+    return false;
+  }
+
+  const normalized = name.trim().toLowerCase();
+  if (FORBIDDEN_NATIVE_TOOL_NAMES.has(normalized)) {
+    return true;
+  }
+
+  return FORBIDDEN_NATIVE_PREFIX_RE.test(normalized) || FORBIDDEN_NATIVE_TOKEN_RE.test(normalized);
+}
 
 interface ScanOutcome {
   readonly leakedKinds: ReadonlyArray<LeakedTokenKind>;
@@ -182,8 +435,116 @@ function buildLeakedTokenRejection(
     ok: false,
     code: "LEAKED_TOKEN_REJECTED",
     message: `Request rejected: sensitive token detected (${leakedKinds.join(", ")}). Never paste Bitwarden pairing tokens, active rendezvous codes, or BW_SESSION keys into chat or MCP tools.`,
+    isSafeToRetry: false,
     matchedKinds: leakedKinds,
   };
+}
+
+export function buildToolErrorResult(
+  code: ToolErrorCode,
+  message: string,
+  isSafeToRetry: boolean,
+  nextAction: MetadataErrorNextAction,
+  retryAfterS?: number,
+): McpToolCallResult {
+  const safeMessage = redactLeakedTokens(message, { connectCardActive: true }).redacted;
+  const errorPayload: Record<string, unknown> = {
+    code,
+    message: safeMessage,
+    isSafeToRetry,
+    nextAction,
+    ...(retryAfterS !== undefined ? { retryAfterS } : {}),
+  };
+  const structuredContent: Record<string, unknown> = {
+    ok: false,
+    error: errorPayload,
+  };
+
+  return {
+    isError: true,
+    content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+    structuredContent,
+  };
+}
+
+function buildToolSuccessResult(payload: Readonly<Record<string, unknown>>): McpToolCallResult {
+  return {
+    content: [{ type: "text", text: JSON.stringify(payload) }],
+    structuredContent: payload,
+  };
+}
+
+function validateAndApplySchemaDefaults(
+  tool: McpToolDefinition,
+  args: Readonly<Record<string, unknown>>,
+):
+  | { readonly ok: true; readonly value: Record<string, unknown> }
+  | { readonly ok: false; readonly message: string } {
+  const properties = tool.inputSchema.properties;
+  const allowedKeys = new Set(Object.keys(properties));
+
+  for (const key of Object.keys(args)) {
+    if (!allowedKeys.has(key)) {
+      const safeKey = redactLeakedTokens(key, { connectCardActive: true }).redacted;
+      return { ok: false, message: `Unknown property \`${safeKey}\` for tool ${tool.name}.` };
+    }
+  }
+
+  for (const requiredField of tool.inputSchema.required ?? []) {
+    if (args[requiredField] === undefined) {
+      return { ok: false, message: `${tool.name} requires \`${requiredField}\`.` };
+    }
+  }
+
+  const normalized: Record<string, unknown> = {};
+
+  for (const [key, schema] of Object.entries(properties)) {
+    const raw = args[key];
+
+    if (raw === undefined) {
+      if (schema.default !== undefined) {
+        normalized[key] = schema.default;
+      }
+      continue;
+    }
+
+    if (schema.type === "boolean") {
+      if (typeof raw !== "boolean") {
+        return { ok: false, message: `${tool.name} \`${key}\` must be a boolean.` };
+      }
+      normalized[key] = raw;
+      continue;
+    }
+
+    if (typeof raw !== "string") {
+      return { ok: false, message: `${tool.name} \`${key}\` must be a string.` };
+    }
+
+    if (schema.maxLength !== undefined && raw.length > schema.maxLength) {
+      return {
+        ok: false,
+        message: `${tool.name} \`${key}\` exceeds maximum length of ${schema.maxLength} characters.`,
+      };
+    }
+
+    if (schema.enum !== undefined && !schema.enum.includes(raw)) {
+      return {
+        ok: false,
+        message: `${tool.name} \`${key}\` must be one of: ${schema.enum.join(", ")}.`,
+      };
+    }
+
+    if (schema.pattern !== undefined && !new RegExp(schema.pattern).test(raw)) {
+      return {
+        ok: false,
+        message: `${tool.name} \`${key}\` does not match the required format.`,
+      };
+    }
+
+    normalized[key] = raw;
+  }
+
+  return { ok: true, value: normalized };
 }
 
 function buildPairingGuide(clientType: PairingClientType): McpToolCallResult {
@@ -211,9 +572,7 @@ function buildPairingGuide(clientType: PairingClientType): McpToolCallResult {
       "Security policy (SEC-5): never paste Bitwarden PSK pairing tokens, Connect Card rendezvous codes, or BW_SESSION keys into chat or MCP tool arguments.",
   };
 
-  return {
-    content: [{ type: "text", text: JSON.stringify(payload) }],
-  };
+  return buildToolSuccessResult(payload);
 }
 
 function buildConnectionStatus(state: ConnectionStatusState): McpToolCallResult {
@@ -277,9 +636,7 @@ function buildConnectionStatus(state: ConnectionStatusState): McpToolCallResult 
     safeNextActions: guidance.safeNextActions,
   };
 
-  return {
-    content: [{ type: "text", text: JSON.stringify(payload) }],
-  };
+  return buildToolSuccessResult(payload);
 }
 
 function buildScrubTextResult(text: string, connectCardActive: boolean): McpToolCallResult {
@@ -292,20 +649,19 @@ function buildScrubTextResult(text: string, connectCardActive: boolean): McpTool
     safeToShare: !redaction.matched,
   };
 
-  return {
-    content: [{ type: "text", text: JSON.stringify(payload) }],
-  };
+  return buildToolSuccessResult(payload);
 }
 
-export function executeToolCall(
+function precheckConnectCardAndLeaks(
   name: string,
   args: Readonly<Record<string, unknown>>,
-): ToolExecutionOutcome {
+): ToolExecutionOutcome | null {
   if (args.connectCardActive !== undefined && typeof args.connectCardActive !== "boolean") {
     return {
       ok: false,
       code: "INVALID_PARAMS",
       message: "`connectCardActive` must be a boolean when provided.",
+      isSafeToRetry: false,
     };
   }
 
@@ -331,21 +687,11 @@ export function executeToolCall(
         ok: false,
         code: "INVALID_PARAMS",
         message: "Tool arguments exceed maximum supported complexity.",
+        isSafeToRetry: false,
       };
     }
 
-    if (typeof args.text !== "string") {
-      return {
-        ok: false,
-        code: "INVALID_PARAMS",
-        message: "bitwarden_scrub_text requires a string `text` argument.",
-      };
-    }
-
-    return {
-      ok: true,
-      result: buildScrubTextResult(args.text, connectCardActive),
-    };
+    return null;
   }
 
   const scan = scanValueForLeakedTokens(args, connectCardActive);
@@ -359,49 +705,370 @@ export function executeToolCall(
       ok: false,
       code: "INVALID_PARAMS",
       message: "Tool arguments exceed maximum supported complexity.",
+      isSafeToRetry: false,
+    };
+  }
+
+  return null;
+}
+
+function mapPortErrorToToolOutcome(error: MetadataPortError): ToolExecutionOutcome {
+  return {
+    ok: true,
+    result: buildToolErrorResult(
+      error.code,
+      error.message,
+      error.isSafeToRetry,
+      error.nextAction,
+      error.retryAfterS,
+    ),
+  };
+}
+
+export function executeToolCall(
+  name: string,
+  args: Readonly<Record<string, unknown>>,
+): ToolExecutionOutcome {
+  const precheckFailure = precheckConnectCardAndLeaks(name, args);
+  if (precheckFailure !== null) {
+    return precheckFailure;
+  }
+
+  if (isForbiddenNativeToolName(name)) {
+    return {
+      ok: true,
+      result: buildToolErrorResult(
+        "NATIVE_OPERATION_FORBIDDEN",
+        "Native credential, fill, save, search, pairing, CDP, and shell operations are forbidden on the Track 2 MCP companion.",
+        false,
+        "use_secure_form",
+      ),
+    };
+  }
+
+  const publicTool = PUBLIC_TOOL_MAP.get(name);
+  if (!publicTool) {
+    if (AUTHENTICATED_TOOL_MAP.has(name)) {
+      return {
+        ok: false,
+        code: "INVALID_PARAMS",
+        message: `Authenticated companion tool \`${name}\` requires verified OAuth authorization.`,
+        isSafeToRetry: false,
+      };
+    }
+
+    const safeName = redactLeakedTokens(name, { connectCardActive: true }).redacted;
+
+    return {
+      ok: false,
+      code: "INVALID_PARAMS",
+      message: `Unknown MCP tool: ${safeName}`,
+      isSafeToRetry: false,
+    };
+  }
+
+  if (name === "bitwarden_scrub_text" && typeof args.text !== "string") {
+    return {
+      ok: false,
+      code: "INVALID_PARAMS",
+      message: "bitwarden_scrub_text requires a string `text` argument.",
+      isSafeToRetry: false,
+    };
+  }
+
+  if (
+    name === "bitwarden_pairing_guide" &&
+    args.clientType !== undefined &&
+    (typeof args.clientType !== "string" || !VALID_CLIENT_TYPES.has(args.clientType))
+  ) {
+    return {
+      ok: false,
+      code: "INVALID_PARAMS",
+      message: "bitwarden_pairing_guide `clientType` must be 'cli' or 'desktop'.",
+      isSafeToRetry: false,
+    };
+  }
+
+  if (
+    name === "bitwarden_connection_status" &&
+    args.connectionState !== undefined &&
+    (typeof args.connectionState !== "string" || !VALID_CONNECTION_STATES.has(args.connectionState))
+  ) {
+    return {
+      ok: false,
+      code: "INVALID_PARAMS",
+      message:
+        "bitwarden_connection_status `connectionState` must be one of: unpaired, paired, locked, offline, noise_desync.",
+      isSafeToRetry: false,
+    };
+  }
+
+  const validated = validateAndApplySchemaDefaults(publicTool, args);
+  if (!validated.ok) {
+    return {
+      ok: true,
+      result: buildToolErrorResult("INVALID_ARGUMENT", validated.message, false, "none"),
+    };
+  }
+
+  const connectCardActive = validated.value.connectCardActive === true;
+
+  if (name === "bitwarden_scrub_text") {
+    return {
+      ok: true,
+      result: buildScrubTextResult(validated.value.text as string, connectCardActive),
     };
   }
 
   if (name === "bitwarden_pairing_guide") {
-    const rawClientType = args.clientType ?? "cli";
-
-    if (typeof rawClientType !== "string" || !VALID_CLIENT_TYPES.has(rawClientType)) {
-      return {
-        ok: false,
-        code: "INVALID_PARAMS",
-        message: "bitwarden_pairing_guide `clientType` must be 'cli' or 'desktop'.",
-      };
-    }
-
     return {
       ok: true,
-      result: buildPairingGuide(rawClientType as PairingClientType),
+      result: buildPairingGuide(validated.value.clientType as PairingClientType),
     };
   }
-
-  if (name === "bitwarden_connection_status") {
-    const rawState = args.connectionState ?? "unpaired";
-
-    if (typeof rawState !== "string" || !VALID_CONNECTION_STATES.has(rawState)) {
-      return {
-        ok: false,
-        code: "INVALID_PARAMS",
-        message:
-          "bitwarden_connection_status `connectionState` must be one of: unpaired, paired, locked, offline, noise_desync.",
-      };
-    }
-
-    return {
-      ok: true,
-      result: buildConnectionStatus(rawState as ConnectionStatusState),
-    };
-  }
-
-  const safeName = redactLeakedTokens(name, { connectCardActive: true }).redacted;
 
   return {
-    ok: false,
-    code: "INVALID_PARAMS",
-    message: `Unknown MCP tool: ${safeName}`,
+    ok: true,
+    result: buildConnectionStatus(validated.value.connectionState as ConnectionStatusState),
   };
+}
+
+export async function executeAuthenticatedToolCall(
+  name: string,
+  args: Readonly<Record<string, unknown>>,
+  options: {
+    readonly authContext?: AuthContext;
+    readonly env?: McpPluginEnv;
+    readonly metadataPort?: MetadataPort | null;
+    readonly idempotencyStore?: IdempotencyStore | null;
+    readonly nowSeconds?: () => number;
+  } = {},
+): Promise<AuthenticatedToolOutcome> {
+  if (isForbiddenNativeToolName(name)) {
+    const precheck = precheckConnectCardAndLeaks(name, args);
+    if (precheck !== null) {
+      return precheck;
+    }
+
+    return {
+      ok: true,
+      result: buildToolErrorResult(
+        "NATIVE_OPERATION_FORBIDDEN",
+        "Native credential, fill, save, search, pairing, CDP, and shell operations are forbidden on the Track 2 MCP companion.",
+        false,
+        "use_secure_form",
+      ),
+    };
+  }
+
+  const ownedTool = AUTHENTICATED_TOOL_MAP.get(name);
+  if (!ownedTool) {
+    return executeToolCall(name, args);
+  }
+
+  if (!options.authContext) {
+    return {
+      ok: false,
+      httpStatus: 401,
+      error: "invalid_token",
+      message: "Authentication is required to invoke owned companion tools.",
+    };
+  }
+
+  const requiredScope = OWNED_TOOL_SCOPES[name]!;
+  if (!options.authContext.scopes.has(requiredScope)) {
+    return {
+      ok: false,
+      httpStatus: 403,
+      error: "insufficient_scope",
+      message: `Missing required OAuth scope: ${requiredScope}`,
+      requiredScope,
+    };
+  }
+
+  const precheckFailure = precheckConnectCardAndLeaks(name, args);
+  if (precheckFailure !== null) {
+    return precheckFailure;
+  }
+
+  const validated = validateAndApplySchemaDefaults(ownedTool, args);
+  if (!validated.ok) {
+    return {
+      ok: true,
+      result: buildToolErrorResult("INVALID_ARGUMENT", validated.message, false, "none"),
+    };
+  }
+
+  const normalizedArgs = validated.value;
+  const requiresTrustedContext =
+    name === "bitwarden_metadata_diagnostics" || name === "bitwarden_cancel_metadata_wait";
+
+  if (requiresTrustedContext && !isValidTrustedNativeContext(options.authContext.trustedContext)) {
+    return {
+      ok: true,
+      result: buildToolErrorResult(
+        "MISSING_TRUSTED_CONTEXT",
+        "This metadata operation requires a server-verified native conversation, agent, and browser context.",
+        false,
+        "use_secure_form",
+      ),
+    };
+  }
+
+  const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1_000));
+  const idempotencyKey =
+    typeof normalizedArgs.idempotency_key === "string" ? normalizedArgs.idempotency_key : undefined;
+  const store = options.idempotencyStore ?? resolveIdempotencyStore(options.env);
+
+  let storeKey: string | undefined;
+  let fingerprint: string | undefined;
+
+  if (idempotencyKey !== undefined && store !== null) {
+    const argsWithoutKey: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(normalizedArgs)) {
+      if (k !== "idempotency_key") {
+        argsWithoutKey[k] = v;
+      }
+    }
+
+    fingerprint = await computeIdempotencyFingerprint({
+      ownerId: options.authContext.userId,
+      trustedContext: requiresTrustedContext ? options.authContext.trustedContext! : null,
+      toolName: name,
+      argsWithoutIdempotencyKey: argsWithoutKey,
+    });
+    storeKey = `${options.authContext.userId}:${idempotencyKey}`;
+
+    const existing = await store.get(storeKey);
+    if (existing !== null) {
+      if (existing.fingerprint !== fingerprint) {
+        return {
+          ok: true,
+          result: buildToolErrorResult(
+            "IDEMPOTENCY_CONFLICT",
+            "The supplied idempotency_key does not match the canonical request fingerprint of the earlier operation.",
+            false,
+            "none",
+          ),
+        };
+      }
+
+      const recheck = await recheckAuthContext(
+        options.authContext,
+        requiredScope,
+        options.env,
+        nowSeconds(),
+      );
+      if (!recheck.ok) {
+        return {
+          ok: false,
+          httpStatus: recheck.status,
+          error: recheck.error,
+          message: recheck.message,
+          ...(recheck.requiredScope !== undefined ? { requiredScope: recheck.requiredScope } : {}),
+        };
+      }
+
+      return JSON.parse(existing.outcomeJson) as ToolExecutionOutcome;
+    }
+  }
+
+  const port =
+    options.metadataPort !== undefined ? options.metadataPort : resolveMetadataPort(options.env);
+  if (port === null) {
+    return mapPortErrorToToolOutcome(unavailableMetadataPortError());
+  }
+
+  let outcome: ToolExecutionOutcome;
+
+  if (name === "bitwarden_owned_connection_status") {
+    const portResult = await port.getOwnedConnectionStatus({
+      userId: options.authContext.userId,
+      ...(typeof normalizedArgs.connectionId === "string"
+        ? { connectionId: normalizedArgs.connectionId }
+        : {}),
+      includeGuidance: normalizedArgs.includeGuidance !== false,
+    });
+
+    if (!portResult.ok) {
+      outcome = mapPortErrorToToolOutcome(portResult.error);
+    } else {
+      const sanitized = sanitizeOwnedConnectionStatus(portResult.data);
+      outcome = sanitized.ok
+        ? {
+            ok: true,
+            result: buildToolSuccessResult({ ...sanitized.data }),
+          }
+        : mapPortErrorToToolOutcome(sanitized.error);
+    }
+  } else if (name === "bitwarden_metadata_diagnostics") {
+    const portResult = await port.getMetadataDiagnostics({
+      userId: options.authContext.userId,
+      trustedContext: options.authContext.trustedContext!,
+      ...(typeof normalizedArgs.requestId === "string"
+        ? { requestId: normalizedArgs.requestId }
+        : {}),
+      ...(typeof normalizedArgs.connectionId === "string"
+        ? { connectionId: normalizedArgs.connectionId }
+        : {}),
+    });
+
+    if (!portResult.ok) {
+      outcome = mapPortErrorToToolOutcome(portResult.error);
+    } else {
+      const sanitized = sanitizeMetadataDiagnostics(portResult.data);
+      outcome = sanitized.ok
+        ? {
+            ok: true,
+            result: buildToolSuccessResult({ ...sanitized.data }),
+          }
+        : mapPortErrorToToolOutcome(sanitized.error);
+    }
+  } else {
+    const portResult = await port.cancelMetadataWait({
+      userId: options.authContext.userId,
+      trustedContext: options.authContext.trustedContext!,
+      requestId: normalizedArgs.requestId as string,
+      reason: normalizedArgs.reason as string,
+    });
+
+    if (!portResult.ok) {
+      outcome = mapPortErrorToToolOutcome(portResult.error);
+    } else {
+      const sanitized = sanitizeCancelMetadataWait(portResult.data);
+      outcome = sanitized.ok
+        ? {
+            ok: true,
+            result: buildToolSuccessResult({ ...sanitized.data }),
+          }
+        : mapPortErrorToToolOutcome(sanitized.error);
+    }
+  }
+
+  const postAwaitAuth = await recheckAuthContext(
+    options.authContext,
+    requiredScope,
+    options.env,
+    nowSeconds(),
+  );
+  if (!postAwaitAuth.ok) {
+    return {
+      ok: false,
+      httpStatus: postAwaitAuth.status,
+      error: postAwaitAuth.error,
+      message: postAwaitAuth.message,
+      ...(postAwaitAuth.requiredScope !== undefined
+        ? { requiredScope: postAwaitAuth.requiredScope }
+        : {}),
+    };
+  }
+
+  if (store !== null && storeKey !== undefined && fingerprint !== undefined) {
+    await store.set(storeKey, {
+      fingerprint,
+      outcomeJson: JSON.stringify(outcome),
+    });
+  }
+
+  return outcome;
 }

@@ -1,0 +1,91 @@
+{
+  "format_version": 1,
+  "kind": "adr_0022_relink_and_retention_manifest",
+  "adr": "ADR-0022",
+  "policy_document": "docs/adr/0022-standalone-runtime-distribution-policy.md",
+  "evidence_documents": [
+    "docs/analysis/standalone-bun-runtime-distribution.md",
+    "docs/analysis/bun-1.4.5-runtime-candidate-inputs.json",
+    "docs/analysis/bun-1.4.5-runtime-relink-evidence.json"
+  ],
+  "bun": {
+    "version": "1.4.5",
+    "revision": "1.4.5+a7733435c",
+    "source_pin": "a7733435cf40429e3b35c36072769df2052b80f1",
+    "upstream_archives": {
+      "linux-x64": {
+        "filename": "bun-linux-x64.zip",
+        "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip",
+        "sha256": "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb"
+      },
+      "linux-arm64": {
+        "filename": "bun-linux-aarch64.zip",
+        "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-aarch64.zip",
+        "sha256": "18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84"
+      }
+    }
+  },
+  "lgpl_corresponding_source": {
+    "webkit": {
+      "repo": "oven-sh/WebKit",
+      "pin": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "license": "LGPL-2.0-or-later (JavaScriptCore) plus WTF/bmalloc/SIMD/ICU closure",
+      "license_file": "Source/JavaScriptCore/COPYING.LIB",
+      "license_sha256": "5094ecb9c9dcd0eadc34f3c11511d9b5535063032bc150164ecd1a5d5a445547",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/webkit.ts",
+      "definition_sha256": "e801ac2b2c0b83767a10e4bf673addda60ff1c4e64d1246c0e442ce22b3c5059",
+      "icu_correspondence_record": "packaging/adr-0022/official-icu-correspondence.json"
+    },
+    "tinycc": {
+      "repo": "oven-sh/tinycc",
+      "pin": "05f0fafaa3be31e31d7b4b5c17dc60f62c991171",
+      "license": "LGPL-2.1",
+      "license_file": "COPYING",
+      "license_sha256": "512d2d21b6b3384ba64781abb0208a1b87740bc31e2df48e2b206ddb7e4d5779",
+      "definition_url": "https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/scripts/build/deps/tinycc.ts",
+      "definition_sha256": "7d3f78461f57b09707f09e79864a18f2b2a385cac5cb76a2d09dccaa62ff474e",
+      "required_patches": [
+        {
+          "path": "patches/tinycc/tcc.h.patch",
+          "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/patches/tinycc/tcc.h.patch",
+          "sha256": "5233fc1dd66f8738a8656b220d4bc3713a83594124dac6a12837ed5a9c277254"
+        }
+      ]
+    }
+  },
+  "relink_and_repack_procedure": {
+    "summary": "Modify and rebuild the LGPL component inside Bun 1.4.5, then repack standalone gbb-controller and gbb-authority executables using --compile-executable-path (or Bun.build compile.executablePath).",
+    "step_1_rebuild_bun_runtime": "CMAKE_BUILD_PARALLEL_LEVEL=12 bun scripts/build.ts --profile=release-local --build-dir=build/release-local --os=linux --arch=x64 --abi=gnu --canary=off --local-deps=tinycc=<modified-tinycc-checkout> -j12",
+    "step_2_repack_cli": "bun build --compile --target=bun-linux-x64 --compile-executable-path <rebuilt-bun-runtime> <entrypoint.ts> --outfile <output-binary>",
+    "step_2_repack_builders": {
+      "controller": "buildController(outfile, { target: 'bun-linux-x64', compileExecutablePath: '<rebuilt-bun-runtime>' })",
+      "authority": "buildAuthority(outfile, { target: 'bun-linux-x64', compileExecutablePath: '<rebuilt-bun-runtime>' })"
+    },
+    "local_x64_proof": {
+      "evidence_file": "docs/analysis/bun-1.4.5-runtime-relink-evidence.json",
+      "status": "local_x64_rebuild_replacement_and_repack_proved",
+      "baseline_relink_macro": 0,
+      "modified_relink_macro": 9180,
+      "application_subset": {
+        "pass": 17,
+        "fail": 0,
+        "assertions": 153
+      }
+    }
+  },
+  "retention_policy": {
+    "minimum_retention_months": 36,
+    "obligations": [
+      "Retain THIRD_PARTY_NOTICES.txt, SPDX 2.3 and CycloneDX 1.5 SBOMs, official-icu-correspondence.json, relink-retention-manifest.json, bun-1.4.5-runtime-candidate-inputs.json, and bun-1.4.5-runtime-relink-evidence.json in every release-assembly artifact bundle.",
+      "Preserve corresponding source commits/patches for WebKit (d6375c72affe0f70222cdcb45012b10f0bf3a9d5) and TinyCC (05f0fafaa3be31e31d7b4b5c17dc60f62c991171 + patches/tinycc/tcc.h.patch) for at least 3 years alongside each published release.",
+      "Do not publish standalone executables unless Track 1 Native Activation Gates A-C (#166, #167, external production KMS, NV-01..04) and ADR-0022 retention artifacts are bound to artifact checksums and provenance."
+    ],
+    "bundled_retention_files": [
+      "packaging/adr-0022/THIRD_PARTY_NOTICES.txt",
+      "packaging/adr-0022/official-icu-correspondence.json",
+      "packaging/adr-0022/relink-retention-manifest.json",
+      "docs/analysis/bun-1.4.5-runtime-candidate-inputs.json",
+      "docs/analysis/bun-1.4.5-runtime-relink-evidence.json"
+    ]
+  }
+}

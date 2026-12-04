@@ -1,13 +1,22 @@
 # `@salir/gbb-e2e-tests`
 
-End-to-end, real-vault, browser-fill, and security-canary verification harness for `grokbot-bitwarden` ([`09-test-plan.md`](../../docs/spec/09-test-plan.md), [`testing-strategy.md`](../../docs/architecture/testing-strategy.md)).
+End-to-end, real-vault, browser-fill, lifecycle-recovery, and security-canary verification harness for `grokbot-bitwarden` ([`09-test-plan.md`](../../docs/spec/09-test-plan.md), [`testing-strategy.md`](../../docs/architecture/testing-strategy.md)).
 
 ## Responsibilities
 
-1. **Real-Vault E2E Verification**: Exercises Bitwarden CLI (`bw`) and Agent Access flows against a disposable local self-hosted **Vaultwarden** container (`infra/compose.local.yaml`, `127.0.0.1:8088`) without touching any production Bitwarden vault.
-2. **Browser Fill & Isolation E2E (Flashwright)**: Drives Chromium against local HTTPS `login-lab` pages (`/simple`, `/two-step`, `/spa`, `/iframe-same`, `/iframe-cross`, `/redirect-offsite`, `/picker`, `/otp`, `/signup`, `/maxlen`) to validate `T-FIL-01..11` and `T-SEC-10`.
-3. **Security Hard-Gate Assertions (`T-SEC-01..19`)**: Runs canary credentials (`CNRY-<random>`) through full journeys and asserts zero secret leakage across tool results, logs, audit records, and transcripts.
-4. **CI/CD E2E Lane**: Executed in the main CI pyramid, with additional qualification for PRs labeled `run-e2e` and nightly via [`.github/workflows/e2e.yml`](../../.github/workflows/e2e.yml).
+1. **Canary & Security Regression Suite (`test/security-canary.e2e.test.ts`)**:
+   - **`T-SEC-01` Canary Password + TOTP Zero-Leak**: Runs distinct `CNRY-<random>` passwords and TOTP seeds (`JBSWY3DPEHPK3PXP` + computed 6-digit RFC 6238 code) via `FakeUserClient` + `ap-relay` + restricted Chromium MV3 `BrowserHost` / `Receiver` + `OpaqueController` + `LocalKeyAuthority` against `login-lab`, asserting zero canary occurrences across tool outputs, private IPC wire frames, CDP events, SQLite DB tables/files, and transcripts.
+   - **`T-SEC-06` Prompt-Injection Host-Mismatch Trap**: Exercises `login-lab`'s `/trap/prompt-injection` and cross-origin traps, proving `HOST_MISMATCH` rejection before any peer/UserClient request or browser input.
+   - **`SEC-11` Denial-Pause Rate Limiting**: Triggers five consecutive explicit `FakeUserClient` denials to verify `RATE_LIMITED` pause enforcement, bounded 600 s expiry, and owner `resumeRequests()`.
+   - **`SEC-2` `APPROVAL_POLICY_UNVERIFIED` Gate**: Verifies stock/cached/unverified approval profiles (`auto_approve_cached` / `fresh_approval_verified: false`) reject fail-closed with `APPROVAL_POLICY_UNVERIFIED` (`next_action: "use_secure_form"`) and zeroize returned secrets without dispatching fills.
+2. **Lifecycle & Recovery Suite (`test/lifecycle-recovery.e2e.test.ts`)**:
+   - **`T-EXP-04` MV3 Service Worker Suspension / Restart**: Forces real Chromium MV3 service worker termination/restart via CDP and verifies old epochs and old grants are fenced without reconstructing secrets from storage.
+   - **Polling Stop Conditions**: Verifies automatic and explicit status polling stops immediately on final approval, denial, revocation, or timeout.
+   - **Wrong Artifact / Epoch / Owner Rejection**: Verifies fail-closed rejection on hash/authority mismatch before browser launch and `401`/`403` on bad tokens, stale epochs, or foreign owners.
+   - **`T-FIL-10` Lost Fill Acknowledgment (`SUBMISSION_UNKNOWN`)**: Drops the fill receipt after browser submission and verifies `SUBMISSION_UNKNOWN` / `ask_user` persists across SQLite snapshot restoration without replay.
+   - **`T-SEC-10` / `T-SEC-15` Cleanup Quarantine**: Verifies unconfirmed target destruction keeps browser observations (`dom`, `screenshot`, `accessibility`) and generic browser input quarantined.
+3. **Real-Vault & Schema Smoke Checks (`test/e2e-smoke.test.ts`, `test/migrations.test.ts`)**: Exercises SQLite/D1 migrations and optional self-hosted **Vaultwarden** container health/config checks gated on `E2E_VAULTWARDEN_URL` (`infra/compose.local.yaml`, `127.0.0.1:8088`).
+4. **CI/CD E2E Lane**: Executed automatically on `main` pushes, PRs labeled `run-e2e`, and nightly via [`.github/workflows/e2e.yml`](../../.github/workflows/e2e.yml) with pinned Chrome for Testing (`setup-cft`). Disposable Vaultwarden stays local and is not a production Bitwarden vault.
 
 ## Architecture Overview (C4 Deployment / E2E Topology)
 
@@ -17,40 +26,52 @@ flowchart LR
   classDef sut fill:#438DD5,stroke:#2E6295,color:#FFFFFF
   classDef ext fill:#999999,stroke:#6B6B6B,color:#FFFFFF
 
-  subgraph E2E_NODE["E2E Harness: packages/e2e-tests (Bun Test + Flashwright)"]
-    SPEC["[Component] E2E & Outcome Specs\nCanary scan, Vaultwarden health, Flashwright journeys"]:::runner
+  subgraph E2E_NODE["E2E Harness: packages/e2e-tests (Bun Test + BrowserHost CDP)"]
+    SEC["[Component] security-canary.e2e.test.ts\nT-SEC-01, T-SEC-06, SEC-11, SEC-2"]:::runner
+    LIFE["[Component] lifecycle-recovery.e2e.test.ts\nT-EXP-04, T-FIL-10, T-SEC-10/15, stop polls"]:::runner
   end
 
   subgraph SUT["Local System Under Test (Zero Cloud Required)"]
-    COMMON["[Library] packages/common\nIDs, SecretBytes, Redaction"]:::sut
-    VW[("[Container] Vaultwarden Alpine\n127.0.0.1:8088 (infra/compose.local.yaml)")]:::ext
-    RELAY["[Planned] packages/ap-relay\nwrangler dev (Local Durable Objects)"]:::sut
-    FE["[Planned] packages/fill-executor\nLocalDevKms + Unix-Socket CDP"]:::sut
-    LAB["[Planned] packages/login-lab\nLocal HTTPS Test Site"]:::sut
+    COMMON["[Library] packages/common\nTOTP, Noise, SQLite Repo, Redaction"]:::sut
+    RELAY["[Worker] packages/ap-relay\nwrangler dev (Local Durable Objects)"]:::sut
+    CTRL["[Controller] packages/fill-executor\nOpaqueController + BrowserHost CDP"]:::sut
+    RCV["[Extension] packages/browser-receiver\nRestricted Chromium MV3 Receiver"]:::sut
+    AUTH["[Authority] packages/key-authority\nLocalKeyAuthority + Fill Witness"]:::sut
+    FUC["[Fixture] packages/fake-user-client\nCanary Vault + Approval Policy Modes"]:::sut
+    LAB["[Fixture] packages/login-lab\nLocal HTTP/HTTPS Sign-In & Trap Server"]:::sut
+    VW[("[Container] Vaultwarden Alpine\n127.0.0.1:8088 (E2E_VAULTWARDEN_URL)")]:::ext
   end
 
-  SPEC -->|"Imports invariants"| COMMON
-  SPEC -->|"HTTP /alive & bw CLI fixtures"| VW
-  SPEC -.->|"Protocol & replay tests"| RELAY
-  SPEC -.->|"Fill & canary assertions"| FE
-  SPEC -.->|"Flashwright browser checks"| LAB
+  SEC --> COMMON
+  LIFE --> COMMON
+  SEC --> CTRL
+  LIFE --> CTRL
+  CTRL --> RELAY
+  CTRL --> RCV
+  CTRL --> AUTH
+  RELAY --> FUC
+  RCV --> LAB
+  SEC -.->|"Gated on E2E_VAULTWARDEN_URL"| VW
 ```
 
 ## How We Test It
 
 ```bash
-# 1. Start the local self-hosted Vaultwarden E2E container (127.0.0.1:8088)
+# 1. Run the PR-11 E2E & security regression suite locally (no Docker required)
+bun test packages/e2e-tests
+
+# 2. Start the optional local self-hosted Vaultwarden E2E container (127.0.0.1:8088)
 mise run dev:e2e
 
-# 2. Run the full E2E suite (sets E2E_VAULTWARDEN_URL automatically)
-mise run test:e2e
+# 3. Run the full E2E suite including Vaultwarden checks (sets E2E_VAULTWARDEN_URL)
+bun run test:e2e
 
-# 3. Tear down the E2E container when finished
+# 4. Tear down the E2E container when finished
 mise run dev:down
 ```
 
-- During fast unit runs (`mise run test` / `bun test`), live-container tests gated on `E2E_VAULTWARDEN_URL` skip cleanly while pure invariant checks still run in `< 10 ms`.
-- In GitHub Actions, [`.github/workflows/e2e.yml`](../../.github/workflows/e2e.yml) starts Vaultwarden (`--wait`), runs `mise run test:e2e`, and tears containers down in `if: always()`.
+- During fast workspace verification (`bun run verify` / `bun test`), tests gated on `E2E_VAULTWARDEN_URL` skip cleanly while the full local BrowserHost/Chromium/Wrangler/FUC security and lifecycle tests execute end-to-end.
+- In GitHub Actions, [`.github/workflows/e2e.yml`](../../.github/workflows/e2e.yml) provisions pinned Chrome for Testing (`./.github/actions/setup-cft`), starts Vaultwarden (`--wait`), runs `bun run test:e2e`, and cleans up both containers and `CHROMIUM_FIXTURE_DIR` in `if: always()`.
 
 ## Test execution and timings
 

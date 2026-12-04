@@ -10,7 +10,16 @@ trailingComma = "all"
 sortImports = true
 sortPackageJson = true
 endOfLine = "lf"
-ignorePatterns = ["docs/**", ".agents/**", "secrets/**", ".inbox/**", ".secrets/**"]
+ignorePatterns = [
+  "docs/**",
+  ".agents/**",
+  "secrets/**",
+  ".inbox/**",
+  ".secrets/**",
+  "*.enc.json",
+  "**/*.enc.json",
+  ".env.*.enc.json",
+]
 
 [test]
 coverageThreshold = { lines = 0.85, functions = 0.85 }

@@ -126,3 +126,28 @@ Status: owner-selected product journey; proposed implementation/qualification. T
 | BSA-12 | Before an access mode is advertised as supported, the qualification SHALL bind supported browser/host/version, Bitwarden server/auth/KDF profile, license-approved dependencies and measured lifecycle/resource bounds to the exact artifact; unsupported profiles SHALL fail closed without weaker KDFs or a cloud-unlocking fallback. | AC-26.12 / T-BSA-12 |
 
 The five-second BSA-05 ceiling is a provisional design bound reused from the existing short-permit profile, not measured browser compatibility or a production SLA. Register heartbeat cadence and all byte/rate/deadline limits before runtime activation. A browser page acting as a Bitwarden UserClient remains an unqualified new approval surface; this does not assert an official Bitwarden consent API or amend the fresh-human gate. No standing-approval policy, feature flag or configuration is enabled here.
+
+## 4.6 User-side unlock boundary
+
+The owner webpage is the default source checked by the access decision. The local CLI becomes the long-term source only after the owner explicitly selects it; that selection fences the webpage first, and exactly one source stays authoritative. A retained record, an MCP token, or a reconnect does not hold a usable master password, vault key, released password, or TOTP seed, and cannot by itself start a Bitwarden release. A release proceeds only while a current user-side unlock proof is present. Hardware key, Google authentication, and Bitwarden Authenticator are reserved proof kinds at this same boundary. The product names them and refuses a live provider call; it does not implement those providers, protocols, SDKs, or checks. This boundary does not replace [BSA-01..12](#45-primary-browser-session-and-local-cli-access).
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| UL-01 | When a release is requested from a retained record, MCP token, or reconnect without a current user-side unlock proof, the Access Decision SHALL refuse it and SHALL NOT return a master password, vault key, released password, or TOTP seed. | AC-28.1 / T-UL-01 |
+| UL-02 | While the owner webpage is the authoritative source, an observed page close, vault lock, or unlock-proof withdrawal SHALL fence new releases immediately. | AC-28.2 / T-UL-02 |
+| UL-03 | When the webpage disappears without a close, lock, or withdrawal event, authority SHALL remain usable through five seconds after the last accepted proof and SHALL expire on the next millisecond. | AC-28.3 / T-UL-03 |
+| UL-04 | When a website login is already submitted, the Access Decision SHALL leave it submitted and SHALL NOT start another release for that login. | AC-28.4 / T-UL-04 |
+| UL-05 | When the owner explicitly selects the local CLI, the Access Decision SHALL fence the webpage before the CLI is authoritative. Closing the webpage afterward SHALL NOT withdraw that CLI. The CLI SHALL still refuse a release without its own current unlock proof, and exactly one source SHALL be authoritative. | AC-28.5 / T-UL-05 |
+| UL-06 | When a release requires or presents a hardware-key, Google-authentication, or Bitwarden Authenticator proof, the Access Decision SHALL refuse it without calling that provider. | AC-28.6 / T-UL-06 |
+
+## 4.7 Public npm packages and staging Workers
+
+The first public registry publication is three packages: `@salir/grokbot-bitwarden-mcp`, `@salir/grokbot-bitwarden-extension`, and `@salir/grokbot-bitwarden-cli`. GitHub Actions on a GitHub-hosted runner smoke-tests those tarballs and publishes them with OpenID Connect from `.github/workflows/npm-release.yml`. A maintainer authorizes that repository and workflow filename for each package name, with the environment left empty. The existing `@salir/grokbot-bitwarden` companion packer remains available and is not a substitute for those three names. Staging publication is the pair `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging`, from `bun run deploy:staging` on a maintainer machine and from `deploy.yml` on `main` when `environment` is `staging` and `dry_run` is false. Presence audience and controllers stay empty, MCP OAuth stays unset, and the Tail Worker stays detached. Production Workers are not that target. Draft `0.1.0-rc.N` proposals and `credential_provider_bitwarden` stay on their existing gates.
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| NPM-01 | When the companion package is built, its manifest SHALL name `@salir/grokbot-bitwarden`, omit `private`, use public registry access, and record `git+https://github.com/salir-se/grokbot-bitwarden.git`. The requested version SHALL match the repository manifest. | AC-29.1 / T-NPM-01 |
+| NPM-02 | When the staged tree contains a secret directory, a native controller binary, a private key, or a stored npm token assignment, the pack SHALL refuse publication. | AC-29.2 / T-NPM-02 |
+| NPM-03 | When the packed tarball is smoke-tested, the Track 2 plugin contract SHALL pass on that tarball before any registry publication. | AC-29.3 / T-NPM-03 |
+| NPM-04 | When the npm workflow runs, it SHALL verify the tagged source, accept only a stable `vX.Y.Z` tag, and publish the mcp, extension, and cli tarballs with `id-token: write` on `ubuntu-24.04` after the smoke step. Provenance SHALL be requested for a tag push. The workflow SHALL read no stored npm token. | AC-29.4 / T-NPM-04 |
+| NPM-05 | When staging Workers are published, the command SHALL deploy only `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging`, leave presence audience and controllers empty, and attach no Tail Worker. | AC-29.5 |

@@ -326,3 +326,24 @@ As an owner who needs access without keeping a webpage open, I want an explicitl
 - AC-27.2 Given an active CLI, When the webpage closes, Then the explicitly selected CLI source can remain available. Given temporary mode, the mere existence of a paired CLI cannot keep page-owned access alive.
 - AC-27.3 Given the CLI exits, its device sleeps, the vault locks, the network fails or access is revoked, When availability is checked or an effect is requested, Then live authority expires under BSA-05 and status is unavailable/suspended, not permanently authorized. Restart cannot revive old grants or approvals.
 - AC-27.4 Given an owner switches source modes, When transfer completes, Then exactly one fresh confirmed source generation is authoritative and stale page/CLI messages are refused; an interrupted transfer leaves no permissive fallback.
+
+## US-28 Control Bitwarden access from the owner webpage [M]
+
+As a Vault Owner, I control Grok Bot's access to Bitwarden from the owner webpage. Closing that page, locking the vault, or withdrawing my unlock proof stops new releases. If I explicitly choose the local CLI, that long-term source stays available after the page closes, and it still needs a current unlock from me. US-26 and US-27 remain the selected browser-session journey. Hardware key, Google authentication, and Bitwarden Authenticator are reserved names only.
+
+- AC-28.1 Given only a retained connection record, an MCP token, or a reconnect, When a Bitwarden release is requested, Then it is refused and the decision returns no master password, vault key, released password, or TOTP seed.
+- AC-28.2 Given the owner webpage is the only authoritative source, When the page closes, the vault locks, or the unlock proof is withdrawn, Then new releases fence immediately.
+- AC-28.3 Given the webpage vanishes without a close, lock, or withdrawal event, When the last accepted proof is five seconds old, Then a release is still allowed. When that proof is older than five seconds, Then authority is expired.
+- AC-28.4 Given a website login that is already submitted, When another release is requested for it, Then the login stays submitted and no new release starts.
+- AC-28.5 Given the owner explicitly selects the local CLI, When the webpage then closes, Then the CLI remains the only authoritative source. Without its own current unlock proof, the CLI still cannot release. A state with two authoritative sources is refused.
+- AC-28.6 Given a required or presented hardware-key, Google-authentication, or Bitwarden Authenticator proof, When a release is requested, Then the decision refuses it and does not call that provider.
+
+## US-29 Publish the public Track 2 companion with npm trusted publishing [M]
+
+As a maintainer, I publish three public packages from smoke-tested tarballs: `@salir/grokbot-bitwarden-mcp`, `@salir/grokbot-bitwarden-extension`, and `@salir/grokbot-bitwarden-cli`. GitHub Actions authenticates with OpenID Connect for the workflow `.github/workflows/npm-release.yml`. The mcp package carries the public plugin bundle and a non-secret companion descriptor. The extension package is Manifest V3. The cli prints its published version. Draft `0.1.0-rc.N` proposals stay on the candidate workflow. Native provider activation stays on its existing gate.
+
+- AC-29.1 Given the companion version matches the repository manifest, When the package is built, Then its manifest is public, names `@salir/grokbot-bitwarden`, and records `git+https://github.com/salir-se/grokbot-bitwarden.git`.
+- AC-29.2 Given the staged tree contains a secret directory, a native controller binary, or a private key, When the package is built, Then publication is refused.
+- AC-29.3 Given a packed tarball, When smoke runs, Then the plugin contract passes on that tarball before registry publication.
+- AC-29.4 Given the npm workflow, When it is reviewed, Then the publish job has `id-token: write`, runs on `ubuntu-24.04` after verify and smoke, and accepts only a stable `vX.Y.Z` tag. Provenance is requested on a tag push. The job reads no stored npm token. It publishes the mcp, extension, and cli tarballs.
+- AC-29.5 Given a local staging publish, When `bun run deploy:staging` runs, Then it deploys only `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging`, leaves presence audience and controllers empty, and does not attach the Tail Worker. The CI job `.github/workflows/deploy.yml` is the same pair from `main` with `environment=staging` and `dry_run=false`.

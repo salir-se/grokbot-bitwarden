@@ -1,0 +1,3 @@
+# Default environment — local dev runs against staging (salir.one).
+# Override with MISE_ENV=production or mise -E production to use salir.se.
+env = ["staging"]

@@ -1,0 +1,365 @@
+#!/usr/bin/env bun
+/**
+ * Assembles the three public npm packages: mcp, browser extension, and cli.
+ * Packing runs from the CLI or from assemblePublicPackages. Importing this
+ * file does not pack.
+ */
+
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import vm from "node:vm";
+
+import {
+  findDisallowedTarballEntries,
+  findProtectedTarballPaths,
+  findSensitivePackageText,
+  listPackageFiles,
+  normalizeVersion,
+  NPM_PUBLIC_REGISTRY,
+  NPM_REPOSITORY_URL,
+} from "./build-npm-package.ts";
+import { validatePluginBundle } from "./check-plugin-bundle.ts";
+
+export const PUBLIC_PACKAGE_NAMES = [
+  "@salir/grokbot-bitwarden-mcp",
+  "@salir/grokbot-bitwarden-extension",
+  "@salir/grokbot-bitwarden-cli",
+] as const;
+
+export type PublicPackageKind = "mcp" | "extension" | "cli";
+
+export interface PublicPackageSpec {
+  kind: PublicPackageKind;
+  name: (typeof PUBLIC_PACKAGE_NAMES)[number];
+}
+
+export const PUBLIC_PACKAGES: readonly PublicPackageSpec[] = [
+  { kind: "mcp", name: "@salir/grokbot-bitwarden-mcp" },
+  { kind: "extension", name: "@salir/grokbot-bitwarden-extension" },
+  { kind: "cli", name: "@salir/grokbot-bitwarden-cli" },
+];
+
+export interface AssembledPublicPackage {
+  kind: PublicPackageKind;
+  name: string;
+  packageDir: string;
+  tarball: string;
+}
+
+export interface AssemblePublicPackagesOptions {
+  version: string;
+  repoRoot?: string;
+  stageRoot?: string;
+}
+
+export interface PublicPackageSmoke {
+  kind: PublicPackageKind;
+  name: string;
+  version: string;
+  reads: readonly unknown[];
+}
+
+const TEXT_EXTENSIONS = new Set([".json", ".md", ".txt", ".js", ""]);
+
+function readRootVersion(repoRoot: string): string {
+  const parsed = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
+    version?: unknown;
+  };
+  if (typeof parsed.version !== "string") throw new Error("package.json has no version");
+  return parsed.version;
+}
+
+function publicManifest(spec: PublicPackageSpec, version: string): Record<string, unknown> {
+  const base = {
+    name: spec.name,
+    version,
+    description:
+      spec.kind === "mcp"
+        ? "Non-secret Bitwarden MCP companion for Grok Bot and Cursor."
+        : spec.kind === "extension"
+          ? "Non-secret Manifest V3 browser companion. It does not read vault data."
+          : "Public command that prints the published grokbot-bitwarden cli version.",
+    type: "module",
+    license: "Apache-2.0",
+    repository: { type: "git", url: NPM_REPOSITORY_URL },
+    publishConfig: { registry: NPM_PUBLIC_REGISTRY, access: "public" },
+  };
+
+  if (spec.kind === "cli") {
+    return {
+      ...base,
+      bin: { "grokbot-bitwarden": "./bin/grokbot-bitwarden.js" },
+      files: ["bin", "README.md", "LICENSE"],
+    };
+  }
+
+  if (spec.kind === "extension") {
+    return {
+      ...base,
+      files: ["manifest.json", "background.js", "README.md", "LICENSE"],
+    };
+  }
+
+  return {
+    ...base,
+    exports: { ".": "./index.js" },
+    files: [".cursor-plugin", "assets", "skills", "mcp.json", "index.js", "README.md", "LICENSE"],
+  };
+}
+
+function copyPackageSources(
+  spec: PublicPackageSpec,
+  repoRoot: string,
+  packageDir: string,
+  version: string,
+): void {
+  const license = join(repoRoot, "LICENSE");
+  if (!existsSync(license)) throw new Error("LICENSE is missing");
+
+  if (spec.kind === "mcp") {
+    const pluginDir = join(repoRoot, "plugins/grok-bitwarden");
+    execFileSync("cp", ["-a", `${pluginDir}/.`, packageDir]);
+    execFileSync("cp", [
+      "-a",
+      join(repoRoot, "packages/mcp-plugin/companion/index.js"),
+      packageDir,
+    ]);
+  } else if (spec.kind === "extension") {
+    const extensionDir = join(repoRoot, "packages/browser-receiver/extension");
+    const manifest = JSON.parse(readFileSync(join(extensionDir, "manifest.json"), "utf8")) as {
+      version?: string;
+    };
+    manifest.version = version;
+    writeFileSync(join(packageDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    execFileSync("cp", ["-a", join(extensionDir, "background.js"), packageDir]);
+    writeFileSync(
+      join(packageDir, "README.md"),
+      "# Grokbot Bitwarden extension\n\nManifest V3 package. The service worker does not read vault data.\n",
+    );
+  } else {
+    const binDir = join(packageDir, "bin");
+    mkdirSync(binDir, { recursive: true });
+    execFileSync("cp", [
+      "-a",
+      join(repoRoot, "packaging/public-cli/bin/grokbot-bitwarden.js"),
+      join(binDir, "grokbot-bitwarden.js"),
+    ]);
+    execFileSync("cp", ["-a", join(repoRoot, "packaging/public-cli/README.md"), packageDir]);
+  }
+
+  execFileSync("cp", ["-a", license, join(packageDir, "LICENSE")]);
+  writeFileSync(
+    join(packageDir, "package.json"),
+    `${JSON.stringify(publicManifest(spec, version), null, 2)}\n`,
+  );
+}
+
+function assertPackageTree(packageDir: string): string[] {
+  const files = listPackageFiles(packageDir);
+  const problems = [
+    ...findProtectedTarballPaths(files).map((file) => `protected content path shipped: ${file}`),
+    ...findDisallowedTarballEntries(files).map((file) => `disallowed package entry: ${file}`),
+  ];
+  const sensitive = findSensitivePackageText(
+    files
+      .filter((file) => {
+        const dot = file.lastIndexOf(".");
+        const extension = dot >= 0 ? file.slice(dot).toLowerCase() : "";
+        return TEXT_EXTENSIONS.has(extension) || file === "LICENSE";
+      })
+      .map((file) => ({ path: file, text: readFileSync(join(packageDir, file), "utf8") })),
+  ).map((file) => `sensitive package text: ${file}`);
+  const all = [...problems, ...sensitive];
+  if (all.length > 0) throw new Error(all.join(", "));
+  return files;
+}
+
+function packDirectory(packageDir: string): string {
+  const packedName =
+    execFileSync("bun", ["pm", "pack", "--quiet"], {
+      cwd: packageDir,
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n")
+      .at(-1) ?? "";
+  const tarball = packedName.startsWith("/") ? packedName : join(packageDir, packedName);
+  if (!packedName || !existsSync(tarball)) throw new Error("bun pm pack did not produce a tarball");
+  return tarball;
+}
+
+/** Packs mcp, the browser extension, and the cli at the repository version. */
+export async function assemblePublicPackages(
+  options: AssemblePublicPackagesOptions,
+): Promise<AssembledPublicPackage[]> {
+  const version = normalizeVersion(options.version);
+  const repoRoot = options.repoRoot ?? resolve(import.meta.dir, "..");
+  const rootVersion = readRootVersion(repoRoot);
+  if (rootVersion !== version) {
+    throw new Error(`Requested version ${version} does not match package.json (${rootVersion})`);
+  }
+
+  const stageRoot = options.stageRoot ?? join(repoRoot, ".output/public-npm");
+  rmSync(stageRoot, { recursive: true, force: true });
+  const packed: AssembledPublicPackage[] = [];
+
+  for (const spec of PUBLIC_PACKAGES) {
+    const packageDir = join(stageRoot, spec.kind, "package");
+    mkdirSync(packageDir, { recursive: true });
+    copyPackageSources(spec, repoRoot, packageDir, version);
+    assertPackageTree(packageDir);
+    if (spec.kind === "mcp") {
+      const plugin = await validatePluginBundle(packageDir, { expectedVersion: version });
+      if (!plugin.ok) {
+        throw new Error(
+          `plugin contract failed: ${plugin.issues.map((issue) => issue.code).join(", ")}`,
+        );
+      }
+    }
+    packed.push({
+      kind: spec.kind,
+      name: spec.name,
+      packageDir,
+      tarball: packDirectory(packageDir),
+    });
+  }
+
+  return packed;
+}
+
+function loadExtensionWorker(source: string): { loaded: true; manifestVersion: 3 } {
+  if (/\b(?:module|require)\b/.test(source)) {
+    throw new Error("extension service worker references a Node loader");
+  }
+  const sandbox: Record<string, unknown> = { window: {} };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(source, sandbox, { timeout: 1_000 });
+  const loaded = sandbox.__gbbExtension as { secretHandling?: string } | undefined;
+  if (!loaded || loaded.secretHandling !== "none") {
+    throw new Error("extension service worker did not publish a non-secret descriptor");
+  }
+  return { loaded: true, manifestVersion: 3 };
+}
+
+function runCli(packageDir: string): string {
+  const bin = join(packageDir, "bin", "grokbot-bitwarden.js");
+  const child = Bun.spawnSync(["bun", bin], { stdout: "pipe", stderr: "pipe" });
+  if (child.exitCode !== 0) throw new Error("cli exited non-zero");
+  return new TextDecoder().decode(child.stdout);
+}
+
+/** Extracts one public tarball and reads its consumer-facing output twice. */
+export async function smokePublicPackage(tarball: string): Promise<PublicPackageSmoke> {
+  if (!existsSync(tarball)) throw new Error(`tarball not found: ${tarball}`);
+  const dest = await mkdtemp(join(tmpdir(), "gbb-public-npm-"));
+  try {
+    execFileSync("tar", ["-xzf", tarball, "-C", dest], { stdio: "ignore" });
+    const packageDir = existsSync(join(dest, "package", "package.json"))
+      ? join(dest, "package")
+      : dest;
+    const manifest = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")) as {
+      name?: string;
+      version?: string;
+      private?: unknown;
+    };
+    assertPackageTree(packageDir);
+    const spec = PUBLIC_PACKAGES.find((entry) => entry.name === manifest.name);
+    if (!spec || manifest.private !== undefined || typeof manifest.version !== "string") {
+      throw new Error("public package manifest was not one of the three publishable names");
+    }
+
+    if (spec.kind === "cli") {
+      const first = runCli(packageDir);
+      const second = runCli(packageDir);
+      if (first !== second || !first.includes(manifest.version)) {
+        throw new Error("cli stdout was not stable or did not include its version");
+      }
+      return {
+        kind: spec.kind,
+        name: spec.name,
+        version: manifest.version,
+        reads: [first, second],
+      };
+    }
+
+    if (spec.kind === "mcp") {
+      const imported = (await import(pathToFileURL(join(packageDir, "index.js")).href)) as {
+        mcpCompanionDescriptor: () => { kind: string; secretHandling: string; name: string };
+      };
+      const first = imported.mcpCompanionDescriptor();
+      const second = imported.mcpCompanionDescriptor();
+      if (JSON.stringify(first) !== JSON.stringify(second) || first.secretHandling !== "none") {
+        throw new Error("mcp descriptor was not a stable non-secret companion");
+      }
+      return {
+        kind: spec.kind,
+        name: spec.name,
+        version: manifest.version,
+        reads: [first, second],
+      };
+    }
+
+    const extensionManifest = JSON.parse(
+      readFileSync(join(packageDir, "manifest.json"), "utf8"),
+    ) as {
+      manifest_version?: number;
+      background?: { service_worker?: string };
+    };
+    if (
+      extensionManifest.manifest_version !== 3 ||
+      extensionManifest.background?.service_worker !== "background.js"
+    ) {
+      throw new Error("extension package is not Manifest V3");
+    }
+    const source = readFileSync(join(packageDir, "background.js"), "utf8");
+    return {
+      kind: spec.kind,
+      name: spec.name,
+      version: manifest.version,
+      reads: [loadExtensionWorker(source), loadExtensionWorker(source)],
+    };
+  } finally {
+    await rm(dest, { recursive: true, force: true });
+  }
+}
+
+/** CLI entry. `build` packs the three packages. `smoke` checks the packed tarballs. */
+export async function runPublicPackagesCli(
+  argv: readonly string[],
+  repoRoot = resolve(import.meta.dir, ".."),
+  report: (message: string) => void = console.error,
+): Promise<number> {
+  try {
+    const command = argv[0];
+    const versionFlag = argv.indexOf("--version");
+    const version = versionFlag >= 0 ? (argv[versionFlag + 1] ?? "") : readRootVersion(repoRoot);
+    if (command === "build") {
+      const packed = await assemblePublicPackages({ version, repoRoot });
+      for (const entry of packed) console.log(`[public-package] ${entry.tarball}`);
+      return 0;
+    }
+    if (command === "smoke") {
+      const stageRoot = join(repoRoot, ".output/public-npm");
+      for (const spec of PUBLIC_PACKAGES) {
+        const packageDir = join(stageRoot, spec.kind, "package");
+        const file = spec.name.replace("@", "").replace("/", "-");
+        const tarball = join(packageDir, `${file}-${normalizeVersion(version)}.tgz`);
+        const smoked = await smokePublicPackage(tarball);
+        console.log(`[public-smoke] ${smoked.name}@${smoked.version}`);
+      }
+      return 0;
+    }
+    throw new Error("Usage: public-packages.ts <build|smoke> --version <X.Y.Z>");
+  } catch (error) {
+    report(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+}
+
+if (import.meta.main) {
+  process.exitCode = await runPublicPackagesCli(process.argv.slice(2));
+}

@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "schema": "grokbot-bitwarden/slo-burn-rate/v1",
+  "rules": [
+    {
+      "id": "SLO-RELAY-AUTH-AVAILABILITY-BURN",
+      "name": "ap-relay Auth & Availability Error Budget Burn",
+      "requirement": "NFR-5",
+      "severity": "page",
+      "runbook": "docs/runbooks/RB-RELAY-01.md",
+      "signal": {
+        "service": "ap-relay",
+        "events": ["relay_auth_failed", "relay_auth_deadline_checked", "worker_invocation_failed"],
+        "error_codes": ["RELAY_UNAVAILABLE", "PROTOCOL_ERROR", "INTERNAL"],
+        "outcome_field": "outcome"
+      },
+      "slo": {
+        "target": 0.999,
+        "error_budget_window": "30d",
+        "windows": [
+          { "burn_rate": 14.4, "short_window": "5m", "long_window": "1h" },
+          { "burn_rate": 6.0, "short_window": "30m", "long_window": "6h" }
+        ]
+      }
+    },
+    {
+      "id": "SLO-FILL-CREDENTIAL-BURN",
+      "name": "FillCredential Latency & Error Budget Burn",
+      "requirement": "NFR-2",
+      "severity": "page",
+      "runbook": "docs/runbooks/RB-DESYNC-01.md",
+      "signal": {
+        "service": "fill-executor",
+        "events": ["fill_credential_completed", "fill_credential_failed"],
+        "error_codes": [
+          "FILL_FAILED",
+          "SUBMISSION_UNKNOWN",
+          "HOST_MISMATCH",
+          "GRANT_GONE",
+          "INTERNAL"
+        ],
+        "latency_field": "latency_ms",
+        "p95_target_ms": 4000,
+        "hard_timeout_ms": 15000
+      },
+      "slo": {
+        "target": 0.995,
+        "error_budget_window": "30d",
+        "windows": [
+          { "burn_rate": 14.4, "short_window": "5m", "long_window": "1h" },
+          { "burn_rate": 6.0, "short_window": "30m", "long_window": "6h" }
+        ]
+      }
+    },
+    {
+      "id": "SLO-STATUS-LATENCY-BURN",
+      "name": "Provider Status Latency Burn",
+      "requirement": "NFR-3",
+      "severity": "ticket",
+      "runbook": "docs/runbooks/RB-RELAY-01.md",
+      "signal": {
+        "service": "mcp-plugin",
+        "events": ["provider_status_checked"],
+        "error_codes": ["SOURCE_UNAVAILABLE", "RELAY_UNAVAILABLE"],
+        "latency_field": "latency_ms",
+        "p95_target_ms": 300
+      },
+      "slo": {
+        "target": 0.999,
+        "error_budget_window": "30d",
+        "windows": [
+          { "burn_rate": 6.0, "short_window": "30m", "long_window": "6h" },
+          { "burn_rate": 2.0, "short_window": "2h", "long_window": "24h" }
+        ]
+      }
+    },
+    {
+      "id": "SLO-HEARTBEAT-LOSS-BURN",
+      "name": "Peer Heartbeat & Presence Loss Burn",
+      "requirement": "NFR-5, NFR-9",
+      "severity": "page",
+      "runbook": "docs/runbooks/RB-RELAY-01.md",
+      "signal": {
+        "service": "ap-relay",
+        "events": ["peer_heartbeat_missed"],
+        "error_codes": ["USER_CLIENT_OFFLINE", "RELAY_UNAVAILABLE"]
+      },
+      "slo": {
+        "target": 0.995,
+        "error_budget_window": "30d",
+        "windows": [
+          { "burn_rate": 14.4, "short_window": "5m", "long_window": "1h" },
+          { "burn_rate": 3.0, "short_window": "1h", "long_window": "12h" }
+        ]
+      }
+    },
+    {
+      "id": "ALERT-REVOKE-SPIKE",
+      "name": "Connection Revocation Spike",
+      "requirement": "FR-14",
+      "severity": "page",
+      "runbook": "docs/runbooks/RB-KILL-01.md",
+      "signal": {
+        "service": "ap-relay",
+        "events": ["connection_revoked"],
+        "error_codes": ["CONNECTION_REVOKED", "PAIRING_FAILED"]
+      },
+      "threshold": {
+        "condition": "rate_spike",
+        "window": "10m",
+        "min_events": 10
+      }
+    },
+    {
+      "id": "ALERT-CANARY-SCRUBBER-HIT",
+      "name": "SEC-12 Canary or Leaked Token Scrubber Hit",
+      "requirement": "SEC-12",
+      "severity": "page",
+      "immediate_page": true,
+      "runbook": "docs/runbooks/RB-CANARY-01.md",
+      "signal": {
+        "service": "ap-relay",
+        "events": ["canary_scrubber_triggered"],
+        "error_codes": ["PROTOCOL_ERROR", "LEAKED_TOKEN_REJECTED"],
+        "drop_reasons": ["tail_scrubber_redaction", "tail_exception_redacted"]
+      },
+      "threshold": {
+        "condition": "count >= 1",
+        "window": "1m"
+      }
+    },
+    {
+      "id": "ALERT-DISCONNECT-CLEANUP-MISS",
+      "name": "Disconnect 5s Cleanup Deadline Missed",
+      "requirement": "FR-13",
+      "severity": "page",
+      "runbook": "docs/runbooks/RB-KILL-01.md",
+      "signal": {
+        "service": "fill-executor",
+        "events": ["disconnect_cleanup_missed"],
+        "error_codes": ["CONNECTION_REVOKED", "INTERNAL"],
+        "latency_field": "latency_ms",
+        "deadline_ms": 5000
+      },
+      "threshold": {
+        "condition": "count >= 1",
+        "window": "5m"
+      }
+    },
+    {
+      "id": "ALERT-RETENTION-CRON-FAILURE",
+      "name": "ap-relay Daily Retention Cron Failure",
+      "requirement": "NFR-9, ADR-013",
+      "severity": "page",
+      "runbook": "docs/runbooks/RB-RELAY-01.md",
+      "signal": {
+        "service": "ap-relay",
+        "events": ["relay_retention_failed"],
+        "error_codes": ["INTERNAL"]
+      },
+      "threshold": {
+        "condition": "count >= 1",
+        "window": "15m"
+      }
+    },
+    {
+      "id": "ALERT-RETENTION-CRON-SILENCE",
+      "name": "ap-relay Daily Retention Cron Silence",
+      "requirement": "NFR-9, ADR-013",
+      "severity": "page",
+      "runbook": "docs/runbooks/RB-RELAY-01.md",
+      "signal": {
+        "service": "ap-relay",
+        "events": ["relay_retention_completed"],
+        "absence_window": "26h"
+      },
+      "threshold": {
+        "condition": "absence == 0",
+        "window": "26h"
+      }
+    },
+    {
+      "id": "ALERT-PROTOCOL-REPLAY-OR-UNKNOWN-DROP",
+      "name": "Noise Replay or Unknown Protocol Message Drop",
+      "requirement": "NFR-11, T-SEC-04",
+      "severity": "ticket",
+      "runbook": "docs/runbooks/RB-DESYNC-01.md",
+      "signal": {
+        "service": "ap-relay",
+        "events": ["protocol_unknown_message_dropped", "noise_replay_dropped"],
+        "error_codes": ["PROTOCOL_ERROR"]
+      },
+      "threshold": {
+        "condition": "count >= 25",
+        "window": "15m"
+      }
+    },
+    {
+      "id": "ALERT-KMS-DEK-FAILURE",
+      "name": "KMS Envelope Key Unwrap or Authority Failure",
+      "requirement": "SEC-4, ADR-003",
+      "severity": "page",
+      "runbook": "docs/runbooks/RB-KMS-01.md",
+      "signal": {
+        "service": "key-authority",
+        "events": ["worker_exception", "fill_credential_failed"],
+        "error_codes": ["INTERNAL", "CONNECTION_REVOKED"]
+      },
+      "threshold": {
+        "condition": "count >= 3",
+        "window": "5m"
+      }
+    }
+  ]
+}

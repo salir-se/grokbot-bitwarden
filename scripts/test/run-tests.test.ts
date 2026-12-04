@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import { parseRuntimeConfig } from "../../packages/common/src/config.ts";
 import {
   collectTestOutput,
   parseTestResults,
@@ -21,8 +22,13 @@ test("operator deployment profiles cannot redirect local test qualification", ()
 
   // When: the suite launcher prepares the child environment.
   const environment = testEnvironment(inherited);
+  const configuration = parseRuntimeConfig(environment);
 
-  // Then: local CI configuration overrides the operator profile and preserves the owned fixture.
+  // Then: the canonical parser accepts local CI qualification and preserves the owned fixture.
+  expect(configuration).toMatchObject({
+    ok: true,
+    value: { appEnv: "ci", configProfile: "local", grokbotEnv: "development" },
+  });
   expect(environment).toMatchObject({
     APP_ENV: "ci",
     CONFIG_PROFILE: "local",
