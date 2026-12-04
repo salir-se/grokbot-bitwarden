@@ -8,7 +8,15 @@
 
 import { authenticateMcpRequest, buildProtectedResourceMetadata } from "./auth.ts";
 import type { McpPluginEnv } from "./metadata-port.ts";
-import { PAIRING_CLIENT_HEADER, PAIRING_ORIGIN, type PairingAttemptView } from "./pairing-room.ts";
+import {
+  PAIRING_CLIENT_HEADER,
+  PAIRING_INTERNAL_HEADER,
+  PAIRING_ORIGIN,
+  PAIRING_SESSION_STATES,
+  type PairingAttemptView,
+  type PairingSessionPort,
+  type PairingSessionState,
+} from "./pairing-room.ts";
 import {
   buildAuthErrorResponse,
   handleMcpPostRequest,
@@ -76,6 +84,18 @@ export type {
   TrustedNativeContext,
 } from "./metadata-port.ts";
 export {
+  CONFIRMATION_TTL_MS,
+  MAX_CONFIRMATION_ATTEMPTS,
+  PAIRING_CLIENT_HEADER,
+  PAIRING_INTERNAL_HEADER,
+  PAIRING_SESSION_STATES,
+} from "./pairing-room.ts";
+export type {
+  PairingAttemptView,
+  PairingSessionPort,
+  PairingSessionState,
+} from "./pairing-room.ts";
+export {
   buildAuthErrorResponse,
   handleMcpPostRequest,
   isValidJsonRpcId,
@@ -97,6 +117,7 @@ export {
   AUTHENTICATED_MCP_TOOLS,
   buildToolErrorResult,
   executeAuthenticatedToolCall,
+  executePairingToolCall,
   executeToolCall,
   getRequiredScopeForTool,
   isForbiddenNativeToolName,
@@ -154,12 +175,52 @@ export function fetchPairing(request: Request, env?: McpPluginEnv): Promise<Resp
       ),
     );
   }
-  // Only the address Cloudflare reports may reach the link limiter. A value the client put in
-  // the internal header is replaced, so a forged one cannot buy extra pairing links.
+  // Only the address Cloudflare reports may reach the link limiter, and the internal header
+  // never survives the hop: a client that set it must not be able to issue an internal
+  // command to the room, because the room answers those only to the Worker itself.
   const headers = new Headers(request.headers);
   headers.set(PAIRING_CLIENT_HEADER, request.headers.get("cf-connecting-ip")?.trim() ?? "");
+  headers.delete(PAIRING_INTERNAL_HEADER);
   const forwarded = new Request(request, { headers });
   return sessions.get(sessions.idFromName(PAIRING_NAMESPACE_NAME) as never).fetch(forwarded);
+}
+
+/**
+ * The Worker's own way into the room's binding ceremony. Every call carries the internal
+ * header over a request a public client can never construct, because `fetchPairing` strips
+ * that header from anything that arrives from outside.
+ */
+function pairingSessionPort(env?: McpPluginEnv): PairingSessionPort | null {
+  const sessions = env?.PAIRING_SESSIONS;
+  if (!sessions) return null;
+  const room = () => sessions.get(sessions.idFromName(PAIRING_NAMESPACE_NAME) as never);
+  const command = async (path: string, body: unknown): Promise<Record<string, unknown> | null> => {
+    const response = await room().fetch(
+      new Request(`${PAIRING_ORIGIN}${path}`, {
+        method: "POST",
+        headers: { [PAIRING_INTERNAL_HEADER]: "1" },
+        body: JSON.stringify(body),
+      }),
+    );
+    if (!response.ok) return null;
+    return (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  };
+  return {
+    async confirm({ connection, code }) {
+      const payload = await command("/pair/internal/confirm", { connection, code });
+      return { bound: payload?.bound === true };
+    },
+    async status(connection) {
+      const payload = await command("/pair/internal/status", { connection });
+      const state = payload?.state;
+      return {
+        state:
+          typeof state === "string" && PAIRING_SESSION_STATES.has(state)
+            ? (state as PairingSessionState)
+            : "unknown",
+      };
+    },
+  };
 }
 
 async function createPairingAttempt(
@@ -345,6 +406,7 @@ export default {
 
         return await handleMcpPostRequest(request, env, {
           createPairingAttempt: () => createPairingAttempt(request, env),
+          pairingSession: pairingSessionPort(env),
         });
       }
 

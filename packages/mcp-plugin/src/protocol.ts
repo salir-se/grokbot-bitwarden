@@ -2,9 +2,10 @@ import { redactLeakedTokens } from "@salir/gbb-common";
 
 import { type AuthContext, authenticateMcpRequest, buildWwwAuthenticateHeader } from "./auth.ts";
 import type { IdempotencyStore, McpPluginEnv } from "./metadata-port.ts";
-import type { PairingAttemptView } from "./pairing-room.ts";
+import type { PairingAttemptView, PairingSessionPort } from "./pairing-room.ts";
 import {
   executeAuthenticatedToolCall,
+  executePairingToolCall,
   executeToolCall,
   getRequiredScopeForTool,
   isForbiddenNativeToolName,
@@ -211,6 +212,7 @@ async function handleToolsCall(
     readonly idempotencyStore?: IdempotencyStore | null;
     readonly nowSeconds?: () => number;
     readonly createPairingAttempt?: () => Promise<PairingAttemptView | null>;
+    readonly pairingSession?: PairingSessionPort | null;
   } = {},
 ): Promise<Response> {
   if (!isPlainObject(params) || typeof params.name !== "string" || params.name.length === 0) {
@@ -335,6 +337,27 @@ async function handleToolsCall(
     return buildResultResponse(id, outcome.result, connectCardActive);
   }
 
+  if (params.name === "bitwarden_pairing_confirm" || params.name === "bitwarden_pairing_status") {
+    const outcome = await executePairingToolCall(params.name, rawArgs, {
+      ...(options.pairingSession !== undefined ? { pairingSession: options.pairingSession } : {}),
+    });
+    if (!outcome.ok) {
+      return buildErrorResponse(
+        id,
+        {
+          code: JSON_RPC_INVALID_PARAMS,
+          message: outcome.message,
+          ...(outcome.matchedKinds !== undefined
+            ? { data: { code: outcome.code, matchedKinds: outcome.matchedKinds } }
+            : {}),
+        },
+        200,
+        true,
+      );
+    }
+    return buildResultResponse(id, outcome.result, connectCardActive);
+  }
+
   const pairingAttempt =
     params.name === "bitwarden_pairing_guide" && options.createPairingAttempt
       ? await options.createPairingAttempt()
@@ -402,6 +425,7 @@ export interface HandleMcpOptions {
   readonly nowSeconds?: () => number;
   readonly overrideAuthContext?: AuthContext | null;
   readonly createPairingAttempt?: () => Promise<PairingAttemptView | null>;
+  readonly pairingSession?: PairingSessionPort | null;
 }
 
 export async function handleMcpPostRequest(

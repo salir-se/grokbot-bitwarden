@@ -32,12 +32,14 @@ async function postJsonRpc(
 }
 
 describe("MCP tool schema, annotations, protocol negotiation & error contracts", () => {
-  test("all 6 tools declare title, annotations, additionalProperties: false, maxLength, and canonical vocabulary", () => {
+  test("all 8 tools declare title, annotations, additionalProperties: false, maxLength, and canonical vocabulary", () => {
     // Given: the full public and authenticated MCP tool catalog
-    expect(PUBLIC_MCP_TOOLS).toHaveLength(3);
+    expect(PUBLIC_MCP_TOOLS).toHaveLength(5);
     expect(AUTHENTICATED_MCP_TOOLS).toHaveLength(3);
-    expect(MCP_TOOLS).toHaveLength(6);
+    expect(MCP_TOOLS).toHaveLength(8);
 
+    const manualTools = new Set(["bitwarden_cancel_metadata_wait", "bitwarden_pairing_confirm"]);
+    const oneShotTools = new Set(["bitwarden_pairing_confirm"]);
     for (const tool of MCP_TOOLS) {
       // When: inspecting each tool's metadata and JSON schema
       // Then: it declares title, description, annotations, and strict object schema bounds
@@ -50,9 +52,9 @@ describe("MCP tool schema, annotations, protocol negotiation & error contracts",
 
       expect(typeof tool.annotations.destructiveHint).toBe("boolean");
       expect(tool.annotations.destructiveHint).toBe(false);
-      expect(tool.annotations.idempotentHint).toBe(true);
+      expect(tool.annotations.idempotentHint).toBe(!oneShotTools.has(tool.name));
       expect(tool.annotations.openWorldHint).toBe(false);
-      expect(tool.annotations.readOnlyHint).toBe(tool.name !== "bitwarden_cancel_metadata_wait");
+      expect(tool.annotations.readOnlyHint).toBe(!manualTools.has(tool.name));
 
       for (const [, prop] of Object.entries(tool.inputSchema.properties)) {
         if (prop.type === "string") {
