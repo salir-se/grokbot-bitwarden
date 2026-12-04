@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   ACCESS_PAGE_HEADERS,
+  ACCESS_PAGE_KDF_WORKER_SCRIPT,
   ACCESS_PAGE_SCRIPT,
   ACCESS_PAGE_STYLE,
   accessPage,
@@ -18,6 +19,7 @@ describe("anonymous access page", () => {
 
     // Then: it states anonymous session-secret mode, has no passkey, and offers the handoff code
     expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
     for (const text of [
       "anonymous session-secret mode",
       "passkey is not available",
@@ -32,11 +34,9 @@ describe("anonymous access page", () => {
     }
     expect(body).not.toContain("indexedDB");
 
-    // And: the binding ceremony has its own section with an unlocked-unavailable notice,
-    // an Approve button that starts hidden, a Show a new code button for the waiting
-    // state, and a Disconnect button
+    // And: the binding ceremony has its own section with an Approve button that starts
+    // hidden, a Show a new code button for the waiting state, and a Disconnect button
     expect(body).toContain('id="binding"');
-    expect(body).toContain("Bitwarden unlock is not available yet");
     expect(body).toContain('<button id="approve" type="button" hidden>Approve Grok Bot</button>');
     expect(body).toContain('<button id="renew" type="button" hidden>Show a new code</button>');
     expect(body).toContain('<button id="disconnect" type="button">Disconnect</button>');
@@ -60,41 +60,68 @@ describe("anonymous access page", () => {
     expect(body).toContain('id="activity-list"');
     expect(body).toContain("no entry here means anyone signed in anywhere");
 
-    // And: the page cannot be framed, cached, or referred elsewhere, and runs same-origin code only
+    // And: the unlock section states plainly where the password and keys live, offers
+    // the form, and hides the Lock button until the vault is unlocked
+    expect(body).toContain('id="unlock"');
+    expect(body).toContain("stay in this page's memory");
+    expect(body).toContain("nothing is stored on this site or in this browser");
+    expect(body).toContain('<form id="unlock-form" autocomplete="off">');
+    expect(body).toContain('<select id="unlock-region" autocomplete="off">');
+    expect(body).toContain('<option value="us">Bitwarden US (bitwarden.com)</option>');
+    expect(body).toContain('<option value="eu">Bitwarden EU (bitwarden.eu)</option>');
+    expect(body).toContain('<input id="unlock-email" type="email" autocomplete="off"');
+    expect(body).toContain('<input id="unlock-password" type="password" autocomplete="off">');
+    expect(body).toContain('<button id="unlock-button" type="submit">Unlock Bitwarden</button>');
+    expect(body).toContain('<button id="lock" type="button" hidden>Lock Bitwarden</button>');
+    expect(body).toContain('id="unlock-code-row" hidden');
+    expect(body).not.toContain("unlock is not available");
+
+    // And: the page cannot be framed, cached, or referred elsewhere, and runs
+    // same-origin code plus its own worker only
     const policy = page.headers.get("content-security-policy") ?? "";
     expect(policy).toContain("default-src 'none'");
-    expect(policy).toContain("script-src 'self'");
+    expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval'");
+    expect(policy).toContain("worker-src 'self'");
     expect(policy).toContain("connect-src 'self'");
     expect(policy).toContain("frame-ancestors 'none'");
-    expect(policy).not.toContain("unsafe");
+    expect(policy).not.toContain("'unsafe-inline'");
+    expect(policy).not.toContain("'unsafe-eval'");
     expect(page.headers.get("x-frame-options")).toBe("DENY");
     expect(page.headers.get("referrer-policy")).toBe("no-referrer");
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(page.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
-  test("keeps its script and stylesheet in separate files, and the script parses", () => {
-    // Given: the page's two assets
+  test("keeps its script, stylesheet, and derivation worker in separate files", () => {
+    // Given: the page's three assets
     const script = pairingAsset("/pair/app.js");
     const style = pairingAsset("/pair/app.css");
+    const worker = pairingAsset("/pair/kdf-worker.js");
 
     // When: a browser asks for them, and for a path that is not one of them
     const other = pairingAsset("/pair/s.unknownunknownunknownunknown");
 
-    // Then: both are served read-only under the page's strict headers, and nothing else is
+    // Then: each is served read-only under the page's strict headers, and nothing else is
     expect(script?.status).toBe(200);
     expect(style?.status).toBe(200);
+    expect(worker?.status).toBe(200);
     expect(script?.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
     expect(style?.headers.get("content-type")).toBe("text/css; charset=utf-8");
-    expect(script?.headers.get("content-security-policy")).toBe(
+    expect(worker?.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect(worker?.headers.get("content-security-policy")).toBe(
       ACCESS_PAGE_HEADERS["content-security-policy"],
     );
+    expect(worker?.headers.get("cache-control")).toBe("no-store");
     expect(other).toBeNull();
     expect(() => new Function(ACCESS_PAGE_SCRIPT)).not.toThrow();
+    expect(() => new Function(ACCESS_PAGE_KDF_WORKER_SCRIPT)).not.toThrow();
     expect(ACCESS_PAGE_SCRIPT).toContain("indexedDB.open");
     expect(ACCESS_PAGE_SCRIPT).toContain("new WebSocket");
     expect(ACCESS_PAGE_SCRIPT).toContain('type: "poll"');
+    expect(ACCESS_PAGE_SCRIPT).toContain("/pair/kdf-worker.js");
+    expect(ACCESS_PAGE_KDF_WORKER_SCRIPT).toContain("argon2id");
     expect(ACCESS_PAGE_STYLE).toContain("#handoff");
+    expect(ACCESS_PAGE_STYLE).toContain("#unlock");
   });
 
   test("tells a visitor why an address cannot be used, as text and without the page script", async () => {

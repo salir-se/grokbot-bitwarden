@@ -1,17 +1,24 @@
 /**
  * Entry point of the access page script. The build script bundles this module, with the
- * pure view-model and the socket glue, into one generated file the page serves from this
- * origin only (packages/mcp-plugin/src/pairing-app.bundle.ts).
+ * pure view-model, the socket glue and the unlock form, into one generated file the page
+ * serves from this origin only (packages/mcp-plugin/src/pairing-app.bundle.ts).
  */
 
 import { startPairingPage } from "./socket.ts";
+import { wireUnlockUi } from "./unlock/ui.ts";
 
 const page = startPairingPage();
 
 /**
- * Integration point the Bitwarden unlock work will call once the vault is unlocked in this
- * browser. It is exposed under a reserved name and wired to no button, so the page offers
- * no way to pretend an unlock today.
+ * The unlock form: signs the owner into Bitwarden through the narrow relay, derives the
+ * keys in the page worker, and keeps everything in this page's memory until Lock,
+ * Disconnect or the page closing wipes it.
+ */
+wireUnlockUi(page);
+
+/**
+ * Integration point the Bitwarden unlock flow calls once the vault is unlocked in this
+ * browser; the room stores only the short masked label it is given.
  */
 const reservedGlobal = globalThis as { __gbbPairingPage?: typeof page };
 reservedGlobal.__gbbPairingPage = page;

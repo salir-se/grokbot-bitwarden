@@ -116,7 +116,7 @@ export const PUBLIC_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     name: "bitwarden_pairing_guide",
     title: "Bitwarden Pairing Guide",
     description:
-      "Returns a short-lived phone link and QR code for the access page, plus instructions for opening that page outside Grok Bot. The page address is a secret. This tool does not unlock Bitwarden.",
+      "Returns a short-lived phone link and QR code for the access page, plus instructions for opening that page outside Grok Bot. The page address is a secret. This tool does not unlock Bitwarden; the owner unlocks on the page itself.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -713,7 +713,7 @@ function buildPairingGuide(
         "After the page opens, that browser stores the page address and shows a QR code that changes often. The user scans that code to open the same page in another browser.",
         "The page uses anonymous session-secret mode: anyone who has its address can open it. A Bitwarden passkey is not available on that page.",
         "The page address is a secret between the connector and the user. Do not publish it, quote it back in chat, or ask the user to paste it.",
-        "Opening the page does not unlock Bitwarden and does not finish pairing.",
+        "The owner unlocks Bitwarden on the page itself, with their master password; the keys stay in that browser. Opening the page alone does not finish pairing.",
         `Keep the connection handle ${attempt.connection} from this reply; you need it to confirm and check this connection.`,
         "Once the user has unlocked Bitwarden on the page and pressed Approve, the page shows a six-digit code. Ask the user to read that code to you, then call bitwarden_pairing_confirm with this connection handle and that code. The page shows it as two groups of three digits with a dash; pass it with or without the dash. The binding succeeds only when you confirm the same fresh code the page shows.",
         "You may call bitwarden_pairing_status with the connection handle at any time to read the session state. Never guess a code: every refused confirmation looks the same, and wrong attempts use up the small limit.",
@@ -729,12 +729,12 @@ function buildPairingGuide(
     secretHandling: "none",
     guidanceOnly: true,
     nativeAutofillAvailable: false,
-    vaultUnlockAvailable: false,
+    vaultUnlockAvailable: true,
     pairingLinkAvailable: attempt !== null,
     controlMode: "anonymous_session_secret",
     passkeyAvailable: false,
     availabilityNotice:
-      "Bitwarden unlock is unavailable in this step. The link only opens the access page. Opening it does not finish pairing.",
+      "Native autofill is unavailable in this step. The owner unlocks Bitwarden on the access page itself; the link only opens that page, and opening it does not finish pairing.",
     clientType,
     preferredDevice: "mobile browser outside Grok Bot",
     ...(attempt

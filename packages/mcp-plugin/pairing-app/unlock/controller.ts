@@ -1,0 +1,651 @@
+/**
+ * The Bitwarden unlock state machine of the access page (ADR-036).
+ *
+ * The page signs the owner into Bitwarden through the narrow vault relay, unwraps the
+ * vault keys with the primitives from `@salir/gbb-common/bitwarden`, fetches the
+ * encrypted vault through the relay's sync route, and keeps everything — the master
+ * key, the unwrapped user key, the session tokens and the encrypted items — in page
+ * memory only. Nothing is ever written to localStorage, sessionStorage or IndexedDB,
+ * nothing is put in a URL, and nothing is logged; `lock()` wipes what wiping can reach
+ * and forgets the account.
+ *
+ * The controller is pure: every side effect is injected. `relayFetch` has the same
+ * signature as `fetch` (the page passes its same-origin fetch; tests pass a fake), and
+ * `deriveMasterKey` runs the derivation off the UI thread (the page passes the worker
+ * client; tests pass a fake). Status transitions are plain data for the view-model.
+ *
+ * Fixed copy only: no input value, key material, ciphertext or vault content ever
+ * reaches a message, a status, or an error code.
+ */
+
+import {
+  BitwardenCryptoError,
+  type BitwardenKdfConfig,
+  type BitwardenSecondFactorProvider,
+  type BitwardenTokenRequestInput,
+  type BitwardenUnlock,
+  buildTokenRequestBody,
+  classifyTokenFailure,
+  decryptCipherFields,
+  deriveLoginCredential,
+  generateBitwardenDeviceIdentifier,
+  isBitwardenCryptoError,
+  parsePreloginReply,
+  unlockFromTokenResponse,
+  wipeBytes,
+  wipeUnlock,
+} from "@salir/gbb-common/bitwarden";
+import { isExactOriginMatch, isSameRegistrableDomain } from "@salir/gbb-common/browser";
+
+/** The two regions the relay serves; anything else is refused before any call. */
+export type VaultRegion = "us" | "eu";
+
+/** The phases of the unlock flow the view-model maps to the form. */
+export type UnlockPhase =
+  "idle" | "signing_in" | "second_factor" | "new_device" | "unlocking" | "unlocked" | "locked";
+
+/** Which supported second factor the page is collecting. */
+export type SecondFactorKind = "authenticator" | "email";
+
+/** Plain status for the view-model; `account` is always the masked e-mail. */
+export interface UnlockStatus {
+  readonly phase: UnlockPhase;
+  /** Fixed, secret-free page text for the owner, or null. */
+  readonly message: string | null;
+  /** One fixed code for the last refusal, or null when nothing failed. */
+  readonly errorCode: string | null;
+  /** The supported second factor being collected, or null. */
+  readonly secondFactor: SecondFactorKind | null;
+  /** The masked account e-mail, shown only in the unlocked phase. */
+  readonly account: string | null;
+}
+
+/** One login the owner's page matched for a website; values never leave the page. */
+export interface MatchedLogin {
+  /** The cipher's internal id. */
+  readonly id: string;
+  readonly name: string | null;
+  readonly hasPassword: boolean;
+  readonly hasTotp: boolean;
+}
+
+export interface UnlockStartInput {
+  readonly region: VaultRegion;
+  readonly email: string;
+  readonly password: string;
+}
+
+/**
+ * Derives the master key off the UI thread. The page injects the worker client;
+ * tests inject a fake. The password and salt bytes are the caller's copies.
+ */
+export type DeriveMasterKeyOffThread = (
+  password: Uint8Array,
+  salt: string,
+  config: BitwardenKdfConfig,
+) => Promise<Uint8Array>;
+
+export interface UnlockControllerOptions {
+  /** Same call signature as `fetch`; the page passes its same-origin fetch. */
+  readonly relayFetch: FetchLike;
+  /** Runs the master-key derivation off the UI thread. */
+  readonly deriveMasterKey: DeriveMasterKeyOffThread;
+  /** Stable per-browser device identifier; a fresh UUID is generated once by default. */
+  readonly deviceIdentifier?: string;
+  /** Injected clock; reserved for token-lifetime awareness and tests. */
+  readonly now?: () => number;
+}
+
+/** The call signature of `fetch`, stated structurally so tests and hosts need no casts. */
+export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+export interface UnlockController {
+  start(input: UnlockStartInput): Promise<UnlockStatus>;
+  submitSecondFactor(code: string): Promise<UnlockStatus>;
+  submitNewDeviceCode(code: string): Promise<UnlockStatus>;
+  /** Wipes every key and item this page holds and forgets the account. */
+  lock(): UnlockStatus;
+  /** Matches the owner's vault items against a website; nothing is sent anywhere. */
+  findLogins(website: string): Promise<MatchedLogin[]>;
+  readonly status: UnlockStatus;
+  subscribe(listener: (status: UnlockStatus) => void): () => void;
+}
+
+/** Fixed page copy. Nothing dynamic except the masked account ever lands here. */
+const COPY = {
+  signingIn: "Signing in to Bitwarden…",
+  unlocking: "Unlocking your vault…",
+  authenticator: "Enter the six-digit code from your authenticator app.",
+  email: "Enter the code Bitwarden e-mailed you.",
+  newDevice: "Bitwarden does not know this browser yet. Enter the one-time code it e-mailed you.",
+  wrongCode: "That code was not accepted. Check it and try again.",
+  inputInvalid: "Choose a region and enter your e-mail and master password.",
+  unreachable: "Bitwarden could not be reached. Try again later.",
+  derivationFailed: "The key derivation could not finish in this browser. Try again.",
+  refused: "Bitwarden refused the sign-in. Try again later.",
+  sso: "This account signs in through an enterprise SSO, which this page does not support.",
+  invalidCredentials: "The e-mail or master password is not correct.",
+  unsupportedSecondFactor:
+    "This account requires a second-factor type this page does not support, such as Duo, YubiKey, or a security key.",
+  locked: "Bitwarden is locked in this browser. Unlock again to continue.",
+} as const;
+
+/** Fixed refusal codes this module adds to the primitives' codes. */
+const PAGE_ERROR_CODES = [
+  "UNLOCK_INPUT_INVALID",
+  "VAULT_UNREACHABLE",
+  "VAULT_REFUSED",
+  "SSO_REQUIRED",
+  "INVALID_CREDENTIALS",
+  "KDF_FAILED",
+] as const;
+type PageErrorCode = (typeof PAGE_ERROR_CODES)[number] | string;
+
+/** One refusal with a fixed code; the message is chosen by the caller. */
+export class UnlockError extends Error {
+  readonly code: PageErrorCode;
+  constructor(code: PageErrorCode) {
+    super(code);
+    this.name = "UnlockError";
+    this.code = code;
+  }
+}
+
+const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
+const LABEL_MAX = 80;
+
+/** The masked account label the page shows and the room stores, e.g. jo***@example.com. */
+export function maskEmail(email: string): string {
+  const at = email.indexOf("@");
+  if (at <= 0 || at === email.length - 1) return "Bitwarden account";
+  const head = email.slice(0, Math.min(at, 2));
+  const domain = email.slice(at + 1);
+  const masked = `${head}***@${domain}`;
+  // The room's display label is bounded; truncation keeps the mask honest.
+  return masked.length <= LABEL_MAX ? masked : `${masked.slice(0, LABEL_MAX)}…`;
+}
+
+/** What stays in memory between the prelogin and the completed token grant. */
+interface PendingAttempt {
+  region: VaultRegion;
+  email: string;
+  loginCredential: string;
+  masterKey: Uint8Array;
+  secondFactorProvider: BitwardenSecondFactorProvider | null;
+  secondFactorKind: SecondFactorKind | null;
+  newDevicePending: boolean;
+}
+
+/** The unlocked vault session; every field is page memory only. */
+interface VaultSession {
+  unlock: BitwardenUnlock;
+  accessToken: string;
+  refreshToken: string | null;
+  region: VaultRegion;
+  /** The masked account label. */
+  account: string;
+  /** The encrypted ciphers from sync; decrypted on demand, never persisted. */
+  ciphers: readonly unknown[];
+}
+
+export function createUnlockController(options: UnlockControllerOptions): UnlockController {
+  const relayFetch = options.relayFetch;
+  const deriveMasterKey = options.deriveMasterKey;
+  const now = options.now ?? Date.now;
+  // Not unlocking material: a stable identifier this page keeps for its lifetime so
+  // Bitwarden's new-device check treats the same browser consistently.
+  const deviceIdentifier = options.deviceIdentifier ?? generateBitwardenDeviceIdentifier();
+
+  let phase: UnlockPhase = "idle";
+  let message: string | null = null;
+  let errorCode: string | null = null;
+  let secondFactorKind: SecondFactorKind | null = null;
+  let account: string | null = null;
+  let pending: PendingAttempt | null = null;
+  let session: VaultSession | null = null;
+  let tokenExpiresAt = 0;
+  const listeners = new Set<(status: UnlockStatus) => void>();
+
+  function current(): UnlockStatus {
+    return { phase, message, errorCode, secondFactor: secondFactorKind, account };
+  }
+
+  function set(next: {
+    phase: UnlockPhase;
+    message: string | null;
+    errorCode: string | null;
+    secondFactor?: SecondFactorKind | null;
+    account?: string | null;
+  }): UnlockStatus {
+    phase = next.phase;
+    message = next.message;
+    errorCode = next.errorCode;
+    secondFactorKind = next.secondFactor ?? null;
+    account = next.account ?? null;
+    const status = current();
+    for (const listener of listeners) listener(status);
+    return status;
+  }
+
+  function dropPending(): void {
+    if (pending) {
+      wipeBytes(pending.masterKey);
+      pending = null;
+    }
+  }
+
+  function dropSession(): void {
+    if (session) {
+      wipeUnlock(session.unlock);
+      session = null;
+    }
+  }
+
+  function fixedError(code: PageErrorCode): UnlockStatus {
+    dropPending();
+    const text =
+      code === "SSO_REQUIRED"
+        ? COPY.sso
+        : code === "INVALID_CREDENTIALS"
+          ? COPY.invalidCredentials
+          : code === "SECOND_FACTOR_UNSUPPORTED"
+            ? COPY.unsupportedSecondFactor
+            : code === "VAULT_UNREACHABLE"
+              ? COPY.unreachable
+              : code === "KDF_FAILED"
+                ? COPY.derivationFailed
+                : COPY.refused;
+    return set({ phase: "idle", message: text, errorCode: code });
+  }
+
+  /** Maps an UnlockError to its fixed copy; derivation failures are not Bitwarden's doing. */
+  function unlockErrorStatus(error: UnlockError): UnlockStatus {
+    const text =
+      error.code === "VAULT_UNREACHABLE"
+        ? COPY.unreachable
+        : error.code === "KDF_FAILED"
+          ? COPY.derivationFailed
+          : COPY.refused;
+    return set({ phase: "idle", message: text, errorCode: error.code });
+  }
+
+  function codeFor(error: unknown): PageErrorCode {
+    if (isBitwardenCryptoError(error)) return error.code;
+    if (error instanceof UnlockError) return error.code;
+    return "KDF_FAILED";
+  }
+
+  /** Identity prelogin: parse and validate the key-derivation configuration. */
+  async function prelogin(region: VaultRegion, email: string): Promise<BitwardenKdfConfig> {
+    let response: Response;
+    try {
+      response = await relayFetch("/vault/identity/accounts/prelogin/password", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-vault-region": region },
+        body: JSON.stringify({ email }),
+      });
+    } catch {
+      throw new UnlockError("VAULT_UNREACHABLE");
+    }
+    if (!response.ok) throw new UnlockError("VAULT_UNREACHABLE");
+    const body: unknown = await response.json().catch(() => null);
+    return parsePreloginReply(body);
+  }
+
+  interface TokenOutcome {
+    readonly ok: boolean;
+    readonly body: unknown;
+    readonly status: number;
+    readonly failure: ReturnType<typeof classifyTokenFailure> | null;
+    readonly failureCode: string | null;
+  }
+
+  async function tokenRequest(body: string, region: VaultRegion): Promise<TokenOutcome> {
+    let response: Response;
+    try {
+      response = await relayFetch("/vault/identity/connect/token", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+          accept: "application/json",
+          "x-vault-region": region,
+        },
+        body,
+      });
+    } catch {
+      throw new UnlockError("VAULT_UNREACHABLE");
+    }
+    const raw: unknown = await response.json().catch(() => null);
+    if (response.ok)
+      return { ok: true, body: raw, status: response.status, failure: null, failureCode: null };
+    try {
+      return {
+        ok: false,
+        body: raw,
+        status: response.status,
+        failure: classifyTokenFailure(response.status, raw),
+        failureCode: null,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        body: raw,
+        status: response.status,
+        failure: null,
+        failureCode: codeFor(error),
+      };
+    }
+  }
+
+  function handleChallenge(outcome: TokenOutcome, attempt: PendingAttempt): UnlockStatus | null {
+    const failure = outcome.failure;
+    if (failure === null) return null;
+    if (failure.kind === "second_factor_required") {
+      const provider = failure.providers[0] ?? null;
+      if (provider === null) return null;
+      attempt.secondFactorProvider = provider;
+      attempt.secondFactorKind = provider === 0 ? "authenticator" : "email";
+      attempt.newDevicePending = false;
+      secondFactorKind = attempt.secondFactorKind;
+      return set({
+        phase: "second_factor",
+        message: attempt.secondFactorKind === "authenticator" ? COPY.authenticator : COPY.email,
+        errorCode: null,
+        secondFactor: attempt.secondFactorKind,
+      });
+    }
+    if (failure.kind === "new_device_verification_required") {
+      attempt.newDevicePending = true;
+      return set({
+        phase: "new_device",
+        message: COPY.newDevice,
+        errorCode: null,
+        secondFactor: null,
+      });
+    }
+    if (failure.kind === "sso_required") {
+      dropPending();
+      return set({ phase: "idle", message: COPY.sso, errorCode: "SSO_REQUIRED" });
+    }
+    if (failure.kind === "invalid_credentials") {
+      dropPending();
+      return set({
+        phase: "idle",
+        message: COPY.invalidCredentials,
+        errorCode: "INVALID_CREDENTIALS",
+      });
+    }
+    // "other": on a first attempt this is a plain refusal; during a resubmission a
+    // 400 usually means the code was wrong, so the prompt stays with fixed copy.
+    if (attempt.secondFactorProvider !== null || attempt.newDevicePending) {
+      if (outcome.status === 400) {
+        return set({
+          phase: attempt.newDevicePending ? "new_device" : "second_factor",
+          message: COPY.wrongCode,
+          errorCode: null,
+          secondFactor: attempt.secondFactorKind,
+        });
+      }
+    }
+    return null;
+  }
+
+  async function finishUnlock(
+    tokenResponse: unknown,
+    attempt: PendingAttempt,
+  ): Promise<UnlockStatus> {
+    set({ phase: "unlocking", message: COPY.unlocking, errorCode: null });
+    let unlock: BitwardenUnlock | null = null;
+    try {
+      unlock = await unlockFromTokenResponse(tokenResponse, attempt.masterKey);
+      wipeBytes(attempt.masterKey);
+      let syncResponse: Response;
+      try {
+        syncResponse = await relayFetch("/vault/api/sync", {
+          headers: {
+            authorization: `Bearer ${String((tokenResponse as Record<string, unknown>).access_token)}`,
+            accept: "application/json",
+            "x-vault-region": attempt.region,
+          },
+        });
+      } catch {
+        throw new UnlockError("VAULT_UNREACHABLE");
+      }
+      if (!syncResponse.ok) throw new UnlockError("VAULT_UNREACHABLE");
+      const sync: unknown = await syncResponse.json().catch(() => null);
+      const ciphers =
+        sync !== null &&
+        typeof sync === "object" &&
+        Array.isArray((sync as Record<string, unknown>).ciphers)
+          ? ((sync as Record<string, unknown>).ciphers as readonly unknown[])
+          : [];
+      const masked = maskEmail(attempt.email);
+      session = {
+        unlock,
+        accessToken: String((tokenResponse as Record<string, unknown>).access_token ?? ""),
+        refreshToken:
+          typeof (tokenResponse as Record<string, unknown>).refresh_token === "string"
+            ? String((tokenResponse as Record<string, unknown>).refresh_token)
+            : null,
+        region: attempt.region,
+        account: masked,
+        ciphers,
+      };
+      tokenExpiresAt = now() + 3_600_000;
+      pending = null;
+      return set({
+        phase: "unlocked",
+        message: `Bitwarden unlocked as ${masked}`,
+        errorCode: null,
+        secondFactor: null,
+        account: masked,
+      });
+    } catch (error) {
+      if (unlock) {
+        wipeUnlock(unlock);
+        unlock = null;
+      }
+      dropPending();
+      if (error instanceof UnlockError) {
+        return unlockErrorStatus(error);
+      }
+      return set({ phase: "idle", message: COPY.refused, errorCode: codeFor(error) });
+    }
+  }
+
+  async function runSignIn(input: UnlockStartInput): Promise<UnlockStatus> {
+    set({ phase: "signing_in", message: COPY.signingIn, errorCode: null, secondFactor: null });
+    const attempt: PendingAttempt = {
+      region: input.region,
+      email: input.email,
+      loginCredential: "",
+      masterKey: new Uint8Array(0),
+      secondFactorProvider: null,
+      secondFactorKind: null,
+      newDevicePending: false,
+    };
+    const passwordBytes = new TextEncoder().encode(input.password);
+    try {
+      const config = await prelogin(input.region, input.email);
+      attempt.masterKey = await deriveMasterKey(passwordBytes, input.email, config);
+      attempt.loginCredential = await deriveLoginCredential(attempt.masterKey, passwordBytes);
+    } catch (error) {
+      wipeBytes(passwordBytes);
+      dropPending();
+      if (error instanceof UnlockError) {
+        return unlockErrorStatus(error);
+      }
+      // A malformed prelogin reply or a failed derivation: fixed code, fixed copy.
+      const code = codeFor(error);
+      return fixedError(code);
+    }
+    pending = attempt;
+    let body: string;
+    try {
+      body = buildTokenRequestBody({
+        email: input.email,
+        loginCredential: attempt.loginCredential,
+        deviceIdentifier,
+      });
+    } catch (error) {
+      wipeBytes(passwordBytes);
+      dropPending();
+      return set({ phase: "idle", message: COPY.inputInvalid, errorCode: codeFor(error) });
+    }
+    wipeBytes(passwordBytes);
+    const outcome = await tokenRequest(body, input.region);
+    if (outcome.ok) {
+      return finishUnlock(outcome.body, attempt);
+    }
+    const challenge = handleChallenge(outcome, attempt);
+    if (challenge !== null) return challenge;
+    if (outcome.failureCode !== null) return fixedError(outcome.failureCode);
+    return fixedError("VAULT_REFUSED");
+  }
+
+  async function resubmit(extra: {
+    twoFactorToken?: string;
+    twoFactorProvider?: BitwardenSecondFactorProvider;
+    newDeviceOtp?: string;
+  }): Promise<UnlockStatus> {
+    const attempt = pending;
+    if (!attempt) return current();
+    // The input type is readonly; the optional resubmission fields are added by
+    // building exactly the shape each case needs.
+    const input: BitwardenTokenRequestInput =
+      extra.twoFactorToken !== undefined && extra.twoFactorProvider !== undefined
+        ? {
+            email: attempt.email,
+            loginCredential: attempt.loginCredential,
+            deviceIdentifier,
+            secondFactorToken: extra.twoFactorToken,
+            secondFactorProvider: extra.twoFactorProvider,
+            secondFactorRemember: false,
+            ...(extra.newDeviceOtp !== undefined ? { newDeviceOtp: extra.newDeviceOtp } : {}),
+          }
+        : extra.newDeviceOtp !== undefined
+          ? {
+              email: attempt.email,
+              loginCredential: attempt.loginCredential,
+              deviceIdentifier,
+              newDeviceOtp: extra.newDeviceOtp,
+            }
+          : {
+              email: attempt.email,
+              loginCredential: attempt.loginCredential,
+              deviceIdentifier,
+            };
+    let body: string;
+    try {
+      body = buildTokenRequestBody(input);
+    } catch (error) {
+      dropPending();
+      return set({ phase: "idle", message: COPY.refused, errorCode: codeFor(error) });
+    }
+    const outcome = await tokenRequest(body, attempt.region);
+    if (outcome.ok) return finishUnlock(outcome.body, attempt);
+    const challenge = handleChallenge(outcome, attempt);
+    if (challenge !== null) return challenge;
+    if (outcome.failureCode !== null) return fixedError(outcome.failureCode);
+    return fixedError("VAULT_REFUSED");
+  }
+
+  return {
+    async start(input: UnlockStartInput): Promise<UnlockStatus> {
+      if (phase === "signing_in" || phase === "unlocking") return current();
+      if (
+        (input.region !== "us" && input.region !== "eu") ||
+        typeof input.email !== "string" ||
+        !EMAIL_PATTERN.test(input.email) ||
+        typeof input.password !== "string" ||
+        input.password.length === 0
+      ) {
+        return set({
+          phase: "idle",
+          message: COPY.inputInvalid,
+          errorCode: "UNLOCK_INPUT_INVALID",
+        });
+      }
+      return runSignIn(input);
+    },
+
+    async submitSecondFactor(code: string): Promise<UnlockStatus> {
+      if (phase !== "second_factor" || !pending) return current();
+      const trimmed = code.trim();
+      if (trimmed.length === 0) {
+        return set({
+          phase: "second_factor",
+          message: COPY.wrongCode,
+          errorCode: null,
+          secondFactor: secondFactorKind,
+        });
+      }
+      return resubmit({
+        twoFactorToken: trimmed,
+        twoFactorProvider: pending.secondFactorProvider ?? 0,
+      });
+    },
+
+    async submitNewDeviceCode(code: string): Promise<UnlockStatus> {
+      if (phase !== "new_device" || !pending) return current();
+      const trimmed = code.trim();
+      if (trimmed.length === 0) {
+        return set({ phase: "new_device", message: COPY.wrongCode, errorCode: null });
+      }
+      return resubmit({ newDeviceOtp: trimmed });
+    },
+
+    lock(): UnlockStatus {
+      dropSession();
+      dropPending();
+      return set({
+        phase: "locked",
+        message: COPY.locked,
+        errorCode: null,
+        secondFactor: null,
+        account: null,
+      });
+    },
+
+    async findLogins(website: string): Promise<MatchedLogin[]> {
+      const active = session;
+      if (!active || typeof website !== "string" || website.trim().length === 0) return [];
+      const matches: MatchedLogin[] = [];
+      for (const cipher of active.ciphers) {
+        try {
+          const fields = await decryptCipherFields(cipher, active.unlock.userKey);
+          const matched = fields.uris.some(
+            (uri) => isExactOriginMatch(website, uri) || isSameRegistrableDomain(website, uri),
+          );
+          if (matched) {
+            matches.push({
+              id:
+                typeof (cipher as Record<string, unknown>).id === "string"
+                  ? String((cipher as Record<string, unknown>).id)
+                  : "",
+              name: fields.name,
+              hasPassword: fields.password !== null,
+              hasTotp: fields.totp !== null,
+            });
+          }
+        } catch {
+          // Organization items and items with their own key are refused by the
+          // primitives; they are skipped, never guessed at.
+        }
+      }
+      return matches;
+    },
+
+    get status(): UnlockStatus {
+      return current();
+    },
+
+    subscribe(listener: (status: UnlockStatus) => void): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+/** Re-exported so page code can branch on the primitives' codes without another import. */
+export { BitwardenCryptoError };

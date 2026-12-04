@@ -486,7 +486,8 @@ type PageMessage =
       readonly type: "request.decide";
       readonly id: string;
       readonly decision: "approve" | "denied";
-    };
+    }
+  | { readonly type: "lock" };
 
 /** Only exactly-shaped messages count; everything else changes nothing. */
 function parsePageMessage(raw: string): PageMessage | null {
@@ -501,7 +502,7 @@ function parsePageMessage(raw: string): PageMessage | null {
   if (value.type === "poll") {
     return Object.keys(value).length === 1 ? { type: "poll" } : null;
   }
-  if (value.type === "bind" || value.type === "disconnect") {
+  if (value.type === "bind" || value.type === "disconnect" || value.type === "lock") {
     return Object.keys(value).length === 1 ? { type: value.type } : null;
   }
   if (value.type === "unlocked") {
@@ -613,7 +614,7 @@ export class PairingRoom {
         : plainText(405, "Use POST /pair/bootstrap.", { allow: "POST" });
     }
 
-    if (path === "/pair/app.js" || path === "/pair/app.css") {
+    if (path === "/pair/app.js" || path === "/pair/app.css" || path === "/pair/kdf-worker.js") {
       if (request.method !== "GET")
         return plainText(405, "This file is read-only.", { allow: "GET" });
       return pairingAsset(path) ?? this.#notValid();
@@ -790,6 +791,24 @@ export class PairingRoom {
         }
         return;
       }
+      case "lock":
+        // The page reports that Bitwarden is locked again in its browser - the owner
+        // pressed Lock Bitwarden, or the page is going away. Keys lived only in that
+        // page's memory, so the room falls back exactly as it does when the last copy
+        // closes: `unlocked` and `awaiting_confirmation` return to `opened` with the
+        // code voided, and an `active` session suspends until a fresh unlock report.
+        if (session.state === "unlocked" || session.state === "awaiting_confirmation") {
+          this.#voidConfirmation(sessionId, session);
+          session.state = "opened";
+          session.accountLabel = "";
+          await this.#save();
+          this.#broadcast(sessionId, now);
+        } else if (session.state === "active") {
+          session.state = "suspended";
+          await this.#save();
+          this.#broadcast(sessionId, now);
+        }
+        return;
     }
   }
 

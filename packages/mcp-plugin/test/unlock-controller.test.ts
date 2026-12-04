@@ -1,0 +1,459 @@
+import { describe, expect, test } from "bun:test";
+
+import { type BitwardenKdfConfig, stretchMasterKey, wipeBytes } from "@salir/gbb-common/browser";
+
+import {
+  createUnlockController,
+  maskEmail,
+  type UnlockController,
+  type UnlockStatus,
+} from "../pairing-app/unlock/controller.ts";
+
+/**
+ * The page's Bitwarden unlock state machine, decided without a browser: every state,
+ * every classified failure, the lock wiping, and the rule that no secret ever reaches
+ * a message or a status. The relay and the key derivation are fakes; the key wrapping
+ * uses the real primitives so the unlock step is exercised for real.
+ */
+
+const PASSWORD = "master-password-test-9f27";
+const EMAIL = "joseph@example.com";
+
+interface RecordedRequest {
+  readonly path: string;
+  readonly region: string | null;
+  readonly body: string | null;
+}
+
+/** A scripted relay answer: status plus JSON body, or a raw Response. */
+type ScriptedReply = { status: number; body: unknown } | Response;
+
+/** A fake relay that answers the three allow-listed paths from a scripted queue. */
+function fakeRelay(handlers: Array<(request: RecordedRequest) => ScriptedReply>): {
+  fetch: typeof fetch;
+  requests: RecordedRequest[];
+} {
+  const requests: RecordedRequest[] = [];
+  const relayFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    const request: RecordedRequest = {
+      path: url,
+      region: headers.get("x-vault-region"),
+      body: typeof init?.body === "string" ? init.body : null,
+    };
+    requests.push(request);
+    const handler = handlers.shift();
+    if (!handler) throw new Error("NO_SCRIPTED_HANDLER");
+    const scripted = handler(request);
+    if (scripted instanceof Response) return scripted;
+    return new Response(JSON.stringify(scripted.body), {
+      status: scripted.status,
+      headers: { "content-type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+  return { fetch: relayFetch, requests };
+}
+
+/** A fake derivation that returns a fixed 32-byte key. */
+function fakeDerivation(keyByte = 0x11) {
+  return async (
+    password: Uint8Array,
+    salt: string,
+    config: BitwardenKdfConfig,
+  ): Promise<Uint8Array> => {
+    void password;
+    void salt;
+    void config;
+    return new Uint8Array(32).fill(keyByte);
+  };
+}
+
+const PBKDF2_REPLY = { status: 200, body: { kdf: 0, kdfIterations: 600_000 } };
+
+/** Builds a token-response body whose wrapped keys the real primitives can unwrap. */
+async function tokenResponseFor(masterKey: Uint8Array): Promise<Record<string, unknown>> {
+  const userKey = new Uint8Array(64).fill(0x42);
+  const stretched = await stretchMasterKey(masterKey);
+  const wrappedKey = await encryptWithType2(stretched, userKey);
+  wipeBytes(stretched);
+  return {
+    access_token: "fake-access-token",
+    refresh_token: "fake-refresh-token",
+    Key: wrappedKey,
+  };
+}
+
+/** Independent type-2 encryption for the fake token response and fake vault items. */
+async function encryptWithType2(key64: Uint8Array, plaintext: Uint8Array): Promise<string> {
+  const iv = new Uint8Array(16);
+  crypto.getRandomValues(iv);
+  const encKey = await crypto.subtle.importKey("raw", key64.slice(0, 32), "AES-CBC", false, [
+    "encrypt",
+  ]);
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-CBC", iv },
+    encKey,
+    plaintext.slice(),
+  );
+  const macKey = await crypto.subtle.importKey(
+    "raw",
+    key64.slice(32, 64),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const macInput = new Uint8Array(iv.length + ciphertext.byteLength);
+  macInput.set(iv, 0);
+  macInput.set(new Uint8Array(ciphertext), iv.length);
+  const mac = await crypto.subtle.sign("HMAC", macKey, macInput);
+  const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+  return `2.${b64(iv)}|${b64(new Uint8Array(ciphertext))}|${b64(new Uint8Array(mac))}`;
+}
+
+/** One personal login cipher encrypted with the same user key the token response wraps. */
+async function loginCipher(name: string, uri: string): Promise<Record<string, unknown>> {
+  const key64 = new Uint8Array(64).fill(0x42);
+  return {
+    id: `cipher-${name.toLowerCase()}`,
+    organizationId: null,
+    key: null,
+    name: await encryptWithType2(key64, new TextEncoder().encode(name)),
+    login: {
+      username: null,
+      password: await encryptWithType2(key64, new TextEncoder().encode("site-password-value")),
+      totp: null,
+      uris: [{ uri: await encryptWithType2(key64, new TextEncoder().encode(uri)), match: null }],
+    },
+    notes: null,
+  };
+}
+
+/** An organization item must never appear in findLogins results. */
+async function organizationCipher(name: string, uri: string): Promise<Record<string, unknown>> {
+  const cipher = await loginCipher(name, uri);
+  return { ...cipher, organizationId: "org-1" };
+}
+
+interface Harness {
+  readonly controller: UnlockController;
+  readonly relay: ReturnType<typeof fakeRelay>;
+}
+
+/** Wires the controller with a fake relay that walks prelogin, token and sync. */
+async function harness(options?: {
+  tokenReply?: ScriptedReply;
+  syncReply?: ScriptedReply;
+}): Promise<Harness> {
+  const tokenBody = await tokenResponseFor(new Uint8Array(32).fill(0x11));
+  const relay = fakeRelay([
+    () => PBKDF2_REPLY,
+    () => options?.tokenReply ?? { status: 200, body: tokenBody },
+    () => options?.syncReply ?? { status: 200, body: { ciphers: [] } },
+  ]);
+  const controller = createUnlockController({
+    relayFetch: relay.fetch,
+    deriveMasterKey: fakeDerivation(0x11),
+  });
+  return { controller, relay };
+}
+
+async function unlocked(controller: UnlockController): Promise<void> {
+  const status = await controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+  expect(status.phase).toBe("unlocked");
+}
+
+describe("the page unlock controller", () => {
+  test("walks idle, signing in, unlocking, to unlocked with a masked account", async () => {
+    // Given: a controller wired to a fake relay and a fake derivation
+    const h = await harness();
+
+    // When: the owner starts with a valid region, e-mail and master password
+    const seen: UnlockStatus[] = [];
+    h.controller.subscribe((status) => seen.push(status));
+    const status = await h.controller.start({ region: "eu", email: EMAIL, password: PASSWORD });
+
+    // Then: the account is unlocked, shown masked, and every state passed through
+    expect(status.phase).toBe("unlocked");
+    expect(status.account).toBe("jo***@example.com");
+    expect(status.errorCode).toBeNull();
+    const phases = new Set(seen.map((entry) => entry.phase));
+    for (const phase of ["signing_in", "unlocking", "unlocked"] as const) {
+      expect(phases.has(phase)).toBe(true);
+    }
+    // And: the relay saw the region header on the prelogin, the token and the sync call
+    expect(h.relay.requests.map((request) => request.region)).toEqual(["eu", "eu", "eu"]);
+  });
+
+  test("refuses to start with a bad region, e-mail or empty password", async () => {
+    // Given: a controller whose relay would answer anything
+    const h = await harness();
+
+    // When: starts with an unknown region, a broken e-mail, or an empty password
+    const bad: ReadonlyArray<{
+      region: "us" | "eu";
+      email: string;
+      password: string;
+    }> = [
+      { region: "apac" as unknown as "us", email: EMAIL, password: PASSWORD },
+      { region: "us", email: "not-an-email", password: PASSWORD },
+      { region: "us", email: EMAIL, password: "" },
+    ];
+
+    // Then: each attempt stays idle with the fixed input message and calls nothing
+    for (const input of bad) {
+      const status = await h.controller.start(input);
+      expect(status.phase).toBe("idle");
+      expect(status.errorCode).toBe("UNLOCK_INPUT_INVALID");
+    }
+    expect(h.relay.requests).toHaveLength(0);
+  });
+
+  test("continues a second-factor challenge only for the authenticator and e-mail providers", async () => {
+    // Given: the token endpoint answers with an authenticator challenge
+    const tokenBody = await tokenResponseFor(new Uint8Array(32).fill(0x11));
+    const relay = fakeRelay([
+      () => PBKDF2_REPLY,
+      () => ({ status: 400, body: { TwoFactorProviders2: { 0: {} } } }),
+      (request) => {
+        // The resubmission carries the code and the provider id
+        expect(request.body).toContain("twoFactorToken=1");
+        expect(request.body).toContain("twoFactorProvider=0");
+        return { status: 200, body: tokenBody };
+      },
+      () => ({ status: 200, body: { ciphers: [] } }),
+    ]);
+    const controller = createUnlockController({
+      relayFetch: relay.fetch,
+      deriveMasterKey: fakeDerivation(0x11),
+    });
+
+    // When: the owner signs in and then submits the authenticator code
+    const asked = await controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+
+    // Then: the page asks for the authenticator code
+    expect(asked.phase).toBe("second_factor");
+    expect(asked.secondFactor).toBe("authenticator");
+
+    // And: after the code, the vault unlocks
+    const done = await controller.submitSecondFactor("123456");
+    expect(done.phase).toBe("unlocked");
+  });
+
+  test("switches to the new-device flow when Bitwarden does not know this browser", async () => {
+    // Given: the token endpoint demands new-device verification first
+    const tokenBody = await tokenResponseFor(new Uint8Array(32).fill(0x11));
+    const relay = fakeRelay([
+      () => PBKDF2_REPLY,
+      () => ({
+        status: 400,
+        body: { ErrorModel: { Message: "new device verification required" } },
+      }),
+      (request) => {
+        expect(request.body).toContain("newDeviceOtp=");
+        return { status: 200, body: tokenBody };
+      },
+      () => ({ status: 200, body: { ciphers: [] } }),
+    ]);
+    const controller = createUnlockController({
+      relayFetch: relay.fetch,
+      deriveMasterKey: fakeDerivation(0x11),
+    });
+
+    // When: the owner signs in and submits the e-mailed device code
+    const asked = await controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+
+    // Then: the page asks for the new-device code and unlocks after it
+    expect(asked.phase).toBe("new_device");
+    expect(asked.secondFactor).toBeNull();
+    const done = await controller.submitNewDeviceCode("654321");
+    expect(done.phase).toBe("unlocked");
+  });
+
+  test("stops with a fixed message for SSO accounts and unsupported second factors", async () => {
+    // Given: an SSO demand instead of a token
+    const sso = await harness({
+      tokenReply: { status: 400, body: { SsoOrganizationIdentifier: "acme" } },
+    });
+    const ssoStatus = await sso.controller.start({
+      region: "us",
+      email: EMAIL,
+      password: PASSWORD,
+    });
+
+    // Then: the SSO refusal is fixed and carries no account detail
+    expect(ssoStatus.phase).toBe("idle");
+    expect(ssoStatus.errorCode).toBe("SSO_REQUIRED");
+
+    // When: the challenge offers only a provider this client refuses
+    const duo = await harness({
+      tokenReply: { status: 400, body: { TwoFactorProviders2: { 7: {} } } },
+    });
+    const duoStatus = await duo.controller.start({
+      region: "us",
+      email: EMAIL,
+      password: PASSWORD,
+    });
+
+    // Then: the unsupported-provider refusal is fixed as well
+    expect(duoStatus.phase).toBe("idle");
+    expect(duoStatus.errorCode).toBe("SECOND_FACTOR_UNSUPPORTED");
+  });
+
+  test("says the credentials are wrong without detail, and calls nothing further", async () => {
+    // Given: the token endpoint refuses the credential
+    const h = await harness({
+      tokenReply: { status: 400, body: { error_description: "invalid_username_or_password" } },
+    });
+
+    // When: the owner signs in
+    const status = await h.controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+
+    // Then: the page says which pair is wrong, with nothing else
+    expect(status.phase).toBe("idle");
+    expect(status.errorCode).toBe("INVALID_CREDENTIALS");
+    expect(status.account).toBeNull();
+
+    // And: no sync call ever happened
+    expect(h.relay.requests).toHaveLength(2);
+  });
+
+  test("survives a transport failure and a relay refusal with one fixed message", async () => {
+    // Given: a relay whose fetch throws
+    const failing = createUnlockController({
+      relayFetch: (async () => {
+        throw new Error("internal socket detail");
+      }) as unknown as typeof fetch,
+      deriveMasterKey: fakeDerivation(),
+    });
+    const thrown = await failing.start({ region: "us", email: EMAIL, password: PASSWORD });
+
+    // Then: the fixed unreachable message hides the transport detail
+    expect(thrown.phase).toBe("idle");
+    expect(thrown.errorCode).toBe("VAULT_UNREACHABLE");
+    expect(JSON.stringify(thrown)).not.toContain("internal socket detail");
+
+    // And: given a relay that answers 502 with its fixed error shape
+    const relay = fakeRelay([
+      () =>
+        new Response(JSON.stringify({ ok: false, error: { code: "VAULT_UPSTREAM_UNAVAILABLE" } }), {
+          status: 502,
+        }),
+    ]);
+    const refused = createUnlockController({
+      relayFetch: relay.fetch,
+      deriveMasterKey: fakeDerivation(),
+    });
+    const refusedStatus = await refused.start({ region: "us", email: EMAIL, password: PASSWORD });
+
+    // Then: the same fixed message covers the upstream failure
+    expect(refusedStatus.phase).toBe("idle");
+    expect(refusedStatus.errorCode).toBe("VAULT_UNREACHABLE");
+  });
+
+  test("lock wipes the session so no login material is reachable afterwards", async () => {
+    // Given: an unlocked controller with one matching login in the vault
+    const h = await harness({
+      syncReply: {
+        status: 200,
+        body: { ciphers: [await loginCipher("Example", "https://example.com/login")] },
+      },
+    });
+    await unlocked(h.controller);
+    const before = await h.controller.findLogins("https://example.com/profile");
+    expect(before).toHaveLength(1);
+
+    // When: the owner locks Bitwarden
+    const status = h.controller.lock();
+
+    // Then: nothing is reachable any more, and locking again is harmless
+    expect(status.phase).toBe("locked");
+    expect(status.account).toBeNull();
+    expect(await h.controller.findLogins("https://example.com/profile")).toEqual([]);
+
+    // And: submitting a code afterwards changes nothing and calls nothing
+    const calls = h.relay.requests.length;
+    const stale = await h.controller.submitSecondFactor("123456");
+    expect(stale.phase).toBe("locked");
+    expect(h.relay.requests).toHaveLength(calls);
+    const again = h.controller.lock();
+    expect(again.phase).toBe("locked");
+  });
+
+  test("finds logins whose URI matches the website exactly or by registrable domain", async () => {
+    // Given: a vault with an exact match, a subdomain match, and unrelated items
+    const h = await harness({
+      syncReply: {
+        status: 200,
+        body: {
+          ciphers: [
+            await loginCipher("Exact", "https://example.com/sign-in"),
+            await loginCipher("Subdomain", "https://login.example.com/auth"),
+            await loginCipher("Other", "https://other.invalid/"),
+            await organizationCipher("Org", "https://example.com/secret"),
+          ],
+        },
+      },
+    });
+    await unlocked(h.controller);
+
+    // When: the owner's page looks up logins for the site
+    const matches = await h.controller.findLogins("https://example.com/profile");
+
+    // Then: the two same-site items are found with presence flags, nothing else
+    const names = matches.map((match) => match.name).sort();
+    expect(names).toEqual(["Exact", "Subdomain"]);
+    expect(matches.every((match) => match.hasPassword && !match.hasTotp)).toBe(true);
+    expect(matches.every((match) => typeof match.id === "string")).toBe(true);
+
+    // And: an unknown site finds nothing, and a locked controller finds nothing
+    expect(await h.controller.findLogins("https://unrelated.invalid/")).toEqual([]);
+    h.controller.lock();
+    expect(await h.controller.findLogins("https://example.com/")).toEqual([]);
+  });
+
+  test("never puts a secret into a message, a status, or an error code", async () => {
+    // Given: a full walk that fails at the credential check
+    const h = await harness({
+      tokenReply: { status: 400, body: { error_description: "invalid_username_or_password" } },
+    });
+    const seen: UnlockStatus[] = [];
+    h.controller.subscribe((status) => seen.push(status));
+    await h.controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+
+    // Then: no status text carries the password or the plain e-mail
+    for (const status of seen) {
+      const text = JSON.stringify(status);
+      expect(text).not.toContain(PASSWORD);
+      expect(text).not.toContain(EMAIL);
+    }
+
+    // And: the masked account is the only e-mail fragment ever exposed
+    expect(maskEmail(EMAIL)).toBe("jo***@example.com");
+    expect(maskEmail("j@single.invalid")).toBe("j***@single.invalid");
+    expect(maskEmail("broken-address")).toBe("Bitwarden account");
+  });
+
+  test("stays on the code prompt with a fixed message when a submitted code is wrong", async () => {
+    // Given: a second-factor challenge whose resubmission is refused with 400
+    const relay = fakeRelay([
+      () => PBKDF2_REPLY,
+      () => ({ status: 400, body: { TwoFactorProviders2: { 1: {} } } }),
+      () => ({ status: 400, body: { ErrorModel: { Message: "Two-factor token invalid" } } }),
+    ]);
+    const controller = createUnlockController({
+      relayFetch: relay.fetch,
+      deriveMasterKey: fakeDerivation(0x11),
+    });
+
+    // When: the owner signs in and submits a wrong code
+    await controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+    const status = await controller.submitSecondFactor("000000");
+
+    // Then: the page stays on the prompt with the fixed wrong-code message
+    expect(status.phase).toBe("second_factor");
+    expect(status.secondFactor).toBe("email");
+    expect(status.errorCode).toBeNull();
+    expect(status.message).toContain("not accepted");
+  });
+});
