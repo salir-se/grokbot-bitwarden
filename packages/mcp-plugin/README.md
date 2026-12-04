@@ -106,7 +106,9 @@ bun test packages/mcp-plugin/test/unlock-controller.test.ts packages/mcp-plugin/
 
 # Run the page in the pinned browser: the socket connects and keeps polling, unlock
 # reaches the relay, the socket reconnects, refused IndexedDB cannot stop it, and no
-# CSP violation anywhere
+# CSP violation anywhere; every element the page hides really stops rendering (the
+# unlock form once the room reports the vault unlocked), and the master-password
+# field is a masked text input no password manager sees as a login to save
 bun test packages/mcp-plugin/test/pairing-page.browser.test.ts
 
 # Against a real local vault (container from infra/compose.local.yaml on a free port):
