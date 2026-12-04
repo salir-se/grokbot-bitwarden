@@ -15,3 +15,4 @@ export * from "./telemetry.ts";
 export * from "./config.ts";
 export * from "./access-unlock.ts";
 export * from "./approval-policy.ts";
+export * from "./bitwarden/index.ts";
