@@ -490,6 +490,13 @@ describe("anonymous access page sessions", () => {
         handoffCode: "",
         handoffExpiresAt: START + 60_000,
         lastSeenAt: START,
+        state: "opened",
+        connectionHandle: "",
+        accountLabel: "",
+        confirmationCodeHash: "",
+        confirmationExpiresAt: 0,
+        wrongAttempts: 0,
+        boundAt: null,
       },
     });
   });

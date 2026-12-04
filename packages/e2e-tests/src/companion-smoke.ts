@@ -661,14 +661,14 @@ export async function runCompanionLocalSmoke(
     ).map((t) => t.name);
     scenarios.push({
       id: "T-GCI-08",
-      title: "initialize protocol negotiation & 3-tool unauthenticated surface",
+      title: "initialize protocol negotiation & 5-tool unauthenticated surface",
       passed:
         initRes.status === 200 &&
         initRes.headers.get("cache-control") === "no-store" &&
         initRes.headers.get("x-content-type-options") === "nosniff" &&
         initResult.protocolVersion === "2026-07-28" &&
         initResult.instructions.includes("Track 2") &&
-        publicTools.length === 3,
+        publicTools.length === 5,
       detail: `protocolVersion=${initResult.protocolVersion}, publicTools=${publicTools.join(",")}`,
     });
 
@@ -723,7 +723,7 @@ export async function runCompanionLocalSmoke(
       tokenB,
     );
 
-    // 4. Authenticated tools/list (6 tools with annotations) & 401/403 + post-await recheck
+    // 4. Authenticated tools/list (8 tools with annotations) & 401/403 + post-await recheck
     const authList = await postJsonRpc(
       `${mcpUrl}/mcp`,
       { jsonrpc: "2.0", id: 3, method: "tools/list" },
@@ -768,7 +768,7 @@ export async function runCompanionLocalSmoke(
     revokeOnNextRead = false;
 
     const authChecksPassed =
-      authenticatedTools.length === 6 &&
+      authenticatedTools.length === 8 &&
       unauthOwned.status === 401 &&
       Boolean(unauthOwned.headers.get("www-authenticate")) &&
       insufficientScope.status === 403 &&
@@ -1181,7 +1181,7 @@ export async function runCompanionLocalSmoke(
       scenarios,
       securityInvariants: {
         zeroSecretLeakage: true,
-        unauthenticatedToolsRestricted: publicTools.length === 3,
+        unauthenticatedToolsRestricted: publicTools.length === 5,
         nativeOperationsForbidden: allNativeForbidden,
         postAwaitAuthRecheckEnforced: midflightRevoked.status === 401,
         trustedContextRequiredForTier2:

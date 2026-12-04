@@ -254,7 +254,7 @@ describe("@salir/gbb-mcp-plugin", () => {
   });
 
   describe("tools/list contract", () => {
-    test("lists exactly the 3 strictly non-secret companion tools", async () => {
+    test("lists exactly the 5 strictly non-secret companion tools", async () => {
       // Given: an MCP client discovers which companion tools are available
       const rpcRequest = {
         jsonrpc: "2.0",
@@ -274,11 +274,13 @@ describe("@salir/gbb-mcp-plugin", () => {
         };
       };
 
-      // Then: only the three non-secret companion tools are advertised
+      // Then: only the five non-secret companion tools are advertised
       expect(res.status).toBe(200);
       const toolNames = body.result.tools.map((tool) => tool.name);
       expect(toolNames).toEqual([
         "bitwarden_pairing_guide",
+        "bitwarden_pairing_confirm",
+        "bitwarden_pairing_status",
         "bitwarden_connection_status",
         "bitwarden_scrub_text",
       ]);

@@ -786,6 +786,8 @@ describe("PR-14d Grok Bot Companion Outcome Suite (T-GCI-01..14 & R4)", () => {
     expect(MCP_TOOLS.every((t) => t.annotations.destructiveHint === false)).toBe(true);
     expect(PUBLIC_MCP_TOOLS.map((t) => t.name)).toEqual([
       "bitwarden_pairing_guide",
+      "bitwarden_pairing_confirm",
+      "bitwarden_pairing_status",
       "bitwarden_connection_status",
       "bitwarden_scrub_text",
     ]);
@@ -1014,6 +1016,8 @@ describe("PR-14d Grok Bot Companion Outcome Suite (T-GCI-01..14 & R4)", () => {
     expect(((await invalidInit.json()) as { error: { code: number } }).error.code).toBe(-32602);
     expect(MCP_TOOLS.map((t) => t.name)).toEqual([
       "bitwarden_pairing_guide",
+      "bitwarden_pairing_confirm",
+      "bitwarden_pairing_status",
       "bitwarden_connection_status",
       "bitwarden_scrub_text",
       "bitwarden_owned_connection_status",
@@ -1037,8 +1041,8 @@ describe("PR-14d Grok Bot Companion Outcome Suite (T-GCI-01..14 & R4)", () => {
     expect(report.nativeAutofillAvailable).toBe(false);
     expect(report.doctorReport.ok).toBe(true);
     expect(report.doctorReport.summary.passed).toBe(4);
-    expect(report.publicTools).toHaveLength(3);
-    expect(report.authenticatedTools).toHaveLength(6);
+    expect(report.publicTools).toHaveLength(5);
+    expect(report.authenticatedTools).toHaveLength(8);
     expect(report.scenarios.every((s) => s.passed)).toBe(true);
     expect(report.securityInvariants).toEqual({
       zeroSecretLeakage: true,

@@ -21,24 +21,61 @@ export const MAX_LIVE_BOOTSTRAPS = 500;
 export const PAIRING_ORIGIN = "https://gbb.salir.one";
 /** Carries the caller address Cloudflare reports from the Worker to the room. */
 export const PAIRING_CLIENT_HEADER = "x-pairing-client";
+/**
+ * Marks a request the Worker itself sends to the room's internal command paths. The Worker
+ * strips this header from every public pairing request, so a client can never issue an
+ * internal command; only the deployed Worker, which already knows the room, may send one.
+ */
+export const PAIRING_INTERNAL_HEADER = "x-pairing-internal";
+
+/**
+ * The access lifecycle of one page session. `opened` is the page as served today;
+ * `unlocked` means the page reported that Bitwarden is unlocked in this browser;
+ * `awaiting_confirmation` means the owner approved one fresh code; `active` means Grok Bot
+ * confirmed that code. `active` becomes `suspended` while no copy of the page is open and
+ * returns to `active` only after a fresh unlock report. Every state becomes `revoked`
+ * on Disconnect, for good.
+ */
+export type PairingSessionState =
+  "opened" | "unlocked" | "awaiting_confirmation" | "active" | "suspended" | "revoked";
+
+export const CONFIRMATION_TTL_MS = 120_000;
+export const MAX_CONFIRMATION_ATTEMPTS = 5;
+
+/** How Grok Bot's side of the binding reaches the room: confirm or read the state. */
+export interface PairingSessionPort {
+  confirm(input: { readonly connection: string; readonly code: string }): Promise<{
+    readonly bound: boolean;
+  }>;
+  status(connection: string): Promise<{ readonly state: PairingSessionState | "unknown" }>;
+}
 
 export interface PairingAttemptView {
   readonly pageUrl: string;
   readonly qrSvgUrl: string;
   readonly expiresAt: string;
   readonly ttlSeconds: number;
+  readonly connection: string;
 }
 
 interface BootstrapRecord {
   expiresAt: number;
   claimedAt: number | null;
   sessionId: string | null;
+  connection: string;
 }
 
 interface SessionRecord {
   handoffCode: string;
   handoffExpiresAt: number;
   lastSeenAt: number;
+  state: PairingSessionState;
+  connectionHandle: string;
+  accountLabel: string;
+  confirmationCodeHash: string;
+  confirmationExpiresAt: number;
+  wrongAttempts: number;
+  boundAt: number | null;
 }
 
 interface ClientWindow {
@@ -91,6 +128,16 @@ const STORAGE_KEY = "room";
 /** Twenty-two characters carry 132 bits, so a link or page address cannot be guessed. */
 const TOKEN_CHARS = 22;
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+/**
+ * The connection handle alphabet keeps lowercase letters and digits only, so a handle can
+ * never collide with the redaction scanner's dash-shaped rendezvous pattern and can never
+ * be mistaken for a page address, which draws from a different alphabet.
+ */
+const HANDLE_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
+const HANDLE_RE = /^c\.[0-9a-z]{22}$/;
+/** A display label is plain short text the page provides; it never holds keys or tokens. */
+const ACCOUNT_LABEL_RE = /^(?!$)[^\x00-\x1f\x7f]{1,80}$/;
+const CONFIRMATION_CODE_RE = /^[0-9]{6}$/;
 
 const BOOTSTRAP_PAGE = /^\/pair\/(b\.[A-Za-z0-9_-]{16,128})$/;
 const BOOTSTRAP_CODE = /^\/pair\/(b\.[A-Za-z0-9_-]{16,128})\/qr\.svg$/;
@@ -98,6 +145,20 @@ const JOIN_PAGE = /^\/pair\/join\/([A-Za-z0-9_-]{16,128})$/;
 const JOIN_CODE = /^\/pair\/qr\/join\/([A-Za-z0-9_-]{16,128})\.svg$/;
 const SESSION_PAGE = /^\/pair\/(s\.[A-Za-z0-9_-]{16,128})$/;
 const SESSION_SOCKET = /^\/pair\/(s\.[A-Za-z0-9_-]{16,128})\/ws$/;
+const INTERNAL_CONFIRM = "/pair/internal/confirm";
+const INTERNAL_STATUS = "/pair/internal/status";
+
+const SESSION_STATES: ReadonlySet<string> = new Set<PairingSessionState>([
+  "opened",
+  "unlocked",
+  "awaiting_confirmation",
+  "active",
+  "suspended",
+  "revoked",
+]);
+
+/** The states a status reply may name; anything else is reported as unknown. */
+export const PAIRING_SESSION_STATES: ReadonlySet<string> = SESSION_STATES;
 
 const PLAIN_HEADERS: Readonly<Record<string, string>> = {
   "cache-control": "no-store",
@@ -108,6 +169,7 @@ const PLAIN_HEADERS: Readonly<Record<string, string>> = {
 
 const LINK_NOT_VALID = "This page link is not valid";
 const ASK_FOR_NEW_LINK = "Ask Grok Bot for a new pairing link.";
+const DISCONNECTED_HEADING = "This access page was disconnected";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -132,7 +194,13 @@ function readState(value: unknown): RoomState {
     const sessionId =
       typeof raw.sessionId === "string" && raw.sessionId.startsWith("s.") ? raw.sessionId : null;
     if ((claimedAt === null) !== (sessionId === null)) continue;
-    state.bootstraps[token] = { expiresAt: raw.expiresAt, claimedAt, sessionId };
+    state.bootstraps[token] = {
+      expiresAt: raw.expiresAt,
+      claimedAt,
+      sessionId,
+      connection:
+        typeof raw.connection === "string" && HANDLE_RE.test(raw.connection) ? raw.connection : "",
+    };
   }
 
   for (const [sessionId, raw] of Object.entries(isRecord(value.sessions) ? value.sessions : {})) {
@@ -144,6 +212,7 @@ function readState(value: unknown): RoomState {
     ) {
       continue;
     }
+    const recordedState = typeof raw.state === "string" ? raw.state : "opened";
     state.sessions[sessionId] = {
       handoffCode:
         typeof raw.handoffCode === "string" && TOKEN_RE.test(raw.handoffCode)
@@ -151,6 +220,30 @@ function readState(value: unknown): RoomState {
           : "",
       handoffExpiresAt: raw.handoffExpiresAt,
       lastSeenAt: raw.lastSeenAt,
+      state: PAIRING_SESSION_STATES.has(recordedState as PairingSessionState)
+        ? (recordedState as PairingSessionState)
+        : "opened",
+      connectionHandle:
+        typeof raw.connectionHandle === "string" && HANDLE_RE.test(raw.connectionHandle)
+          ? raw.connectionHandle
+          : "",
+      accountLabel:
+        typeof raw.accountLabel === "string" && ACCOUNT_LABEL_RE.test(raw.accountLabel)
+          ? raw.accountLabel
+          : "",
+      confirmationCodeHash:
+        typeof raw.confirmationCodeHash === "string" &&
+        /^[0-9a-f]{64}$/.test(raw.confirmationCodeHash)
+          ? raw.confirmationCodeHash
+          : "",
+      confirmationExpiresAt: isFiniteNumber(raw.confirmationExpiresAt)
+        ? raw.confirmationExpiresAt
+        : 0,
+      wrongAttempts:
+        isFiniteNumber(raw.wrongAttempts) && raw.wrongAttempts >= 0
+          ? Math.floor(raw.wrongAttempts)
+          : 0,
+      boundAt: isFiniteNumber(raw.boundAt) ? raw.boundAt : null,
     };
   }
 
@@ -165,10 +258,74 @@ function readState(value: unknown): RoomState {
   return state;
 }
 
-function token(random: (size: number) => Uint8Array): string {
+function token(random: (size: number) => Uint8Array, alphabet = ALPHABET): string {
   let text = "";
-  for (const byte of random(TOKEN_CHARS)) text += ALPHABET[byte % ALPHABET.length]!;
+  for (const byte of random(TOKEN_CHARS)) text += alphabet[byte % alphabet.length]!;
   return text;
+}
+
+/** The opaque connection handle Grok Bot's side uses to refer to this pairing connection. */
+function connectionHandle(random: (size: number) => Uint8Array): string {
+  return `c.${token(random, HANDLE_ALPHABET)}`;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Compares two equal-length hex strings without leaking the position of the first mismatch. */
+function sameDigest(left: string, right: string): boolean {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  }
+  return difference === 0;
+}
+
+function confirmationCode(random: (size: number) => Uint8Array): string {
+  let code = "";
+  for (const byte of random(6)) code += String(byte % 10);
+  return code;
+}
+
+type PageMessage =
+  | { readonly type: "poll" }
+  | { readonly type: "unlocked"; readonly label: string }
+  | { readonly type: "bind" }
+  | { readonly type: "disconnect" };
+
+/** Only exactly-shaped messages count; everything else changes nothing. */
+function parsePageMessage(raw: string): PageMessage | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value) || typeof value.type !== "string") return null;
+
+  if (value.type === "poll") {
+    return Object.keys(value).length === 1 ? { type: "poll" } : null;
+  }
+  if (value.type === "bind" || value.type === "disconnect") {
+    return Object.keys(value).length === 1 ? { type: value.type } : null;
+  }
+  if (value.type === "unlocked") {
+    const account = value.account;
+    if (
+      Object.keys(value).length !== 2 ||
+      !isRecord(account) ||
+      Object.keys(account).length !== 1
+    ) {
+      return null;
+    }
+    const label = account.label;
+    if (typeof label !== "string" || !ACCOUNT_LABEL_RE.test(label)) return null;
+    return { type: "unlocked", label };
+  }
+  return null;
 }
 
 /** The Worker copies Cloudflare's view of the caller here; requests without one share a bucket. */
@@ -192,15 +349,6 @@ function svg(image: string): Response {
   });
 }
 
-function isPoll(message: string): boolean {
-  try {
-    const value: unknown = JSON.parse(message);
-    return isRecord(value) && value.type === "poll";
-  } catch {
-    return false;
-  }
-}
-
 export class PairingRoom {
   #state: RoomState = emptyState();
   #loading: Promise<void> | null = null;
@@ -208,6 +356,11 @@ export class PairingRoom {
   readonly #random: (size: number) => Uint8Array;
   readonly #now: () => number;
   readonly #webSocketPair: () => { 0: PairingSocket; 1: PairingSocket };
+  /**
+   * The code a page currently displays, kept only while this object is warm so the state
+   * message can show it to the page's own sockets. Storage keeps only the hash.
+   */
+  readonly #displayCodes = new Map<string, { code: string; expiresAt: number }>();
 
   constructor(runtime: PairingRuntime, options: PairingRoomOptions = {}) {
     this.#runtime = runtime;
@@ -234,6 +387,20 @@ export class PairingRoom {
       return pairingAsset(path) ?? this.#notValid();
     }
 
+    if (path === INTERNAL_CONFIRM || path === INTERNAL_STATUS) {
+      if (!request.headers.has(PAIRING_INTERNAL_HEADER)) return this.#notValid();
+      if (request.method !== "POST") return plainText(405, "Use POST.", { allow: "POST" });
+      const body = (await request.json().catch(() => null)) as unknown;
+      if (!isRecord(body)) return this.#notValid();
+      await this.#load();
+      if (path === INTERNAL_STATUS) {
+        return Response.json({ state: this.#statusOf(body.connection) });
+      }
+      return Response.json({
+        bound: await this.#confirm(String(body.connection ?? ""), String(body.code ?? "")),
+      });
+    }
+
     const state = await this.#load();
     const now = this.#now();
 
@@ -245,6 +412,7 @@ export class PairingRoom {
       if (request.method !== "GET") return plainText(405, "Use GET.", { allow: "GET" });
       const live = this.#liveSession(session[1]!, now);
       if (!live) return this.#notValid();
+      if (live.state === "revoked") return this.#disconnected();
       live.lastSeenAt = now;
       await this.#save();
       return accessPage();
@@ -252,7 +420,9 @@ export class PairingRoom {
 
     const socket = SESSION_SOCKET.exec(path);
     if (socket) {
-      if (!this.#liveSession(socket[1]!, now)) return this.#notValid();
+      const live = this.#liveSession(socket[1]!, now);
+      if (!live) return this.#notValid();
+      if (live.state === "revoked") return this.#disconnected();
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
         return plainText(426, "This route requires a WebSocket upgrade.", { upgrade: "websocket" });
       }
@@ -265,26 +435,92 @@ export class PairingRoom {
     return this.#notValid();
   }
 
-  /** A page asked for the current state. Anything else a socket may send is ignored. */
+  /**
+   * A page socket sent one message. Only exactly-shaped messages act; everything else
+   * changes nothing, and messages a state does not allow change nothing either.
+   */
   async webSocketMessage(socket: PairingSocket, message: string | ArrayBuffer): Promise<void> {
     const sessionId = this.#attachment(socket);
-    if (sessionId === null || typeof message !== "string" || !isPoll(message)) return;
+    if (sessionId === null || typeof message !== "string") return;
+    const parsed = parsePageMessage(message);
+    if (parsed === null) return;
 
     await this.#load();
-    const session = this.#liveSession(sessionId, this.#now());
-    if (!session) {
+    const session = this.#state.sessions[sessionId];
+    const now = this.#now();
+    if (!session || !this.#liveSession(sessionId, now)) {
       socket.close(1008);
       return;
     }
 
-    const now = this.#now();
     session.lastSeenAt = now;
-    if (!session.handoffCode || now >= session.handoffExpiresAt) {
-      session.handoffCode = token(this.#random);
-      session.handoffExpiresAt = now + HANDOFF_TTL_MS;
+    switch (parsed.type) {
+      case "poll":
+        if (!session.handoffCode || now >= session.handoffExpiresAt) {
+          session.handoffCode = token(this.#random);
+          session.handoffExpiresAt = now + HANDOFF_TTL_MS;
+        }
+        await this.#save();
+        socket.send(JSON.stringify(this.#stateMessage(sessionId, now)));
+        return;
+      case "unlocked":
+        if (
+          session.state === "unlocked" ||
+          session.state === "suspended" ||
+          session.state === "opened"
+        ) {
+          if (session.state === "opened") this.#voidConfirmation(sessionId, session);
+          session.accountLabel = parsed.label;
+          session.state = session.state === "suspended" ? "active" : "unlocked";
+          await this.#save();
+          this.#broadcast(sessionId, now);
+        }
+        return;
+      case "bind":
+        if (session.state === "unlocked") {
+          const code = confirmationCode(this.#random);
+          session.state = "awaiting_confirmation";
+          session.confirmationCodeHash = await sha256Hex(code);
+          session.confirmationExpiresAt = now + CONFIRMATION_TTL_MS;
+          session.wrongAttempts = 0;
+          this.#displayCodes.set(sessionId, { code, expiresAt: session.confirmationExpiresAt });
+          await this.#save();
+          this.#broadcast(sessionId, now);
+        }
+        return;
+      case "disconnect":
+        await this.#revoke(sessionId, now);
+        return;
     }
-    await this.#save();
-    socket.send(JSON.stringify(this.#stateMessage(sessionId, now)));
+  }
+
+  /**
+   * The last open copy of a page went away. Keys live only in page memory, so an unlocked
+   * or awaiting session falls back to `opened` with its code voided; an active session is
+   * suspended until a copy reports the unlock again.
+   */
+  async webSocketClose(socket: PairingSocket): Promise<void> {
+    const sessionId = this.#attachment(socket);
+    if (sessionId === null) return;
+    await this.#load();
+    const session = this.#state.sessions[sessionId];
+    if (!session) return;
+
+    const remaining = this.#runtime
+      .sockets()
+      .some((other) => other !== socket && this.#attachment(other) === sessionId);
+    if (remaining) return;
+
+    this.#displayCodes.delete(sessionId);
+    if (session.state === "unlocked" || session.state === "awaiting_confirmation") {
+      this.#voidConfirmation(sessionId, session);
+      session.state = "opened";
+      session.accountLabel = "";
+      await this.#save();
+    } else if (session.state === "active") {
+      session.state = "suspended";
+      await this.#save();
+    }
   }
 
   /** Removes what has expired and re-arms itself while anything is left to remove later. */
@@ -326,6 +562,7 @@ export class PairingRoom {
       expiresAt: now + BOOTSTRAP_TTL_MS,
       claimedAt: null,
       sessionId: null,
+      connection: connectionHandle(this.#random),
     };
     current.count += 1;
     await this.#save();
@@ -337,6 +574,7 @@ export class PairingRoom {
         qrSvgUrl: `${pageUrl}/qr.svg`,
         expiresAt: new Date(now + BOOTSTRAP_TTL_MS).toISOString(),
         ttlSeconds: BOOTSTRAP_TTL_MS / 1000,
+        connection: state.bootstraps[link]!.connection,
       } satisfies PairingAttemptView,
       { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } },
     );
@@ -379,6 +617,13 @@ export class PairingRoom {
       handoffCode: token(this.#random),
       handoffExpiresAt: now + HANDOFF_TTL_MS,
       lastSeenAt: now,
+      state: "opened",
+      connectionHandle: record.connection,
+      accountLabel: "",
+      confirmationCodeHash: "",
+      confirmationExpiresAt: 0,
+      wrongAttempts: 0,
+      boundAt: null,
     };
     await this.#save();
     return this.#redirect(sessionId);
@@ -426,14 +671,123 @@ export class PairingRoom {
     openPages: number;
     handoffSvgPath: string;
     handoffExpiresInMs: number;
+    state: PairingSessionState;
+    account: string | null;
+    challenge: { code: string; expiresInMs: number } | null;
+    boundAt: string | null;
   } {
     const session = this.#state.sessions[sessionId];
+    const state = session?.state ?? "opened";
+    const display = this.#displayCodes.get(sessionId);
+    const challenge =
+      state === "awaiting_confirmation" && display !== undefined && now < display.expiresAt
+        ? { code: display.code, expiresInMs: display.expiresAt - now }
+        : null;
     return {
       type: "state",
       openPages: this.#openCopies(sessionId),
       handoffSvgPath: session?.handoffCode ? `/pair/qr/join/${session.handoffCode}.svg` : "",
       handoffExpiresInMs: session ? Math.max(0, session.handoffExpiresAt - now) : 0,
+      state,
+      account:
+        session && session.accountLabel && state !== "opened" && state !== "revoked"
+          ? session.accountLabel
+          : null,
+      challenge,
+      boundAt:
+        session?.boundAt !== undefined && session.boundAt !== null
+          ? new Date(session.boundAt).toISOString()
+          : null,
     };
+  }
+
+  /** Sends the current state to every open copy of one session, and no other session. */
+  #broadcast(sessionId: string, now: number): void {
+    if (this.#openCopies(sessionId) === 0) return;
+    const message = JSON.stringify(this.#stateMessage(sessionId, now));
+    for (const socket of this.#runtime.sockets()) {
+      if (socket.readyState === 1 && this.#attachment(socket) === sessionId) {
+        socket.send(message);
+      }
+    }
+  }
+
+  /** Drops everything a confirmation ceremony left behind, keeping the binding intact. */
+  #voidConfirmation(sessionId: string, session: SessionRecord): void {
+    session.confirmationCodeHash = "";
+    session.confirmationExpiresAt = 0;
+    session.wrongAttempts = 0;
+    this.#displayCodes.delete(sessionId);
+  }
+
+  /** Disconnect clears everything and revokes the page for good. */
+  async #revoke(sessionId: string, now: number): Promise<void> {
+    const session = this.#state.sessions[sessionId];
+    if (!session || session.state === "revoked") return;
+    session.state = "revoked";
+    session.accountLabel = "";
+    session.confirmationCodeHash = "";
+    session.confirmationExpiresAt = 0;
+    session.wrongAttempts = 0;
+    session.boundAt = null;
+    this.#displayCodes.delete(sessionId);
+    await this.#save();
+
+    // The open copies learn the page is gone before their sockets close.
+    this.#broadcast(sessionId, now);
+    for (const socket of this.#runtime.sockets()) {
+      if (this.#attachment(socket) === sessionId) socket.close(1000, "disconnected");
+    }
+  }
+
+  /**
+   * Grok Bot's side of the ceremony: the session binds only while it awaits confirmation,
+   * the code is unexpired, fewer than the attempt limit failed, and the code matches. Every
+   * refusal looks the same from outside, so nothing can be learned by trying.
+   */
+  async #confirm(connection: string, code: string): Promise<boolean> {
+    if (!HANDLE_RE.test(connection) || !CONFIRMATION_CODE_RE.test(code)) return false;
+    const sessionId = Object.keys(this.#state.sessions).find(
+      (key) => this.#state.sessions[key]!.connectionHandle === connection,
+    );
+    if (sessionId === undefined) return false;
+    const session = this.#state.sessions[sessionId]!;
+    const now = this.#now();
+    if (
+      session.state !== "awaiting_confirmation" ||
+      now >= session.confirmationExpiresAt ||
+      session.wrongAttempts >= MAX_CONFIRMATION_ATTEMPTS ||
+      !sameDigest(session.confirmationCodeHash, await sha256Hex(code))
+    ) {
+      if (
+        session.state === "awaiting_confirmation" &&
+        now < session.confirmationExpiresAt &&
+        session.wrongAttempts < MAX_CONFIRMATION_ATTEMPTS
+      ) {
+        session.wrongAttempts += 1;
+        await this.#save();
+      }
+      return false;
+    }
+    session.state = "active";
+    session.boundAt = now;
+    this.#voidConfirmation(sessionId, session);
+    await this.#save();
+    this.#broadcast(sessionId, now);
+    return true;
+  }
+
+  /** The read-only view of one connection; an unknown handle says so without details. */
+  #statusOf(connection: unknown): PairingSessionState | "unknown" {
+    if (typeof connection !== "string" || !HANDLE_RE.test(connection)) return "unknown";
+    const session = Object.values(this.#state.sessions).find(
+      (candidate) => candidate.connectionHandle === connection,
+    );
+    return session?.state ?? "unknown";
+  }
+
+  #disconnected(): Response {
+    return noticePage(410, DISCONNECTED_HEADING, ASK_FOR_NEW_LINK);
   }
 
   #openCopies(sessionId: string): number {
@@ -593,6 +947,10 @@ export class PairingSessionDurableObject {
 
   webSocketMessage(socket: PairingSocket, message: string | ArrayBuffer): Promise<void> {
     return this.#room.webSocketMessage(socket, message);
+  }
+
+  webSocketClose(socket: PairingSocket): Promise<void> {
+    return this.#room.webSocketClose(socket);
   }
 
   alarm(): Promise<void> {

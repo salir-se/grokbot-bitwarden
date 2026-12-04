@@ -22,7 +22,11 @@ import {
   sanitizeOwnedConnectionStatus,
   unavailableMetadataPortError,
 } from "./metadata-port.ts";
-import type { PairingAttemptView } from "./pairing-room.ts";
+import type {
+  PairingAttemptView,
+  PairingSessionPort,
+  PairingSessionState,
+} from "./pairing-room.ts";
 
 export const MCP_PLUGIN_TRACK = "track2_public_mcp_companion" as const;
 
@@ -75,7 +79,12 @@ export interface McpToolCallResult {
 }
 
 export type ToolErrorCode =
-  "INVALID_ARGUMENT" | "MISSING_TRUSTED_CONTEXT" | "NATIVE_OPERATION_FORBIDDEN" | MetadataErrorCode;
+  | "INVALID_ARGUMENT"
+  | "MISSING_TRUSTED_CONTEXT"
+  | "NATIVE_OPERATION_FORBIDDEN"
+  | "PAIRING_NOT_CONFIRMED"
+  | "PAIRING_UNAVAILABLE"
+  | MetadataErrorCode;
 
 export type ToolExecutionOutcome =
   | { readonly ok: true; readonly result: McpToolCallResult }
@@ -125,6 +134,74 @@ export const PUBLIC_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
           description: "Whether a Grok Bot Connect Card pairing session is currently active.",
         },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "bitwarden_pairing_confirm",
+    title: "Bitwarden Pairing Confirm",
+    description:
+      'Confirms the six-digit code the owner read aloud from the access page to bind this Grok Bot connection to their unlocked Bitwarden vault session. Pass the connection handle from bitwarden_pairing_guide. Returns {status:"bound"} on success; every refusal is one indistinguishable PAIRING_NOT_CONFIRMED error, so a wrong, expired or late code cannot be told apart.',
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        connection: {
+          type: "string",
+          maxLength: 24,
+          pattern: "^c\\.[0-9a-z]{22}$",
+          description:
+            "Opaque connection handle (`connection`) from the bitwarden_pairing_guide reply.",
+        },
+        code: {
+          type: "string",
+          maxLength: 6,
+          pattern: "^[0-9]{6}$",
+          description: "The six-digit code the owner read from the access page, digits only.",
+        },
+        connectCardActive: {
+          type: "boolean",
+          default: false,
+          description: "Whether a Grok Bot Connect Card pairing session is currently active.",
+        },
+      },
+      required: ["connection", "code"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "bitwarden_pairing_status",
+    title: "Bitwarden Pairing Status",
+    description:
+      "Returns only the access-page session state for a connection handle: opened, unlocked, awaiting_confirmation, active, suspended, revoked, or unknown. Read-only and non-secret.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      properties: {
+        connection: {
+          type: "string",
+          maxLength: 24,
+          pattern: "^c\\.[0-9a-z]{22}$",
+          description:
+            "Opaque connection handle (`connection`) from the bitwarden_pairing_guide reply.",
+        },
+        connectCardActive: {
+          type: "boolean",
+          default: false,
+          description: "Whether a Grok Bot Connect Card pairing session is currently active.",
+        },
+      },
+      required: ["connection"],
       additionalProperties: false,
     },
   },
@@ -561,6 +638,9 @@ function buildPairingGuide(
         "The page uses anonymous session-secret mode: anyone who has its address can open it. A Bitwarden passkey is not available on that page.",
         "The page address is a secret between the connector and the user. Do not publish it, quote it back in chat, or ask the user to paste it.",
         "Opening the page does not unlock Bitwarden and does not finish pairing.",
+        `Keep the connection handle ${attempt.connection} from this reply; you need it to confirm and check this connection.`,
+        "Once the user has unlocked Bitwarden on the page and pressed Approve, the page shows a six-digit code. Ask the user to read that code to you, then call bitwarden_pairing_confirm with this connection handle and the six digits. The binding succeeds only when you confirm the same fresh code the page shows.",
+        "You may call bitwarden_pairing_status with the connection handle at any time to read the session state. Never guess a code: every refused confirmation looks the same, and wrong attempts use up the small limit.",
       ]
     : [
         "A live pairing link is unavailable from this connector right now.",
@@ -587,6 +667,7 @@ function buildPairingGuide(
           qrSvgUrl: attempt.qrSvgUrl,
           expiresAt: attempt.expiresAt,
           ttlSeconds: attempt.ttlSeconds,
+          connection: attempt.connection,
         }
       : {}),
     instructionsForGrokBot: steps.join(" "),
@@ -757,6 +838,7 @@ export function executeToolCall(
       readonly qrSvgUrl: string;
       readonly expiresAt: string;
       readonly ttlSeconds: number;
+      readonly connection: string;
     } | null;
   } = {},
 ): ToolExecutionOutcome {
@@ -865,6 +947,84 @@ export function executeToolCall(
     ok: true,
     result: buildConnectionStatus(validated.value.connectionState as ConnectionStatusState),
   };
+}
+
+/** The one refusal both pairing tools share; no failure ever names its reason. */
+export const PAIRING_NOT_CONFIRMED_MESSAGE =
+  "The pairing was not confirmed. Ask the owner for the code currently shown on the access page, or issue a new pairing link with bitwarden_pairing_guide.";
+
+function pairingUnavailableResult(): McpToolCallResult {
+  return buildToolErrorResult(
+    "PAIRING_UNAVAILABLE",
+    "Access page sessions are not available from this deployment.",
+    false,
+    "none",
+  );
+}
+
+/**
+ * The two public binding tools. They reach the page session through the injected
+ * `pairingSession` port, the way `createPairingAttempt` reaches the room for the guide;
+ * without a port the deployment has no pairing binding and nothing can be confirmed.
+ */
+export async function executePairingToolCall(
+  name: string,
+  args: Readonly<Record<string, unknown>>,
+  options: { readonly pairingSession?: PairingSessionPort | null } = {},
+): Promise<ToolExecutionOutcome> {
+  const tool =
+    name === "bitwarden_pairing_confirm" || name === "bitwarden_pairing_status"
+      ? PUBLIC_TOOL_MAP.get(name)
+      : undefined;
+  if (!tool) {
+    const safeName = redactLeakedTokens(name, { connectCardActive: true }).redacted;
+    return {
+      ok: false,
+      code: "INVALID_PARAMS",
+      message: `Unknown MCP tool: ${safeName}`,
+      isSafeToRetry: false,
+    };
+  }
+
+  const precheckFailure = precheckConnectCardAndLeaks(name, args);
+  if (precheckFailure !== null) return precheckFailure;
+
+  const validated = validateAndApplySchemaDefaults(tool, args);
+  if (!validated.ok) {
+    return {
+      ok: true,
+      result: buildToolErrorResult("INVALID_ARGUMENT", validated.message, false, "none"),
+    };
+  }
+
+  const port = options.pairingSession ?? null;
+  if (!port) return { ok: true, result: pairingUnavailableResult() };
+  const connection = validated.value.connection as string;
+
+  if (name === "bitwarden_pairing_status") {
+    const { state } = await port.status(connection);
+    return {
+      ok: true,
+      result: buildToolSuccessResult({ state: state satisfies PairingSessionState | "unknown" }),
+    };
+  }
+
+  const { bound } = await port.confirm({
+    connection,
+    code: validated.value.code as string,
+  });
+  if (!bound) {
+    return {
+      ok: true,
+      result: buildToolErrorResult(
+        "PAIRING_NOT_CONFIRMED",
+        PAIRING_NOT_CONFIRMED_MESSAGE,
+        false,
+        "none",
+      ),
+    };
+  }
+  return { ok: true, result: buildToolSuccessResult({ status: "bound" }) };
 }
 
 export async function executeAuthenticatedToolCall(
