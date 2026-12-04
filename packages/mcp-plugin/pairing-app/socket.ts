@@ -152,15 +152,35 @@ export function startPairingPage(browser?: Window): {
     window: source,
   });
 
-  // The address is the only way back to this page, so this browser keeps it.
-  const request = indexedDB.open("gbb-access", 1);
-  request.onupgradeneeded = () => request.result.createObjectStore("session");
-  request.onsuccess = () => {
-    const database = request.result;
-    const transaction = database.transaction("session", "readwrite");
-    transaction.objectStore("session").put(host.location.pathname, "current");
-    transaction.oncomplete = () => database.close();
-  };
+  // This browser keeps the page address, the only way back to this page, for the day
+  // something offers a way back from it. Nothing reads the stored address yet, so a
+  // browser that refuses IndexedDB works exactly the same.
+  try {
+    const request = indexedDB.open("gbb-access", 1);
+    request.onupgradeneeded = () => {
+      try {
+        request.result.createObjectStore("session");
+      } catch {
+        // An unusable store costs nothing today.
+      }
+    };
+    request.onerror = () => {
+      // Refused storage is answered silently; the page stays usable regardless.
+    };
+    request.onsuccess = () => {
+      try {
+        const database = request.result;
+        const transaction = database.transaction("session", "readwrite");
+        transaction.objectStore("session").put(host.location.pathname, "current");
+        transaction.oncomplete = () => database.close();
+      } catch {
+        // A store that misbehaves costs the same: nothing today.
+      }
+    };
+  } catch {
+    // A browser without IndexedDB at all works the same; the owner finds the page again
+    // through the address bar and the history, as before.
+  }
 
   const elements: PairingPageElements = {
     binding: host.element("binding"),

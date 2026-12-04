@@ -14,10 +14,11 @@ import { accessPage, pairingAsset } from "../src/pairing-page.ts";
  * records every relay request and answers with the fixed bodies the real relay passes
  * through. It proves the page connects, keeps its five-second poll alive with no
  * uncaught error, sends the prelogin request when Unlock is pressed and renders the
- * fixed wrong-credentials answer, reconnects after the server closes the socket, and
- * does all of it without a single content-security-policy violation — the narrow
- * `'wasm-unsafe-eval'` addition is the only relaxation and nothing else trips the
- * policy. Skipped when no Chromium binary is available.
+ * fixed wrong-credentials answer, reconnects after the server closes the socket,
+ * still connects where the browser refuses IndexedDB, and does all of it without a
+ * single content-security-policy violation — the narrow `'wasm-unsafe-eval'` addition
+ * is the only relaxation and nothing else trips the policy. Skipped when no Chromium
+ * binary is available.
  */
 
 const PAGE_PATH = "/pair/s.smokesmokesmokesmokesmoke";
@@ -320,6 +321,89 @@ describe("the access page in the pinned browser", () => {
         "({ errors: window.__pageErrors, rejections: window.__unhandledRejections, violations: window.__cspViolations })",
       );
       expect(final.result?.value).toEqual({ errors: [], rejections: [], violations: [] });
+    },
+    60_000,
+  );
+
+  test.skipIf(!CHROMIUM)(
+    "still connects where the browser refuses IndexedDB",
+    async () => {
+      // Given: the same faithful stand-in and collectors installed before load
+      const active = await ensureBrowser();
+      const origin = `http://127.0.0.1:${server!.port}`;
+
+      const openWith = async (refusal: string) => {
+        const connectionsBefore = relay.connections;
+        const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
+        const { sessionId } = await active.call("Target.attachToTarget", {
+          targetId,
+          flatten: true,
+        });
+        await active.call("Page.enable", {}, sessionId);
+        await active.call(
+          "Page.addScriptToEvaluateOnNewDocument",
+          { source: `${COLLECTORS_SOURCE}\n${refusal}` },
+          sessionId,
+        );
+        await active.call("Page.navigate", { url: `${origin}${PAGE_PATH}` }, sessionId);
+        return { sessionId, connectionsBefore };
+      };
+
+      const readState = async (sessionId: string) =>
+        (await active.call(
+          "Runtime.evaluate",
+          {
+            expression:
+              "({ connection: document.getElementById('connection')?.textContent ?? '', errors: window.__pageErrors, rejections: window.__unhandledRejections, violations: window.__cspViolations })",
+            returnByValue: true,
+          },
+          sessionId,
+        )) as {
+          result?: {
+            value?: {
+              connection: string;
+              errors: string[];
+              rejections: string[];
+              violations: string[];
+            };
+          };
+        };
+
+      // When: every store the page tries to open is refused with a thrown error
+      const throwing = await openWith(
+        "IDBFactory.prototype.open = () => { throw new Error('storage refused'); };",
+      );
+
+      // Then: the page still connects, with no uncaught error and no policy violation
+      await waitFor(
+        "the refused-storage page's socket to connect",
+        () => relay.connections > throwing.connectionsBefore,
+        5_000,
+      );
+      const throwingState = (await readState(throwing.sessionId)).result?.value;
+      expect(throwingState).toBeDefined();
+      expect(throwingState!.connection).toBe("Connected");
+      expect(throwingState!.errors).toEqual([]);
+      expect(throwingState!.rejections).toEqual([]);
+      expect(throwingState!.violations).toEqual([]);
+
+      // When: there is no IndexedDB at all
+      const absent = await openWith(
+        "Object.defineProperty(window, 'indexedDB', { value: undefined });",
+      );
+
+      // Then: the page still connects there too, equally clean
+      await waitFor(
+        "the no-IndexedDB page's socket to connect",
+        () => relay.connections > absent.connectionsBefore,
+        5_000,
+      );
+      const absentState = (await readState(absent.sessionId)).result?.value;
+      expect(absentState).toBeDefined();
+      expect(absentState!.connection).toBe("Connected");
+      expect(absentState!.errors).toEqual([]);
+      expect(absentState!.rejections).toEqual([]);
+      expect(absentState!.violations).toEqual([]);
     },
     60_000,
   );
