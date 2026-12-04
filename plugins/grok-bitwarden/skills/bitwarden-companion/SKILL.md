@@ -25,7 +25,7 @@ When the user asks for **"Bitwarden check-in"** (or asks about Bitwarden readine
 
 1. Check authenticated owned status (`bitwarden_owned_connection_status`) if available; otherwise use `bitwarden_connection_status` for non-secret troubleshooting guidance (never treat caller-supplied state as live vault truth).
 2. Report the exact metadata `source`, `freshness` (`live`, `stale`, or `unknown`), `sampledAt`, `expiresAt`, and `safeNextActions`.
-3. If the user needs setup steps, call `bitwarden_pairing_guide` and direct pairing strictly through the trusted Connect Card UI (`aac listen`), never through chat.
+3. If the user needs setup steps, call `bitwarden_pairing_guide`. Show its QR image and tell the user to open the page on a phone or another browser outside Grok Bot. The link expires in three minutes if it is not opened; call the tool again for a new one. Do not repeat the page address in chat. After the page is open, its own changing QR code joins another browser to the same page. Opening the page does not unlock Bitwarden. The page uses anonymous session-secret mode, so anyone who has its address can open it, and it has no Bitwarden passkey.
 4. If the user wants to stop waiting for metadata updates, use `bitwarden_cancel_metadata_wait` (which cancels only the companion metadata wait, never a credential effect).
 
 ## 4. Unavailable Native Actions (Track 2 Refusal Boundary)

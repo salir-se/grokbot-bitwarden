@@ -130,6 +130,12 @@ export interface McpIdempotencyNamespace {
   get(id: never): McpIdempotencyStub;
 }
 
+/** The Durable Object namespace that holds every access page session. */
+export interface PairingSessionNamespace {
+  idFromName(name: string): unknown;
+  get(id: never): { fetch(request: Request): Promise<Response> };
+}
+
 export interface McpPluginEnv {
   readonly APP_ENV?: string;
   readonly MCP_OAUTH_ISSUER?: string;
@@ -138,6 +144,7 @@ export interface McpPluginEnv {
   readonly MCP_OAUTH_PUBLIC_KEY_JWK?: string;
   readonly MCP_COMPANION_METADATA_SERVICE?: { fetch(request: Request): Promise<Response> };
   readonly MCP_IDEMPOTENCY_DO?: McpIdempotencyNamespace;
+  readonly PAIRING_SESSIONS?: PairingSessionNamespace;
   readonly metadataPort?: MetadataPort;
   readonly tokenVerifier?: TokenVerifier;
 }

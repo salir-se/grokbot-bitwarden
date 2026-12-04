@@ -2,6 +2,7 @@ import { redactLeakedTokens } from "@salir/gbb-common";
 
 import { type AuthContext, authenticateMcpRequest, buildWwwAuthenticateHeader } from "./auth.ts";
 import type { IdempotencyStore, McpPluginEnv } from "./metadata-port.ts";
+import type { PairingAttemptView } from "./pairing-room.ts";
 import {
   executeAuthenticatedToolCall,
   executeToolCall,
@@ -209,6 +210,7 @@ async function handleToolsCall(
   options: {
     readonly idempotencyStore?: IdempotencyStore | null;
     readonly nowSeconds?: () => number;
+    readonly createPairingAttempt?: () => Promise<PairingAttemptView | null>;
   } = {},
 ): Promise<Response> {
   if (!isPlainObject(params) || typeof params.name !== "string" || params.name.length === 0) {
@@ -333,7 +335,11 @@ async function handleToolsCall(
     return buildResultResponse(id, outcome.result, connectCardActive);
   }
 
-  const outcome = executeToolCall(params.name, rawArgs);
+  const pairingAttempt =
+    params.name === "bitwarden_pairing_guide" && options.createPairingAttempt
+      ? await options.createPairingAttempt()
+      : null;
+  const outcome = executeToolCall(params.name, rawArgs, pairingAttempt ? { pairingAttempt } : {});
 
   if (!outcome.ok) {
     const errorBody: JsonRpcErrorBody =
@@ -395,6 +401,7 @@ export interface HandleMcpOptions {
   readonly idempotencyStore?: IdempotencyStore | null;
   readonly nowSeconds?: () => number;
   readonly overrideAuthContext?: AuthContext | null;
+  readonly createPairingAttempt?: () => Promise<PairingAttemptView | null>;
 }
 
 export async function handleMcpPostRequest(

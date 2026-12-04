@@ -22,6 +22,7 @@ import {
   sanitizeOwnedConnectionStatus,
   unavailableMetadataPortError,
 } from "./metadata-port.ts";
+import type { PairingAttemptView } from "./pairing-room.ts";
 
 export const MCP_PLUGIN_TRACK = "track2_public_mcp_companion" as const;
 
@@ -101,7 +102,7 @@ export const PUBLIC_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     name: "bitwarden_pairing_guide",
     title: "Bitwarden Pairing Guide",
     description:
-      "Returns step-by-step instructions for pairing Bitwarden Agent Access (`aac listen`) with Grok Bot without pasting secrets into chat.",
+      "Returns a short-lived phone link and QR code for the access page, plus instructions for opening that page outside Grok Bot. The page address is a secret. This tool does not unlock Bitwarden.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -547,29 +548,51 @@ function validateAndApplySchemaDefaults(
   return { ok: true, value: normalized };
 }
 
-function buildPairingGuide(clientType: PairingClientType): McpToolCallResult {
-  const clientLaunchStep =
-    clientType === "desktop"
-      ? "Open Bitwarden Desktop (with Agent Access enabled) or run `aac listen` on the Vault Owner's device."
-      : "Start Bitwarden Agent Access on the Vault Owner's device by running `aac listen`.";
+function buildPairingGuide(
+  clientType: PairingClientType,
+  attempt: PairingAttemptView | null,
+): McpToolCallResult {
+  const steps = attempt
+    ? [
+        `Show the user the QR image at ${attempt.qrSvgUrl}. A phone is a preferred device for this page.`,
+        `Ask the user to scan it, or open ${attempt.pageUrl} in a browser outside Grok Bot. Do not open it in Grok Bot's browser.`,
+        `The link expires at ${attempt.expiresAt}. If the user does not open it within ${attempt.ttlSeconds} seconds, it is invalid. Call bitwarden_pairing_guide again for a new link.`,
+        "After the page opens, that browser stores the page address and shows a QR code that changes often. The user scans that code to open the same page in another browser.",
+        "The page uses anonymous session-secret mode: anyone who has its address can open it. A Bitwarden passkey is not available on that page.",
+        "The page address is a secret between the connector and the user. Do not publish it, quote it back in chat, or ask the user to paste it.",
+        "Opening the page does not unlock Bitwarden and does not finish pairing.",
+      ]
+    : [
+        "A live pairing link is unavailable from this connector right now.",
+        "Tell the user a phone is the preferred device, and that the page must open outside Grok Bot's browser.",
+        "Ask the user to request a new pairing link. Do not invent a page address.",
+      ];
 
   const payload = {
     track: MCP_PLUGIN_TRACK,
     secretHandling: "none",
     guidanceOnly: true,
     nativeAutofillAvailable: false,
+    vaultUnlockAvailable: false,
+    pairingLinkAvailable: attempt !== null,
+    controlMode: "anonymous_session_secret",
+    passkeyAvailable: false,
     availabilityNotice:
-      "Native Bitwarden integration and its Connect Card are unavailable in this checkout. The following steps describe future setup after platform access and security verification; do not generate or submit a pairing token for this companion.",
+      "Bitwarden unlock is unavailable in this step. The link only opens the access page. Opening it does not finish pairing.",
     clientType,
-    steps: [
-      clientLaunchStep,
-      "Open the Grok Bot Connect Card in the UI to initiate a fresh Noise_NNpsk2 pairing session.",
-      "Complete the pairing handshake strictly inside the Connect Card without pasting tokens into chat.",
-      "When Grok Bot requests a Bitwarden login, review and explicitly approve the prompt inside Bitwarden.",
-      "For zero-plaintext browser autofill, use the Track 1 native provider (packages/fill-executor); this Track 2 MCP companion never handles credentials.",
-    ],
+    preferredDevice: "mobile browser outside Grok Bot",
+    ...(attempt
+      ? {
+          pageUrl: attempt.pageUrl,
+          qrSvgUrl: attempt.qrSvgUrl,
+          expiresAt: attempt.expiresAt,
+          ttlSeconds: attempt.ttlSeconds,
+        }
+      : {}),
+    instructionsForGrokBot: steps.join(" "),
+    steps,
     securityReminder:
-      "Security policy (SEC-5): never paste Bitwarden PSK pairing tokens, Connect Card rendezvous codes, or BW_SESSION keys into chat or MCP tool arguments.",
+      "Never paste a password, pairing token, or BW_SESSION key into chat or a tool argument. The page address is a secret; do not repeat it in chat.",
   };
 
   return buildToolSuccessResult(payload);
@@ -584,8 +607,8 @@ function buildConnectionStatus(state: ConnectionStatusState): McpToolCallResult 
       summary:
         "No Bitwarden Agent Access connection is paired yet. Track 2 mcp-plugin only provides non-secret guidance; Track 1 native provider is required for zero-plaintext autofill.",
       safeNextActions: [
-        "Run `bitwarden_pairing_guide` for step-by-step pairing instructions.",
-        "Start `aac listen` on the Vault Owner's device and pair via the Grok Bot Connect Card.",
+        "Run `bitwarden_pairing_guide` and show the user its QR code and short-lived page link.",
+        "Ask the user to open that page on their phone, outside Grok Bot's browser.",
       ],
     },
     paired: {
@@ -728,6 +751,14 @@ function mapPortErrorToToolOutcome(error: MetadataPortError): ToolExecutionOutco
 export function executeToolCall(
   name: string,
   args: Readonly<Record<string, unknown>>,
+  options: {
+    readonly pairingAttempt?: {
+      readonly pageUrl: string;
+      readonly qrSvgUrl: string;
+      readonly expiresAt: string;
+      readonly ttlSeconds: number;
+    } | null;
+  } = {},
 ): ToolExecutionOutcome {
   const precheckFailure = precheckConnectCardAndLeaks(name, args);
   if (precheckFailure !== null) {
@@ -823,7 +854,10 @@ export function executeToolCall(
   if (name === "bitwarden_pairing_guide") {
     return {
       ok: true,
-      result: buildPairingGuide(validated.value.clientType as PairingClientType),
+      result: buildPairingGuide(
+        validated.value.clientType as PairingClientType,
+        options.pairingAttempt ?? null,
+      ),
     };
   }
 

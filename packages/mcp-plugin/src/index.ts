@@ -8,6 +8,7 @@
 
 import { authenticateMcpRequest, buildProtectedResourceMetadata } from "./auth.ts";
 import type { McpPluginEnv } from "./metadata-port.ts";
+import { PAIRING_CLIENT_HEADER, PAIRING_ORIGIN, type PairingAttemptView } from "./pairing-room.ts";
 import {
   buildAuthErrorResponse,
   handleMcpPostRequest,
@@ -120,6 +121,49 @@ export type {
 } from "./tools.ts";
 
 const ALLOWED_MCP_CLIENTS = new Set<string>(["grokbot", "cursor", "local-dev"]);
+const PAIRING_NAMESPACE_NAME = "access-pages";
+
+/** Serves the access pages, or refuses when the deployment has no pairing binding. */
+export function fetchPairing(request: Request, env?: McpPluginEnv): Promise<Response> {
+  const sessions = env?.PAIRING_SESSIONS;
+  if (!sessions) {
+    return Promise.resolve(
+      jsonWithSecurityHeaders(
+        {
+          ok: false,
+          error: {
+            code: "PAIRING_UNAVAILABLE",
+            message: "Access pages are not available from this deployment.",
+            isSafeToRetry: false,
+          },
+        },
+        503,
+      ),
+    );
+  }
+  // Only the address Cloudflare reports may reach the link limiter. A value the client put in
+  // the internal header is replaced, so a forged one cannot buy extra pairing links.
+  const headers = new Headers(request.headers);
+  headers.set(PAIRING_CLIENT_HEADER, request.headers.get("cf-connecting-ip")?.trim() ?? "");
+  const forwarded = new Request(request, { headers });
+  return sessions.get(sessions.idFromName(PAIRING_NAMESPACE_NAME) as never).fetch(forwarded);
+}
+
+async function createPairingAttempt(
+  request: Request,
+  env?: McpPluginEnv,
+): Promise<PairingAttemptView | null> {
+  const address = request.headers.get("cf-connecting-ip")?.trim() ?? "";
+  const response = await fetchPairing(
+    new Request(`${PAIRING_ORIGIN}/pair/bootstrap`, {
+      method: "POST",
+      headers: { [PAIRING_CLIENT_HEADER]: address },
+    }),
+    env,
+  );
+  if (!response.ok) return null;
+  return (await response.json()) as PairingAttemptView;
+}
 
 export interface McpHealthResponse {
   readonly ok: true;
@@ -286,7 +330,27 @@ export default {
           );
         }
 
-        return await handleMcpPostRequest(request, env);
+        return await handleMcpPostRequest(request, env, {
+          createPairingAttempt: () => createPairingAttempt(request, env),
+        });
+      }
+
+      if (url.pathname === "/pair" || url.pathname.startsWith("/pair/")) {
+        if (request.method !== "GET" && request.method !== "POST") {
+          return jsonWithSecurityHeaders(
+            {
+              ok: false,
+              error: {
+                code: "METHOD_NOT_ALLOWED",
+                message: "Method not allowed.",
+                isSafeToRetry: false,
+              },
+            },
+            405,
+            { allow: "GET, POST" },
+          );
+        }
+        return await fetchPairing(request, env);
       }
 
       const auth = await authenticateMcpRequest(request, env);

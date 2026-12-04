@@ -6,6 +6,7 @@ import mcpWorker, {
   isValidJsonRpcId,
   MCP_PROTOCOL_VERSION,
   MCP_SERVER_NAME,
+  type McpPluginEnv,
   scanArgumentsForLeakedTokens,
 } from "../src/index.ts";
 
@@ -15,13 +16,14 @@ const SAMPLE_PSK_TOKEN = `${"a".repeat(64)}_${"b".repeat(64)}`;
 const SAMPLE_BW_SESSION = `${"A".repeat(86)}==`;
 const SAMPLE_RENDEZVOUS_CODE = "AB9-CD4-EF7";
 
-function postMcp(body: unknown): Promise<Response> {
+function postMcp(body: unknown, env?: McpPluginEnv): Promise<Response> {
   return mcpWorker.fetch(
     new Request(MCP_ENDPOINT, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: typeof body === "string" ? body : JSON.stringify(body),
     }),
+    env,
   );
 }
 
@@ -292,7 +294,21 @@ describe("@salir/gbb-mcp-plugin", () => {
 
   describe("tools/call deterministic execution", () => {
     test("executes bitwarden_pairing_guide with default cli and desktop guidance", async () => {
-      // Given: a user asks for Bitwarden pairing instructions for both default CLI and desktop setups
+      // Given: a deployment whose pairing room issues one link, and a user who asks for setup guidance
+      const pairingEnv: McpPluginEnv = {
+        PAIRING_SESSIONS: {
+          idFromName: () => "access-pages",
+          get: () => ({
+            fetch: async () =>
+              Response.json({
+                pageUrl: "https://gbb.salir.one/pair/b.fixturelinkfixtureli",
+                qrSvgUrl: "https://gbb.salir.one/pair/b.fixturelinkfixtureli/qr.svg",
+                expiresAt: "2026-12-04T12:03:00.000Z",
+                ttlSeconds: 180,
+              }),
+          }),
+        },
+      };
       const defaultReq = {
         jsonrpc: "2.0",
         id: 19,
@@ -311,9 +327,9 @@ describe("@salir/gbb-mcp-plugin", () => {
         },
       };
 
-      // When: both pairing guide tool calls are executed
-      const defaultRes = await postMcp(defaultReq);
-      const desktopRes = await postMcp(desktopReq);
+      // When: both pairing guide tool calls are executed against that room
+      const defaultRes = await postMcp(defaultReq, pairingEnv);
+      const desktopRes = await postMcp(desktopReq, pairingEnv);
       const defaultBody = (await defaultRes.json()) as {
         result: { content: Array<{ type: string; text: string }> };
       };
@@ -324,6 +340,9 @@ describe("@salir/gbb-mcp-plugin", () => {
         clientType: string;
         steps: string[];
         securityReminder: string;
+        controlMode: string;
+        passkeyAvailable: boolean;
+        ttlSeconds: number;
       };
       const desktopParsed = JSON.parse(desktopBody.result.content[0]?.text ?? "{}") as {
         clientType: string;
@@ -331,19 +350,27 @@ describe("@salir/gbb-mcp-plugin", () => {
         securityReminder: string;
       };
 
-      // Then: the default guide provides CLI instructions referencing Agent Access and no-paste rules
+      // Then: the default guide gives a short-lived phone link and tells Grok Bot not to repeat it
       expect(defaultRes.status).toBe(200);
       expect(defaultParsed.clientType).toBe("cli");
-      expect(defaultParsed.steps.join(" ")).toContain("aac listen");
-      expect(defaultParsed.securityReminder).toContain("never paste");
+      expect(defaultParsed.steps.join(" ")).toContain("phone");
+      expect(defaultParsed.steps.join(" ")).toContain("https://gbb.salir.one/pair/b.");
+      expect(defaultParsed.securityReminder).toContain("page address is a secret");
+      expect(defaultParsed.ttlSeconds).toBe(180);
 
-      // And: the desktop guide provides multi-step Bitwarden onboarding without pasting secrets
+      // And: the reply names anonymous session-secret mode and says no Bitwarden passkey exists there
+      expect(defaultParsed.controlMode).toBe("anonymous_session_secret");
+      expect(defaultParsed.passkeyAvailable).toBe(false);
+      expect(defaultParsed.steps.join(" ")).toContain("anonymous session-secret mode");
+      expect(defaultParsed.steps.join(" ")).toContain("passkey is not available");
+
+      // And: the desktop guide uses the same phone page and does not ask for a pasted token
       expect(desktopRes.status).toBe(200);
       expect(desktopParsed.clientType).toBe("desktop");
       expect(desktopParsed.steps.length).toBeGreaterThanOrEqual(4);
-      expect(desktopParsed.steps.join(" ")).toContain("aac listen");
+      expect(desktopParsed.steps.join(" ")).toContain("QR");
       expect(desktopParsed.steps.join(" ")).toContain("Bitwarden");
-      expect(desktopParsed.securityReminder).toContain("never paste");
+      expect(desktopParsed.securityReminder).toContain("Never paste");
     });
 
     test("executes bitwarden_connection_status across all supported non-secret states", async () => {
