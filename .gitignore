@@ -34,3 +34,6 @@ secrets/.env
 *.swo
 *~
 codedb.snapshot
+
+# Agent harness state (loop logs and similar); never project content
+.opencode/
