@@ -20,7 +20,8 @@ const cli = block("// BEGIN_CANDIDATE_CLI", "// END_CANDIDATE_CLI");
 async function run(args: string[], env: Record<string, string>, cwd = root) {
   const child = Bun.spawn(args, {
     cwd,
-    env: { ...process.env, ...env },
+    // A CI runner sets these; each case opts in explicitly so results match on any host.
+    env: { ...process.env, GITHUB_ACTIONS: "", GITHUB_STEP_SUMMARY: "", ...env },
     stdout: "pipe",
     stderr: "pipe",
     timeout: 10_000,
