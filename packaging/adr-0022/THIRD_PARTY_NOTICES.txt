@@ -29,7 +29,7 @@ Workspace Packages:
 - @salir/gbb-mcp-plugin@0.1.0 (packages/mcp-plugin) | License: Apache-2.0
 - @salir/gbb-install-site@0.1.0 (sites/gbb) | License: Apache-2.0
 
-Locked npm Packages (85 entries from bun.lock):
+Locked npm Packages (86 entries from bun.lock):
 - @cloudflare/workers-types -> @cloudflare/workers-types@5.20261201.1 | License: MIT OR Apache-2.0 | Scope: dev/tooling | Integrity: sha512-L34Vr3QDacBmZY9nVxyqU/dj6XNgl/c+MduZDcxlwE9f4qH7uifcyIfDHmdekn6XFL0VMzpj6Z7QVnuFZ30pug==
 - @drizzle-team/brocli -> @drizzle-team/brocli@0.10.2 | License: Apache-2.0 | Scope: dev/tooling | Integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==
 - @esbuild-kit/core-utils -> @esbuild-kit/core-utils@3.3.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-sPRAnw9CdSsRmEtnsl2WXWdyquogVpB3yZ3dgwJfe8zrOzTsV7cJvmwrKVa+0ma5BoiGJ+BoqkMvawbayKUsqQ==
@@ -78,6 +78,7 @@ Locked npm Packages (85 entries from bun.lock):
 - esbuild -> esbuild@0.25.12 | License: MIT | Scope: dev/tooling | Integrity: sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg==
 - fsevents -> fsevents@2.3.3 | License: MIT | Scope: dev/tooling | Integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==
 - get-tsconfig -> get-tsconfig@4.14.3 | License: MIT | Scope: dev/tooling | Integrity: sha512-++QEw4DIY7WGoukz+/+A/8dGYPT9l9yIadnmSgZ8Rjr3YVSVDipQSO9CdnJo9ePqFqUUqh+wk9uIaoiAwsiPkA==
+- hash-wasm -> hash-wasm@4.13.0 | License: MIT | Scope: dev/tooling | Integrity: sha512-GrWl7wsV46fKIXQZB5ebskLZLAmKL6d9RS0fspCxDeQyjoNu1AfTJTMLPOJyfzaQm0ldFiwFN21/w+sE/kgEFQ==
 - pele -> pele@1.13.0 | License: MIT | Scope: dev/tooling | Integrity: sha512-Ie8UKY9x00MsuR3jO6AzUwzK2Z6MIV3Tf4EDdITiuk8Uaz8K7g0R082WqsqNaSU8DdgkrRvZThzhit83mi/uiw==
 - react -> react@19.2.1 | License: MIT | Scope: runtime | Integrity: sha512-DGrYcCWK7tvYMnWh79yrPHt+vdx9tY+1gPZa7nJQtO/p8bLTDaHp4dzwEhQB7pZ4Xe3ok4XKuEPrVuc+wlpkmw==
 - react-dom -> react-dom@19.2.1 | License: MIT | Scope: runtime | Integrity: sha512-ibrK8llX2a4eOskq1mXKu/TGZj9qzomO+sNfO98M6d9zIPOEhlBkMkBUBLd1vgS0gQsLDBzA+8jJBVXDnfHmJg==
