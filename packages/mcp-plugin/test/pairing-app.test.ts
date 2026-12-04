@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { approvalsView, formatRequestTime } from "../pairing-app/approvals.ts";
 import { formatCode, formatCountdown, sessionView } from "../pairing-app/view-model.ts";
 
 /**
@@ -113,5 +114,163 @@ describe("the access page session view", () => {
     expect(elapsed).toBe("0:00");
     expect(formatCode("12345")).toBeNull();
     expect(formatCode("abcdef")).toBeNull();
+  });
+});
+
+describe("the approvals panel view", () => {
+  const NOW = 1_700_000_000_000;
+  const timedPolicy = {
+    revision: 1,
+    allowance: { kind: "timed", grantedAtMs: NOW, expiresAtMs: NOW + 600_000 },
+  };
+  const untilPolicy = {
+    revision: 1,
+    allowance: { kind: "until_disconnect", grantedAtMs: NOW, expiresAtMs: null },
+  };
+  const request = (overrides: Record<string, unknown> = {}) => ({
+    id: "r.abcdefghijklmnopqrstuv",
+    website: "https://example.com",
+    reason: "",
+    state: "pending",
+    createdAt: NOW,
+    expiresAt: NOW + 180_000,
+    ...overrides,
+  });
+
+  test("ask every time shows no allowance, no stop, and empty lists", () => {
+    // Given: the default policy and no requests
+    // When: the view is built
+    const view = approvalsView({ revision: 0, allowance: null }, [], NOW);
+
+    // Then: the panel stays quiet
+    expect(view.mode).toBe("ask_every_time");
+    expect(view.allowanceLine).toBeNull();
+    expect(view.allowanceCountdown).toBeNull();
+    expect(view.showStop).toBe(false);
+    expect(view.pending).toEqual([]);
+    expect(view.activity).toEqual([]);
+  });
+
+  test("an active timed allowance shows its countdown and a prominent Stop", () => {
+    // Given: a ten-minute allowance granted five minutes ago
+    // When: the view is built
+    const view = approvalsView(timedPolicy, [], NOW + 300_000);
+
+    // Then: the owner sees the mode, the time left, and the Stop control
+    expect(view.mode).toBe("allow_all_timed");
+    expect(view.allowanceCountdown).toBe("5:00");
+    expect(view.allowanceLine).toContain("5:00");
+    expect(view.showStop).toBe(true);
+  });
+
+  test("until disconnect shows the allowance without any countdown", () => {
+    // Given: an until-disconnect allowance a day old
+    // When: the view is built
+    const view = approvalsView(untilPolicy, [], NOW + 86_400_000);
+
+    // Then: the allowance is still shown, with no timer and the Stop control
+    expect(view.mode).toBe("allow_all_until_disconnect");
+    expect(view.allowanceLine).toContain("until you disconnect");
+    expect(view.allowanceCountdown).toBeNull();
+    expect(view.showStop).toBe(true);
+  });
+
+  test("an expired allowance reads as ask every time and offers no stop", () => {
+    // Given: a timed allowance exactly at its expiry
+    // When: the view is built at that boundary
+    const view = approvalsView(timedPolicy, [], NOW + 600_000);
+
+    // Then: the panel is back to ask every time
+    expect(view.mode).toBe("ask_every_time");
+    expect(view.allowanceLine).toBeNull();
+    expect(view.showStop).toBe(false);
+  });
+
+  test("pending requests are listed with the website, the reason, and the three-minute countdown", () => {
+    // Given: two pending requests, the newest first as the server sends them
+    const requests = [
+      request({ website: "https://second.example.com", createdAt: NOW + 1 }),
+      request({
+        website: "https://first.example.com",
+        reason: "Filling the audit form",
+        createdAt: NOW,
+      }),
+    ];
+
+    // When: the view is built one second after the first arrived
+    const view = approvalsView({ revision: 0, allowance: null }, requests, NOW + 6_000);
+
+    // Then: both are shown in arrival order with their countdowns
+    expect(view.pending.map((item) => item.website)).toEqual([
+      "https://first.example.com",
+      "https://second.example.com",
+    ]);
+    expect(view.pending[0]!.countdown).toBe("2:54");
+    expect(view.pending[0]!.reason).toBe("Filling the audit form");
+    expect(view.pending[0]!.id).toBe("r.abcdefghijklmnopqrstuv");
+  });
+
+  test("the activity list shows the outcomes newest first and never implies a sign-in", () => {
+    // Given: decided and auto-approved and expired requests
+    const requests = [
+      request({ state: "auto_approved" }),
+      request({ state: "denied", createdAt: NOW + 1 }),
+      request({ state: "expired", createdAt: NOW + 2 }),
+      request({ state: "approved", createdAt: NOW + 3 }),
+      request({ state: "pending", expiresAt: NOW - 1, createdAt: NOW + 4 }),
+    ];
+
+    // When: the view is built
+    const view = approvalsView({ revision: 0, allowance: null }, requests, NOW + 10_000);
+
+    // Then: each terminal outcome has its plain words, newest first, with nothing about signing in
+    expect(view.activity.map((item) => item.outcome)).toEqual([
+      "Approved by an allowance",
+      "Denied",
+      "Expired",
+      "Approved by you",
+    ]);
+    const text = JSON.stringify(view);
+    expect(text).not.toContain("signed in");
+    expect(text).not.toContain("sign-in");
+    expect(text).not.toContain("credential");
+    expect(text).not.toContain("password");
+    for (const item of view.activity) {
+      expect(typeof formatRequestTime(NOW)).toBe("string");
+      expect(item.time.length).toBeGreaterThan(0);
+    }
+  });
+
+  test("a request can never change the mode, and wrongly shaped requests are ignored", () => {
+    // Given: an ask-every-time policy and a pile of requests with hostile or broken shapes
+    const requests = [
+      request({ state: "allow_all_until_disconnect" }),
+      request({ extra: true }),
+      "not a request",
+      null,
+      request({ id: "no-prefix", state: "approved" }),
+      request({ website: "http://example.com", state: "approved" }),
+      {
+        id: "r.abcdefghijklmnopqrstuv",
+        website: "https://example.com",
+        reason: "",
+        state: "approved",
+      },
+      42,
+    ];
+
+    // When: the view is built
+    const view = approvalsView({ revision: 0, allowance: null }, requests, NOW);
+
+    // Then: the mode is untouched and none of the malformed entries is listed
+    expect(view.mode).toBe("ask_every_time");
+    expect(view.pending).toEqual([]);
+    expect(view.activity).toEqual([]);
+
+    // And: the same holds with an active allowance on the room side
+    const allowed = approvalsView(untilPolicy, requests, NOW);
+    expect(allowed.mode).toBe("allow_all_until_disconnect");
+    expect(allowed.pending).toEqual([]);
+    expect(allowed.activity).toEqual([]);
   });
 });
