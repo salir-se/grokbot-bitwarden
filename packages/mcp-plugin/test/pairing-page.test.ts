@@ -32,6 +32,14 @@ describe("anonymous access page", () => {
     }
     expect(body).not.toContain("indexedDB");
 
+    // And: the binding ceremony has its own section with an unlocked-unavailable notice,
+    // an Approve button that starts hidden, and a Disconnect button
+    expect(body).toContain('id="binding"');
+    expect(body).toContain("Bitwarden unlock is not available yet");
+    expect(body).toContain('<button id="approve" type="button" hidden>Approve Grok Bot</button>');
+    expect(body).toContain('<button id="disconnect" type="button">Disconnect</button>');
+    expect(body).toContain('id="challenge-code"');
+
     // And: the page cannot be framed, cached, or referred elsewhere, and runs same-origin code only
     const policy = page.headers.get("content-security-policy") ?? "";
     expect(policy).toContain("default-src 'none'");

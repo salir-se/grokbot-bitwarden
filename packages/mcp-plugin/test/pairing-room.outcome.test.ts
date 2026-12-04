@@ -176,4 +176,157 @@ describe("access page sessions in the Cloudflare runtime", () => {
     expect(limited.status).toBe(429);
     expect(limited.headers.get("retry-after")).toMatch(/^\d+$/);
   }, 30_000);
+
+  test("one full binding: the page and Grok Bot confirm the same fresh code on two live sockets", async () => {
+    // Given: Grok Bot asks for a pairing link through the real MCP endpoint
+    const guide = await (
+      await fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "bitwarden_pairing_guide", arguments: {} },
+        }),
+      })
+    ).json();
+    const guidePayload = JSON.parse(guide.result.content[0].text) as {
+      pageUrl: string;
+      connection: string;
+      steps: string[];
+    };
+    expect(guidePayload.connection).toMatch(/^c\.[0-9a-z]{22}$/);
+    expect(guidePayload.steps.join(" ")).toContain("bitwarden_pairing_confirm");
+
+    // And: the owner opens the link on the page
+    const claimed = await fetch(`${origin}${new URL(guidePayload.pageUrl).pathname}`, {
+      redirect: "manual",
+    });
+    const path = new URL(claimed.headers.get("location")!.replace(PAIRING_ORIGIN, origin)).pathname;
+
+    // When: two copies of the page open live sockets
+    const everyMessage = (socket: WebSocket): Promise<Record<string, unknown>>[] => {
+      const received: Promise<Record<string, unknown>>[] = [];
+      const next = (): Promise<Record<string, unknown>> =>
+        new Promise((resolveMessage, reject) => {
+          const timer = setTimeout(() => reject(new Error("No page state arrived")), 15_000);
+          socket.addEventListener(
+            "message",
+            (event) => {
+              clearTimeout(timer);
+              const promise = next();
+              received.push(promise);
+              resolveMessage(JSON.parse(String(event.data)) as Record<string, unknown>);
+            },
+            { once: true },
+          );
+          socket.addEventListener(
+            "error",
+            () => {
+              clearTimeout(timer);
+              reject(new Error("The page socket failed"));
+            },
+            { once: true },
+          );
+        });
+      received.push(next());
+      return received;
+    };
+
+    const first = await openPage(path);
+    const firstMessages = everyMessage(first);
+    const initial = await firstMessages[0]!;
+    expect(initial).toMatchObject({ type: "state", state: "opened", account: null });
+
+    // And: the page reports the unlocked Bitwarden account, so the session is unlocked
+    first.send(JSON.stringify({ type: "unlocked", account: { label: "Owner example" } }));
+    const unlocked = await firstMessages[1]!;
+    expect(unlocked).toMatchObject({ type: "state", state: "unlocked", account: "Owner example" });
+
+    // And: the owner presses Approve, so both copies hear the fresh code
+    const second = await openPage(path);
+    const secondMessages = everyMessage(second);
+    const secondInitial = await secondMessages[0]!;
+    expect(secondInitial).toMatchObject({ type: "state", state: "unlocked" });
+    first.send(JSON.stringify({ type: "bind" }));
+    const awaitingFirst = await firstMessages[2]!;
+    const awaitingSecond = await secondMessages[1]!;
+    const code = String(
+      awaitingFirst.challenge && (awaitingFirst.challenge as { code: string }).code,
+    );
+    expect(code).toMatch(/^[0-9]{6}$/);
+    expect((awaitingSecond.challenge as { code: string }).code).toBe(code);
+    expect(awaitingFirst).toMatchObject({ type: "state", state: "awaiting_confirmation" });
+
+    // And: a wrong code refuses exactly like every other failed confirmation
+    const refused = await (
+      await fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "bitwarden_pairing_confirm",
+            arguments: {
+              connection: guidePayload.connection,
+              code: "000000" === code ? "111111" : "000000",
+            },
+          },
+        }),
+      })
+    ).json();
+    expect(refused.result.isError).toBe(true);
+    expect(refused.result.structuredContent.error.code).toBe("PAIRING_NOT_CONFIRMED");
+
+    // When: Grok Bot confirms the code the owner read out
+    const bound = await (
+      await fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "bitwarden_pairing_confirm",
+            arguments: { connection: guidePayload.connection, code },
+          },
+        }),
+      })
+    ).json();
+
+    // Then: the binding is the only answer, and both live sockets hear the active state
+    expect(bound.result.structuredContent).toEqual({ status: "bound" });
+    const activeFirst = await firstMessages[3]!;
+    const activeSecond = await secondMessages[2]!;
+    expect(activeFirst).toMatchObject({ type: "state", state: "active" });
+    expect(typeof activeFirst.boundAt).toBe("string");
+    expect(activeSecond).toMatchObject({ type: "state", state: "active" });
+
+    // And: the status tool reports the bound session, and the page asset still loads
+    const status = await (
+      await fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: {
+            name: "bitwarden_pairing_status",
+            arguments: { connection: guidePayload.connection },
+          },
+        }),
+      })
+    ).json();
+    expect(status.result.structuredContent).toEqual({ state: "active" });
+    const script = await fetch(`${origin}/pair/app.js`);
+    expect(await script.text()).toContain("notifyBitwardenUnlocked");
+
+    first.close(1000);
+    second.close(1000);
+  }, 45_000);
 });
