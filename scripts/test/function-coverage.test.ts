@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { parseTestResults } from "../run-tests.ts";
+
 type FunctionEvidence = {
   files: Array<{
     file: string;
@@ -174,19 +176,33 @@ test("native floor fixture", () => { expect(called()).toBe(7); });
     );
 
     // When: an otherwise passing real test exercises only one of two source functions.
+    const report = join(root, "results.xml");
     const child = Bun.spawn(
-      [process.execPath, "--config=" + config, "test", join(root, "floor.test.ts"), "--coverage"],
+      [
+        process.execPath,
+        "--config=" + config,
+        "test",
+        join(root, "floor.test.ts"),
+        "--coverage",
+        "--reporter=junit",
+        "--reporter-outfile=" + report,
+      ],
       { cwd: root, stdout: "pipe", stderr: "pipe", timeout: 15_000 },
     );
-    const [exit, , diagnostic] = await Promise.all([
+    const [exit] = await Promise.all([
       child.exited,
       new Response(child.stdout).arrayBuffer(),
-      new Response(child.stderr).text(),
+      // Child diagnostics are drained and discarded; the parent never forwards them.
+      new Response(child.stderr).arrayBuffer(),
     ]);
 
     // Then: Bun rejects low coverage even though the fixture test itself passes, without forwarding diagnostics.
-    expect(diagnostic.includes("(pass) native floor fixture")).toBe(true);
     expect(exit).toBe(1);
+    // And: the machine-readable report (the same evidence the repository runner parses) shows the fixture passing.
+    const results = parseTestResults(await readFile(report, "utf8"));
+    expect(results).toHaveLength(1);
+    expect(results[0]!.name).toBe("native floor fixture");
+    expect(results[0]!.status).toBe("pass");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
