@@ -1,4 +1,4 @@
-# CI · Checks — runs on every pull request to main and every push to main.
+# CI · Checks — runs on every pull request to main or to a stacked `train/*` branch, and on every push to main.
 #
 #   changes ──┬─> docs ───────────────────────────┐
 #             ├─> static (format, types, audits…) ─┼─> result (static + tests green,
@@ -11,7 +11,7 @@ name: CI · Checks
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main]
+    branches: [main, "train/*"]
   push:
     branches: [main]
 
