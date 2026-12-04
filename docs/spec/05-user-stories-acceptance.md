@@ -1,6 +1,6 @@
 # 5. User stories and acceptance criteria
 
-**Primary onboarding:** [US-26 browser-session temporary access](#us-26-temporary-browser-session-access-primary-journey) is the default; [US-27 local CLI](#us-27-persistent-local-cli-availability-optional) is optional persistent availability. Earlier native Connect-card/token cases are adapter compatibility scenarios, not mandatory user setup. Two-sided connection confirmation does not replace fresh human approval of each release. All new scenarios remain unexecuted qualification obligations.
+**Primary onboarding:** [US-26 browser-session temporary access](#us-26-temporary-browser-session-access-primary-journey) is the default; [US-27 local CLI](#us-27-persistent-local-cli-availability-optional) is optional persistent availability. Earlier native Connect-card/token cases are adapter compatibility scenarios, not mandatory user setup. Two-sided connection confirmation does not replace fresh human approval of each release, whose only exception is the owner-approved allowance modes of [US-33](#us-33-choose-how-often-the-access-page-asks-me-to-approve-m): an active allowance skips only the prompt, and an access refusal always wins. All new scenarios remain unexecuted qualification obligations.
 
 Format: Given / When / Then. IDs `US-n` and `AC-n.m`. Phase in brackets. "Fixture" names are defined in `09-test-plan.md`.
 
@@ -378,3 +378,15 @@ As a Vault Owner, I want more control than the secret page address. A later mode
 - AC-32.2 Given passkey-controlled mode is qualified, When the page is asked to unlock the vault or approve a release, Then the owner's browser must first complete Bitwarden's official login-passkey ceremony. The service does not receive the passkey private key, PRF output, master password, vault key, or session token.
 - AC-32.3 Given the passkey has logged the owner in or unlocked the vault, When a credential release or a destination sign-in is checked, Then neither has happened. The passkey result is absent from chat, tool results, and the page URL.
 - AC-32.4 Given a passkey saved inside the Bitwarden vault, a FIDO2 key used only for two-step login, or a passkey registered to this product's site, When the page checks passkey-controlled mode, Then that credential does not satisfy it.
+
+## US-33 Choose how often the access page asks me to approve [M]
+
+As a Vault Owner, I choose how often the access page asks me to approve logins: ask every time (the default), allow everything for exactly ten minutes, one hour, or one day, or allow everything until I press Disconnect or turn it off. This is the owner-approved policy of [ADR-033](../adr/0033-owner-approval-modes-and-time-boxed-allowances.md). An allowance only skips the prompts. It never creates or extends access: a release still needs my page open and unlocked, and if the access boundary refuses, the refusal wins. If I reload the page, my choice stays, and a time-boxed allowance keeps its original end time — reloading never extends it. Only I, on the access page, can change the mode; a login request can never change it.
+
+- AC-33.1 Given no allowance is active, When a login is requested, Then the page shows it to me before any release, and the release still passes the release boundary.
+- AC-33.2 Given I grant a time-boxed allowance, When I pick a duration, Then the page records exactly ten minutes, exactly one hour, or exactly one day from that moment, and no other duration exists. An until-disconnect allowance records no end time.
+- AC-33.3 Given an active allowance and a login request, When the access boundary allows the release, Then the page may skip the prompt; given the access boundary refuses, Then nothing is released even though the allowance is still active.
+- AC-33.4 Given an active time-boxed allowance, When I reload the page, Then the allowance returns with its original absolute end time and is gone if that time has passed; given an until-disconnect allowance, Then it also returns and lasts until I turn it off or disconnect.
+- AC-33.5 Given two open copies of the page, When they exchange their modes, Then both converge: the highest revision wins, and equal revisions resolve to the more restrictive state.
+- AC-33.6 Given corrupt stored mode, a broken clock, or an unknown duration, When the page decides or grants, Then it falls back to ask every time; and given any login request, Then it cannot change the mode or carry an allowance.
+- AC-33.7 Given I stop the allowance, press Disconnect, or turn the mode off, When a new login is requested on any open copy, Then every allowance has ended immediately and stale copies cannot bring it back.

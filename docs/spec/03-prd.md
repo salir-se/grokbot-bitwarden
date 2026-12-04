@@ -19,7 +19,7 @@ Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them wi
 
 ## 3.3 Non-goals
 - Not a Bitwarden vault browser/manager inside Grok Bot.
-- Not unattended, approval-free access (violates G4).
+- Not unattended, approval-free access (violates G4). The owner-approved modes of [ADR-033](../adr/0033-owner-approval-modes-and-time-boxed-allowances.md) refine this without re-opening it: an allowance the owner sets on the access page — exactly ten minutes, one hour, or one day, or until disconnect — skips prompts only while it is active and only while the page is open and unlocked. Every release still passes the release boundary, an access refusal always wins, ask-every-time stays the default, and routines still receive no implicit grants (FR-21).
 - Not storing Bitwarden master passwords, vault API keys, or `BW_SESSION` unlock tokens in Grok Bot. Agent Access identity/Noise keys are a different category and follow ADR-3.
 - Not replacing Grok Bot Vault.
 
