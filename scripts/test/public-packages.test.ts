@@ -104,6 +104,16 @@ test("local staging publication names only the staging workers and keeps closed 
   expect(text).not.toMatch(/oauth|OIDC|client_secret/i);
   expect(text).toContain('"PRESENCE_AUDIENCE":""');
   expect(text).toContain('"PRESENCE_CONTROLLERS":"{}"');
+
+  // And: the companion binds the access page Durable Object, and the relay binds only its own
+  const [relay, companion] = configs;
+  expect(companion?.durable_objects).toEqual({
+    bindings: [{ name: "PAIRING_SESSIONS", class_name: "PairingSessionDurableObject" }],
+  });
+  expect(companion?.migrations).toEqual([
+    { tag: "v1-pairing-sessions", new_sqlite_classes: ["PairingSessionDurableObject"] },
+  ]);
+  expect(JSON.stringify(relay?.durable_objects)).not.toContain("PAIRING_SESSIONS");
 });
 
 test("the local staging command deploys the staging pair without a dry run or the token", async () => {

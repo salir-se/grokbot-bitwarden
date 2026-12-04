@@ -19,6 +19,9 @@ test("the configured Cloudflare entry exposes the request handler and exactly th
   >;
   const bound = (config.durable_objects?.bindings ?? []).map((binding) => binding.class_name);
 
+  // And: this package binds exactly its access page sessions
+  expect(bound).toEqual(["PairingSessionDurableObject"]);
+
   // Then: every named export is a bound class that a migration creates, so no library
   // constant can be mistaken for a Cloudflare service entrypoint
   expect(Object.keys(entry).sort()).toEqual(["default", ...bound].sort());

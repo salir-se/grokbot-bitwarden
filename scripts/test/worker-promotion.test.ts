@@ -227,6 +227,18 @@ for (const mode of [
         expect(config.triggers).toEqual({ crons: ["0 4 * * *"] });
         expect(config.vars.PRESENCE_AUDIENCE).toBe("");
         expect(config.vars.PRESENCE_CONTROLLERS).toBe("{}");
+
+        // And: the companion config binds the access page Durable Object with its migration
+        const companion = JSON.parse(await readFile(join(f.output, "mcp-plugin.json"), "utf8"));
+        expect(companion.name).toBe("grokbot-bitwarden-mcp-plugin-staging");
+        expect(companion.main).toBe(join(f.artifact, "mcp-plugin.mjs"));
+        expect(companion.durable_objects).toEqual({
+          bindings: [{ name: "PAIRING_SESSIONS", class_name: "PairingSessionDurableObject" }],
+        });
+        expect(companion.migrations).toEqual([
+          { tag: "v1-pairing-sessions", new_sqlite_classes: ["PairingSessionDurableObject"] },
+        ]);
+        expect(companion.d1_databases).toBeUndefined();
       }
     } finally {
       // And: no untrusted artifact or temporary configuration survives the scenario

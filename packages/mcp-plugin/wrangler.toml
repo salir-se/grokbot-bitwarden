@@ -5,3 +5,12 @@ compatibility_flags = ["nodejs_compat"]
 
 [observability]
 enabled = true
+
+# Anonymous access page sessions (ADR-032). The Worker refuses /pair routes without this binding.
+[[durable_objects.bindings]]
+name = "PAIRING_SESSIONS"
+class_name = "PairingSessionDurableObject"
+
+[[migrations]]
+tag = "v1-pairing-sessions"
+new_sqlite_classes = ["PairingSessionDurableObject"]
