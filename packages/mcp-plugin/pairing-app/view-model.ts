@@ -27,6 +27,8 @@ export interface SessionView {
   /** Time left before the code expires, rounded up to whole seconds, or null. */
   readonly expiresIn: string | null;
   readonly showApprove: boolean;
+  /** Whether the Show a new code control is offered for the current challenge. */
+  readonly showRenew: boolean;
   readonly showDisconnect: boolean;
 }
 
@@ -51,16 +53,17 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       code,
       expiresIn: formatCountdown(challenge!.expiresInMs),
       showApprove: false,
+      showRenew: true,
       showDisconnect: true,
     };
   }
   if (state === "awaiting_confirmation") {
     return {
-      message:
-        "The confirmation code is no longer shown. Reload the page and unlock Bitwarden again for a new one.",
+      message: "The confirmation code is no longer shown. Press Show a new code for a fresh one.",
       code: null,
       expiresIn: null,
       showApprove: false,
+      showRenew: true,
       showDisconnect: true,
     };
   }
@@ -70,6 +73,7 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       code: null,
       expiresIn: null,
       showApprove: true,
+      showRenew: false,
       showDisconnect: true,
     };
   }
@@ -79,6 +83,7 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       code: null,
       expiresIn: null,
       showApprove: false,
+      showRenew: false,
       showDisconnect: true,
     };
   }
@@ -88,6 +93,7 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       code: null,
       expiresIn: null,
       showApprove: false,
+      showRenew: false,
       showDisconnect: true,
     };
   }
@@ -97,6 +103,7 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       code: null,
       expiresIn: null,
       showApprove: false,
+      showRenew: false,
       showDisconnect: false,
     };
   }
@@ -105,6 +112,7 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
     code: null,
     expiresIn: null,
     showApprove: false,
+    showRenew: false,
     showDisconnect: true,
   };
 }

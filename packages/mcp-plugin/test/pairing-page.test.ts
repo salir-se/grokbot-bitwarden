@@ -33,10 +33,12 @@ describe("anonymous access page", () => {
     expect(body).not.toContain("indexedDB");
 
     // And: the binding ceremony has its own section with an unlocked-unavailable notice,
-    // an Approve button that starts hidden, and a Disconnect button
+    // an Approve button that starts hidden, a Show a new code button for the waiting
+    // state, and a Disconnect button
     expect(body).toContain('id="binding"');
     expect(body).toContain("Bitwarden unlock is not available yet");
     expect(body).toContain('<button id="approve" type="button" hidden>Approve Grok Bot</button>');
+    expect(body).toContain('<button id="renew" type="button" hidden>Show a new code</button>');
     expect(body).toContain('<button id="disconnect" type="button">Disconnect</button>');
     expect(body).toContain('id="challenge-code"');
 

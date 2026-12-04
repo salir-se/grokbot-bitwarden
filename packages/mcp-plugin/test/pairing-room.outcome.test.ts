@@ -281,6 +281,32 @@ describe("access page sessions in the Cloudflare runtime", () => {
     expect(refused.result.isError).toBe(true);
     expect(refused.result.structuredContent.error.code).toBe("PAIRING_NOT_CONFIRMED");
 
+    // And: the owner can void the challenge with Show a new code; both copies hear the
+    // fresh code and the old one can no longer bind
+    first.send(JSON.stringify({ type: "bind" }));
+    const renewedFirst = await firstMessages[3]!;
+    const renewedSecond = await secondMessages[2]!;
+    const freshCode = String((renewedFirst.challenge as { code: string }).code);
+    expect(renewedFirst).toMatchObject({ type: "state", state: "awaiting_confirmation" });
+    expect(freshCode).not.toBe(code);
+    expect((renewedSecond.challenge as { code: string }).code).toBe(freshCode);
+    const stale = await (
+      await fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 5,
+          method: "tools/call",
+          params: {
+            name: "bitwarden_pairing_confirm",
+            arguments: { connection: guidePayload.connection, code },
+          },
+        }),
+      })
+    ).json();
+    expect(stale.result.structuredContent.error.code).toBe("PAIRING_NOT_CONFIRMED");
+
     // When: Grok Bot confirms the code the owner read out
     const bound = await (
       await fetch(`${origin}/mcp`, {
@@ -292,7 +318,7 @@ describe("access page sessions in the Cloudflare runtime", () => {
           method: "tools/call",
           params: {
             name: "bitwarden_pairing_confirm",
-            arguments: { connection: guidePayload.connection, code },
+            arguments: { connection: guidePayload.connection, code: freshCode },
           },
         }),
       })
@@ -300,8 +326,8 @@ describe("access page sessions in the Cloudflare runtime", () => {
 
     // Then: the binding is the only answer, and both live sockets hear the active state
     expect(bound.result.structuredContent).toEqual({ status: "bound" });
-    const activeFirst = await firstMessages[3]!;
-    const activeSecond = await secondMessages[2]!;
+    const activeFirst = await firstMessages[4]!;
+    const activeSecond = await secondMessages[3]!;
     expect(activeFirst).toMatchObject({ type: "state", state: "active" });
     expect(typeof activeFirst.boundAt).toBe("string");
     expect(activeSecond).toMatchObject({ type: "state", state: "active" });
