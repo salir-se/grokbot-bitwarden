@@ -1,6 +1,6 @@
 # Primary journey: browser-session access and optional local CLI
 
-Date: 2026-12-03. **Owner-selected product journey; proposed implementation design.** This update makes temporary browser access the default and a persistent local CLI the optional alternative. It authorizes documentation, not implementation resumption, deployment, account connection or publication. Neither source mode is implemented by the current public MCP companion.
+Date: 2026-12-03. **Owner-selected product journey; proposed implementation design.** This update makes temporary browser access the default and a persistent local CLI the optional alternative. It authorizes documentation, not implementation resumption, deployment, account connection or publication. Neither source mode is implemented by the current public MCP companion. **Status 2026-12-04:** the page side of this design is now implemented and deployed, recorded in [ADR-032](../adr/0032-anonymous-session-and-bitwarden-passkey-control.md), [ADR-035](../adr/0035-two-sided-binding-confirmation-code.md), [ADR-036](../adr/0036-unlocking-bitwarden-on-the-access-page.md) and [ADR-037](../adr/0037-owner-verified-login-requests-and-approval-modes.md); the optional local CLI source and delivery to a qualified receiver are not implemented.
 
 ## The user journey
 
