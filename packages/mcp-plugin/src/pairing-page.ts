@@ -58,6 +58,51 @@ body {
   margin-top: 0;
 }
 
+#approvals {
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 0.5rem;
+  margin: 1.25rem 0;
+  padding: 1rem;
+}
+
+#approvals h2 {
+  font-size: 1rem;
+  margin-top: 0;
+}
+
+#approvals fieldset {
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  margin: 0.5rem 0;
+  padding: 0.5rem;
+}
+
+#approvals label {
+  display: block;
+  margin: 0.25rem 0;
+}
+
+#durations {
+  display: block;
+  margin-left: 1.5rem;
+}
+
+#until-warning {
+  font-weight: 600;
+}
+
+#allowance {
+  font-weight: 600;
+}
+
+#request-list,
+#activity-list {
+  padding-left: 1rem;
+}
+
+#request-list button {
+  margin: 0.25rem 0.25rem 0 0;
+}
+
 #challenge-code {
   font-size: 1.5rem;
   font-weight: 600;
@@ -122,7 +167,7 @@ function page(
 export function accessPage(): Response {
   return page(
     "Grok Bot access",
-    `<main><p class="mode">This page uses anonymous session-secret mode. Anyone who has its address can open it.</p><h1>Access page</h1><p>This browser stores the page address locally and keeps a live connection open.</p><p>Open copies: <span id="pages">1</span></p><p>Scan the code below with another browser. It changes often. The page address stays on this screen only, in the address bar.</p><img id="handoff" alt="Code for another browser" width="240" height="240"><section id="session"><h2>Bitwarden connection</h2><p id="binding">Not connected to Bitwarden yet</p><p id="challenge" hidden>Code: <span id="challenge-code"></span></p><button id="approve" type="button" hidden>Approve Grok Bot</button><button id="renew" type="button" hidden>Show a new code</button><button id="disconnect" type="button">Disconnect</button><p class="unavailable">Bitwarden unlock is not available yet on this page, and opening this page does not finish pairing. A Bitwarden passkey is not available here.</p></section><p id="connection" role="status">Connecting</p></main>`,
+    `<main><p class="mode">This page uses anonymous session-secret mode. Anyone who has its address can open it.</p><h1>Access page</h1><p>This browser stores the page address locally and keeps a live connection open.</p><p>Open copies: <span id="pages">1</span></p><p>Scan the code below with another browser. It changes often. The page address stays on this screen only, in the address bar.</p><img id="handoff" alt="Code for another browser" width="240" height="240"><section id="session"><h2>Bitwarden connection</h2><p id="binding">Not connected to Bitwarden yet</p><p id="challenge" hidden>Code: <span id="challenge-code"></span></p><button id="approve" type="button" hidden>Approve Grok Bot</button><button id="renew" type="button" hidden>Show a new code</button><button id="disconnect" type="button">Disconnect</button><p class="unavailable">Bitwarden unlock is not available yet on this page, and opening this page does not finish pairing. A Bitwarden passkey is not available here.</p></section><section id="approvals"><h2>Approvals</h2><p>Choose when this page should ask you before Grok Bot uses a login. An allowance only skips asking you here; it never signs anything in and never releases a credential.</p><fieldset><legend>Approval mode</legend><label><input type="radio" name="approval-mode" id="mode-ask" checked> Ask me every time</label><label><input type="radio" name="approval-mode" id="mode-timed"> Allow everything for a while</label><span id="durations" hidden><label><input type="radio" name="approval-duration" id="duration-10-minutes"> 10 minutes</label><label><input type="radio" name="approval-duration" id="duration-1-hour"> 1 hour</label><label><input type="radio" name="approval-duration" id="duration-1-day"> 1 day</label></span><label><input type="radio" name="approval-mode" id="mode-until"> Allow everything until I disconnect</label><p id="until-warning" hidden>Danger: until disconnect has no timer. It stays on until you stop it here or press Disconnect.</p></fieldset><p id="allowance" hidden></p><button id="stop-allowance" type="button" hidden>Stop allowing</button><h2>Needs your decision</h2><ul id="request-list"></ul><h2>Activity</h2><ul id="activity-list"></ul><p class="unavailable">A decision here records your choice only. Nothing is looked up in Bitwarden, released, or delivered, and no entry here means anyone signed in anywhere.</p></section><p id="connection" role="status">Connecting</p></main>`,
     200,
     true,
   );

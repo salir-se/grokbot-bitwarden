@@ -355,4 +355,177 @@ describe("access page sessions in the Cloudflare runtime", () => {
     first.close(1000);
     second.close(1000);
   }, 45_000);
+
+  test("one full approval flow with two live sockets: request, both copies see it, decide on one, and an allowance auto-approves the next", async () => {
+    // Given: a bound session with two live copies, driven through the real runtime
+    const guide = await (
+      await fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "bitwarden_pairing_guide", arguments: {} },
+        }),
+      })
+    ).json();
+    const guidePayload = JSON.parse(guide.result.content[0].text) as {
+      pageUrl: string;
+      connection: string;
+    };
+    const claimed = await fetch(`${origin}${new URL(guidePayload.pageUrl).pathname}`, {
+      redirect: "manual",
+    });
+    const path = new URL(claimed.headers.get("location")!.replace(PAIRING_ORIGIN, origin)).pathname;
+
+    const queue = (socket: WebSocket, label: string): Promise<Record<string, unknown>>[] => {
+      const received: Promise<Record<string, unknown>>[] = [];
+      const next = (): Promise<Record<string, unknown>> =>
+        new Promise((resolveMessage, reject) => {
+          const timer = setTimeout(() => reject(new Error("No page state arrived")), 15_000);
+          socket.addEventListener(
+            "message",
+            (event) => {
+              clearTimeout(timer);
+              const message = JSON.parse(String(event.data)) as Record<string, unknown>;
+              const promise = next();
+              received.push(promise);
+              resolveMessage(message);
+            },
+            { once: true },
+          );
+          socket.addEventListener(
+            "error",
+            () => {
+              clearTimeout(timer);
+              reject(new Error("The page socket failed"));
+            },
+            { once: true },
+          );
+        });
+      received.push(next());
+      return received;
+    };
+
+    const callTool = (id: number, name: string, args: Record<string, unknown>) =>
+      fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      }).then((response) => response.json());
+
+    const first = await openPage(path);
+    const firstMessages = queue(first, "1");
+    const second = await openPage(path);
+    const secondMessages = queue(second, "2");
+    await firstMessages[0]!;
+    await secondMessages[0]!;
+
+    first.send(JSON.stringify({ type: "unlocked", account: { label: "Owner example" } }));
+    const unlocked = await firstMessages[1]!;
+    expect(unlocked).toMatchObject({ type: "state", state: "unlocked" });
+    first.send(JSON.stringify({ type: "bind" }));
+    const awaiting = await firstMessages[2]!;
+    const code = String((awaiting.challenge as { code: string }).code);
+    expect((await secondMessages[2]!).challenge).toEqual(awaiting.challenge);
+
+    const bound = await callTool(2, "bitwarden_pairing_confirm", {
+      connection: guidePayload.connection,
+      code,
+    });
+    expect(bound.result.structuredContent).toEqual({ status: "bound" });
+    await firstMessages[3]!;
+    await secondMessages[3]!;
+
+    // When: Grok Bot asks for a login and both copies are watching
+    const created = await callTool(3, "bitwarden_request_login", {
+      connection: guidePayload.connection,
+      website: "https://portal.example.com",
+      reason: "Signing the quarterly report",
+    });
+    const request = created.result.structuredContent.request as {
+      id: string;
+      website: string;
+      reason: string;
+      state: string;
+    };
+
+    // Then: the tool reply is exactly the decision record, and both copies see the pending request
+    expect(Object.keys(request).sort()).toEqual(["id", "reason", "state", "website"]);
+    expect(request.state).toBe("pending");
+    const pendingFirst = await firstMessages[4]!;
+    const pendingSecond = await secondMessages[4]!;
+    for (const message of [pendingFirst, pendingSecond]) {
+      const requests = message.requests as Array<Record<string, unknown>>;
+      expect(requests).toHaveLength(1);
+      expect(Object.keys(requests[0]!).sort()).toEqual([
+        "createdAt",
+        "expiresAt",
+        "id",
+        "reason",
+        "state",
+        "website",
+      ]);
+      expect(requests[0]).toMatchObject({
+        id: request.id,
+        website: "https://portal.example.com",
+        reason: "Signing the quarterly report",
+        state: "pending",
+      });
+    }
+
+    // And: the owner approves on the first copy and the second copy hears the outcome
+    first.send(JSON.stringify({ type: "request.decide", id: request.id, decision: "approve" }));
+    const decidedFirst = await firstMessages[5]!;
+    const decidedSecond = await secondMessages[5]!;
+    expect((decidedFirst.requests as Array<{ state: string }>)[0]!.state).toBe("approved");
+    expect((decidedSecond.requests as Array<{ state: string }>)[0]!.state).toBe("approved");
+
+    // And: the result tool reports the decision and nothing more
+    const result = await callTool(4, "bitwarden_request_result", {
+      connection: guidePayload.connection,
+      request: request.id,
+    });
+    expect(result.result.structuredContent).toEqual({
+      request: {
+        id: request.id,
+        website: "https://portal.example.com",
+        reason: "Signing the quarterly report",
+        state: "approved",
+      },
+    });
+
+    // And: under a timed allowance the next request is auto-approved on both copies
+    first.send(
+      JSON.stringify({ type: "policy.set", mode: "allow_all_timed", duration: "10_minutes" }),
+    );
+    const allowanceFirst = await firstMessages[6]!;
+    const allowanceSecond = await secondMessages[6]!;
+    expect(allowanceFirst).toMatchObject({ mode: "allow_all_timed" });
+    expect(allowanceSecond).toMatchObject({ mode: "allow_all_timed" });
+    expect((allowanceFirst.policy as { allowance: unknown }).allowance).toBeDefined();
+
+    const auto = await callTool(5, "bitwarden_request_login", {
+      connection: guidePayload.connection,
+      website: "https://next.example.com",
+    });
+    expect((auto.result.structuredContent.request as { state: string }).state).toBe(
+      "auto_approved",
+    );
+    const autoFirst = await firstMessages[7]!;
+    const autoSecond = await secondMessages[7]!;
+    expect((autoFirst.requests as Array<{ state: string }>)[0]!.state).toBe("auto_approved");
+    expect((autoSecond.requests as Array<{ state: string }>)[0]!.state).toBe("auto_approved");
+    // And: the arrival changed no mode or allowance
+    expect(autoFirst).toMatchObject({ mode: "allow_all_timed" });
+
+    first.close(1000);
+    second.close(1000);
+  }, 60_000);
 });

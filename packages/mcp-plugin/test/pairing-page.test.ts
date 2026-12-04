@@ -42,6 +42,24 @@ describe("anonymous access page", () => {
     expect(body).toContain('<button id="disconnect" type="button">Disconnect</button>');
     expect(body).toContain('id="challenge-code"');
 
+    // And: the approvals panel offers the three modes with exactly the three durations,
+    // the until-disconnect danger note, the Stop control, and the two request lists —
+    // all present in the markup, with nothing shown until the server reports a state
+    expect(body).toContain('id="mode-ask"');
+    expect(body).toContain('id="mode-timed"');
+    expect(body).toContain('id="mode-until"');
+    expect(body).toContain('id="duration-10-minutes"');
+    expect(body).toContain('id="duration-1-hour"');
+    expect(body).toContain('id="duration-1-day"');
+    expect(body).toContain('id="durations" hidden');
+    expect(body).toContain("Danger: until disconnect has no timer");
+    expect(body).toContain(
+      '<button id="stop-allowance" type="button" hidden>Stop allowing</button>',
+    );
+    expect(body).toContain('id="request-list"');
+    expect(body).toContain('id="activity-list"');
+    expect(body).toContain("no entry here means anyone signed in anywhere");
+
     // And: the page cannot be framed, cached, or referred elsewhere, and runs same-origin code only
     const policy = page.headers.get("content-security-policy") ?? "";
     expect(policy).toContain("default-src 'none'");
