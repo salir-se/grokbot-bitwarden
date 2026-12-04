@@ -802,23 +802,37 @@ export async function startBrowserHost(options: BrowserHostOptions) {
     const same = (left: unknown, right: unknown) =>
       Buffer.from(metadataBytes(left)).equals(Buffer.from(metadataBytes(right)));
     const refreshTarget = async (record: ManagedTarget): Promise<FillTarget> => {
-      const current = await workerMetadata(
-        `(async()=>{try{const frame=await chrome.webNavigation.getFrame({tabId:${record.target.tab_id},frameId:${record.target.frame_id}});return frame?{ok:true,target:{tab_id:${record.target.tab_id},frame_id:${record.target.frame_id},document_id:frame.documentId,origin:new URL(frame.url).origin}}:{ok:false};}catch{return {ok:false};}})()`,
-      );
-      if (current?.ok !== true) fail();
-      exact(current, ["ok", "target"]);
-      exact(current.target, ["tab_id", "frame_id", "document_id", "origin"]);
-      if (
-        current.target.tab_id !== record.target.tab_id ||
-        current.target.frame_id !== record.target.frame_id ||
-        current.target.origin !== record.target.origin ||
-        !identifier(current.target.document_id)
-      )
-        fail();
-      record.target = Object.freeze({
-        ...current.target,
-      }) as unknown as FillTarget;
-      return { ...record.target };
+      const deadline = performance.now() + 1000;
+      const expression = `(async()=>{try{const frame=await chrome.webNavigation.getFrame({tabId:${record.target.tab_id},frameId:${record.target.frame_id}});return frame?{ok:true,target:{tab_id:${record.target.tab_id},frame_id:${record.target.frame_id},document_id:frame.documentId,origin:new URL(frame.url).origin}}:{ok:false};}catch{return {ok:false};}})()`;
+      for (;;) {
+        let current: { ok?: unknown; target?: Record<string, unknown> } | undefined;
+        try {
+          current = await workerMetadata(expression);
+        } catch {
+          current = undefined;
+        }
+        const target = current?.target;
+        const origin = target?.origin;
+        if (
+          current?.ok === true &&
+          target?.tab_id === record.target.tab_id &&
+          target?.frame_id === record.target.frame_id &&
+          origin === record.target.origin &&
+          identifier(target?.document_id)
+        ) {
+          exact(current, ["ok", "target"]);
+          exact(target, ["tab_id", "frame_id", "document_id", "origin"]);
+          record.target = Object.freeze({ ...target }) as unknown as FillTarget;
+          return { ...record.target };
+        }
+        const transient =
+          performance.now() < deadline &&
+          (current?.ok !== true ||
+            origin === "null" ||
+            (typeof origin === "string" && origin.startsWith("about:")));
+        if (!transient) fail();
+        await Bun.sleep(25);
+      }
     };
     const requestTargetAdmission = async (
       command: Record<string, unknown>,

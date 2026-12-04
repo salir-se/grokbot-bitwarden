@@ -1372,8 +1372,14 @@ export class Receiver {
       const sites = [credential.uri, credential.domain].filter(
         (value): value is string => typeof value === "string" && value.length > 0,
       );
-      if (!sites.length || sites.some((site) => !isSameRegistrableDomain(site, grant.origin)))
-        reject("HOST_MISMATCH");
+      if (!sites.length || sites.some((site) => !isSameRegistrableDomain(site, grant.origin))) {
+        // Drop the grant in place. Throwing here closes the socket, and the
+        // following status read then races between GRANT_GONE and NOT_CONNECTED.
+        clearTimeout(grant.timer);
+        this.#grants.delete(entryId);
+        this.#active.delete(response.requestId);
+        return;
+      }
       // Optional v0 fields are validated but unused notes, IDs and TOTP are discarded, not persisted.
       grant.credential = SecretBytes.fromUtf8(
         JSON.stringify({
