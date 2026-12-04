@@ -194,6 +194,9 @@ export function startPairingPage(browser?: Window): {
   /** The mode the server last reported; radio buttons follow it only when it changes. */
   let lastMode = "ask_every_time";
 
+  /** Listeners that follow the room's session state (the unlock area uses them). */
+  const stateListeners = new Set<(state: SessionState) => void>();
+
   function showStatus(text: string): void {
     if (elements.status) elements.status.textContent = text;
   }
@@ -277,6 +280,7 @@ export function startPairingPage(browser?: Window): {
 
   function render(message: StateMessage): void {
     lastState = message.state;
+    for (const listener of stateListeners) listener(message.state);
     const challenge =
       message.challenge ?? (message.state === "awaiting_confirmation" ? shownChallenge : null);
     if (message.challenge !== null) shownChallenge = message.challenge;
@@ -421,6 +425,19 @@ export function startPairingPage(browser?: Window): {
      */
     notifyBitwardenUnlocked(label: string): void {
       send({ type: "unlocked", account: { label } });
+    },
+    /**
+     * Tells the room that Bitwarden is locked in this browser again (the unlock work
+     * calls this from the Lock button, Disconnect and page hide). From `unlocked` or
+     * `awaiting_confirmation` the room falls back to `opened`; from `active` it
+     * suspends; other states change nothing.
+     */
+    notifyBitwardenLocked(): void {
+      send({ type: "lock" });
+    },
+    /** Follows the room's session state; the unlock area renders from it. */
+    onState(listener: (state: SessionState) => void): void {
+      stateListeners.add(listener);
     },
     stop(): void {
       stopped = true;
