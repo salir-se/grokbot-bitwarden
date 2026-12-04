@@ -6,7 +6,7 @@ Every workflow name starts with its phase, so the Actions tab lists them in pipe
 
 | Workflow (Actions tab name) | File | Trigger | What it produces |
 | --- | --- | --- | --- |
-| **CI · Checks** | `ci.yml` | Pull request to `main`, push to `main`, manual | Pass/fail for docs, static checks and nine test layers; combined coverage |
+| **CI · Checks** | `ci.yml` | Pull request to `main` or to a stacked `train/*` branch, push to `main`, manual | Pass/fail for docs, static checks and nine test layers; combined coverage |
 | **CI · E2E** | `e2e.yml` | Nightly 03:00 UTC, manual, or the `run-e2e` label on a pull request | End-to-end evidence against local Vaultwarden + pinned Chrome |
 | **Release · 1 Candidate PR** | `release.yml` | Push to `main` | A **draft** pull request bumping to the next `0.1.0-rc.N`. No tag, no release |
 | **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; a draft GitHub Release on tags |
