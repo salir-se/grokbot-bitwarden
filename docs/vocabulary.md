@@ -18,7 +18,7 @@ Keep this index **under 8,000 characters**; use ordinary Markdown links only.
 
 | Order | Load when the task concerns | Vocabulary |
 |---|---|---|
-| 1 | Vault Owner, Agent / LLM, `computerUse`, SpaceXSI, Grok Bot, Bitwarden, Salir, Track 1 vs Track 2, Activation Gates A–C | [Product, people, and delivery tracks](./vocabulary/product-and-tracks.md) |
+| 1 | Vault Owner, Agent / LLM, `computerUse`, SpaceXSI, Grok Bot, Bitwarden, Salir, Track 1 vs Track 2, Activation Gates A–C, approval mode, allowance | [Product, people, and delivery tracks](./vocabulary/product-and-tracks.md) |
 | 2 | Agent Access Protocol v0, `UserClient`, `RemoteClient`, `ap-relay`, Durable Objects, `Noise_NNpsk2`, `PskToken`, `RendezvousCode`, `PeerStatus`, `noise_desync` | [Protocol, cryptography, and relay](./vocabulary/protocol-and-relay.md) |
 | 3 | `CredentialProvider`, `BitwardenProvider`, Grok Bot Vault, Connection (`bwc_`), Request (`bwr_`), Grant (`bwg_`), Item Reference (`bwi_`), Audit (`bwa_`), Fill Controller, Extension Credential Receiver, historical Fill Executor/`FillBackend` (F1/F2), Companion Card, `SecretBytes` | [Providers, grants, and browser fill](./vocabulary/providers-grants-and-fill.md) |
 | 4 | `APP_ENV`, `CONFIG_PROFILE`, `.secrets/age.key`, root `*.enc.json`, `.env.example.d/*.env`, Cloudflare D1/KV, Vaultwarden E2E, FUC, `login-lab`, Flashwright, Outcome Test | [Infrastructure, environments, and testing](./vocabulary/infra-and-testing.md) |
