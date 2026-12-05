@@ -314,6 +314,54 @@ describe("unlock cancellation", () => {
 });
 
 describe("selected item delivery", () => {
+  test("bare hostname lookup remains compatible without authorizing a bare destination", async () => {
+    // Given: a personal login saved for the website used by the real Argon2id outcome fixture.
+    const item = await loginCipher("Bare-host lookup", "https://argon2.example.invalid/sign-in");
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    try {
+      // When: a local lookup supplies a hostname instead of a complete HTTPS URL.
+      const matches = await h.controller.findLogins("argon2.example.invalid");
+
+      // Then: lookup finds the same item while selected delivery still requires a canonical HTTPS origin.
+      expect(matches.length === 1 && matches[0]?.id === item.id).toBe(true);
+      expect((await h.controller.findLogins("ARGON2.Example.Invalid")).length).toBe(1);
+      const input = {
+        website: "argon2.example.invalid",
+        itemId: String(item.id),
+        recipientPublicKey: recipient.publicKey,
+        binding: new Uint8Array([5]),
+        fields: ["password"] as const,
+      };
+      await expect(h.controller.sealLoginForReceiver(input)).rejects.toThrow("RELEASE_REFUSED");
+
+      // And: malformed hosts, bare paths, insecure URLs, userinfo, local addresses and ports cannot enter this compatibility path.
+      for (const website of [
+        "argon2.example.invalid/sign-in",
+        "argon2.example.invalid?next=1",
+        "argon2.example.invalid#login",
+        "owner@argon2.example.invalid",
+        "//argon2.example.invalid",
+        "argon2.example.invalid:8443",
+        " argon2.example.invalid",
+        "argon2.example.invalid\n",
+        "argon2.example.invalid.",
+        "http://argon2.example.invalid",
+        "https:argon2.example.invalid",
+        "argon2.example.invalid\\login",
+        "127.0.0.1",
+        "2130706433",
+        "[::1]",
+        "localhost",
+        "bad..argon2.example.invalid",
+      ])
+        expect(await h.controller.findLogins(website)).toEqual([]);
+    } finally {
+      h.controller.lock();
+    }
+  });
+
   test("a Never URI does not erase another explicit Base domain URI on the same item", async () => {
     // Given: one item with a forbidden URI and a separate permitted sibling-domain URI.
     const item = await loginCipher("Multiple URIs", "https://login.docker.com");

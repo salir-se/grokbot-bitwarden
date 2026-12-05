@@ -114,7 +114,7 @@ export interface UnlockController {
   submitNewDeviceCode(code: string): Promise<UnlockStatus>;
   /** Wipes every key and item this page holds and forgets the account. */
   lock(): UnlockStatus;
-  /** Matches the owner's vault items against a website; nothing is sent anywhere. */
+  /** Local lookup accepts HTTPS URLs or bare hostnames; delivery still requires a canonical HTTPS origin. */
   findLogins(
     website: string,
     options?: {
@@ -694,7 +694,9 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
       const active = session;
       const expected = generation;
       if (!active || typeof website !== "string" || website.trim().length === 0) return [];
-      const origin = normalizeHttpsOrigin(website);
+      const hasScheme = website.includes("://");
+      if (!hasScheme && /[\u0000-\u0020\u007f/?#@:\\]/.test(website)) return [];
+      const origin = normalizeHttpsOrigin(hasScheme ? website : `https://${website}`);
       if (!origin.ok) return [];
       const matches: MatchedLogin[] = [];
       for (const cipher of active.ciphers) {

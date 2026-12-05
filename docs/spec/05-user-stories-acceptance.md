@@ -595,6 +595,7 @@ As a Vault Owner, my login's saved URI policies determine where it can be offere
 - AC-48.3 Given public/private hosted suffixes or saved schemeless/HTTP URIs, When the pinned full-private-PSL matcher runs, Then tenant boundaries remain distinct and the receiver still inserts only into its validated exact HTTPS origin/target.
 - AC-48.4 Given a Docker-like login whose second URI is a Default Hub URI, When username/password are requested for a sibling login origin, Then that item may qualify while a URI-free title-matching entry does not. If the selected item lacks TOTP, a TOTP request refuses without borrowing another entry's seed.
 - AC-48.5 Given several eligible entries, including equal titles, When the owner chooses, Then owner-only text may distinguish them with usernames and the selection value remains a local numeric index. No username, raw item ID or URI content enters MCP, hosted commands, status or diagnostics; fresh Allow fill remains required.
+- AC-48.6 Given a valid bare hostname passed to local login lookup, When it is matched, Then it is normalized to an HTTPS lookup under the same saved URI policies. Bare paths, ports, userinfo, whitespace, malformed hosts, IP/local addresses and insecure URLs refuse. A bare lookup does not authorize a bare delivery destination; sealing still requires a canonical HTTPS origin. Real PBKDF2 and Argon2id Vaultwarden outcome tests exercise lookup and delivery separately.
 
 ## US-49 Understand and control the connection on desktop and phone [M]
 
