@@ -6,13 +6,14 @@ import {
   MANAGED_DISCOVERY_PROFILE,
   type ManagedPeerMessage,
   publicSigningKey,
+  sanitizeDiscoveryItemName,
   SecretBytes,
   signMetadata,
 } from "@salir/gbb-common/browser";
 
 import { ManagedDiscoveryTasks } from "../src/managed-discovery.ts";
 
-function fixture() {
+function fixture(held: readonly SecretBytes[] = []) {
   const receiverKey = SecretBytes.fromBytes(crypto.getRandomValues(new Uint8Array(32)));
   const authorityKey = SecretBytes.fromBytes(crypto.getRandomValues(new Uint8Array(32)));
   let time = Date.now();
@@ -46,7 +47,7 @@ function fixture() {
     },
     live: () => live,
     checkpointReady: () => checkpointed,
-    heldCredentials: () => [],
+    heldCredentials: () => held,
     now: () => time,
     fault: () => {
       live = false;
@@ -272,5 +273,105 @@ test("a mismatched encrypted capability correlation fences the receiver operatio
     );
   } finally {
     f.close();
+  }
+});
+
+/** Drives one search through every signed check until the managed peer's metadata is final. */
+async function searchWith(
+  f: ReturnType<typeof fixture>,
+  items: Array<{ id: string; name: string; hosts: string[] }>,
+) {
+  const id = crypto.randomUUID();
+  f.tasks.startSearch(f.scope, { query: "work" }, id, 1);
+  let result: ReturnType<typeof f.tasks.poll> = f.tasks.poll(f.scope, id);
+  for (let step = 0; step < 30 && result.state === "pending"; step++) {
+    await tick();
+    result = f.tasks.poll(f.scope, id);
+    if (result.state === "pending" && result.check)
+      f.tasks.answer(f.scope, id, f.authorize(result.check, { expires_at: f.now() + 1000 }));
+    const request = f.sent.shift();
+    if (request?.kind === "capabilities-request")
+      f.tasks.accept({
+        ...request,
+        kind: "capabilities-response",
+        features: [
+          "metadata-search-v1",
+          "credential-query-id-v0",
+          "explicit-owner-fixture-decision-v1",
+        ],
+      });
+    if (request?.kind === "credential-discover") {
+      const { query, limit, ...common } = request;
+      f.tasks.accept({
+        ...common,
+        kind: "credential-discover-response",
+        status: "ok",
+        items,
+        truncated: false,
+      });
+    }
+  }
+  return result;
+}
+
+const heldValue = (username: string, password: string) =>
+  SecretBytes.fromBytes(new TextEncoder().encode(JSON.stringify({ username, password })));
+
+test.each([
+  ["password", (u: string, p: string) => ({ name: `Other ${p}`, hosts: ["example.test"] })],
+  ["username", (u: string, p: string) => ({ name: `Other ${u}`, hosts: ["example.test"] })],
+  ["host", (u: string, p: string) => ({ name: "Other login", hosts: [`${p}.test`] })],
+  // A real peer sanitizes names before sending, so only the sanitized form of the value appears.
+  [
+    "sanitized",
+    (u: string, p: string) => ({
+      name: `Other ${sanitizeDiscoveryItemName(p)}`,
+      hosts: ["example.test"],
+    }),
+  ],
+] as const)(
+  "metadata echoing a held credential's %s is refused with a fixed code",
+  async (mode, item) => {
+    // Given: the receiver currently holds a credential, and the peer's metadata repeats part of it.
+    const username = "u-" + crypto.randomUUID();
+    const password =
+      "p-" + crypto.randomUUID() + (mode === "sanitized" ? "\n" + crypto.randomUUID() : "");
+    const held = heldValue(username, password);
+    const f = fixture([held]);
+    try {
+      // When: a search completes with that metadata.
+      const result = await searchWith(f, [
+        { id: crypto.randomUUID(), ...item(username, password) },
+      ]);
+
+      // Then: only the fixed refusal escapes, with neither the value nor its sanitized form.
+      const captured = JSON.stringify(result);
+      expect(captured.includes(username) || captured.includes(password)).toBe(false);
+      expect(result.state === "error" && result.code === "PROTOCOL_ERROR").toBe(true);
+      expect(Object.hasOwn(result, "result")).toBe(false);
+    } finally {
+      f.close();
+      held.zeroize();
+    }
+  },
+);
+
+test("metadata that repeats no held credential is published unchanged", async () => {
+  // Given: the receiver holds a credential that the peer's metadata does not mention.
+  const held = heldValue("u-" + crypto.randomUUID(), "p-" + crypto.randomUUID());
+  const f = fixture([held]);
+  try {
+    // When: a search completes with unrelated metadata.
+    const result = await searchWith(f, [
+      { id: crypto.randomUUID(), name: "Work login", hosts: ["example.test"] },
+    ]);
+
+    // Then: the public projection is published, so the guard does not refuse everything.
+    expect(result.state === "complete" && result.result?.items[0]?.name === "Work login").toBe(
+      true,
+    );
+  } finally {
+    f.close();
+    held.zeroize();
   }
 });

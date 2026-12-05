@@ -1,3 +1,4 @@
+import { accessSync, constants, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,10 +19,31 @@ export interface TestResult {
   ms: number;
 }
 
-/** Local qualification must not inherit the operator's staging or production profile. */
-export function testEnvironment(inherited: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/** A writable RAM-backed directory, if the machine has one (Linux and CI runners expose /dev/shm). */
+export function ramTemporaryDirectory(candidate = "/dev/shm"): string | null {
+  try {
+    if (!statSync(candidate).isDirectory()) return null;
+    accessSync(candidate, constants.W_OK | constants.X_OK);
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Local qualification must not inherit the operator's staging or production profile.
+ * Suite scratch (SQLite files, builds, browser profiles) goes to RAM when available: durable
+ * production writes sync to disk, and on disk those syncs dominated integration test time.
+ * `GBB_TEST_TMPDIR` overrides the choice.
+ */
+export function testEnvironment(
+  inherited: NodeJS.ProcessEnv,
+  ramDirectory: string | null = ramTemporaryDirectory(),
+): NodeJS.ProcessEnv {
+  const scratch = inherited.GBB_TEST_TMPDIR ?? ramDirectory ?? inherited.TMPDIR;
   return {
     ...inherited,
+    ...(scratch ? { TMPDIR: scratch } : {}),
     MISE_ENV: "ci",
     APP_ENV: "ci",
     CONFIG_PROFILE: "local",
