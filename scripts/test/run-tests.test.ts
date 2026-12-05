@@ -4,6 +4,7 @@ import { parseRuntimeConfig } from "../../packages/common/src/config.ts";
 import {
   collectTestOutput,
   parseTestResults,
+  ramTemporaryDirectory,
   runAllLayers,
   testEnvironment,
 } from "../run-tests.ts";
@@ -37,6 +38,26 @@ test("operator deployment profiles cannot redirect local test qualification", ()
   expect(environment.E2E_VAULTWARDEN_URL).toBe(inherited.E2E_VAULTWARDEN_URL);
   expect(environment.MISE_ENV).toBe("ci");
   expect(inherited.CONFIG_PROFILE).toBe("production");
+});
+
+test("suite scratch files use a RAM-backed temporary directory when the machine offers one", () => {
+  // Given: a machine with a RAM-backed directory, one without, and an explicit operator choice.
+  const inherited = { TMPDIR: "/tmp" };
+
+  // When: the suite launcher prepares each child environment.
+  const withRam = testEnvironment(inherited, "/dev/shm");
+  const withoutRam = testEnvironment(inherited, null);
+  const explicit = testEnvironment({ ...inherited, GBB_TEST_TMPDIR: "/scratch" }, "/dev/shm");
+
+  // Then: scratch moves to RAM only when available, and an explicit choice always wins.
+  expect(withRam.TMPDIR).toBe("/dev/shm");
+  expect(withoutRam.TMPDIR).toBe("/tmp");
+  expect(explicit.TMPDIR).toBe("/scratch");
+  expect(inherited.TMPDIR).toBe("/tmp");
+
+  // And: detection refuses a path that is missing or is not a directory.
+  expect(ramTemporaryDirectory("/nonexistent-gbb-ram")).toBeNull();
+  expect(ramTemporaryDirectory(import.meta.path)).toBeNull();
 });
 
 test("every discovered suite belongs to exactly one test pyramid or tooling lane", () => {
