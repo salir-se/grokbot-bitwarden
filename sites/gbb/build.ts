@@ -1,8 +1,16 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { COFFEE_BUTTON_STYLE } from "../../packages/mcp-plugin/src/coffee-button.ts";
+import {
+  PAGE_FONT_NOTICE,
+  PAGE_FONTS,
+  pageFontCss,
+} from "../../packages/mcp-plugin/src/page-fonts.ts";
+import { buildLabel } from "../../packages/mcp-plugin/src/public-build.ts";
 import {
   CLI_COMMANDS,
+  CLI_REASONS,
   CLI_STDOUT,
   FAQ,
   GROK_CONNECTOR,
@@ -42,13 +50,13 @@ function structuredData() {
         step: [
           {
             "@type": "HowToStep",
-            name: "Add the Grok Bot connector",
+            name: "Paste the setup prompt into Grok Bot",
             text: GROK_CONNECTOR,
           },
           {
             "@type": "HowToStep",
-            name: "Run the CLI on your machine",
-            text: `${CLI_COMMANDS}\nExpected stdout: ${CLI_STDOUT}`,
+            name: "Unlock and confirm on your own device",
+            text: "Open the access page outside the agent browser, unlock Bitwarden there, then read the six-digit verification code to Grok Bot. Keep the page open and choose Disconnect to withdraw access.",
           },
         ],
       },
@@ -86,7 +94,13 @@ ${GROK_CONNECTOR}
 
 Server URL: ${MCP_URL}
 
-## Run the CLI on your machine
+## Planned local mode: five reasons
+
+${CLI_REASONS.map((reason, index) => `${index + 1}. ${reason.title}: ${reason.detail}`).join("\n")}
+
+The persistent local CLI is not available in this build. Persistent availability does not mean permanent access.
+
+## Optional CLI package version check
 
 ${CLI_COMMANDS}
 
@@ -121,13 +135,26 @@ export function sitemapText() {
 `;
 }
 
-export async function buildSite() {
-  const rendered = renderPage();
+export async function buildSite(sourceSha?: string) {
+  const revision =
+    sourceSha ??
+    Bun.spawnSync(["git", "rev-parse", "HEAD"], {
+      cwd: rootDir,
+      stdout: "pipe",
+      stderr: "ignore",
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    })
+      .stdout.toString()
+      .trim();
+  if (revision !== "" && !/^[0-9a-f]{40}$/.test(revision))
+    throw new Error("INVALID_BUILD_REVISION");
+  const rendered = renderPage(buildLabel(revision));
   const built = await Bun.build({
     entrypoints: [join(rootDir, "src/main.tsx")],
     target: "browser",
     minify: true,
     format: "esm",
+    define: { GBB_BUILD_SHA: JSON.stringify(revision) },
   });
   if (!built.success) throw new Error("install site bundle failed");
   const script = await built.outputs[0]!.text();
@@ -151,7 +178,9 @@ export async function buildSite() {
   <meta name="twitter:description" content="${PAGE_DESCRIPTION}">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Facts for answer engines">
   <script type="application/ld+json">${jsonForHtml(structuredData())}</script>
-  <style>${css}</style>
+  <style>${pageFontCss("/fonts")}
+${css}
+${COFFEE_BUTTON_STYLE}</style>
 </head>
 <body>
   <div id="root">${rendered}</div>
@@ -174,6 +203,9 @@ export async function writeSite(
 ) {
   const pages = site ?? (await buildSite());
   await mkdir(outDir, { recursive: true });
+  await mkdir(join(outDir, "fonts"), { recursive: true });
+  for (const font of PAGE_FONTS) await writeFile(join(outDir, "fonts", font.file), font.bytes);
+  await writeFile(join(outDir, "fonts", "NOTICE.txt"), PAGE_FONT_NOTICE);
   await writeFile(join(outDir, "index.html"), pages.html);
   await writeFile(join(outDir, "404.html"), pages.html);
   await writeFile(join(outDir, "install.js"), pages.script);

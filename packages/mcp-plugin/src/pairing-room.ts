@@ -26,6 +26,8 @@ import { ACCESS_PAGE_HEADERS, accessPage, noticePage, pairingAsset } from "./pai
 export const BOOTSTRAP_TTL_MS = 180_000;
 export const CLAIMED_LINK_GRACE_MS = 300_000;
 export const HANDOFF_TTL_MS = 30_000;
+export const INITIAL_PAIRING_TTL_MS = 600_000;
+export const MAX_ADMITTED_BROWSERS = 16;
 export const IDLE_SESSION_TTL_MS = 86_400_000;
 export const RATE_WINDOW_MS = 60_000;
 export const MAX_BOOTSTRAPS_PER_CLIENT_MINUTE = 20;
@@ -143,9 +145,13 @@ interface SessionRecord {
   handoffCode: string;
   handoffExpiresAt: number;
   lastSeenAt: number;
+  pairingDeadlineAt: number | null;
+  terminalReason: "pairing_expired" | null;
+  browserHashes: string[];
   state: PairingSessionState;
   connectionHandle: string;
   accountLabel: string;
+  accountRevision?: number;
   confirmationCodeHash: string;
   confirmationExpiresAt: number;
   wrongAttempts: number;
@@ -203,6 +209,7 @@ export interface PairingRoomOptions {
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const CLIENT_ADDRESS_RE = /^[0-9a-f:.]{3,64}$/i;
 const STORAGE_KEY = "room";
+const BROWSER_COOKIE_PREFIX = "__Host-gbb-browser-";
 /** Twenty-two characters carry 132 bits, so a link or page address cannot be guessed. */
 const TOKEN_CHARS = 22;
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -376,11 +383,32 @@ function readState(value: unknown): RoomState {
       !sessionId.startsWith("s.") ||
       !isRecord(raw) ||
       !isFiniteNumber(raw.handoffExpiresAt) ||
-      !isFiniteNumber(raw.lastSeenAt)
+      !isFiniteNumber(raw.lastSeenAt) ||
+      (raw.accountRevision !== undefined &&
+        (typeof raw.accountRevision !== "number" ||
+          !Number.isSafeInteger(raw.accountRevision) ||
+          raw.accountRevision < 0))
     ) {
       continue;
     }
     const recordedState = typeof raw.state === "string" ? raw.state : "opened";
+    const restoredState = PAIRING_SESSION_STATES.has(recordedState as PairingSessionState)
+      ? (recordedState as PairingSessionState)
+      : "opened";
+    const restoredBoundAt = isFiniteNumber(raw.boundAt) ? raw.boundAt : null;
+    const completedBinding =
+      (restoredState === "active" || restoredState === "suspended") && restoredBoundAt !== null;
+    const originalClaim = Object.values(state.bootstraps).find(
+      (entry) => entry.sessionId === sessionId,
+    )?.claimedAt;
+    const recordedDeadline =
+      (restoredState === "revoked" || completedBinding) && raw.pairingDeadlineAt === null
+        ? null
+        : isFiniteNumber(raw.pairingDeadlineAt) && raw.pairingDeadlineAt >= 0
+          ? raw.pairingDeadlineAt
+          : typeof originalClaim === "number"
+            ? originalClaim + INITIAL_PAIRING_TTL_MS
+            : 0;
     state.sessions[sessionId] = {
       handoffCode:
         typeof raw.handoffCode === "string" && TOKEN_RE.test(raw.handoffCode)
@@ -388,13 +416,20 @@ function readState(value: unknown): RoomState {
           : "",
       handoffExpiresAt: raw.handoffExpiresAt,
       lastSeenAt: raw.lastSeenAt,
-      state: PAIRING_SESSION_STATES.has(recordedState as PairingSessionState)
-        ? (recordedState as PairingSessionState)
-        : "opened",
+      pairingDeadlineAt: recordedDeadline,
+      terminalReason: raw.terminalReason === "pairing_expired" ? "pairing_expired" : null,
+      browserHashes:
+        Array.isArray(raw.browserHashes) &&
+        raw.browserHashes.length <= MAX_ADMITTED_BROWSERS &&
+        raw.browserHashes.every((hash) => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))
+          ? [...raw.browserHashes]
+          : [],
+      state: restoredState,
       connectionHandle:
         typeof raw.connectionHandle === "string" && HANDLE_RE.test(raw.connectionHandle)
           ? raw.connectionHandle
           : "",
+      accountRevision: raw.accountRevision === undefined ? 0 : (raw.accountRevision as number),
       accountLabel:
         typeof raw.accountLabel === "string" && ACCOUNT_LABEL_RE.test(raw.accountLabel)
           ? raw.accountLabel
@@ -411,7 +446,7 @@ function readState(value: unknown): RoomState {
         isFiniteNumber(raw.wrongAttempts) && raw.wrongAttempts >= 0
           ? Math.floor(raw.wrongAttempts)
           : 0,
-      boundAt: isFiniteNumber(raw.boundAt) ? raw.boundAt : null,
+      boundAt: completedBinding ? restoredBoundAt : null,
       // A stored policy is kept only when the approval module accepts its shape; anything
       // else fails closed to ask every time.
       policy:
@@ -453,6 +488,20 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function browserCookieName(sessionId: string): string {
+  return BROWSER_COOKIE_PREFIX + sessionId.slice(2);
+}
+
+function browserCookie(request: Request, sessionId: string): string | null {
+  const name = browserCookieName(sessionId);
+  const values = (request.headers.get("cookie") ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(name + "="))
+    .map((part) => part.slice(name.length + 1));
+  return values.length === 1 && /^[A-Za-z0-9_-]{22}$/.test(values[0]!) ? values[0]! : null;
+}
+
 /** Compares two equal-length hex strings without leaking the position of the first mismatch. */
 function sameDigest(left: string, right: string): boolean {
   if (left.length !== right.length) return false;
@@ -474,6 +523,7 @@ type PageMessage =
   | { readonly type: "unlocked"; readonly label: string }
   | { readonly type: "bind" }
   | { readonly type: "disconnect" }
+  | { readonly type: "account.disconnect" }
   | {
       readonly type: "policy.set";
       readonly mode: "allow_all_timed";
@@ -490,19 +540,18 @@ type PageMessage =
   | { readonly type: "lock" };
 
 /** Only exactly-shaped messages count; everything else changes nothing. */
-function parsePageMessage(raw: string): PageMessage | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return null;
-  }
+function parsePageMessage(value: unknown): PageMessage | null {
   if (!isRecord(value) || typeof value.type !== "string") return null;
 
   if (value.type === "poll") {
     return Object.keys(value).length === 1 ? { type: "poll" } : null;
   }
-  if (value.type === "bind" || value.type === "disconnect" || value.type === "lock") {
+  if (
+    value.type === "bind" ||
+    value.type === "disconnect" ||
+    value.type === "account.disconnect" ||
+    value.type === "lock"
+  ) {
     return Object.keys(value).length === 1 ? { type: value.type } : null;
   }
   if (value.type === "unlocked") {
@@ -614,7 +663,12 @@ export class PairingRoom {
         : plainText(405, "Use POST /pair/bootstrap.", { allow: "POST" });
     }
 
-    if (path === "/pair/app.js" || path === "/pair/app.css" || path === "/pair/kdf-worker.js") {
+    if (
+      path === "/pair/app.js" ||
+      path === "/pair/app.css" ||
+      path === "/pair/kdf-worker.js" ||
+      path.startsWith("/pair/fonts/")
+    ) {
       if (request.method !== "GET")
         return plainText(405, "This file is read-only.", { allow: "GET" });
       return pairingAsset(path) ?? this.#notValid();
@@ -663,9 +717,16 @@ export class PairingRoom {
       if (request.method !== "GET") return plainText(405, "Use GET.", { allow: "GET" });
       const live = this.#liveSession(session[1]!, now);
       if (!live) return this.#notValid();
-      if (live.state === "revoked") return this.#disconnected();
-      live.lastSeenAt = now;
+      if (live.state === "revoked") return this.#disconnected(live);
+      const admitted = await this.#browserAdmitted(request, session[1]!);
+      await this.#expireDue();
+      const current = this.#state.sessions[session[1]!];
+      if (!current || current.state === "revoked") return this.#disconnected(current);
+      if (!admitted) return this.#occupied();
+      live.lastSeenAt = this.#now();
       await this.#save();
+      await this.#expireDue();
+      if (this.#state.sessions[session[1]!]?.state === "revoked") return this.#disconnected(live);
       return accessPage();
     }
 
@@ -673,11 +734,17 @@ export class PairingRoom {
     if (socket) {
       const live = this.#liveSession(socket[1]!, now);
       if (!live) return this.#notValid();
-      if (live.state === "revoked") return this.#disconnected();
+      if (live.state === "revoked") return this.#disconnected(live);
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
         return plainText(426, "This route requires a WebSocket upgrade.", { upgrade: "websocket" });
       }
-      return this.#openSocket(socket[1]!, now);
+      if (request.headers.get("origin") !== url.origin) return this.#occupied();
+      const browserHash = await this.#browserAdmitted(request, socket[1]!);
+      await this.#expireDue();
+      const current = this.#state.sessions[socket[1]!];
+      if (!current || current.state === "revoked") return this.#disconnected(current);
+      if (!browserHash) return this.#occupied();
+      return this.#openSocket(socket[1]!, this.#now(), browserHash);
     }
 
     const join = JOIN_PAGE.exec(path) ?? JOIN_CODE.exec(path);
@@ -693,17 +760,33 @@ export class PairingRoom {
   async webSocketMessage(socket: PairingSocket, message: string | ArrayBuffer): Promise<void> {
     const sessionId = this.#attachment(socket);
     if (sessionId === null || typeof message !== "string") return;
-    const parsed = parsePageMessage(message);
+    let value: unknown;
+    try {
+      value = JSON.parse(message);
+    } catch {
+      return;
+    }
+    if (!isRecord(value)) return;
+    const revision = Object.hasOwn(value, "accountRevision") ? value.accountRevision : 0;
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
+    delete value.accountRevision;
+    const parsed = parsePageMessage(value);
     if (parsed === null) return;
 
     await this.#load();
     const session = this.#state.sessions[sessionId];
     const now = this.#now();
-    if (!session || !this.#liveSession(sessionId, now)) {
+    if (
+      !session ||
+      session.state === "revoked" ||
+      !this.#socketAdmitted(socket, session) ||
+      !this.#liveSession(sessionId, now)
+    ) {
       socket.close(1008);
       return;
     }
 
+    if (revision !== (session.accountRevision ?? 0)) return;
     session.lastSeenAt = now;
     switch (parsed.type) {
       case "poll":
@@ -726,7 +809,7 @@ export class PairingRoom {
           session.accountLabel = parsed.label;
           session.state = session.state === "suspended" ? "active" : "unlocked";
           await this.#save();
-          this.#broadcast(sessionId, now);
+          this.#broadcast(sessionId, this.#now());
         }
         return;
       case "bind":
@@ -735,14 +818,45 @@ export class PairingRoom {
         // issues a fresh code with a fresh lifetime and a fresh attempt count.
         if (session.state === "unlocked" || session.state === "awaiting_confirmation") {
           const code = confirmationCode(this.#random);
+          const codeHash = await sha256Hex(code);
+          await this.#expireDue();
+          const currentNow = this.#now();
+          if (session.pairingDeadlineAt !== null && currentNow >= session.pairingDeadlineAt) {
+            await this.#revoke(sessionId, currentNow, "pairing_expired");
+            return;
+          }
+          if (
+            revision !== (session.accountRevision ?? 0) ||
+            !["unlocked", "awaiting_confirmation"].includes(session.state)
+          )
+            return;
           session.state = "awaiting_confirmation";
-          session.confirmationCodeHash = await sha256Hex(code);
-          session.confirmationExpiresAt = now + CONFIRMATION_TTL_MS;
+          session.confirmationCodeHash = codeHash;
+          session.confirmationExpiresAt = Math.min(
+            currentNow + CONFIRMATION_TTL_MS,
+            session.pairingDeadlineAt ?? Infinity,
+          );
           session.wrongAttempts = 0;
           this.#displayCodes.set(sessionId, { code, expiresAt: session.confirmationExpiresAt });
           await this.#save();
-          this.#broadcast(sessionId, now);
+          this.#broadcast(sessionId, this.#now());
         }
+        return;
+      case "account.disconnect":
+        if ((session.accountRevision ?? 0) >= Number.MAX_SAFE_INTEGER) {
+          await this.#revoke(sessionId, now);
+          return;
+        }
+        if (session.boundAt !== null) session.pairingDeadlineAt = now + INITIAL_PAIRING_TTL_MS;
+        session.accountRevision = (session.accountRevision ?? 0) + 1;
+        session.state = "opened";
+        session.accountLabel = "";
+        session.boundAt = null;
+        this.#voidConfirmation(sessionId, session);
+        session.policy = endAllOnDisconnect(session.policy);
+        session.requests = [];
+        await this.#save();
+        this.#broadcast(sessionId, this.#now());
         return;
       case "disconnect":
         await this.#revoke(sessionId, now);
@@ -755,13 +869,13 @@ export class PairingRoom {
             ? grantTimedAllowance(session.policy, { nowMs: now, duration: parsed.duration })
             : grantUntilDisconnect(session.policy, now);
         await this.#save();
-        this.#broadcast(sessionId, now);
+        this.#broadcast(sessionId, this.#now());
         return;
       }
       case "policy.stop":
         session.policy = stopAllowance(session.policy);
         await this.#save();
-        this.#broadcast(sessionId, now);
+        this.#broadcast(sessionId, this.#now());
         return;
       case "policy.sync": {
         // A copy offers what its browser kept: merging converges the copies and can never
@@ -770,7 +884,7 @@ export class PairingRoom {
         if (JSON.stringify(merged) !== JSON.stringify(session.policy)) {
           session.policy = merged;
           await this.#save();
-          this.#broadcast(sessionId, now);
+          this.#broadcast(sessionId, this.#now());
         }
         return;
       }
@@ -782,12 +896,12 @@ export class PairingRoom {
         if (request && request.state === "pending" && now < request.expiresAt) {
           request.state = parsed.decision === "approve" ? "approved" : "denied";
           await this.#save();
-          this.#broadcast(sessionId, now);
+          this.#broadcast(sessionId, this.#now());
           return;
         }
         if (changed) {
           await this.#save();
-          this.#broadcast(sessionId, now);
+          this.#broadcast(sessionId, this.#now());
         }
         return;
       }
@@ -802,11 +916,11 @@ export class PairingRoom {
           session.state = "opened";
           session.accountLabel = "";
           await this.#save();
-          this.#broadcast(sessionId, now);
+          this.#broadcast(sessionId, this.#now());
         } else if (session.state === "active") {
           session.state = "suspended";
           await this.#save();
-          this.#broadcast(sessionId, now);
+          this.#broadcast(sessionId, this.#now());
         }
         return;
     }
@@ -822,11 +936,17 @@ export class PairingRoom {
     if (sessionId === null) return;
     await this.#load();
     const session = this.#state.sessions[sessionId];
-    if (!session) return;
+    if (!session || !this.#socketAdmitted(socket, session)) return;
 
     const remaining = this.#runtime
       .sockets()
-      .some((other) => other !== socket && this.#attachment(other) === sessionId);
+      .some(
+        (other) =>
+          other !== socket &&
+          other.readyState === 1 &&
+          this.#attachment(other) === sessionId &&
+          this.#socketAdmitted(other, session),
+      );
     if (remaining) return;
 
     this.#displayCodes.delete(sessionId);
@@ -844,8 +964,7 @@ export class PairingRoom {
   /** Removes what has expired and re-arms itself while anything is left to remove later. */
   async alarm(): Promise<void> {
     await this.#load(true);
-    if (this.#isEmpty()) await this.#runtime.storage.deleteAlarm();
-    else await this.#runtime.storage.setAlarm(this.#now() + IDLE_SESSION_TTL_MS);
+    await this.#armAlarm();
   }
 
   async #load(cleanup = false): Promise<RoomState> {
@@ -853,6 +972,7 @@ export class PairingRoom {
       this.#state = readState(await this.#runtime.storage.get(STORAGE_KEY));
     })();
     await this.#loading;
+    await this.#expireDue();
     if (cleanup) await this.#cleanup();
     return this.#state;
   }
@@ -928,6 +1048,12 @@ export class PairingRoom {
 
   /** The first open turns the link into one page address with its first handoff code. */
   async #claim(record: BootstrapRecord, now: number): Promise<Response> {
+    const cookie = token(this.#random);
+    const browserHash = await sha256Hex(cookie);
+    // Hashing yields: another request may already have reserved this pairing attempt.
+    if (record.sessionId !== null) return this.#redirect(record.sessionId);
+    if (this.#now() > record.expiresAt)
+      return noticePage(410, "This pairing link has expired", ASK_FOR_NEW_LINK);
     const sessionId = `s.${token(this.#random)}`;
     record.claimedAt = now;
     record.sessionId = sessionId;
@@ -935,6 +1061,9 @@ export class PairingRoom {
       handoffCode: token(this.#random),
       handoffExpiresAt: now + HANDOFF_TTL_MS,
       lastSeenAt: now,
+      pairingDeadlineAt: now + INITIAL_PAIRING_TTL_MS,
+      terminalReason: null,
+      browserHashes: [browserHash],
       state: "opened",
       connectionHandle: record.connection,
       accountLabel: "",
@@ -946,7 +1075,10 @@ export class PairingRoom {
       requests: [],
     };
     await this.#save();
-    return this.#redirect(sessionId);
+    await this.#expireDue();
+    return this.#ended(sessionId)
+      ? this.#disconnected(this.#state.sessions[sessionId])
+      : this.#redirect(sessionId, cookie);
   }
 
   async #join(
@@ -961,23 +1093,50 @@ export class PairingRoom {
       ([, session]) => session.handoffCode === code && now < session.handoffExpiresAt,
     )?.[0];
     if (!sessionId || !this.#liveSession(sessionId, now)) return this.#codeChanged(wantsCode);
+    const session = state.sessions[sessionId]!;
+    if (session.state === "revoked") return this.#codeChanged(wantsCode);
     if (wantsCode) {
       return svg(renderSVG(`${PAIRING_ORIGIN}/pair/join/${code}`, { ecc: "M", border: 2 }));
     }
-    return this.#redirect(sessionId);
+    if (await this.#browserAdmitted(request, sessionId)) {
+      await this.#expireDue();
+      return this.#ended(sessionId) ? this.#disconnected(session) : this.#redirect(sessionId);
+    }
+    const cookie = token(this.#random);
+    const browserHash = await sha256Hex(cookie);
+    await this.#expireDue();
+    const currentNow = this.#now();
+    if (
+      this.#ended(sessionId) ||
+      session.handoffCode !== code ||
+      currentNow >= session.handoffExpiresAt ||
+      session.browserHashes.length >= MAX_ADMITTED_BROWSERS
+    )
+      return this.#codeChanged(false);
+    // Consume this invitation before saving; a concurrent redemption cannot reuse it.
+    session.browserHashes = [...session.browserHashes, browserHash];
+    session.handoffCode = token(this.#random);
+    session.handoffExpiresAt = currentNow + HANDOFF_TTL_MS;
+    await this.#save();
+    await this.#expireDue();
+    if (this.#ended(sessionId)) return this.#disconnected(session);
+    this.#broadcast(sessionId, this.#now());
+    return this.#redirect(sessionId, cookie);
   }
 
-  async #openSocket(sessionId: string, now: number): Promise<Response> {
+  async #openSocket(sessionId: string, now: number, browserHash: string): Promise<Response> {
     const pair = this.#webSocketPair();
     const client = pair[0];
     const server = pair[1];
     this.#runtime.accept(server);
-    server.serializeAttachment({ sessionId });
+    server.serializeAttachment({ sessionId, browserHash });
 
     const session = this.#state.sessions[sessionId]!;
     session.lastSeenAt = now;
     await this.#save();
-    server.send(JSON.stringify(this.#stateMessage(sessionId, now)));
+    await this.#expireDue();
+    if (server.readyState === 1)
+      server.send(JSON.stringify(this.#stateMessage(sessionId, this.#now())));
 
     const init = { status: 101, webSocket: client };
     return new Response(null, init);
@@ -988,6 +1147,7 @@ export class PairingRoom {
     now: number,
   ): {
     type: "state";
+    accountRevision: number;
     openPages: number;
     handoffSvgPath: string;
     handoffExpiresInMs: number;
@@ -995,6 +1155,8 @@ export class PairingRoom {
     account: string | null;
     challenge: { code: string; expiresInMs: number } | null;
     boundAt: string | null;
+    pairingExpiresInMs: number | null;
+    terminalReason: "pairing_expired" | null;
     policy: unknown;
     mode: string;
     requests: Array<Record<string, unknown>>;
@@ -1008,10 +1170,16 @@ export class PairingRoom {
         : null;
     return {
       type: "state",
+      accountRevision: session?.accountRevision ?? 0,
       openPages: this.#openCopies(sessionId),
       handoffSvgPath: session?.handoffCode ? `/pair/qr/join/${session.handoffCode}.svg` : "",
       handoffExpiresInMs: session ? Math.max(0, session.handoffExpiresAt - now) : 0,
       state,
+      pairingExpiresInMs:
+        session?.pairingDeadlineAt === null || !session || state === "revoked"
+          ? null
+          : Math.max(0, session.pairingDeadlineAt - now),
+      terminalReason: session?.terminalReason ?? null,
       account:
         session && session.accountLabel && state !== "opened" && state !== "revoked"
           ? session.accountLabel
@@ -1047,10 +1215,19 @@ export class PairingRoom {
   }
 
   /** Disconnect clears everything and revokes the page for good. */
-  async #revoke(sessionId: string, now: number): Promise<void> {
+  async #revoke(
+    sessionId: string,
+    now: number,
+    reason: "pairing_expired" | null = null,
+  ): Promise<void> {
     const session = this.#state.sessions[sessionId];
     if (!session || session.state === "revoked") return;
     session.state = "revoked";
+    session.terminalReason = reason;
+    session.pairingDeadlineAt = null;
+    session.browserHashes = [];
+    session.handoffCode = "";
+    session.handoffExpiresAt = 0;
     session.accountLabel = "";
     session.confirmationCodeHash = "";
     session.confirmationExpiresAt = 0;
@@ -1064,9 +1241,10 @@ export class PairingRoom {
     await this.#save();
 
     // The open copies learn the page is gone before their sockets close.
-    this.#broadcast(sessionId, now);
+    this.#broadcast(sessionId, this.#now());
     for (const socket of this.#runtime.sockets()) {
-      if (this.#attachment(socket) === sessionId) socket.close(1000, "disconnected");
+      if (this.#attachment(socket) === sessionId)
+        socket.close(1000, reason === "pairing_expired" ? "pairing expired" : "disconnected");
     }
   }
 
@@ -1082,12 +1260,25 @@ export class PairingRoom {
     );
     if (sessionId === undefined) return false;
     const session = this.#state.sessions[sessionId]!;
+    const revision = session.accountRevision ?? 0;
+    const expectedHash = session.confirmationCodeHash;
+    const codeHash = await sha256Hex(code.replace("-", ""));
+    await this.#expireDue();
+    if (
+      revision !== (session.accountRevision ?? 0) ||
+      expectedHash !== session.confirmationCodeHash
+    )
+      return false;
     const now = this.#now();
+    if (session.pairingDeadlineAt !== null && now >= session.pairingDeadlineAt) {
+      await this.#revoke(sessionId, now, "pairing_expired");
+      return false;
+    }
     if (
       session.state !== "awaiting_confirmation" ||
       now >= session.confirmationExpiresAt ||
       session.wrongAttempts >= MAX_CONFIRMATION_ATTEMPTS ||
-      !sameDigest(session.confirmationCodeHash, await sha256Hex(code.replace("-", "")))
+      !sameDigest(session.confirmationCodeHash, codeHash)
     ) {
       if (
         session.state === "awaiting_confirmation" &&
@@ -1100,10 +1291,11 @@ export class PairingRoom {
       return false;
     }
     session.state = "active";
+    session.pairingDeadlineAt = null;
     session.boundAt = now;
     this.#voidConfirmation(sessionId, session);
     await this.#save();
-    this.#broadcast(sessionId, now);
+    this.#broadcast(sessionId, this.#now());
     return true;
   }
 
@@ -1191,7 +1383,7 @@ export class PairingRoom {
     session.requests.unshift(record);
     pruneRequests(session);
     await this.#save();
-    this.#broadcast(sessionId, now);
+    this.#broadcast(sessionId, this.#now());
     return { request: requestView(record) };
   }
 
@@ -1213,8 +1405,64 @@ export class PairingRoom {
     return { request: requestView(record) };
   }
 
-  #disconnected(): Response {
-    return noticePage(410, DISCONNECTED_HEADING, ASK_FOR_NEW_LINK);
+  #disconnected(session?: SessionRecord): Response {
+    return noticePage(
+      410,
+      session?.terminalReason === "pairing_expired"
+        ? "This access page has expired"
+        : DISCONNECTED_HEADING,
+      ASK_FOR_NEW_LINK,
+    );
+  }
+
+  #occupied(): Response {
+    return noticePage(
+      409,
+      "This access page is already claimed",
+      "Use the QR code or invitation link from the browser that opened it, or ask Grok Bot for a new pairing link.",
+    );
+  }
+
+  #ended(sessionId: string): boolean {
+    const session = this.#state.sessions[sessionId];
+    return session === undefined || session.state === "revoked";
+  }
+
+  async #browserAdmitted(request: Request, sessionId: string): Promise<string | null> {
+    const cookie = browserCookie(request, sessionId);
+    if (cookie === null) return null;
+    const hash = await sha256Hex(cookie);
+    const session = this.#state.sessions[sessionId];
+    return session?.browserHashes.some((candidate) => sameDigest(candidate, hash)) ? hash : null;
+  }
+
+  #socketAdmitted(socket: PairingSocket, session: SessionRecord): boolean {
+    try {
+      const attachment: unknown = socket.deserializeAttachment();
+      return (
+        isRecord(attachment) &&
+        typeof attachment.browserHash === "string" &&
+        session.browserHashes.includes(attachment.browserHash)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  async #expireDue(): Promise<void> {
+    for (;;) {
+      const now = this.#now();
+      const due = Object.entries(this.#state.sessions).find(
+        ([, session]) =>
+          session.state !== "revoked" &&
+          (session.browserHashes.length === 0 ||
+            (session.pairingDeadlineAt !== null && now >= session.pairingDeadlineAt)),
+      );
+      if (!due) return;
+      const [id, session] = due;
+      const expired = session.pairingDeadlineAt !== null && now >= session.pairingDeadlineAt;
+      await this.#revoke(id, now, expired ? "pairing_expired" : null);
+    }
   }
 
   #openCopies(sessionId: string): number {
@@ -1227,6 +1475,12 @@ export class PairingRoom {
   #liveSession(sessionId: string, now: number): SessionRecord | undefined {
     const session = this.#state.sessions[sessionId];
     if (!session) return undefined;
+    if (
+      session.state !== "revoked" &&
+      session.pairingDeadlineAt !== null &&
+      now >= session.pairingDeadlineAt
+    )
+      return undefined;
     if (this.#openCopies(sessionId) > 0) return session;
     return session.lastSeenAt + IDLE_SESSION_TTL_MS >= now ? session : undefined;
   }
@@ -1274,11 +1528,33 @@ export class PairingRoom {
 
   async #save(): Promise<void> {
     await this.#runtime.storage.put(STORAGE_KEY, this.#snapshot());
+    await this.#armAlarm();
+  }
+
+  async #armAlarm(): Promise<void> {
     const alarm = await this.#runtime.storage.getAlarm();
     if (this.#isEmpty()) {
       if (alarm !== null) await this.#runtime.storage.deleteAlarm();
-    } else if (alarm === null) {
-      await this.#runtime.storage.setAlarm(this.#now() + IDLE_SESSION_TTL_MS);
+    } else {
+      let next = this.#now() + IDLE_SESSION_TTL_MS;
+      for (const [id, session] of Object.entries(this.#state.sessions)) {
+        if (session.state !== "revoked" && session.pairingDeadlineAt !== null)
+          next = Math.min(next, session.pairingDeadlineAt);
+        if (this.#openCopies(id) === 0)
+          next = Math.min(next, session.lastSeenAt + IDLE_SESSION_TTL_MS + 1);
+      }
+      for (const entry of Object.values(this.#state.bootstraps))
+        next = Math.min(
+          next,
+          entry.sessionId === null
+            ? entry.expiresAt + 1
+            : entry.claimedAt! + CLAIMED_LINK_GRACE_MS + 1,
+        );
+      for (const entry of Object.values(this.#state.windows))
+        next = Math.min(next, entry.since + RATE_WINDOW_MS);
+      // Legacy deadlines may be zero; overdue alarms still need a positive epoch.
+      next = Math.max(1, next);
+      if (alarm !== next) await this.#runtime.storage.setAlarm(next);
     }
   }
 
@@ -1322,11 +1598,16 @@ export class PairingRoom {
     );
   }
 
-  #redirect(sessionId: string): Response {
+  #redirect(sessionId: string, browserToken?: string): Response {
     return new Response(null, {
       status: 302,
       headers: {
         location: `${PAIRING_ORIGIN}/pair/${sessionId}`,
+        ...(browserToken
+          ? {
+              "set-cookie": `${browserCookieName(sessionId)}=${browserToken}; Path=/; Secure; HttpOnly; SameSite=Lax`,
+            }
+          : {}),
         "cache-control": "no-store",
         "referrer-policy": "no-referrer",
       },

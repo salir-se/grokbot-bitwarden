@@ -6,14 +6,18 @@ import {
   CLAIMED_LINK_GRACE_MS,
   HANDOFF_TTL_MS,
   IDLE_SESSION_TTL_MS,
+  INITIAL_PAIRING_TTL_MS,
+  MAX_ADMITTED_BROWSERS,
   MAX_BOOTSTRAPS_PER_CLIENT_MINUTE,
   PAIRING_CLIENT_HEADER,
+  PAIRING_INTERNAL_HEADER,
   PAIRING_ORIGIN,
   type PairingAttemptView,
   PairingRoom,
   type PairingRuntime,
   PairingSessionDurableObject,
   type PairingSocket,
+  RATE_WINDOW_MS,
 } from "../src/pairing-room.ts";
 
 const START = 1_700_000_000_000;
@@ -77,6 +81,7 @@ class MemoryRuntime implements PairingRuntime {
     },
     getAlarm: async () => this.alarm,
     setAlarm: async (time: number) => {
+      if (time <= 0) throw new TypeError("setAlarm() cannot be called with an alarm time <= 0");
       this.alarm = time;
     },
     deleteAlarm: async () => {
@@ -105,9 +110,12 @@ interface Harness {
   openSocket(sessionPath: string): Promise<SocketPair>;
   poll(pair: SocketPair): Promise<PageState>;
   stored(): { bootstraps: Record<string, unknown>; sessions: Record<string, unknown> };
+  readonly cookies: Map<string, string>;
+  remember(response: Response): void;
+  ownerHeaders(): Record<string, string>;
 }
 
-function harness(runtime = new MemoryRuntime()): Harness {
+function harness(runtime = new MemoryRuntime(), cookies = new Map<string, string>()): Harness {
   let now = START;
   let pair: SocketPair | null = null;
   const pending: Promise<void>[] = [];
@@ -131,11 +139,23 @@ function harness(runtime = new MemoryRuntime()): Harness {
   return {
     room,
     runtime,
+    cookies,
+    remember(response) {
+      const pair = response.headers.get("set-cookie")?.split(";")[0];
+      if (pair) cookies.set(pair.slice(0, pair.indexOf("=")), pair);
+    },
+    ownerHeaders: () => ({ cookie: [...cookies.values()].join("; ") }),
     advance: (milliseconds) => {
       now += milliseconds;
     },
     openSocket: async (sessionPath) => {
-      const response = await room.handle(get(`${sessionPath}/ws`, { upgrade: "websocket" }));
+      const response = await room.handle(
+        get(`${sessionPath}/ws`, {
+          upgrade: "websocket",
+          origin: PAIRING_ORIGIN,
+          cookie: [...cookies.values()].join("; "),
+        }),
+      );
       await settle();
       const opened = pair;
       pair = null;
@@ -179,17 +199,349 @@ async function createLink(room: PairingRoom, clientIp?: string): Promise<Pairing
   return (await response.json()) as PairingAttemptView;
 }
 
-async function claimLink(room: PairingRoom, attempt: PairingAttemptView): Promise<string> {
-  const response = await room.handle(get(new URL(attempt.pageUrl).pathname));
+async function claimLink(h: Harness, attempt: PairingAttemptView): Promise<string> {
+  const response = await h.room.handle(get(new URL(attempt.pageUrl).pathname));
   expect(response.status).toBe(302);
+  h.remember(response);
   return new URL(response.headers.get("location")!).pathname;
 }
 
 async function openedPage(h: Harness): Promise<string> {
-  return claimLink(h.room, await createLink(h.room));
+  return claimLink(h, await createLink(h.room));
+}
+
+async function confirmPage(h: Harness, path: string, pair: SocketPair): Promise<void> {
+  await h.room.webSocketMessage(
+    pair[1],
+    JSON.stringify({ type: "unlocked", account: { label: "test@example.invalid" } }),
+  );
+  await h.room.webSocketMessage(pair[1], JSON.stringify({ type: "bind" }));
+  const { challenge } = JSON.parse(pair[1].received.at(-1)!);
+  const record = h.stored().sessions[path.slice("/pair/".length)] as { connectionHandle: string };
+  const confirmed = await h.room.handle(
+    new Request(`${PAIRING_ORIGIN}/pair/internal/confirm`, {
+      method: "POST",
+      headers: { [PAIRING_INTERNAL_HEADER]: "yes", "content-type": "application/json" },
+      body: JSON.stringify({ connection: record.connectionHandle, code: challenge.code }),
+    }),
+  );
+  expect(((await confirmed.json()) as { bound: boolean }).bound).toBe(true);
 }
 
 describe("anonymous access page sessions", () => {
+  test("corrupt opened-state binding metadata cannot disable the pairing deadline", async () => {
+    // Given: an unfinished page whose stored binding fields are inconsistent
+    const h = harness();
+    const path = await openedPage(h);
+    const stored = h.stored();
+    const record = stored.sessions[path.slice("/pair/".length)] as Record<string, unknown>;
+    record.pairingDeadlineAt = null;
+    record.boundAt = START;
+    h.runtime.records.set("room", stored);
+
+    // When: a reconstructed room reaches the original setup deadline
+    const restored = harness(h.runtime, h.cookies);
+    restored.advance(INITIAL_PAIRING_TTL_MS);
+
+    // Then: metadata that never represented an active connection cannot keep the page alive
+    expect((await restored.room.handle(get(path, restored.ownerHeaders()))).status).toBe(410);
+  });
+
+  test("closing the last live copy suspends access even when old closed sockets are retained", async () => {
+    // Given: two admitted tabs of one confirmed connection
+    const h = harness();
+    const path = await openedPage(h);
+    const first = await h.openSocket(path);
+    const second = await h.openSocket(path);
+    await confirmPage(h, path, first);
+
+    // When: both tabs close while the runtime retains their closed socket records
+    first[1].close();
+    await h.room.webSocketClose(first[1]);
+    second[1].close();
+    await h.room.webSocketClose(second[1]);
+
+    // Then: a closed socket cannot keep the connection active
+    const stored = h.stored().sessions[path.slice("/pair/".length)] as { state: string };
+    expect(stored.state).toBe("suspended");
+  });
+
+  test("browser invitations are bounded and never replace the first browser's admission", async () => {
+    // Given: the first browser has a private page and invites the supported number of devices
+    const h = harness();
+    const path = await openedPage(h);
+    const pair = await h.openSocket(path);
+    for (let index = 1; index < MAX_ADMITTED_BROWSERS; index += 1) {
+      const codePath = (await h.poll(pair)).handoffSvgPath;
+      const invitation = await h.room.handle(get(`/pair/join/${codeOf(codePath)}`));
+      expect(invitation.status).toBe(302);
+      expect(invitation.headers.has("set-cookie")).toBe(true);
+    }
+
+    // When: another new browser attempts to join beyond the bound
+    const codePath = (await h.poll(pair)).handoffSvgPath;
+    const refused = await h.room.handle(get(`/pair/join/${codeOf(codePath)}`));
+
+    // Then: the new browser is refused and the original browser still controls its page
+    expect(refused.status).toBe(410);
+    expect(refused.headers.has("set-cookie")).toBe(false);
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(200);
+  });
+
+  test("simultaneous first opens reserve one browser rather than admitting both", async () => {
+    // Given: one unclaimed pairing link
+    const h = harness();
+    const attempt = await createLink(h.room);
+    const linkPath = new URL(attempt.pageUrl).pathname;
+
+    // When: two different browsers open it at the same time
+    const responses = await Promise.all([
+      h.room.handle(get(linkPath)),
+      h.room.handle(get(linkPath)),
+    ]);
+
+    // Then: one owner receives admission, and only one session was created
+    expect(responses.filter((response) => response.headers.has("set-cookie")).length).toBe(1);
+    expect(Object.keys(h.stored().sessions).length).toBe(1);
+  });
+
+  test("confirmation cannot cross its deadline while another expired page is being saved", async () => {
+    // Given: an earlier page expires just before a second page finishes pairing
+    const h = harness();
+    await openedPage(h);
+    h.advance(60_000);
+    const path = await openedPage(h);
+    const pair = await h.openSocket(path);
+    h.advance(INITIAL_PAIRING_TTL_MS - 60_001);
+    await h.room.webSocketMessage(
+      pair[1],
+      JSON.stringify({ type: "unlocked", account: { label: "test@example.invalid" } }),
+    );
+    await h.room.webSocketMessage(pair[1], JSON.stringify({ type: "bind" }));
+    const { challenge } = JSON.parse(pair[1].received.at(-1)!);
+    const record = h.stored().sessions[path.slice("/pair/".length)] as { connectionHandle: string };
+    let release!: () => void;
+    let saving!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const entered = new Promise<void>((resolve) => {
+      saving = resolve;
+    });
+    const put = h.runtime.storage.put;
+    let paused = false;
+    h.runtime.storage.put = async (key, value) => {
+      if (!paused) {
+        paused = true;
+        saving();
+        await held;
+      }
+      await put(key, value);
+    };
+    h.advance(1);
+
+    // When: revoking the earlier page waits long enough for the target deadline to pass
+    const confirmation = h.room.handle(
+      new Request(`${PAIRING_ORIGIN}/pair/internal/confirm`, {
+        method: "POST",
+        headers: { [PAIRING_INTERNAL_HEADER]: "yes", "content-type": "application/json" },
+        body: JSON.stringify({ connection: record.connectionHandle, code: challenge.code }),
+      }),
+    );
+    await entered;
+    h.advance(60_000);
+    release();
+
+    // Then: confirmation is refused and the target page is expired too
+    expect(((await (await confirmation).json()) as { bound: boolean }).bound).toBe(false);
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(410);
+  });
+
+  test("polling an active page cannot postpone cleanup of a separate idle connection", async () => {
+    // Given: one confirmed connection is idle while another remains open
+    const h = harness();
+    const idle = await openedPage(h);
+    const idlePair = await h.openSocket(idle);
+    await confirmPage(h, idle, idlePair);
+    idlePair[1].close();
+    await h.room.webSocketClose(idlePair[1]);
+    const active = await openedPage(h);
+    const activePair = await h.openSocket(active);
+    await confirmPage(h, active, activePair);
+    h.advance(CLAIMED_LINK_GRACE_MS + 1);
+    await h.room.alarm();
+
+    // When: the active page polls again an hour later
+    h.advance(3_600_000);
+    await h.poll(activePair);
+
+    // Then: the idle connection's original cleanup deadline is still scheduled
+    expect(h.runtime.alarm! <= START + IDLE_SESSION_TTL_MS + 1).toBe(true);
+  });
+
+  test("the admitted browser may refresh and use extra tabs while foreign sockets are refused", async () => {
+    // Given: a browser has claimed a page and retained its private admission cookie
+    const h = harness();
+    const path = await openedPage(h);
+    await h.openSocket(path);
+
+    // When: that browser refreshes and opens a second tab
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(200);
+    await h.openSocket(path);
+
+    // Then: both owner tabs work, but a foreign browser or cross-site socket cannot enter
+    expect(h.runtime.live.length).toBe(2);
+    expect(
+      (await h.room.handle(get(`${path}/ws`, { upgrade: "websocket", origin: PAIRING_ORIGIN })))
+        .status,
+    ).toBe(409);
+    expect(
+      (
+        await h.room.handle(
+          get(`${path}/ws`, {
+            ...h.ownerHeaders(),
+            upgrade: "websocket",
+            origin: "https://foreign.example.invalid",
+          }),
+        )
+      ).status,
+    ).toBe(409);
+    expect(h.runtime.live.length).toBe(2);
+    const cookieValue = [...h.cookies.values()][0]!.split("=")[1]!;
+    expect(JSON.stringify(h.stored()).includes(cookieValue)).toBe(false);
+  });
+
+  test("the QR invitation admits one new browser and is consumed without extending pairing", async () => {
+    // Given: one admitted browser shows a current invitation
+    const h = harness();
+    const path = await openedPage(h);
+    const pair = await h.openSocket(path);
+    const codePath = (await h.poll(pair)).handoffSvgPath;
+    const joinPath = `/pair/join/${codeOf(codePath)}`;
+
+    // When: a new browser redeems it while another redemption races it
+    const responses = await Promise.all([
+      h.room.handle(get(joinPath)),
+      h.room.handle(get(joinPath)),
+    ]);
+    const admitted = responses.find((response) => response.status === 302)!;
+    const refused = responses.find((response) => response.status === 410)!;
+
+    // Then: exactly one browser receives a secure admission, and the old invitation is dead
+    expect(Boolean(admitted && refused)).toBe(true);
+    const setCookie = admitted.headers.get("set-cookie")!;
+    for (const flag of ["Secure", "HttpOnly", "SameSite=Lax", "Path=/"])
+      expect(setCookie.includes(flag)).toBe(true);
+    const invitedCookie = setCookie.split(";")[0]!;
+    expect((await h.room.handle(get(path, { cookie: invitedCookie }))).status).toBe(200);
+    expect((await h.room.handle(get(path))).status).toBe(409);
+    expect((await h.room.handle(get(codePath))).status).toBe(410);
+    const stored = h.stored().sessions[path.slice("/pair/".length)] as {
+      pairingDeadlineAt: number;
+    };
+    expect(stored.pairingDeadlineAt).toBe(START + INITIAL_PAIRING_TTL_MS);
+  });
+
+  test("refresh, invitation use and repeated unbound disconnect do not renew the pairing window", async () => {
+    // Given: an unfinished page is halfway through its initial window
+    const h = harness();
+    const path = await openedPage(h);
+    const pair = await h.openSocket(path);
+    h.advance(INITIAL_PAIRING_TTL_MS / 2);
+
+    // When: its owner refreshes, polls, and disconnects before ever completing pairing
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(200);
+    await h.poll(pair);
+    await h.room.webSocketMessage(pair[1], JSON.stringify({ type: "account.disconnect" }));
+    h.advance(INITIAL_PAIRING_TTL_MS / 2 - 1);
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(200);
+    h.advance(1);
+
+    // Then: the exact original deadline terminates the page and its open socket
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(410);
+    expect(pair[1].readyState).toBe(3);
+    const state = JSON.parse(pair[1].received.at(-1)!);
+    expect(state.state).toBe("revoked");
+    expect(state.terminalReason).toBe("pairing_expired");
+    expect(state.handoffSvgPath).toBe("");
+  });
+
+  test("a completed connection survives the initial deadline and a disconnect grants one fresh window", async () => {
+    // Given: Grok Bot has confirmed the connection
+    const h = harness();
+    const path = await openedPage(h);
+    const pair = await h.openSocket(path);
+    await confirmPage(h, path, pair);
+    h.advance(INITIAL_PAIRING_TTL_MS + 1);
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(200);
+
+    // When: the owner disconnects, then disconnects again before reconnecting
+    await h.room.webSocketMessage(pair[1], JSON.stringify({ type: "account.disconnect" }));
+    h.advance(INITIAL_PAIRING_TTL_MS - 1);
+    await h.room.webSocketMessage(
+      pair[1],
+      JSON.stringify({ type: "account.disconnect", accountRevision: 1 }),
+    );
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(200);
+    h.advance(1);
+
+    // Then: the single fresh window expires and cannot be renewed by reset messages
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(410);
+  });
+
+  test("the alarm expires unfinished pages with live sockets in absolute deadline order", async () => {
+    // Given: two unfinished pages were opened one minute apart
+    const h = harness();
+    const first = await openedPage(h);
+    await h.openSocket(first);
+    h.advance(60_000);
+    const second = await openedPage(h);
+    await h.openSocket(second);
+    expect(h.runtime.alarm! <= START + INITIAL_PAIRING_TTL_MS).toBe(true);
+
+    // When: each deadline arrives while both pages still have sockets
+    h.advance(INITIAL_PAIRING_TTL_MS - 60_000);
+    await h.room.alarm();
+    expect((await h.room.handle(get(first, h.ownerHeaders()))).status).toBe(410);
+    expect((await h.room.handle(get(second, h.ownerHeaders()))).status).toBe(200);
+    expect(h.runtime.alarm).toBe(START + INITIAL_PAIRING_TTL_MS + 60_000);
+    h.advance(60_000);
+    await h.room.alarm();
+
+    // Then: neither an open socket nor another session extends either page
+    expect((await h.room.handle(get(second, h.ownerHeaders()))).status).toBe(410);
+    expect(h.runtime.live.every((socket) => socket.readyState === 3)).toBe(true);
+  });
+
+  test("unfinished pairing expires after ten minutes even while a page remains open", async () => {
+    // Given: an opened access page with a live browser connection but no confirmed pairing
+    const h = harness();
+    const path = await openedPage(h);
+    await h.openSocket(path);
+
+    // When: ten minutes pass without Grok Bot confirming the connection
+    h.advance(600_000);
+    const response = await h.room.handle(get(path));
+
+    // Then: the old address is expired and the owner must start pairing again
+    expect(response.status).toBe(410);
+    expect((await response.text()).includes("expired")).toBe(true);
+  });
+
+  test("a different browser cannot enter a claimed page by copying its address", async () => {
+    // Given: one browser has claimed and opened the access page
+    const h = harness();
+    const path = await openedPage(h);
+    await h.openSocket(path);
+
+    // When: a new browser opens the same address without an invitation
+    const response = await h.room.handle(get(path));
+
+    // Then: direct admission is refused without revealing the page's controls
+    expect(response.status).toBe(409);
+    expect((await response.text()).includes("unlock-form")).toBe(false);
+  });
+
   test("an unopened pairing link expires after three minutes and a new one is required", async () => {
     // Given: a pairing link issued at a fixed time
     const h = harness();
@@ -218,7 +570,7 @@ describe("anonymous access page sessions", () => {
     h.advance(1_000);
 
     // When: the link redirects, then is opened again inside, and after, the grace period
-    const sessionPath = await claimLink(h.room, attempt);
+    const sessionPath = await claimLink(h, attempt);
     h.advance(CLAIMED_LINK_GRACE_MS - 2_000);
     const retried = await h.room.handle(get(linkPath));
     h.advance(3_000);
@@ -411,7 +763,8 @@ describe("anonymous access page sessions", () => {
     const unused = await createLink(h.room);
     const abandoned = await openedPage(h);
     const kept = await openedPage(h);
-    await h.openSocket(kept);
+    const active = await h.openSocket(kept);
+    await confirmPage(h, kept, active);
 
     // When: the links expire, the grace period passes, and a day goes by before the next request
     h.advance(IDLE_SESSION_TTL_MS + 1);
@@ -423,7 +776,7 @@ describe("anonymous access page sessions", () => {
     expect(Object.keys(stored.bootstraps)).toHaveLength(1);
     expect((await h.room.handle(get(new URL(unused.pageUrl).pathname))).status).toBe(404);
     expect((await h.room.handle(get(abandoned))).status).toBe(404);
-    expect((await h.room.handle(get(kept))).status).toBe(200);
+    expect((await h.room.handle(get(kept, h.ownerHeaders()))).status).toBe(200);
   });
 
   test("an expired link reports its expiry until the next cleanup removes it", async () => {
@@ -443,6 +796,48 @@ describe("anonymous access page sessions", () => {
     expect(second.status).toBe(404);
   });
 
+  test("multiple legacy pages expire during migration without blocking fresh pairing", async () => {
+    // Given: persisted pages have no browser admission or recoverable first-open deadline.
+    const runtime = new MemoryRuntime();
+    const legacyIds = [`s.${"a".repeat(22)}`, `s.${"b".repeat(22)}`];
+    runtime.records.set("room", {
+      bootstraps: {
+        "b.expired": { expiresAt: START - 1, claimedAt: null, sessionId: null },
+      },
+      sessions: Object.fromEntries(
+        legacyIds.map((id) => [
+          id,
+          { handoffExpiresAt: START - 1, lastSeenAt: START, state: "opened" },
+        ]),
+      ),
+      windows: {},
+    });
+    const h = harness(runtime);
+
+    // When: Grok Bot requests a fresh pairing link and the room migrates both old pages.
+    const attempt = await createLink(h.room);
+
+    // Then: both legacy pages are terminal and the expired bootstrap has been removed.
+    expect(Object.keys(h.stored().sessions)).toEqual(legacyIds);
+    for (const id of legacyIds) {
+      expect(h.stored().sessions[id]).toMatchObject({
+        state: "revoked",
+        terminalReason: "pairing_expired",
+        pairingDeadlineAt: null,
+        browserHashes: [],
+      });
+      expect((await h.room.handle(get(`/pair/${id}`))).status).toBe(410);
+    }
+    expect(h.stored().bootstraps["b.expired"]).toBeUndefined();
+    expect(runtime.alarm! > 0).toBe(true);
+
+    // And: the owner can still open and confirm the newly issued pairing link.
+    const path = await claimLink(h, attempt);
+    const pair = await h.openSocket(path);
+    await confirmPage(h, path, pair);
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(200);
+  });
+
   test("a new object restores the stored room, and a corrupt store starts empty", async () => {
     // Given: a page claimed by one object instance
     const runtime = new MemoryRuntime();
@@ -453,8 +848,8 @@ describe("anonymous access page sessions", () => {
     runtime.live.length = 0;
 
     // When: a fresh instance takes over from the same storage
-    const second = harness(runtime);
-    const page = await second.room.handle(get(path));
+    const second = harness(runtime, first.cookies);
+    const page = await second.room.handle(get(path, second.ownerHeaders()));
     const joined = await second.room.handle(get(`/pair/join/${codeOf(codePath)}`));
     const code = await second.room.handle(get(codePath));
 
@@ -462,7 +857,7 @@ describe("anonymous access page sessions", () => {
     expect(page.status).toBe(200);
     expect(joined.status).toBe(302);
     expect(joined.headers.get("location")).toBe(`${PAIRING_ORIGIN}${path}`);
-    expect(code.status).toBe(200);
+    expect(code.status).toBe(410);
 
     // And: a stored room with damaged records keeps only what is well formed
     runtime.records.set("room", {
@@ -482,22 +877,26 @@ describe("anonymous access page sessions", () => {
     });
     const third = harness(runtime);
     expect((await third.room.handle(get(path))).status).toBe(404);
-    expect((await third.room.handle(get("/pair/s.keptkeptkeptkeptkeptkee"))).status).toBe(200);
+    expect((await third.room.handle(get("/pair/s.keptkeptkeptkeptkeptkee"))).status).toBe(410);
     await createLink(third.room);
     expect(Object.keys(third.stored().bootstraps)).toHaveLength(1);
     expect(third.stored().sessions).toEqual({
       "s.keptkeptkeptkeptkeptkee": {
         handoffCode: "",
-        handoffExpiresAt: START + 60_000,
+        handoffExpiresAt: 0,
         lastSeenAt: START,
-        state: "opened",
+        pairingDeadlineAt: null,
+        terminalReason: "pairing_expired",
+        browserHashes: [],
+        state: "revoked",
         connectionHandle: "",
         accountLabel: "",
+        accountRevision: 0,
         confirmationCodeHash: "",
         confirmationExpiresAt: 0,
         wrongAttempts: 0,
         boundAt: null,
-        policy: { revision: 0, allowance: null },
+        policy: { revision: 1, allowance: null },
         requests: [],
       },
     });
@@ -534,14 +933,14 @@ describe("anonymous access page sessions", () => {
     const attempt = await createLink(h.room);
 
     // When: the alarm fires before anything is idle, then again after a day
-    expect(h.runtime.alarm).toBe(START + IDLE_SESSION_TTL_MS);
+    expect(h.runtime.alarm).toBe(START + RATE_WINDOW_MS);
     await h.room.alarm();
     const early = h.runtime.alarm;
     h.advance(IDLE_SESSION_TTL_MS + 1);
     await h.room.alarm();
 
     // Then: nothing is removed early, and once the room is empty no alarm is left armed
-    expect(early).toBe(START + IDLE_SESSION_TTL_MS);
+    expect(early).toBe(START + RATE_WINDOW_MS);
     expect(h.stored().bootstraps).toEqual({});
     expect((await h.room.handle(get(new URL(attempt.pageUrl).pathname))).status).toBe(404);
     expect(h.runtime.alarm).toBeNull();

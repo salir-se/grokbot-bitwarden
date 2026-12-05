@@ -25,6 +25,12 @@ describe("anonymous access page", () => {
       "passkey is not available",
       'id="handoff"',
       'id="connection"',
+      'id="copy-invitation"',
+      'aria-label="Copy invitation link"',
+      'id="handoff-countdown"',
+      'id="handoff-progress"',
+      'id="pairing-window"',
+      'id="page-ended"',
       '<script src="/pair/app.js" defer></script>',
       '<link rel="stylesheet" href="/pair/app.css">',
       'href="https://buymeacoffee.com/salir"',
@@ -33,13 +39,14 @@ describe("anonymous access page", () => {
       expect(body).toContain(text);
     }
     expect(body).not.toContain("indexedDB");
+    expect(body).toContain('class="coffee-button"');
 
     // And: the binding ceremony has its own section with an Approve button that starts
     // hidden, a Show a new code button for the waiting state, and a Disconnect button
     expect(body).toContain('id="binding"');
-    expect(body).toContain('<button id="approve" type="button" hidden>Approve Grok Bot</button>');
+    expect(body).not.toContain('id="approve"');
     expect(body).toContain('<button id="renew" type="button" hidden>Show a new code</button>');
-    expect(body).toContain('<button id="disconnect" type="button">Disconnect</button>');
+    expect(body).toContain('<button id="disconnect" type="button" hidden>Disconnect</button>');
     expect(body).toContain('id="challenge-code"');
 
     // And: the approvals panel offers the three modes with exactly the three durations,
@@ -77,7 +84,9 @@ describe("anonymous access page", () => {
     );
     expect(body).not.toContain('<input id="unlock-password" type="password"');
     expect(body).toContain('<button id="unlock-button" type="submit">Unlock Bitwarden</button>');
-    expect(body).toContain('<button id="lock" type="button" hidden>Lock Bitwarden</button>');
+    expect(body).not.toContain('id="lock"');
+    expect(body).toContain('<section id="approvals" hidden>');
+    expect(body).toContain('<div id="session" hidden>');
     expect(body).toContain('id="unlock-code-row" hidden');
     expect(body).not.toContain("unlock is not available");
 

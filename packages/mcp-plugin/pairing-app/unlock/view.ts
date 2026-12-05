@@ -23,8 +23,8 @@ export interface UnlockFormView {
   /** Whether the one-time code row is visible, and what it asks for. */
   readonly showCode: boolean;
   readonly codeLabel: CodeLabel | null;
-  /** Whether the Lock Bitwarden button is visible. */
-  readonly showLock: boolean;
+  /** Whether the Disconnect button is visible. */
+  readonly showDisconnect: boolean;
   /** The controller's fixed message for the status line, or null. */
   readonly message: string | null;
 }
@@ -38,19 +38,19 @@ export function unlockFormView(roomState: RoomState, status: UnlockStatus): Unlo
       busy: false,
       showCode: false,
       codeLabel: null,
-      showLock: false,
+      showDisconnect: false,
       message: null,
     };
   }
-  // The vault is unlocked in this browser: only the Lock button remains.
-  if (roomState === "unlocked" || roomState === "awaiting_confirmation" || roomState === "active") {
+  // Only local key custody switches the card to Disconnect.
+  if (status.phase === "unlocked") {
     return {
       showSection: true,
       showForm: false,
       busy: false,
       showCode: false,
       codeLabel: null,
-      showLock: true,
+      showDisconnect: true,
       message: status.message,
     };
   }
@@ -68,7 +68,7 @@ export function unlockFormView(roomState: RoomState, status: UnlockStatus): Unlo
           : status.secondFactor === "email"
             ? "E-mail code"
             : "Authenticator code",
-      showLock: false,
+      showDisconnect: false,
       message: status.message,
     };
   }
@@ -78,7 +78,7 @@ export function unlockFormView(roomState: RoomState, status: UnlockStatus): Unlo
     busy: status.phase === "signing_in" || status.phase === "unlocking",
     showCode: false,
     codeLabel: null,
-    showLock: false,
+    showDisconnect: false,
     message: status.message,
   };
 }

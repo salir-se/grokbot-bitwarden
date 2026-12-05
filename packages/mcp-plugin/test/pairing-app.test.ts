@@ -14,15 +14,13 @@ describe("the access page session view", () => {
     // When: the view is built
     const view = sessionView({ state: "opened", account: null, challenge: null });
 
-    // Then: the message names the missing connection and no button approves anything
+    // Then: the message names the missing connection and no code is shown before verification
     expect(view.message).toBe("Not connected to Bitwarden yet");
-    expect(view.showApprove).toBe(false);
-    expect(view.showDisconnect).toBe(true);
     expect(view.code).toBeNull();
     expect(view.expiresIn).toBeNull();
   });
 
-  test("an unlocked page names the account and shows the Approve button", () => {
+  test("an unlocked page names the account while verification starts", () => {
     // Given: the page reported Bitwarden unlocked with its display label
     // When: the view is built
     const view = sessionView({
@@ -31,10 +29,8 @@ describe("the access page session view", () => {
       challenge: null,
     });
 
-    // Then: the label is shown and the owner can approve Grok Bot
+    // Then: the masked account label is shown
     expect(view.message).toBe("Bitwarden unlocked as oleksandr@example.com");
-    expect(view.showApprove).toBe(true);
-    expect(view.showDisconnect).toBe(true);
   });
 
   test("an awaiting page tells the owner the code and the time left", () => {
@@ -50,9 +46,7 @@ describe("the access page session view", () => {
     expect(view.message).toBe("Tell Grok Bot this code: 013-507 — it expires in 2:00");
     expect(view.code).toBe("013-507");
     expect(view.expiresIn).toBe("2:00");
-    expect(view.showApprove).toBe(false);
     expect(view.showRenew).toBe(true);
-    expect(view.showDisconnect).toBe(true);
   });
 
   test("an awaiting page whose code display was lost offers a fresh code instead of a reload", () => {
@@ -64,7 +58,6 @@ describe("the access page session view", () => {
     expect(view.message).toContain("Show a new code");
     expect(view.message).not.toContain("Reload");
     expect(view.code).toBeNull();
-    expect(view.showApprove).toBe(false);
     expect(view.showRenew).toBe(true);
   });
 
@@ -81,12 +74,10 @@ describe("the access page session view", () => {
       challenge: null,
     });
 
-    // Then: each names its situation and neither approves or renews anything
+    // Then: each names its situation and neither offers a new code
     expect(active.message).toBe("Access active while this page is connected");
-    expect(active.showApprove).toBe(false);
     expect(active.showRenew).toBe(false);
     expect(suspended.message).toBe("Reconnect: unlock Bitwarden again to continue");
-    expect(suspended.showApprove).toBe(false);
     expect(suspended.showRenew).toBe(false);
   });
 
@@ -97,8 +88,24 @@ describe("the access page session view", () => {
 
     // Then: the message matches the server's notice and no action remains
     expect(view.message).toBe("This access page was disconnected. Ask Grok Bot for a new link.");
-    expect(view.showDisconnect).toBe(false);
-    expect(view.showApprove).toBe(false);
+  });
+
+  test("a pairing deadline names the expiry rather than a voluntary disconnect", () => {
+    // Given: pairing ended before Grok Bot confirmed the connection.
+    const snapshot = {
+      state: "revoked" as const,
+      account: null,
+      challenge: null,
+      terminalReason: "pairing_expired" as const,
+    };
+
+    // When: the terminal view is built.
+    const view = sessionView(snapshot);
+
+    // Then: the owner is asked to restart pairing, with no remaining action or code.
+    expect(view.message).toBe("Pairing time expired. Ask Grok Bot for a new link.");
+    expect(view.code).toBeNull();
+    expect(view.showRenew).toBe(false);
   });
 
   test("codes and countdowns are formatted for reading aloud", () => {

@@ -17,6 +17,7 @@ export interface SessionSnapshot {
   readonly state: SessionState;
   readonly account: string | null;
   readonly challenge: SessionChallenge | null;
+  readonly terminalReason?: "pairing_expired" | null;
 }
 
 /** What the page shows for one snapshot. */
@@ -26,10 +27,8 @@ export interface SessionView {
   readonly code: string | null;
   /** Time left before the code expires, rounded up to whole seconds, or null. */
   readonly expiresIn: string | null;
-  readonly showApprove: boolean;
   /** Whether the Show a new code control is offered for the current challenge. */
   readonly showRenew: boolean;
-  readonly showDisconnect: boolean;
 }
 
 /** "123456" becomes "123-456"; anything else is not a code and stays unreadable. */
@@ -52,9 +51,7 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       message: `Tell Grok Bot this code: ${code} — it expires in ${formatCountdown(challenge!.expiresInMs)}`,
       code,
       expiresIn: formatCountdown(challenge!.expiresInMs),
-      showApprove: false,
       showRenew: true,
-      showDisconnect: true,
     };
   }
   if (state === "awaiting_confirmation") {
@@ -62,9 +59,7 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       message: "The confirmation code is no longer shown. Press Show a new code for a fresh one.",
       code: null,
       expiresIn: null,
-      showApprove: false,
       showRenew: true,
-      showDisconnect: true,
     };
   }
   if (state === "unlocked") {
@@ -72,9 +67,7 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       message: account ? `Bitwarden unlocked as ${account}` : "Bitwarden unlocked",
       code: null,
       expiresIn: null,
-      showApprove: true,
       showRenew: false,
-      showDisconnect: true,
     };
   }
   if (state === "active") {
@@ -82,9 +75,7 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       message: "Access active while this page is connected",
       code: null,
       expiresIn: null,
-      showApprove: false,
       showRenew: false,
-      showDisconnect: true,
     };
   }
   if (state === "suspended") {
@@ -92,27 +83,24 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       message: "Reconnect: unlock Bitwarden again to continue",
       code: null,
       expiresIn: null,
-      showApprove: false,
       showRenew: false,
-      showDisconnect: true,
     };
   }
   if (state === "revoked") {
     return {
-      message: "This access page was disconnected. Ask Grok Bot for a new link.",
+      message:
+        snapshot.terminalReason === "pairing_expired"
+          ? "Pairing time expired. Ask Grok Bot for a new link."
+          : "This access page was disconnected. Ask Grok Bot for a new link.",
       code: null,
       expiresIn: null,
-      showApprove: false,
       showRenew: false,
-      showDisconnect: false,
     };
   }
   return {
     message: "Not connected to Bitwarden yet",
     code: null,
     expiresIn: null,
-    showApprove: false,
     showRenew: false,
-    showDisconnect: true,
   };
 }

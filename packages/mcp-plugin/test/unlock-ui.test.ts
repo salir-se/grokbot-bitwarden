@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
-import { deriveMasterKey, stretchMasterKey, wipeBytes } from "@salir/gbb-common/browser";
-
+import type { UnlockController } from "../pairing-app/unlock/controller.ts";
 import { handleKdfRequest } from "../pairing-app/unlock/kdf-worker.ts";
 import { type UnlockUiHost, wireUnlockUi } from "../pairing-app/unlock/ui.ts";
 import { unlockFormView } from "../pairing-app/unlock/view.ts";
+import { tokenResponseFor } from "./fixtures/unlock-token.ts";
 
 /**
  * The unlock area of the access page, decided without a browser: the pure view maps
@@ -69,62 +69,23 @@ class FakeWorker {
   terminate(): void {}
 }
 
-/** Independent type-2 encryption for the fake token response. */
-async function encryptWithType2(key64: Uint8Array, plaintext: Uint8Array): Promise<string> {
-  const iv = new Uint8Array(16);
-  crypto.getRandomValues(iv);
-  const encKey = await crypto.subtle.importKey("raw", key64.slice(0, 32), "AES-CBC", false, [
-    "encrypt",
-  ]);
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-CBC", iv },
-    encKey,
-    plaintext.slice(),
-  );
-  const macKey = await crypto.subtle.importKey(
-    "raw",
-    key64.slice(32, 64),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const macInput = new Uint8Array(iv.length + ciphertext.byteLength);
-  macInput.set(iv, 0);
-  macInput.set(new Uint8Array(ciphertext), iv.length);
-  const mac = await crypto.subtle.sign("HMAC", macKey, macInput);
-  const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
-  return `2.${b64(iv)}|${b64(new Uint8Array(ciphertext))}|${b64(new Uint8Array(mac))}`;
-}
-
-/**
- * Builds a token response whose wrapped user key the real PBKDF2 derivation of the
- * fake worker can unwrap: PBKDF2 is deterministic, so the harness repeats it.
- */
-async function tokenResponseFor(password: string, email: string): Promise<Record<string, unknown>> {
-  const masterKey = await deriveMasterKey(new TextEncoder().encode(password), email, {
-    kdf: 0,
-    iterations: 5_000,
-    memoryMiB: null,
-    parallelism: null,
-  });
-  const stretched = await stretchMasterKey(masterKey);
-  const wrapped = await encryptWithType2(stretched, new Uint8Array(64).fill(0x42));
-  wipeBytes(stretched);
-  wipeBytes(masterKey);
-  return { access_token: "ui-token", refresh_token: "ui-refresh", Key: wrapped };
-}
-
 interface Harness {
+  readonly controller: UnlockController;
+  readonly disconnectedCount: { value: number };
   readonly element: (id: string) => FakeElement;
   readonly unlockedLabels: string[];
   readonly lockedCount: { value: number };
   readonly roomStates: string[];
   deliverRoomState(state: string): void;
+  deliverReset(): void;
   submit(): Promise<void>;
 }
 
 /** Wires the unlock UI against fake elements, a fake relay and a fake worker. */
-async function harness(options?: { tokenReply?: ScriptedReply }): Promise<Harness> {
+async function harness(options?: {
+  tokenReply?: ScriptedReply;
+  echoRoomState?: boolean;
+}): Promise<Harness> {
   const tokenBody = await tokenResponseFor(PASSWORD, EMAIL);
   const relay = fakeRelay([
     () => ({ status: 200, body: { kdf: 0, kdfIterations: 5_000 } }),
@@ -135,18 +96,27 @@ async function harness(options?: { tokenReply?: ScriptedReply }): Promise<Harnes
   const element = (id: string) => (elements[id] ??= new FakeElement());
   const unlockedLabels: string[] = [];
   const lockedCount = { value: 0 };
+  const disconnectedCount = { value: 0 };
   const roomStates: string[] = [];
   const stateListeners: Array<(state: string) => void> = [];
+  const resetListeners: Array<() => void> = [];
   const hDeliverRoomState = (state: string) => {
     roomStates.push(state);
     for (const listener of stateListeners) listener(state);
   };
 
-  wireUnlockUi(
+  const controller = wireUnlockUi(
     {
       notifyBitwardenUnlocked: (label) => unlockedLabels.push(label),
       notifyBitwardenLocked: () => {
         lockedCount.value += 1;
+      },
+      canConnect: () => true,
+      disconnectBitwarden: () => {
+        disconnectedCount.value += 1;
+      },
+      onAccountReset: (listener) => {
+        resetListeners.push(listener);
       },
       onState: (listener) => {
         stateListeners.push(listener as (state: string) => void);
@@ -170,11 +140,16 @@ async function harness(options?: { tokenReply?: ScriptedReply }): Promise<Harnes
   );
 
   return {
+    controller,
+    disconnectedCount,
     element,
     unlockedLabels,
     lockedCount,
     roomStates,
     deliverRoomState: hDeliverRoomState,
+    deliverReset: () => {
+      for (const listener of resetListeners) listener();
+    },
     submit: async () => {
       element("unlock-region").value = "eu";
       element("unlock-email").value = EMAIL;
@@ -189,7 +164,10 @@ async function harness(options?: { tokenReply?: ScriptedReply }): Promise<Harnes
       }
       // When the page reported the unlock, the room accepts it and broadcasts its own
       // unlocked state back; the form only hides once that reply has been rendered.
-      if (element("unlock-status").textContent.startsWith("Bitwarden unlocked as")) {
+      if (
+        options?.echoRoomState !== false &&
+        element("unlock-status").textContent.startsWith("Bitwarden unlocked as")
+      ) {
         hDeliverRoomState("unlocked");
       }
     },
@@ -212,12 +190,12 @@ describe("the unlock form view", () => {
       const view = unlockFormView(state, status);
       expect(view.showSection).toBe(true);
       expect(view.showForm).toBe(true);
-      expect(view.showLock).toBe(false);
+      expect(view.showDisconnect).toBe(false);
       expect(view.busy).toBe(false);
     }
   });
 
-  test("an unlocked room hides the form and shows the Lock button", () => {
+  test("an unlocked room hides the form and shows the Disconnect button", () => {
     // Given: the controller finished and the room reported unlocked
     const status = {
       phase: "unlocked" as const,
@@ -228,17 +206,31 @@ describe("the unlock form view", () => {
     };
 
     // When: the view is built for the unlocked, waiting and active room states
-    const views = ["unlocked", "awaiting_confirmation", "active"].map((state) =>
+    const views = ["opened", "unlocked", "awaiting_confirmation", "active"].map((state) =>
       unlockFormView(state as "unlocked", status),
     );
 
-    // Then: each hides the form and code row and shows only the Lock button
+    // Then: each hides the form and code row and shows only the Disconnect button
     for (const view of views) {
       expect(view.showSection).toBe(true);
       expect(view.showForm).toBe(false);
       expect(view.showCode).toBe(false);
-      expect(view.showLock).toBe(true);
+      expect(view.showDisconnect).toBe(true);
     }
+  });
+
+  test("a connected room cannot expose controls in a locally locked browser", () => {
+    // Given: another copy connected the room but this browser holds no vault keys.
+    const view = unlockFormView("active", {
+      phase: "idle",
+      message: null,
+      errorCode: null,
+      secondFactor: null,
+      account: null,
+    });
+    // Then: this browser still offers login, never Disconnect or access controls.
+    expect(view.showForm).toBe(true);
+    expect(view.showDisconnect).toBe(false);
   });
 
   test("a second-factor or new-device phase shows only the code row with its label", () => {
@@ -263,7 +255,7 @@ describe("the unlock form view", () => {
     expect(authenticator.codeLabel).toBe("Authenticator code");
     expect(authenticator.showForm).toBe(false);
     expect(device.codeLabel).toBe("New-device code");
-    expect(device.showLock).toBe(false);
+    expect(device.showDisconnect).toBe(false);
   });
 
   test("a revoked room hides the whole unlock section", () => {
@@ -278,11 +270,60 @@ describe("the unlock form view", () => {
 
     // Then: nothing of the unlock area remains
     expect(view.showSection).toBe(false);
-    expect(view.showLock).toBe(false);
+    expect(view.showDisconnect).toBe(false);
   });
 });
 
 describe("the unlock form wiring", () => {
+  test("local unlock shows Disconnect and access controls before the room replies; disconnect returns to login", async () => {
+    // Given: the login card has no unlocked vault and the room will delay its reply.
+    const h = await harness({ echoRoomState: false });
+    expect(h.element("approvals").hidden).toBe(true);
+    expect(h.element("disconnect").hidden).toBe(true);
+
+    // When: Bitwarden unlocks successfully in this browser.
+    await h.submit();
+
+    // Then: the card immediately replaces login with Disconnect and exposes access controls.
+    expect(h.controller.status.phase).toBe("unlocked");
+    expect(h.element("unlock-form").hidden).toBe(true);
+    expect(h.element("disconnect").hidden).toBe(false);
+    expect(h.element("approvals").hidden).toBe(false);
+
+    // When: the owner disconnects, without waiting for any room acknowledgment.
+    h.element("disconnect").dispatch("click", {});
+
+    // Then: keys are dropped, login returns, and access controls disappear immediately.
+    expect(h.controller.status.phase).toBe("locked");
+    expect(h.controller.status.account).toBeNull();
+    expect(h.disconnectedCount.value).toBe(1);
+    expect(h.element("unlock-form").hidden).toBe(false);
+    expect(h.element("disconnect").hidden).toBe(true);
+    expect(h.element("approvals").hidden).toBe(true);
+
+    // And: a late connected room snapshot cannot expose controls for a locked local vault.
+    h.deliverRoomState("active");
+    expect(h.element("unlock-form").hidden).toBe(false);
+    expect(h.element("approvals").hidden).toBe(true);
+  });
+
+  test("disconnecting another copy withdraws this copy's vault and access controls", async () => {
+    // Given: this browser has an unlocked vault in the active shared session.
+    const h = await harness();
+    await h.submit();
+    h.deliverRoomState("active");
+
+    // When: another copy withdraws the shared session.
+    h.deliverReset();
+    h.deliverRoomState("opened");
+
+    // Then: this copy drops its local authority and returns to login without echoing a lock.
+    expect(h.controller.status.phase).toBe("locked");
+    expect(h.element("unlock-form").hidden).toBe(false);
+    expect(h.element("approvals").hidden).toBe(true);
+    expect(h.lockedCount.value).toBe(0);
+  });
+
   test("submits the form, unlocks through the worker, reports the masked label", async () => {
     // Given: the wired page with a fake relay and a real-answering fake worker
     const h = await harness();
@@ -297,27 +338,27 @@ describe("the unlock form wiring", () => {
     expect(h.element("unlock-status").textContent).toBe("Bitwarden unlocked as jo***@example.com");
     expect(h.unlockedLabels).toEqual(["jo***@example.com"]);
     expect(h.element("unlock-form").hidden).toBe(true);
-    expect(h.element("lock").hidden).toBe(false);
+    expect(h.element("disconnect").hidden).toBe(false);
     expect(h.element("unlock-button").disabled).toBe(false);
   });
 
-  test("the Lock button wipes locally and tells the room", async () => {
+  test("the Disconnect button wipes locally and tells the room", async () => {
     // Given: an unlocked wired page
     const h = await harness();
     await h.submit();
-    expect(h.element("lock").hidden).toBe(false);
+    expect(h.element("disconnect").hidden).toBe(false);
 
-    // When: the owner presses Lock Bitwarden
-    h.element("lock").dispatch("click", {});
+    // When: the owner presses Disconnect
+    h.element("disconnect").dispatch("click", {});
 
     // And: the room receives the lock message and broadcasts the fallback to opened
     h.deliverRoomState("opened");
 
     // Then: the room was told exactly once and the form came back with the locked copy
-    expect(h.lockedCount.value).toBe(1);
+    expect(h.disconnectedCount.value).toBe(1);
     expect(h.element("unlock-form").hidden).toBe(false);
     expect(h.element("unlock-status").textContent).toContain("locked");
-    expect(h.element("lock").hidden).toBe(true);
+    expect(h.element("disconnect").hidden).toBe(true);
   });
 
   test("the room's revoked state wipes the keys without a lock message", async () => {

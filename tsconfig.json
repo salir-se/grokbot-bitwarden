@@ -6,6 +6,7 @@
   "extends": "./tsconfig.base.json",
   "include": [
     "packages/*/src/**/*.ts",
+    "packages/mcp-plugin/pairing-app/**/*.ts",
     "packages/*/test/**/*.ts",
     "scripts/**/*.ts",
     "sites/*/*.ts",

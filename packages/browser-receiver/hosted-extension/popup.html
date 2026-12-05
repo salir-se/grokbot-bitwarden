@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bitwarden receiver</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">Grok Bot · Bitwarden</p>
+        <h1>Your browser receiver</h1>
+        <p class="intro">
+          A public identity for this browser. Your vault stays on your own device.
+        </p>
+      </header>
+      <section class="status" aria-labelledby="status-title">
+        <span class="status-dot" aria-hidden="true"></span>
+        <div>
+          <h2 id="status-title">Protected fill unavailable</h2>
+          <p>
+            Browser observation protection has not been qualified. This extension cannot fill
+            credentials in this browser yet.
+          </p>
+        </div>
+      </section>
+      <section class="identity" aria-labelledby="identity-title">
+        <p class="step">Receiver enrollment</p>
+        <h2 id="identity-title">Check the public fingerprint</h2>
+        <p>
+          Use this identity when a trusted pairing flow asks you to verify this browser. Publishing
+          it does not authorize a fill.
+        </p>
+        <label for="fingerprint">SHA-256 receiver and session fingerprint</label>
+        <output id="fingerprint" class="fingerprint">Preparing public identity…</output>
+        <details>
+          <summary>Public enrollment data</summary>
+          <label for="enrollment-offer">Public setup data · contains no private key</label>
+          <textarea id="enrollment-offer" readonly spellcheck="false" rows="6"></textarea>
+        </details>
+        <button id="reset" type="button" disabled>Generate a new identity</button>
+        <p class="hint">
+          A new identity invalidates this receiver session. Private keys remain in temporary
+          extension memory and disappear when its worker restarts.
+        </p>
+      </section>
+      <p id="status" class="feedback" role="status" aria-live="polite">Preparing receiver…</p>
+      <footer>
+        <a href="https://gbb.salir.one" target="_blank" rel="noopener noreferrer"
+          >Open setup page <span class="sr-only">(opens a new tab)</span
+          ><span aria-hidden="true">↗</span></a
+        >
+      </footer>
+    </main>
+  </body>
+</html>

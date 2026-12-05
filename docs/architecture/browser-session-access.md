@@ -111,3 +111,8 @@ These are documentation sequencing recommendations. Implementation remains pause
 - [Bitwarden encryption](https://bitwarden.com/help/what-encryption-is-used/) and [key derivation](https://bitwarden.com/help/kdf-algorithms/) describe client-side vault handling; [the internal SDK warning](https://github.com/bitwarden/sdk-internal) and its license must be checked before reuse.
 
 These sources were inspected during design discussion on 2026-12-03. No real Bitwarden/Grok Bot account journey, browser API compatibility or lease-latency measurement was performed for this update.
+
+
+## Current account-card interaction
+
+The owner selected two steady account states: login and Disconnect. Access controls are hidden before successful local vault unlock and immediately after disconnect. First connection verification starts automatically after unlock and stays inline. The reusable account disconnect invalidates shared binding, pending approvals and source generations under a persisted account revision; it keeps the page for another login. Terminal revocation and source closure retain their distinct lifecycle semantics.

@@ -1,3 +1,5 @@
+import { COFFEE_BUTTON_STYLE } from "./coffee-button.ts";
+import { PAIRING_KDF_WORKER_SCRIPT } from "./kdf-worker.bundle.ts";
 /**
  * Server-rendered HTML for the anonymous access page and its notices.
  *
@@ -5,9 +7,9 @@
  * code, styles, images and sockets from this origin only, and carries no inline script or
  * style. It uses anonymous session-secret mode and has no Bitwarden passkey (ADR-032).
  */
-
-import { PAIRING_KDF_WORKER_SCRIPT } from "./kdf-worker.bundle.ts";
+import { PAGE_FONT_NOTICE, PAGE_FONTS, pageFontCss } from "./page-fonts.ts";
 import { PAIRING_APP_SCRIPT } from "./pairing-app.bundle.ts";
+import { BUILD_LABEL } from "./public-build.ts";
 
 /**
  * The page's content security policy. `wasm-unsafe-eval` in `script-src` is the one
@@ -24,7 +26,7 @@ export const ACCESS_PAGE_HEADERS: Readonly<Record<string, string>> = {
   // the browser shows escaped source instead of the page.
   "content-type": "text/html; charset=utf-8",
   "content-security-policy":
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -47,170 +49,158 @@ export const ACCESS_PAGE_SCRIPT = PAIRING_APP_SCRIPT;
  */
 export const ACCESS_PAGE_KDF_WORKER_SCRIPT = PAIRING_KDF_WORKER_SCRIPT;
 
-export const ACCESS_PAGE_STYLE = `:root {
-  color-scheme: light dark;
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
-}
-
-body {
-  margin: 0 auto;
-  max-width: 34rem;
-  padding: 1.5rem;
-}
-
-/* The hidden attribute wins over every author display value on this page: an
-   element the page hides must never keep rendering because of a display rule. */
+export const ACCESS_PAGE_STYLE =
+  pageFontCss("/pair/fonts") +
+  COFFEE_BUTTON_STYLE +
+  `
+:root { color-scheme: light; --paper: #f3f6f9; --surface: #fff; --ink: #0a171f; --muted: #555d6b; --line: #d8e2eb; --accent: #175ddc; --tint: #edf3ff; font-family: "Roboto Condensed", "Arial Narrow", sans-serif; line-height: 1.65; color: var(--ink); background: var(--paper); font-synthesis: none; }
+* { box-sizing: border-box; }
 [hidden] {
   display: none !important;
 }
-
-.mode {
-  font-weight: 600;
-}
-
-#handoff {
-  display: block;
-  margin: 1rem 0;
-}
-
-#session {
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 0.5rem;
-  margin: 1.25rem 0;
-  padding: 1rem;
-}
-
-#session h2 {
-  font-size: 1rem;
-  margin-top: 0;
-}
-
-#approvals {
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 0.5rem;
-  margin: 1.25rem 0;
-  padding: 1rem;
-}
-
-#approvals h2 {
-  font-size: 1rem;
-  margin-top: 0;
-}
-
-#approvals fieldset {
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  margin: 0.5rem 0;
-  padding: 0.5rem;
-}
-
-#approvals label {
-  display: block;
-  margin: 0.25rem 0;
-}
-
-#durations {
-  display: block;
-  margin-left: 1.5rem;
-}
-
-#until-warning {
-  font-weight: 600;
-}
-
-#allowance {
-  font-weight: 600;
-}
-
-#request-list,
-#activity-list {
-  padding-left: 1rem;
-}
-
-#request-list button {
-  margin: 0.25rem 0.25rem 0 0;
-}
-
-#challenge-code {
-  font-size: 1.5rem;
-  font-weight: 600;
-  letter-spacing: 0.15em;
-}
-
-#unlock {
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-radius: 0.5rem;
-  margin: 1.25rem 0;
-  padding: 1rem;
-}
-
-#unlock h2 {
-  font-size: 1rem;
-  margin-top: 0;
-}
-
-#unlock-copy,
-#unlock-note {
-  font-size: 0.9rem;
-}
-
-#unlock form {
-  display: grid;
-  gap: 0.5rem;
-  margin: 0.75rem 0;
-}
-
-#unlock label {
-  display: grid;
-  font-size: 0.9rem;
-  gap: 0.15rem;
-}
-
-#unlock input,
-#unlock select {
-  font: inherit;
-  padding: 0.35rem;
-}
-
+body { max-width: 77rem; margin: auto; padding: 0 2.5rem; }
+a { color: var(--accent); text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+.skip-link { position: absolute; top: .7rem; left: 1rem; z-index: 3; padding: .7rem 1rem; border-radius: .4rem; background: var(--surface); transform: translateY(-180%); }
+.skip-link:focus { transform: none; }
+.masthead { display: flex; justify-content: space-between; align-items: center; gap: 1.5rem; min-height: 5.5rem; border-bottom: 1px solid var(--line); }
+.wordmark { display: inline-flex; align-items: center; gap: .75rem; color: var(--ink); font-size: .9rem; font-weight: 650; letter-spacing: -.025em; text-decoration: none; }
+.brand-mark { display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: .55rem; background: var(--accent); color: #fff; font-size: 1.1rem; letter-spacing: -.08em; }
+.masthead > p { margin: 0; color: var(--muted); font-size: .78rem; }
+.access-layout { display: grid; grid-template-columns: 18rem minmax(0, 1fr); align-items: start; gap: 2rem; padding: 3rem 0; }
+.access-heading { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; align-items: start; column-gap: 2rem; position: relative; isolation: isolate; overflow: hidden; border-radius: 1rem; padding: 2rem; color: #fff; background: #175ddc; }
+.eyebrow { margin: 0 0 .65rem; color: var(--accent); font-size: .67rem; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }
+h1 { font-family: "Roboto Slab", Georgia, serif; color: #0c3276; margin: 0 0 .8rem; font-size: clamp(2.4rem, 5vw, 3.2rem); font-weight: 650; line-height: 1.1; letter-spacing: -.035em; }
+h2 { font-family: "Roboto Slab", Georgia, serif; margin: 0 0 .8rem; font-size: 1.2rem; font-weight: 650; line-height: 1.35; letter-spacing: -.025em; }
+h3 { margin: 1.6rem 0 .7rem; font-size: .87rem; font-weight: 650; }
+p { margin: 0 0 1rem; }
+.intro-copy { max-width: 42rem; color: var(--muted); font-size: .88rem; }
+.mode { grid-column: 1 / -1; margin: .4rem 0 0; border-left: 3px solid var(--accent); padding: .65rem 1rem; background: var(--tint); color: var(--ink); font-size: .78rem; }
+.page-status { color: var(--muted); font-size: .68rem; text-align: right; }
+.page-status > span { display: block; margin-bottom: .45rem; }
+#connection { display: inline-flex; align-items: center; gap: .5rem; margin: .1rem 0 0; border: 1px solid var(--line); border-radius: 999px; padding: .45rem .8rem; background: var(--surface); color: var(--muted); font-size: .75rem; white-space: nowrap; }
+#connection::before { width: .4rem; height: .4rem; border-radius: 50%; background: currentColor; content: ""; }
+.handoff-card { position: sticky; top: 1.5rem; border: 1px solid var(--line); border-radius: .9rem; padding: 1.5rem; background: var(--surface); }
+.handoff-card h2 { font-size: 1.3rem; line-height: 1.35; letter-spacing: -.035em; }
+.handoff-card p:not(.eyebrow) { color: var(--muted); font-size: .79rem; }
+.qr-frame { display: grid; place-items: center; aspect-ratio: 1; margin: 1.4rem 0; padding: .5rem; border: 1px solid var(--line); border-radius: .6rem; background: #fff; }
+#handoff { display: block; width: 100%; max-width: 240px; height: auto; aspect-ratio: 1; }
+.handoff-actions { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin: -.5rem 0 1rem; }
+.invitation-clock { display: inline-flex; align-items: center; gap: .55rem; color: var(--muted); font-size: .75rem; }
+.invitation-clock svg { width: 2rem; height: 2rem; transform: rotate(-90deg); }
+.invitation-clock .clock-track { stroke: var(--line); }
+#handoff-progress { stroke: var(--accent); }
+#handoff-countdown { color: var(--ink); font-size: .9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+#copy-invitation { flex: none; width: 2.8rem; min-width: 2.8rem; padding: .65rem; border: 1px solid var(--line); color: var(--accent); background: var(--surface); }
+#copy-invitation svg { width: 1.2rem; height: 1.2rem; }
+#copy-invitation:disabled { cursor: default; }
+#invitation-status:empty { display: none; }
+#invitation-status { margin-top: -.5rem; min-height: 1.3em; }
+.pairing-window { display: inline-flex; align-items: center; gap: .45rem; border: 1px solid #ffffff66; border-radius: .45rem; padding: .35rem .65rem; color: #fff; font-size: .8rem; }
+#pairing-countdown { font-variant-numeric: tabular-nums; }
+.terminal-notice { grid-column: 1 / -1; margin: 0; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: .6rem; padding: 1rem 1.2rem; background: var(--surface); color: var(--ink); }
+.handoff-card .copy-count { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.1rem; color: var(--ink); }
+#pages { min-width: 1.8rem; border-radius: .35rem; padding: .1rem .5rem; background: var(--tint); color: var(--accent); text-align: center; font-variant-numeric: tabular-nums; font-weight: 650; }
+.private-note { margin: 0; padding-top: 1rem; border-top: 1px solid var(--line); }
+.control-stack { display: grid; min-width: 0; gap: 1.25rem; }
+.control-stack > section { border: 1px solid var(--line); border-radius: .9rem; padding: 1.65rem; background: var(--surface); }
+.section-step { margin: 0 0 .55rem; color: var(--accent); font-size: .66rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+#unlock-copy, #unlock-note, #approvals > p, #binding { color: var(--muted); font-size: .95rem; }
+#unlock-note { padding-left: .9rem; border-left: 2px solid var(--line); }
+#unlock form { display: grid; grid-template-columns: 1fr; gap: 1rem; margin: 1.4rem 0 .7rem; max-width: 32rem; margin-inline: auto; }
+#unlock form > label { display: grid; gap: .4rem; color: var(--ink); font-size: .9rem; font-weight: 550; }
+#unlock form > label:nth-child(3), #unlock-button { grid-column: 1 / -1; }
+#unlock input, #unlock select { width: 100%; min-width: 0; min-height: 2.9rem; padding: .7rem .8rem; border: 1px solid #aeb5bf; border-radius: .5rem; color: var(--ink); background: #fafbfd; font: inherit; font-size: .85rem; }
+#unlock input:hover, #unlock select:hover { border-color: var(--accent); }
+#unlock input:disabled, #unlock select:disabled { background: var(--paper); color: var(--muted); }
 #unlock-password {
   -webkit-text-security: disc;
 }
+#unlock-code-row { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: .5rem; }
+#unlock-code-label { grid-column: 1 / -1; font-size: .8rem; }
+#unlock-code-row input { letter-spacing: .15em; font-variant-numeric: tabular-nums; }
+#unlock-status:empty { min-height: 0; margin: 0; }
+#unlock-status { text-align: center; min-height: 1.3em; margin: .85rem 0 0; color: var(--accent); font-size: .82rem; }
+button { display: inline-flex; justify-content: center; align-items: center; min-height: 2.8rem; padding: .7rem 1.2rem; border: 1px solid transparent; border-radius: 999px; color: #fff; background: var(--accent); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; }
+button:hover { filter: brightness(1.12); }
+button:disabled { opacity: .6; cursor: wait; }
+#unlock-button { margin-top: .2rem; border-radius: .5rem; }
+#renew { margin-top: .8rem; border-color: var(--line); color: var(--ink); background: var(--surface); }
+#disconnect { display: block; margin-inline: auto; }
+#session { text-align: center; }
+#disconnect, #stop-allowance { margin-top: .5rem; border-color: #edbdc5; color: #a12233; background: #fff5f5; }
+#challenge { margin: .8rem 0; padding: 1rem; border-radius: .6rem; background: var(--tint); font-size: .85rem; }
+#challenge-code { margin-left: .5rem; color: var(--accent); font-family: ui-monospace, monospace; font-size: 1.8rem; font-weight: 650; letter-spacing: .13em; }
+#approvals fieldset { display: grid; gap: .65rem; margin: 1.3rem 0 0; border: 0; padding: 0; }
+#approvals legend { margin-bottom: .7rem; color: var(--muted); font-size: .75rem; }
+#approvals label { display: flex; align-items: center; gap: .65rem; min-height: 3rem; border: 1px solid var(--line); border-radius: .5rem; padding: .7rem .85rem; font-size: .95rem; cursor: pointer; }
+#approvals label:has(input:checked) { border-color: var(--accent); background: var(--tint); }
+#approvals input[type="radio"] { flex-shrink: 0; width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
+#durations { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; padding-left: 1.2rem; }
+#durations label { justify-content: center; min-height: 2.75rem; padding: .55rem .4rem; font-size: .76rem; }
+#until-warning, #approvals #allowance { margin: .7rem 0 0; border: 1px solid #ebc786; border-radius: .5rem; padding: .8rem 1rem; background: #fff8e9; color: #775010; font-size: .8rem; font-weight: 550; font-variant-numeric: tabular-nums; }
+#request-list, #activity-list { display: grid; gap: .65rem; list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
+#request-list > li, #activity-list > li { border: 1px solid var(--line); border-radius: .5rem; padding: .9rem; color: var(--muted); font-size: .8rem; }
+#request-list strong, #activity-list strong { display: block; margin-bottom: .3rem; color: var(--ink); }
+#request-list span { display: block; margin-top: .15rem; }
+#request-list button[data-decision="denied"] { border-color: var(--line); color: var(--ink); background: var(--surface); }
+#request-list button { margin: .7rem .4rem 0 0; }
+#request-list:empty, #activity-list:empty { display: none; }
+.empty-note { margin: 0; border: 1px dashed var(--line); border-radius: .5rem; padding: 1rem; color: var(--muted); font-size: .8rem; }
+#request-list:not(:empty) + .empty-note, #activity-list:not(:empty) + .empty-note { display: none; }
+#approvals .unavailable { margin: 1.3rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .76rem; }
+footer { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-top: 1rem; border-top: 1px solid var(--line); padding: 1.6rem 0 2.2rem; color: var(--muted); font-size: .75rem; }
+footer p { margin: 0; }
+.build-stamp { display: block; margin-top: .3rem; color: var(--muted); font-family: ui-monospace, monospace; font-size: .72rem; font-variant-numeric: tabular-nums; }
+.notice { max-width: 40rem; margin: 5rem auto 7rem; border: 1px solid var(--line); border-radius: 1rem; padding: 3rem; background: var(--surface); }
+.notice p { color: var(--muted); }
+.access-heading::before { position: absolute; z-index: -1; right: -7rem; bottom: -22rem; width: 43rem; height: 43rem; border-radius: 50%; background: #0c3276; box-shadow: 0 0 0 6rem #0c327626; opacity: .35; content: ""; }
+.access-heading > div:first-child { max-width: 38rem; }
+.access-heading h1 { font-family: "Roboto Slab", Georgia, serif; color: #fff; font-weight: 500; }
+.access-heading .eyebrow, .access-heading .intro-copy, .access-heading .page-status { color: #fff; }
+.access-heading .intro-copy { opacity: .85; }
+.access-heading .mode { margin-top: 1rem; border-left-color: #ffffff70; color: #fff; background: #ffffff13; }
+.access-heading #connection { border-color: transparent; color: #0c3276; }
+.access-illustration { position: absolute; top: 2rem; right: 11rem; width: 9rem; height: auto; color: #fff; opacity: .85; }
+#unlock .unlock-heading { margin-bottom: 1.3rem; text-align: center; }
+#unlock .section-art { display: block; width: 3.3rem; height: 3.3rem; margin: 0 auto .8rem; color: #175ddc; }
 
-#unlock-code-row {
-  margin: 0.75rem 0;
+@media (max-width: 900px) {
+  body { padding: 0 1.5rem; }
+  .access-layout { grid-template-columns: 15rem minmax(0, 1fr); gap: 1.3rem; }
+  .handoff-card { padding: 1.1rem; }
+  .control-stack > section { padding: 1.3rem; }
+  #unlock form { grid-template-columns: 1fr; gap: .8rem; }
+  .access-illustration { display: none; }
 }
 
-#unlock-code-row input {
-  font: inherit;
-  padding: 0.35rem;
-}
-
-#unlock-status {
-  min-height: 1.2em;
-  font-size: 0.95rem;
-}
-
-#lock {
-  margin-top: 0.5rem;
-}
-
-button {
-  font: inherit;
-  margin-right: 0.5rem;
-  padding: 0.4rem 1rem;
-}
-
-#disconnect {
-  margin-top: 0.75rem;
-}
-
-.unavailable {
-  font-size: 0.9rem;
-}
-
-footer {
-  margin-top: 2rem;
-  font-size: 0.9rem;
+@media (max-width: 640px) {
+  body { padding: 0 1rem; }
+  .masthead { min-height: 4.7rem; gap: .7rem; }
+  .masthead > p { font-size: .68rem; }
+  .wordmark { gap: .5rem; font-size: .8rem; }
+  .brand-mark { width: 2rem; height: 2rem; font-size: 1rem; }
+  .access-layout { display: flex; flex-direction: column; gap: 1.4rem; padding: 2rem 0; }
+  .access-heading { display: grid; grid-template-columns: 1fr auto; gap: .8rem; width: 100%; padding: 1.4rem; border-radius: .8rem; }
+  h1 { font-size: 2.5rem; }
+  .page-status { margin-bottom: .8rem; text-align: left; }
+  #connection { margin: 0; }
+  .mode { margin-top: .8rem; font-size: .75rem; }
+  .control-stack { order: 1; width: 100%; }
+  .control-stack > section { padding: 1.2rem; border-radius: .75rem; }
+  .handoff-card { position: static; order: 2; width: 100%; padding: 1.5rem; }
+  .qr-frame { max-width: 16rem; margin-left: auto; margin-right: auto; }
+  #durations { grid-template-columns: 1fr; padding-left: 1rem; }
+  #durations label { justify-content: start; padding: .7rem; }
+  #challenge-code { display: block; margin: .3rem 0 0; }
+  .notice { margin: 2rem 0 4rem; padding: 1.5rem; }
+  .notice h1 { font-size: 2rem; }
+  footer { align-items: start; flex-direction: column; gap: .6rem; }
+  .access-heading > div:first-child { grid-column: 1 / -1; }
+  .access-heading h1 { font-size: 2.3rem; }
+  .access-heading .page-status { grid-column: 1; grid-row: 2; align-self: center; margin: 0; }
+  .access-heading .mode { margin-top: 0; }
+  .access-illustration { position: static; display: block; grid-column: 2; grid-row: 2; width: 6rem; opacity: .75; }
 }
 `;
 
@@ -228,8 +218,7 @@ const ASSETS: Readonly<Record<string, PageAsset>> = {
   },
 };
 
-const COFFEE_LINK =
-  '<footer><a href="https://buymeacoffee.com/salir" rel="noreferrer noopener">Buy me a coffee</a></footer>';
+const COFFEE_LINK = `<footer><p>Grokbot Bitwarden · Owner access<span class="build-stamp">${escapeHtml(BUILD_LABEL)}</span></p><a class="coffee-button" href="https://buymeacoffee.com/salir" rel="noreferrer noopener"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-2 17H7L5 8Z" fill="#fff"/><path d="m4 4-1 4h18l-1-4H4Zm3-3h10l2 3H5l2-3Z" fill="#fff"/><path d="m6 12 1 9h10l1-9H6Z" fill="#ffdd00"/></svg><span>Buy me a coffee</span></a></footer>`;
 const STYLE_SHEET = '<link rel="stylesheet" href="/pair/app.css">';
 const PAGE_SCRIPT = '<script src="/pair/app.js" defer></script>';
 
@@ -244,11 +233,11 @@ function escapeHtml(text: string): string {
 function page(
   title: string,
   body: string,
-  status: 200 | 404 | 410 | 426,
+  status: 200 | 404 | 409 | 410 | 426,
   withScript: boolean,
 ): Response {
   const script = withScript ? PAGE_SCRIPT : "";
-  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>${escapeHtml(title)}</title>${STYLE_SHEET}</head><body>${body}${COFFEE_LINK}${script}</body></html>`;
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>${escapeHtml(title)}</title>${STYLE_SHEET}</head><body><a class="skip-link" href="#main-content">Skip to access controls</a><header class="masthead"><a class="wordmark" href="/"><span class="brand-mark" aria-hidden="true">gb.</span> Grokbot Bitwarden</a><p>Your access workspace</p></header>${body}${COFFEE_LINK}${script}</body></html>`;
   return new Response(html, { status, headers: ACCESS_PAGE_HEADERS });
 }
 
@@ -256,17 +245,25 @@ function page(
 export function accessPage(): Response {
   return page(
     "Grok Bot access",
-    `<main><p class="mode">This page uses anonymous session-secret mode. Anyone who has its address can open it.</p><h1>Access page</h1><p>This browser stores the page address locally and keeps a live connection open.</p><p>Open copies: <span id="pages">1</span></p><p>Scan the code below with another browser. It changes often. The page address stays on this screen only, in the address bar.</p><img id="handoff" alt="Code for another browser" width="240" height="240"><section id="unlock"><h2>Unlock Bitwarden</h2><p id="unlock-copy">Type your Bitwarden master password to unlock your vault in this browser. The password and the vault keys stay in this page's memory: nothing is stored on this site or in this browser, and the keys are wiped when you press Lock Bitwarden, disconnect, or close the page. Unlocking a suspended session resumes the connection. Classic accounts with authenticator-app or e-mail second factors work; other sign-in types are refused.</p><p id="unlock-note">Opening this page alone still does not finish pairing, and a Bitwarden passkey is not available here.</p><form id="unlock-form" autocomplete="off"><label>Region<select id="unlock-region" autocomplete="off"><option value="us">Bitwarden US (bitwarden.com)</option><option value="eu">Bitwarden EU (bitwarden.eu)</option></select></label><label>E-mail<input id="unlock-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><label>Master password<input id="unlock-password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><button id="unlock-button" type="submit">Unlock Bitwarden</button></form><p id="unlock-code-row" hidden><span id="unlock-code-label">Code</span> <input id="unlock-code" type="text" autocomplete="off" inputmode="numeric"> <button id="unlock-continue" type="button">Continue</button></p><p id="unlock-status" role="status"></p><button id="lock" type="button" hidden>Lock Bitwarden</button></section><section id="session"><h2>Bitwarden connection</h2><p id="binding">Not connected to Bitwarden yet</p><p id="challenge" hidden>Code: <span id="challenge-code"></span></p><button id="approve" type="button" hidden>Approve Grok Bot</button><button id="renew" type="button" hidden>Show a new code</button><button id="disconnect" type="button">Disconnect</button></section><section id="approvals"><h2>Approvals</h2><p>Choose when this page should ask you before Grok Bot uses a login. An allowance only skips asking you here; it never signs anything in and never releases a credential.</p><fieldset><legend>Approval mode</legend><label><input type="radio" name="approval-mode" id="mode-ask" checked> Ask me every time</label><label><input type="radio" name="approval-mode" id="mode-timed"> Allow everything for a while</label><span id="durations" hidden><label><input type="radio" name="approval-duration" id="duration-10-minutes"> 10 minutes</label><label><input type="radio" name="approval-duration" id="duration-1-hour"> 1 hour</label><label><input type="radio" name="approval-duration" id="duration-1-day"> 1 day</label></span><label><input type="radio" name="approval-mode" id="mode-until"> Allow everything until I disconnect</label><p id="until-warning" hidden>Danger: until disconnect has no timer. It stays on until you stop it here or press Disconnect.</p></fieldset><p id="allowance" hidden></p><button id="stop-allowance" type="button" hidden>Stop allowing</button><h2>Needs your decision</h2><ul id="request-list"></ul><h2>Activity</h2><ul id="activity-list"></ul><p class="unavailable">A decision here records your choice only. Nothing is looked up in Bitwarden, released, or delivered, and no entry here means anyone signed in anywhere.</p></section><p id="connection" role="status">Connecting</p></main>`,
+    `<main id="main-content" class="access-layout" tabindex="-1">
+<header class="access-heading"><div><p class="eyebrow">You decide what happens next</p><h1>Access page</h1><p class="intro-copy">This browser stores the page address locally and keeps a live connection open.</p><p id="pairing-window" class="pairing-window" role="timer" aria-live="off" hidden>Finish pairing within <strong id="pairing-countdown"></strong></p></div><div class="page-status"><span>Page connection</span><p id="connection" role="status">Connecting</p></div><svg class="access-illustration" viewBox="0 0 160 110" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="47" height="87" rx="9"/><path d="M25 21h15M25 84h15"/><rect x="70" y="30" width="80" height="59" rx="7"/><path d="M70 46h80M100 89v11m-14 0h29M56 59h14"/><rect x="96" y="58" width="27" height="20" rx="3"/><path d="M102 58v-5a8 8 0 0 1 15 0v5"/></svg><p class="mode">This page uses anonymous session-secret mode with browser admission. Other browsers need its QR code or invitation link.</p></header>
+<p id="page-ended" class="terminal-notice" role="alert" hidden></p>
+<aside id="handoff-panel" class="handoff-card" aria-labelledby="handoff-heading"><p class="eyebrow">On another device</p><h2 id="handoff-heading">Keep your access page close.</h2><p>Scan the QR code or copy its invitation link to admit another browser. Each invitation lasts 30 seconds.</p><div class="qr-frame"><img id="handoff" alt="Invitation code for another browser" width="240" height="240" hidden></div><div class="handoff-actions"><div class="invitation-clock" role="timer" aria-live="off" aria-label="Invitation time remaining"><svg viewBox="0 0 36 36" fill="none" stroke-width="3" aria-hidden="true" focusable="false"><circle class="clock-track" cx="18" cy="18" r="15"/><circle id="handoff-progress" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><span><strong id="handoff-countdown">0s</strong> remaining</span></div><button id="copy-invitation" type="button" aria-label="Copy invitation link" title="Copy invitation link" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></button></div><p id="invitation-status" role="status"></p><p class="copy-count">Open copies: <span id="pages">1</span></p><p class="private-note">The page address stays in this browser. Share only the short-lived invitation with a browser you trust.</p></aside>
+<div class="control-stack">
+<section id="unlock"><div class="unlock-heading"><svg class="section-art" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="6" y="6" width="36" height="34" rx="6"/><rect x="11" y="11" width="25" height="24" rx="3"/><circle cx="23" cy="23" r="6"/><path d="M23 14v3m0 12v3m-9-9h3m12 0h3m-15-6 2 2m8 8 2 2m0-12-2 2m-8 8-2 2M12 40v3h6v-3m13 0v3h6v-3"/></svg><p class="section-step">Your vault, on this device</p><h2 id="unlock-heading">Connect Bitwarden</h2></div><p id="unlock-copy">Type your Bitwarden master password to unlock your vault in this browser. The password and the vault keys stay in this page's memory: nothing is stored on this site or in this browser, and the keys are wiped when you disconnect or close the page. Unlocking a suspended session resumes the connection. Classic accounts with authenticator-app or e-mail second factors work; other sign-in types are refused.</p><p id="unlock-note">Unlocking starts connection verification with Grok Bot. A Bitwarden passkey is not available here.</p><form id="unlock-form" autocomplete="off"><label>Region<select id="unlock-region" autocomplete="off"><option value="us">Bitwarden US (bitwarden.com)</option><option value="eu">Bitwarden EU (bitwarden.eu)</option></select></label><label>E-mail<input id="unlock-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><label>Master password<input id="unlock-password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><button id="unlock-button" type="submit">Unlock Bitwarden</button></form><p id="unlock-code-row" hidden><label id="unlock-code-label" for="unlock-code">Code</label> <input id="unlock-code" type="text" autocomplete="off" inputmode="numeric"> <button id="unlock-continue" type="button">Continue</button></p><p id="unlock-status" role="status"></p><button id="disconnect" type="button" hidden>Disconnect</button>
+<div id="session" hidden><p id="binding">Not connected to Bitwarden yet</p><p id="challenge" hidden>Code: <span id="challenge-code"></span></p><button id="renew" type="button" hidden>Show a new code</button></div></section>
+<section id="approvals" hidden><p class="section-step">Stay in control</p><h2>Approvals</h2><p>Choose when this page should ask you before Grok Bot uses a login. An allowance only skips asking you here; it never signs anything in and never releases a credential.</p><fieldset><legend>Approval mode</legend><label><input type="radio" name="approval-mode" id="mode-ask" checked> Ask me every time</label><label><input type="radio" name="approval-mode" id="mode-timed"> Allow everything for a while</label><span id="durations" hidden><label><input type="radio" name="approval-duration" id="duration-10-minutes"> 10 minutes</label><label><input type="radio" name="approval-duration" id="duration-1-hour"> 1 hour</label><label><input type="radio" name="approval-duration" id="duration-1-day"> 1 day</label></span><label><input type="radio" name="approval-mode" id="mode-until"> Allow everything until I disconnect</label><p id="until-warning" hidden>Danger: until disconnect has no timer. It stays on until you stop it here or press Disconnect.</p></fieldset><p id="allowance" hidden></p><button id="stop-allowance" type="button" hidden>Stop allowing</button><h3>Needs your decision</h3><ul id="request-list"></ul><p class="empty-note">No requests waiting. New requests will appear here.</p><h3>Activity</h3><ul id="activity-list"></ul><p class="empty-note">No decisions yet. Approved and denied requests will appear here.</p><p class="unavailable">A decision here records your choice only. Nothing is looked up in Bitwarden, released, or delivered, and no entry here means anyone signed in anywhere.</p></section>
+</div></main>`,
     200,
     true,
   );
 }
 
 /** A page that explains, without details, why an address or code cannot be used. */
-export function noticePage(status: 404 | 410 | 426, heading: string, text: string): Response {
+export function noticePage(status: 404 | 409 | 410 | 426, heading: string, text: string): Response {
   return page(
     heading,
-    `<main class="notice"><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(text)}</p></main>`,
+    `<main id="main-content" class="notice" tabindex="-1"><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(text)}</p></main>`,
     status,
     false,
   );
@@ -274,6 +271,14 @@ export function noticePage(status: 404 | 410 | 426, heading: string, text: strin
 
 /** The page's own script and stylesheet, or null for any other path. */
 export function pairingAsset(pathname: string): Response | null {
+  const font = PAGE_FONTS.find((font) => pathname === `/pair/fonts/${font.file}`);
+  if (font || pathname === "/pair/fonts/NOTICE.txt")
+    return new Response(font?.bytes ?? PAGE_FONT_NOTICE, {
+      headers: {
+        ...ACCESS_PAGE_HEADERS,
+        "content-type": font ? "font/woff2" : "text/plain; charset=utf-8",
+      },
+    });
   if (!Object.hasOwn(ASSETS, pathname)) return null;
   const asset = ASSETS[pathname]!;
   return new Response(asset.body, {

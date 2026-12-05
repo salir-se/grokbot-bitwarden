@@ -377,8 +377,8 @@ describe("browser unlock outcome against a real local vault", () => {
       wipeBytes(masterKey);
 
       // Then: the unwrapped user key matches the key generated at registration
-      expect(b64(unlock.userKey.encKey)).toBe(b64(account.userKey.subarray(0, 32)));
-      expect(b64(unlock.userKey.macKey)).toBe(b64(account.userKey.subarray(32, 64)));
+      expect(b64(unlock.userKey.encKey) === b64(account.userKey.subarray(0, 32))).toBe(true);
+      expect(b64(unlock.userKey.macKey) === b64(account.userKey.subarray(32, 64))).toBe(true);
       expect(unlock.rsaPrivateKey).not.toBeNull();
 
       // And: a created login item round-trips through sync and decrypts with the user key
@@ -394,8 +394,8 @@ describe("browser unlock outcome against a real local vault", () => {
       const cipher = await fetchSyncedCipher(apiBase, bearer, created.nameCipherText);
       const fields = await decryptCipherFields(cipher, unlock.userKey);
       expect(fields.name).toBe(values.name);
-      expect(fields.username).toBe(values.username);
-      expect(fields.password).toBe(values.password);
+      expect(fields.username === values.username).toBe(true);
+      expect(fields.password === values.password).toBe(true);
       expect(fields.uris).toEqual([values.uri]);
 
       wipeUnlock(unlock);
@@ -469,12 +469,12 @@ describe("browser unlock outcome against a real local vault", () => {
       const secondSession = await signInAndUnlock(identityBase, account, argon2idFunction);
 
       // Then: the Argon2id login unwraps exactly the same user key as the PBKDF2 login did
-      expect(b64(secondSession.unlock.userKey.encKey)).toBe(
-        b64(firstSession.unlock.userKey.encKey),
-      );
-      expect(b64(secondSession.unlock.userKey.macKey)).toBe(
-        b64(firstSession.unlock.userKey.macKey),
-      );
+      expect(
+        b64(secondSession.unlock.userKey.encKey) === b64(firstSession.unlock.userKey.encKey),
+      ).toBe(true);
+      expect(
+        b64(secondSession.unlock.userKey.macKey) === b64(firstSession.unlock.userKey.macKey),
+      ).toBe(true);
 
       // And: a created login item round-trips through sync and decrypts
       const userUuid = await fetchProfileId(apiBase, secondSession.bearer);
@@ -494,8 +494,8 @@ describe("browser unlock outcome against a real local vault", () => {
       const cipher = await fetchSyncedCipher(apiBase, secondSession.bearer, created.nameCipherText);
       const fields = await decryptCipherFields(cipher, secondSession.unlock.userKey);
       expect(fields.name).toBe(values.name);
-      expect(fields.username).toBe(values.username);
-      expect(fields.password).toBe(values.password);
+      expect(fields.username === values.username).toBe(true);
+      expect(fields.password === values.password).toBe(true);
       expect(fields.uris).toEqual([values.uri]);
 
       wipeUnlock(firstSession.unlock);

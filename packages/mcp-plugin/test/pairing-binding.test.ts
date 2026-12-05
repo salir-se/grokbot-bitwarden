@@ -32,6 +32,8 @@ interface StateMessage {
   openPages: number;
   handoffSvgPath: string;
   handoffExpiresInMs: number;
+  pairingExpiresInMs: number | null;
+  terminalReason: "pairing_expired" | null;
   state: PairingSessionState;
   account: string | null;
   challenge: { code: string; expiresInMs: number } | null;
@@ -78,6 +80,7 @@ class FakeSocket implements PairingSocket {
 class MemoryRuntime implements PairingRuntime {
   readonly records = new Map<string, unknown>();
   readonly live: PairingSocket[] = [];
+  alarm: number | null = null;
 
   readonly storage = {
     get: async (key: string) => this.records.get(key),
@@ -87,9 +90,13 @@ class MemoryRuntime implements PairingRuntime {
     delete: async (key: string) => {
       this.records.delete(key);
     },
-    getAlarm: async () => null,
-    setAlarm: async () => {},
-    deleteAlarm: async () => {},
+    getAlarm: async () => this.alarm,
+    setAlarm: async (time: number) => {
+      this.alarm = time;
+    },
+    deleteAlarm: async () => {
+      this.alarm = null;
+    },
   };
 
   sockets(): readonly PairingSocket[] {
@@ -112,6 +119,8 @@ interface Harness {
   readonly room: PairingRoom;
   readonly runtime: MemoryRuntime;
   advance(milliseconds: number): void;
+  rememberClaim(response: Response): string;
+  pageRequest(path: string): Request;
   openSocket(sessionPath: string): Promise<SocketPair>;
   send(server: FakeSocket, message: unknown): Promise<void>;
   closeSocket(server: FakeSocket): Promise<void>;
@@ -124,6 +133,7 @@ interface Harness {
 
 function harness(): Harness {
   const runtime = new MemoryRuntime();
+  const cookies = new Map<string, string>();
   let now = START;
   let pending: SocketPair | null = null;
   const room = new PairingRoom(runtime, {
@@ -141,8 +151,22 @@ function harness(): Harness {
     advance: (milliseconds) => {
       now += milliseconds;
     },
+    rememberClaim: (response) => {
+      const path = new URL(response.headers.get("location")!).pathname;
+      const cookie = response.headers.get("set-cookie")?.split(";")[0] ?? "";
+      expect(cookie.length > 0).toBe(true);
+      cookies.set(path, cookie);
+      return path;
+    },
+    pageRequest: (path) => get(path, { cookie: cookies.get(path) ?? "" }),
     openSocket: async (sessionPath) => {
-      const response = await room.handle(get(`${sessionPath}/ws`, { upgrade: "websocket" }));
+      const response = await room.handle(
+        get(`${sessionPath}/ws`, {
+          upgrade: "websocket",
+          origin: PAIRING_ORIGIN,
+          cookie: cookies.get(sessionPath) ?? "",
+        }),
+      );
       const pair = pending;
       pending = null;
       if (!pair) throw new Error("The room did not open a socket");
@@ -182,7 +206,7 @@ async function openedPage(
 ): Promise<{ path: string; pair: SocketPair; connection: string }> {
   const attempt = await createLink(h);
   const claimed = await h.room.handle(get(new URL(attempt.pageUrl).pathname));
-  const path = new URL(claimed.headers.get("location")!).pathname;
+  const path = h.rememberClaim(claimed);
   const pair = await h.openSocket(path);
   return { path, pair, connection: attempt.connection };
 }
@@ -256,7 +280,7 @@ describe("the connection handle", () => {
     const { path, pair, connection } = await codeCeremony(h);
 
     // When: the page is loaded again and asks for the current state
-    const page = await h.room.handle(get(path));
+    const page = await h.room.handle(h.pageRequest(path));
     const html = await page.text();
     await h.send(pair.server, { type: "poll" });
 
@@ -274,6 +298,8 @@ describe("the page reports Bitwarden unlocked", () => {
     const h = harness();
     const { pair } = await openedPage(h);
     expect(h.lastState(pair.server).state).toBe("opened");
+    expect(typeof h.lastState(pair.server).pairingExpiresInMs).toBe("number");
+    expect(h.lastState(pair.server).terminalReason).toBeNull();
 
     // When: the page reports the unlocked Bitwarden account with its display label
     await h.send(pair.server, { type: "unlocked", account: { label: "oleksandr@example.com" } });
@@ -305,6 +331,8 @@ describe("the page reports Bitwarden unlocked", () => {
     expect(state.state).toBe("active");
     expect(state.account).toBe("Owner example");
     expect(state.boundAt).not.toBeNull();
+    expect(state.pairingExpiresInMs).toBeNull();
+    expect(state.terminalReason).toBeNull();
   });
 
   test("reports from states where an unlock makes no sense change nothing", async () => {
