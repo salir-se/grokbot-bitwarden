@@ -2,6 +2,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { COFFEE_BUTTON_STYLE } from "../../packages/mcp-plugin/src/coffee-button.ts";
+import { PAGE_BRAND_PNG } from "../../packages/mcp-plugin/src/page-brand.ts";
 import {
   PAGE_FONT_NOTICE,
   PAGE_FONTS,
@@ -47,12 +48,12 @@ function structuredData(staging = false) {
         name: PAGE_TITLE,
         description,
         inLanguage: "en",
-        isPartOf: { "@type": "WebSite", name: "Grokbot Bitwarden", url: `${SITE_ORIGIN}/` },
+        isPartOf: { "@type": "WebSite", name: "Grok Bot Bitwarden", url: `${SITE_ORIGIN}/` },
       },
       {
         "@type": "HowTo",
         "@id": `${SITE_ORIGIN}/#install`,
-        name: "Install the Grokbot Bitwarden companion in Grok Bot",
+        name: "Install the Grok Bot Bitwarden companion in Grok Bot",
         description,
         step: [
           {
@@ -78,7 +79,7 @@ function structuredData(staging = false) {
       },
       {
         "@type": "SoftwareApplication",
-        name: "Grokbot Bitwarden",
+        name: "Grok Bot Bitwarden",
         applicationCategory: "DeveloperApplication",
         operatingSystem: "Cross-platform",
         url: `${SITE_ORIGIN}/`,
@@ -90,7 +91,7 @@ function structuredData(staging = false) {
 }
 
 export function llmsText(staging = false) {
-  return `# Grokbot Bitwarden
+  return `# Grok Bot Bitwarden
 
 > Public install page: ${SITE_ORIGIN}/
 > The Track 2 companion does not read a Bitwarden vault. secretHandling is none.
@@ -179,7 +180,7 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   <link rel="canonical" href="${SITE_ORIGIN}/">
   <meta name="robots" content="index,follow,max-image-preview:large">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Grokbot Bitwarden">
+  <meta property="og:site_name" content="Grok Bot Bitwarden">
   <meta property="og:url" content="${SITE_ORIGIN}/">
   <meta property="og:title" content="${PAGE_TITLE}">
   <meta property="og:description" content="${description}">
@@ -218,6 +219,7 @@ export async function writeSite(
   await mkdir(join(outDir, "fonts"), { recursive: true });
   for (const font of PAGE_FONTS) await writeFile(join(outDir, "fonts", font.file), font.bytes);
   await writeFile(join(outDir, "fonts", "NOTICE.txt"), PAGE_FONT_NOTICE);
+  await writeFile(join(outDir, "brand.png"), Buffer.from(PAGE_BRAND_PNG, "base64"));
   await writeFile(join(outDir, "index.html"), pages.html);
   await writeFile(join(outDir, "404.html"), pages.html);
   await writeFile(join(outDir, "install.js"), pages.script);

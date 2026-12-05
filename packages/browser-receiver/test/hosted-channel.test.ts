@@ -89,11 +89,12 @@ function harness() {
   };
 }
 
-async function connected(h: ReturnType<typeof harness>) {
+async function connected(h: ReturnType<typeof harness>, authorized = false) {
   await h.channel.connect(invitation);
   const socket = h.sockets[0]!;
   socket.open();
   const status = await h.channel.status();
+  const now = Date.now();
   const seed = SecretBytes.fromBytes(new Uint8Array(32).fill(17));
   const context: Extract<HostedReceiverFrame, { kind: "receiver.context" }> = {
     channel: HOSTED_CHANNEL,
@@ -105,6 +106,20 @@ async function connected(h: ReturnType<typeof harness>) {
       fingerprint: status.fingerprint,
       owner_confirmed: true,
       receiver_confirmed: true,
+      ...(authorized
+        ? {
+            enrollment: {
+              id: crypto.randomUUID(),
+              confirmation_id: "a".repeat(22),
+              connection,
+              account_revision: 0,
+              issued_at_ms: now - 1,
+              expires_at_ms: now - 1 + 120_000,
+              receiver_fingerprint: status.fingerprint,
+              accepted_at_ms: now,
+            },
+          }
+        : {}),
     },
     source: { generation: crypto.randomUUID(), signing_key: publicSigningKey(seed) },
   };
@@ -160,8 +175,8 @@ test("failed hello dispatch cannot leave an unauthenticated heartbeat behind", a
   }
 });
 
-test("a relay confirmation cannot replace the popup's own explicit browser confirmation", async () => {
-  // Given: the service reports both confirmations but this popup has not confirmed the fingerprint.
+test("legacy confirmation flags alone cannot replace a code-authorized receiver binding", async () => {
+  // Given: a legacy service context has no receipt from the six-digit confirmation.
   const h = harness();
   try {
     const { socket, context, status } = await connected(h);
@@ -177,7 +192,7 @@ test("a relay confirmation cannot replace the popup's own explicit browser confi
     await settle();
     // Then: no browser metadata operation runs.
     expect(h.discoveries()).toBe(0);
-    expect((await h.channel.status()).state).toBe("waiting_confirmation");
+    expect((await h.channel.status()).state).toBe("confirmation_required");
     // And: only after explicit local confirmation may the authenticated context enable requests.
     await h.channel.confirm(status.fingerprint);
     socket.receive(context);
@@ -192,6 +207,30 @@ test("a relay confirmation cannot replace the popup's own explicit browser confi
     });
     await settle();
     expect(h.discoveries()).toBe(1);
+    expect((await h.channel.status()).state).toBe("ready");
+  } finally {
+    await h.channel.reset();
+  }
+});
+
+test("the receiver automatically acknowledges the accepted code's exact key binding", async () => {
+  // Given: the code authorized this receiver's own public key and epoch.
+  const h = harness();
+  try {
+    const { socket, status } = await connected(h, true);
+
+    // When: the enrollment receipt arrives through its authenticated invitation channel.
+    await settle();
+
+    // Then: the automatic acknowledgment completes setup without a popup confirmation gesture.
+    expect(socket.sent.filter((frame) => frame.kind === "receiver.confirm")).toEqual([
+      {
+        channel: HOSTED_CHANNEL,
+        kind: "receiver.confirm",
+        accountRevision: 0,
+        fingerprint: status.fingerprint,
+      },
+    ]);
     expect((await h.channel.status()).state).toBe("ready");
   } finally {
     await h.channel.reset();

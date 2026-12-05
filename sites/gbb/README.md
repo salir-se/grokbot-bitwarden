@@ -1,8 +1,8 @@
 # Grokbot Bitwarden install site
 
-The owner-selected UI uses the Bitwarden website/login visual language: blue illustrated welcome areas, white working surfaces, rounded outlined controls, clear focus indicators and responsive desktop/mobile layouts. Illustrations are original inline SVG; locally bundled Roboto Slab and Roboto Condensed fonts have system fallbacks. The install page preserves its connector/CLI copy controls and capability facts; the access-page template lives in `packages/mcp-plugin/src/pairing-page.ts`. Approval is not described as credential input or successful website sign-in. Local render evidence is under ignored `.output/ui-review/`.
+The owner-approved “The connection” direction pairs the supplied square Grok Bot app icon with Bitwarden-style blue, white working surfaces and an owner-to-agent diagram. Its centered cobalt introduction adapts to phone widths while preserving the complete setup and safety content. The presentation says **Grok Bot**; package names and URLs remain unchanged. Vault graphics are original inline SVG; locally bundled Roboto Slab and Roboto Condensed fonts have system fallbacks. The install page preserves its connector/CLI copy controls and capability facts; the access-page template lives in `packages/mcp-plugin/src/pairing-page.ts`. Approval is not described as credential input or successful website sign-in. Local render evidence is under ignored `.output/ui-review/`.
 
-Public page at `https://gbb.salir.one`. The primary copy control provides a setup prompt for Grok Bot to configure the remote connector and guide owner-side pairing without receiving vault secrets. The local-mode section lists five planned benefits and labels the current `bunx @salir/grokbot-bitwarden-cli` command as an optional version check only. The safety FAQ explains page-code trust, relay exposure, approval and revocation boundaries, API-key limitations, unsupported self-hosted connections and unfinished protected fill/hardware cutoff. `content.ts` supplies the prompt, benefit list and FAQ to HTML, structured data and `/llms.txt` together. The page links to Buy me a coffee at `https://buymeacoffee.com/salir`.
+Public page at `https://gbb.salir.one`. The primary copy control provides a setup prompt for Grok Bot to configure the remote connector and guide owner-side pairing without receiving vault secrets. The local-mode section lists five planned benefits and labels the current `bunx @salir/grokbot-bitwarden-cli` command as an optional version check only. The safety FAQ explains page-code trust, relay exposure, approval and revocation boundaries, API-key limitations, unsupported self-hosted connections and unfinished protected fill/hardware cutoff. `content.ts` supplies the prompt, benefit list and FAQ to HTML, structured data and `/llms.txt` together. The page displays the standard yellow **Buy me a fika** support button linked to `https://buymeacoffee.com/salir`.
 
 Requests to `/mcp`, `/pair/*`, `/vault/identity/*` and `/vault/api/*` are forwarded to the staging companion. The last two reach the fixed US/EU cloud vault relay. Worker code and `wrangler.toml` agree on that list; `worker.test.ts` checks the contract. The install page itself does not read a vault; the separate access page handles local unlock.
 
@@ -11,6 +11,7 @@ flowchart LR
   visitor[Visitor] --> page[Install page]
   page --> grok[Grok Bot connector steps]
   page --> cli[Local CLI steps]
+  page --> extension[Staging receiver setup prompt]
   page --> facts[SEO and answer-engine facts]
 ```
 
@@ -27,6 +28,8 @@ The site is a root workspace member, so one root install provides its React depe
 `smoke.test.tsx` and `worker.test.ts` in the tooling layer of the repository test pyramid.
 
 The smoke test renders the page with Bun and React, bundles the browser script with `Bun.build`, and checks the Grok Bot block, the CLI block, the canonical URL, and the answer-engine files.
+
+The shared `packages/mcp-plugin/src/page-brand.ts` module pins the owner-supplied square PNG identity and its full viewport. Source bytes remain unchanged and are shipped at same-origin `/brand.png`; the companion serves identical bytes at `/pair/brand.png`. The icon's light/dark artwork does not change the approved blue/light page palette. No raster edits, external image requests or relaxed CSP are needed. This visual pairing does not claim endorsement by either product.
 
 The install build vendors the shared page fonts under `/fonts/` with their full Apache-2.0 notices. Roboto Slab headings and Roboto Condensed text load from this origin, with system fallbacks; no runtime Google Fonts request is made. The companion serves identical bytes for its access page.
 
@@ -69,3 +72,11 @@ GBB_VISUAL_BASE_URL=https://gbb.salir.one bun test packages/e2e-tests/test/insta
 ```
 
 The deployed check runs only the two staging viewports and refuses baseline updates or other remote origins. It does not open an access page or touch vault credentials.
+
+### Staging setup and trust language
+
+The staged prompt must guide connector setup, owner-side Bitwarden unlock and the six-digit code, then deliver the current one-use receiver invitation to our Chrome extension within 120 seconds of code acceptance. This is one human binding ceremony: no fingerprint comparison or extra Approve browser step. Invitation retries retain their original deadline; consumed/expired grants and receiver replacement require a new code, currently by Disconnect and reconnecting. The owner page automatically checks the enrollment receipt and the extension acknowledges its own key. Copies of that same connection share status and global Disconnect; a passive copy holds no vault keys.
+
+Explain the assurance directly: Grok Bot, its browser/runtime and the hosted control plane are trusted, including the first agent-selected recipient. There is no extension/host attestation or independent malicious-agent/service protection. Our MCP/chat surface excludes credentials, while the destination page and privileged browser tools can observe filled values. Each actual release still needs fresh local Allow fill. The [one-code rationale](../../docs/adr/0043-single-code-enrollment-and-shared-connection-status.md) and [URI-policy subset](../../docs/adr/0044-saved-uri-policy-for-owner-selected-logins.md) define the exact limits.
+
+Implementation and local tests do not establish deployment. The new one-code/shared-status/URI changes require source-stamped deployment of the site, companion and receiver plus a new [staging journey](../../docs/architecture/testing-strategy.md#hosted-delivery-tests-run-the-smallest-relevant-slice-first). Existing physical-phone, Bitwarden Cloud, public-website and actual Grok acceptance gaps remain distinct; do not describe the currently deployed older artifacts as this revision.

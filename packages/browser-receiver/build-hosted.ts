@@ -3,9 +3,9 @@ import { dirname, join, resolve } from "node:path";
 
 import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
 
-/** Preserve the complete permissive notices for the bundled cryptography dependency closure. */
+/** Preserve the complete permissive notices for the bundled cryptography and suffix dependencies. */
 async function bundledNotices(): Promise<string> {
-  const pending = ["@hpke/core", "@noble/ciphers", "@noble/curves", "@noble/hashes"].map(
+  const pending = ["@hpke/core", "@noble/ciphers", "@noble/curves", "@noble/hashes", "tldts"].map(
     (name) => ({ name, base: resolve(import.meta.dir, "../common") }),
   );
   const seen = new Set<string>();

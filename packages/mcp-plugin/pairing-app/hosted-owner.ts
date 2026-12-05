@@ -1,4 +1,5 @@
 import {
+  codeAuthorizedReceiver,
   extensionReceiverFingerprint,
   type FieldRole,
   type HostedFillIntent,
@@ -34,7 +35,6 @@ export interface HostedOwnerViewState {
   readonly fingerprint: string | null;
   readonly locallyApproved: boolean;
   readonly paired: boolean;
-  readonly canApproveBrowser: boolean;
   readonly status: string;
   readonly requests: readonly {
     readonly intent: HostedFillIntent;
@@ -153,14 +153,13 @@ export function createHostedOwner(options: OwnerOptions) {
       fingerprint: context?.receiver?.fingerprint ?? null,
       locallyApproved: pinned(),
       paired: paired(),
-      canApproveBrowser:
-        online && !!context?.receiver && (!pinned() || !context.receiver.owner_confirmed),
       status: message,
       requests: (context?.requests ?? []).map((intent) => ({
         intent,
-        names: (selected.get(intent.operation_id) ?? []).map(
-          (item, index) => item.name ?? `Login ${index + 1}`,
-        ),
+        names: (selected.get(intent.operation_id) ?? []).map((item, index, matches) => {
+          const name = item.name ?? `Login ${index + 1}`;
+          return matches.length > 1 && item.username ? `${name} (${item.username})` : name;
+        }),
         canAllow:
           ready &&
           intent.state === "pending" &&
@@ -171,7 +170,9 @@ export function createHostedOwner(options: OwnerOptions) {
           details.get(intent.operation_id) ??
           outcome[intent.state] ??
           (!ready
-            ? "Unlock Bitwarden and verify the browser to review this fill."
+            ? roomState === "active" && vault.status.phase !== "unlocked"
+              ? "Review this fill on the access page where Bitwarden is unlocked."
+              : "Unlock Bitwarden and finish connecting Grok Bot to review this fill."
             : matching.has(intent.operation_id)
               ? "Finding matching logins on this device…"
               : "Choose a login, then allow this fill."),
@@ -184,11 +185,13 @@ export function createHostedOwner(options: OwnerOptions) {
       if (session) revoke();
       if (context?.receiver)
         message = !pinned()
-          ? "Compare the entire fingerprint with your browser extension, then approve this browser."
+          ? "Reconnect Bitwarden for a new six-digit code to bind this browser."
           : !paired()
-            ? "Waiting for the browser extension to confirm pairing."
+            ? "Connecting the browser extension automatically…"
             : vault.status.phase !== "unlocked"
-              ? "Browser paired. Unlock Bitwarden to review requested fills."
+              ? roomState === "active"
+                ? "Bitwarden is connected on another access page. Review fills there, or disconnect to use this page."
+                : "Browser paired. Unlock Bitwarden to review requested fills."
               : "Finish connecting Grok Bot before allowing fills.";
       render();
       return;
@@ -245,7 +248,7 @@ export function createHostedOwner(options: OwnerOptions) {
         const source = session;
         matching.add(intent.operation_id);
         void vault
-          .findLogins(intent.website, { exactOrigin: true, fields: roles(intent.fields) })
+          .findLogins(intent.website, { fields: roles(intent.fields) })
           .then((matches) => {
             if (stopped || serial !== token || session !== source || !current()) return;
             matching.delete(intent.operation_id);
@@ -253,7 +256,7 @@ export function createHostedOwner(options: OwnerOptions) {
             if (matches.length === 0)
               details.set(
                 intent.operation_id,
-                "No eligible login was found for this website and the requested fields.",
+                "No matching login contains these fields. In Bitwarden, add this site under Website URLs and fill the requested fields; the item name alone does not count. Reconnect Bitwarden here after saving, then ask Grok Bot for a new request.",
               );
             render();
           })
@@ -334,6 +337,18 @@ export function createHostedOwner(options: OwnerOptions) {
       )
         throw new Error("REFUSED");
       if (
+        frame.receiver?.enrollment &&
+        !codeAuthorizedReceiver(frame.receiver, frame.connection, frame.accountRevision)
+      )
+        throw new Error("REFUSED");
+      if (
+        context?.receiver?.enrollment &&
+        context.connection === frame.connection &&
+        context.accountRevision === frame.accountRevision &&
+        frame.receiver?.enrollment?.id !== context.receiver.enrollment.id
+      )
+        throw new Error("REFUSED");
+      if (
         context &&
         (context.connection !== frame.connection ||
           context.accountRevision !== frame.accountRevision ||
@@ -371,6 +386,21 @@ export function createHostedOwner(options: OwnerOptions) {
         }
       }
       context = frame;
+      if (codeAuthorizedReceiver(frame.receiver, frame.connection, frame.accountRevision)) {
+        let remembered = volatilePin;
+        try {
+          remembered = options.storage?.getItem(pinKey()) ?? remembered;
+        } catch {
+          /* The in-memory public pin remains authoritative. */
+        }
+        if (remembered && remembered !== frame.receiver!.fingerprint) throw new Error("REFUSED");
+        volatilePin = frame.receiver!.fingerprint;
+        try {
+          options.storage?.setItem(pinKey(), volatilePin);
+        } catch {
+          /* Public identity remains available for this page lifetime. */
+        }
+      }
       page.hosted.hideLegacyRequests(frame.requests.map((request) => request.request_id));
       for (const request of frame.requests)
         if (!pendingStates.has(request.state)) {
@@ -382,7 +412,7 @@ export function createHostedOwner(options: OwnerOptions) {
     } catch {
       revoke();
       context = null;
-      message = "Browser verification failed. Open the extension and compare again.";
+      message = "Browser binding failed. Reconnect Bitwarden for a fresh six-digit code.";
       render();
     }
   });
@@ -423,27 +453,15 @@ export function createHostedOwner(options: OwnerOptions) {
   });
   render();
   return {
-    approveBrowser(): void {
-      if (!online || !context?.receiver || stopped) return;
-      volatilePin = context.receiver.fingerprint;
-      try {
-        options.storage?.setItem(pinKey(), volatilePin);
-      } catch {
-        /* Pairing still works for this page lifetime. */
-      }
-      if (!page.hosted.send({ kind: "receiver.approve", fingerprint: volatilePin }))
-        message = "Browser confirmation could not be sent. Try again.";
-      reconcile();
-    },
     async copyFingerprint(): Promise<void> {
       if (!context?.receiver) return;
       try {
         await options.copy?.(context.receiver.fingerprint);
         message = options.copy
           ? "Browser fingerprint copied."
-          : "Copy unavailable. Compare the fingerprint shown here.";
+          : "Copy unavailable. Public connection details remain visible here.";
       } catch {
-        message = "Copy unavailable. Compare the fingerprint shown here.";
+        message = "Copy unavailable. Public connection details remain visible here.";
       }
       render();
     },
@@ -528,7 +546,6 @@ export function wireHostedOwner(
   const document = browser.document;
   const panel = document.getElementById("hosted-owner");
   const fingerprint = document.getElementById("receiver-fingerprint");
-  const approve = document.getElementById("receiver-approve") as HTMLButtonElement | null;
   const copy = document.getElementById("receiver-copy") as HTMLButtonElement | null;
   const status = document.getElementById("hosted-owner-status");
   const list = document.getElementById("hosted-fill-list");
@@ -558,14 +575,9 @@ export function wireHostedOwner(
         previousRender = identity;
         if (panel) panel.hidden = !state.fingerprint && state.requests.length === 0;
         if (pairing && state.paired && !wasPaired) pairing.open = false;
-        if (pairing && !state.locallyApproved) pairing.open = true;
         wasPaired = state.paired;
         if (fingerprint)
           fingerprint.textContent = state.fingerprint?.match(/.{1,8}/g)?.join(" ") ?? "";
-        if (approve) {
-          approve.hidden = state.paired;
-          approve.disabled = !state.canApproveBrowser;
-        }
         if (copy) copy.hidden = state.fingerprint === null;
         if (status) status.textContent = state.status;
         const rows = state.requests.map((request) => {
@@ -658,7 +670,6 @@ export function wireHostedOwner(
       },
     },
   });
-  approve?.addEventListener("click", () => flow.approveBrowser());
   copy?.addEventListener("click", () => void flow.copyFingerprint());
   page.hosted.onRequestFocus((id) => {
     requestedFocus = id;

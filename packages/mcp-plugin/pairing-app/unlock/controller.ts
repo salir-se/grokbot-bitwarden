@@ -30,6 +30,7 @@ import {
   deriveLoginCredential,
   generateBitwardenDeviceIdentifier,
   isBitwardenCryptoError,
+  matchesBitwardenUri,
   parsePreloginReply,
   unlockFromTokenResponse,
   wipeBytes,
@@ -37,7 +38,6 @@ import {
 } from "@salir/gbb-common/bitwarden";
 import {
   isExactOriginMatch,
-  isSameRegistrableDomain,
   normalizeHttpsOrigin,
   type SealedRecipient,
   sealRecipient,
@@ -72,6 +72,8 @@ export interface MatchedLogin {
   /** The cipher's internal id. */
   readonly id: string;
   readonly name: string | null;
+  /** Local owner-page account label only; never serialize to MCP, relay messages or diagnostics. */
+  readonly username?: string | null;
   readonly hasPassword: boolean;
   readonly hasTotp: boolean;
 }
@@ -692,15 +694,17 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
       const active = session;
       const expected = generation;
       if (!active || typeof website !== "string" || website.trim().length === 0) return [];
+      const origin = normalizeHttpsOrigin(website);
+      if (!origin.ok) return [];
       const matches: MatchedLogin[] = [];
       for (const cipher of active.ciphers) {
         try {
           const fields = await decryptCipherFields(cipher, active.unlock.userKey);
           if (expected !== generation || session !== active) return [];
-          const matched = fields.uris.some(
-            (uri) =>
-              isExactOriginMatch(website, uri) ||
-              (!options?.exactOrigin && isSameRegistrableDomain(website, uri)),
+          const matched = fields.uriRules.some(
+            (rule) =>
+              matchesBitwardenUri(origin.origin, rule) &&
+              (!options?.exactOrigin || isExactOriginMatch(origin.origin, rule.uri)),
           );
           const eligible =
             !options?.fields ||
@@ -714,6 +718,7 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
                   ? String((cipher as Record<string, unknown>).id)
                   : "",
               name: fields.name,
+              username: fields.username,
               hasPassword: fields.password !== null,
               hasTotp: fields.totp !== null,
             });
@@ -769,7 +774,7 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
         ensureCurrent(expected);
         if (
           session !== active ||
-          !fields.uris.some((uri) => isExactOriginMatch(origin.origin, uri))
+          !fields.uriRules.some((rule) => matchesBitwardenUri(origin.origin, rule))
         ) {
           throw new UnlockError("RELEASE_REFUSED");
         }

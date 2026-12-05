@@ -42,7 +42,7 @@ export function unlockFormView(roomState: RoomState, status: UnlockStatus): Unlo
       message: null,
     };
   }
-  // Only local key custody switches the card to Disconnect.
+  // Local key custody supplies the masked account status immediately.
   if (status.phase === "unlocked") {
     return {
       showSection: true,
@@ -52,6 +52,19 @@ export function unlockFormView(roomState: RoomState, status: UnlockStatus): Unlo
       codeLabel: null,
       showDisconnect: true,
       message: status.message,
+    };
+  }
+  // Connection status belongs to the room; custody still belongs to the source page.
+  if (roomState === "unlocked" || roomState === "awaiting_confirmation" || roomState === "active") {
+    return {
+      showSection: true,
+      showForm: false,
+      busy: false,
+      showCode: false,
+      codeLabel: null,
+      showDisconnect: true,
+      message:
+        "Bitwarden is connected through another open access page. This page holds no vault keys.",
     };
   }
   // opened and suspended show the form again; suspended explains that unlocking

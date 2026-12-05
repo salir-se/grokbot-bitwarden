@@ -37,8 +37,8 @@ test("staging setup offers the actual unpacked receiver while the default site s
     "bitwarden_browser_fill",
     "input_unknown",
     "same idempotency_key",
-    "Confirm browser",
-    "Approve browser",
+    "finish binding automatically",
+    "120 seconds after code acceptance",
   ]) {
     expect(staging.html).toContain(text);
     expect(staging.llms).toContain(text);
@@ -55,6 +55,11 @@ test("staging setup offers the actual unpacked receiver while the default site s
     expect(await Bun.file(join(directory, "downloads/gbb-trusted-receiver.zip")).exists()).toBe(
       true,
     );
+    expect(
+      new Bun.CryptoHasher("sha256")
+        .update(await Bun.file(join(directory, "brand.png")).arrayBuffer())
+        .digest("hex"),
+    ).toBe("54439f0ca38e052aab3e8e85280e1bdfe6c820e8a625897400d4d347bf39d017");
     await writeSite(production, directory);
     expect(await Bun.file(join(directory, "downloads/gbb-trusted-receiver.zip")).exists()).toBe(
       false,
@@ -86,7 +91,7 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   const sitemap = site.sitemap;
 
   // Then: the page is the canonical install URL and names one clear topic
-  expect(html).toContain("<title>Install Grokbot Bitwarden in Grok Bot</title>");
+  expect(html).toContain("<title>Install Grok Bot Bitwarden in Grok Bot</title>");
   expect(html).toContain(`<link rel="canonical" href="${SITE_ORIGIN}/">`);
   expect(html).toContain('name="description"');
   expect(html).toContain('property="og:title"');
@@ -121,7 +126,7 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
 
   // And: every public page offers the same Buy Me a Coffee link
   expect(COFFEE_URL).toBe("https://buymeacoffee.com/salir");
-  expect(COFFEE_LABEL).toBe("Buy me a coffee");
+  expect(COFFEE_LABEL).toBe("Buy me a fika");
   expect(html).toContain(`href="${COFFEE_URL}"`);
   expect(html).toContain(COFFEE_LABEL);
   expect(html).toContain('class="coffee-button"');
@@ -150,7 +155,7 @@ test("install page describes pairing, unlock and approval with the honest limits
 
   // Then: a pasteable prompt asks the agent to install the connector and keeps unlock with its owner
   expect(html).toContain(GROK_CONNECTOR);
-  expect(GROK_CONNECTOR).toContain("Set up Grokbot Bitwarden for me.");
+  expect(GROK_CONNECTOR).toContain("Set up Grok Bot Bitwarden for me.");
   expect(GROK_CONNECTOR).toContain("Configure the connector yourself");
   expect(GROK_CONNECTOR).toContain(
     "Never ask me to paste a master password, API key or session key into chat",
@@ -214,4 +219,37 @@ test("install page describes pairing, unlock and approval with the honest limits
   expect(llms).toContain("Which Bitwarden accounts work on the access page?");
   expect(llms).toContain("cannot put the login into a page");
   expect(llms).toContain("self-hosted servers are not supported in this build");
+});
+
+test("approved connection branding identifies both sides without overstating the default build", async () => {
+  // Given: default and staging visitors use the same approved Grok Bot and Bitwarden identity.
+  const production = await buildSite("d".repeat(40));
+  const staging = await buildSite("d".repeat(40), { staging: true });
+
+  // When: they read the landing introduction and connection diagram.
+  for (const site of [production, staging]) {
+    // Then: the supplied mark replaces the placeholder and both devices have readable labels.
+    expect(site.html).toContain('aria-label="Grok Bot and Bitwarden"');
+    expect(site.html).toContain('href="/brand.png"');
+    expect(site.html).not.toContain("data:image/png;base64,");
+    expect(site.html).toContain('class="connection-route"');
+    expect(site.html).toContain("Your access page");
+    expect(site.html).toContain("Keep the decisions.");
+    expect(site.html).not.toContain('class="brand-mark" aria-hidden="true">gb.</span>');
+
+    // And: the full setup and keyboard-focusable copy preview remain available.
+    expect(site.html).toContain('id="grok-bot"');
+    expect(site.html).toContain(
+      'tabindex="0" role="region" aria-label="Copy setup prompt preview"',
+    );
+    expect(site.html).toContain("Copy version-check command");
+    expect(site.html).toContain("A few things to know");
+  }
+
+  // And: only staging describes the implemented extension fill journey.
+  expect(staging.html).toContain("Encrypted, approved fields");
+  expect(staging.html).toContain("Extension + filling");
+  expect(production.html).toContain("Connection + decisions");
+  expect(production.html).toContain("Requests + decisions");
+  expect(production.html).not.toContain("Encrypted, approved fields");
 });

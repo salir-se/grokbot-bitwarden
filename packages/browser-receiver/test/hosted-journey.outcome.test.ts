@@ -354,26 +354,15 @@ test.skipIf(!enabled)(
         await until(async () => ((await popupCall("offer"))?.ok ? true : undefined));
         phase = "connect-receiver";
         expect((await popupCall("connect", { invitation: invitation.invitation })).ok).toBe(true);
-        phase = "owner-fingerprint";
-        const fingerprint = await until(async () => {
-          const text = String(
-            await evaluate(
-              owner!,
-              ownerPage.sessionId,
-              "document.querySelector('#receiver-fingerprint').textContent",
-            ),
-          ).replace(/\s/g, "");
-          return text?.length === 64 ? text : undefined;
-        });
-        expect((await popupCall("offer")).fingerprint).toBe(fingerprint);
-        await evaluate(
-          owner,
-          ownerPage.sessionId,
-          "document.querySelector('#receiver-approve').click();true",
-        );
-        phase = "confirm-receiver";
-        await popupCall("confirm", { fingerprint });
+        phase = "automatic-code-authorized-binding";
         await until(async () => ((await popupCall("offer")).state === "ready" ? true : undefined));
+        expect(
+          await evaluate(
+            owner,
+            ownerPage.sessionId,
+            "document.querySelector('#receiver-approve') === null",
+          ),
+        ).toBe(true);
         await agent.call("Target.closeTarget", { targetId: popup.targetId });
         const destination = await page(agent, lab.origin + "/same-frame-shadow");
         await until(async () =>

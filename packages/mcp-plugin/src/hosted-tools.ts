@@ -18,7 +18,7 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     name: "bitwarden_browser_pair",
     title: "Pair the Chrome receiver",
     description:
-      "Creates a 120-second single-use invitation for our Chrome extension. Paste it into the receiver popup. Compare the full public fingerprint with the owner's phone page, then confirm in both places. No credentials or cryptographic session keys are returned.",
+      "Uses the six-digit confirmation to attach one Chrome receiver automatically. Enter the returned invitation in our receiver popup; no fingerprint comparison or extra owner approval is required. The window ends 120 seconds after code acceptance; retries keep the same invitation and deadline. confirmation_required means the owner must Disconnect and reconnect Bitwarden for a fresh code. Receiver reset or loss also requires a fresh code. No credentials or cryptographic session keys are returned.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -241,8 +241,11 @@ export async function executeHostedTool(
       return reply({ state: "ready", candidates });
     }
     const raw = (await port.pair(args.connection)) as unknown as Record<string, unknown>;
-    if (raw?.state === "unavailable" && exact(raw, ["state"]))
-      return reply({ state: "unavailable" });
+    if (
+      (raw?.state === "unavailable" || raw?.state === "confirmation_required") &&
+      exact(raw, ["state"])
+    )
+      return reply({ state: raw.state });
     if (
       raw?.state === "waiting_browser" &&
       exact(raw, ["state", "invitation", "expires_at_ms"]) &&

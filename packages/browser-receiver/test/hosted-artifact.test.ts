@@ -49,6 +49,9 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     expect(notices).toContain("@hpke/core");
     expect(notices).toContain("@hpke/common");
     expect(notices).toContain("@noble/hashes");
+    // And: the full private suffix matcher and its dependency retain their published MIT notices.
+    expect(notices).toContain("tldts@7.6.4 (MIT)");
+    expect(notices).toContain("tldts-core@7.6.4 (MIT)");
     for (const [name, digest] of Object.entries(receipt.resources)) {
       expect(hashBytes(new Uint8Array(await Bun.file(join(directory, name)).arrayBuffer()))).toBe(
         digest as string,
@@ -59,7 +62,8 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     expect(popup).toContain('id="enrollment-offer"');
     expect(popup).toContain('aria-live="polite"');
     expect(popup).toContain('id="invitation"');
-    expect(popup).toContain('id="confirm"');
+    expect(popup).not.toContain('id="confirm"');
+    expect(popup).toContain("six-digit confirmation");
     expect(popup).toContain("browser and the website");
     const worker = await Bun.file(join(directory, "background.js")).text();
     expect(worker).not.toContain("__gbbReceiverProof");

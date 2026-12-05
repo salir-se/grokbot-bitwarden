@@ -76,11 +76,24 @@ export interface HostedSource {
   readonly generation: string;
   readonly signing_key: string;
 }
+export interface HostedEnrollmentGrant {
+  readonly id: string;
+  readonly confirmation_id: string;
+  readonly connection: string;
+  readonly account_revision: number;
+  readonly issued_at_ms: number;
+  readonly expires_at_ms: number;
+}
+export interface HostedEnrollmentReceipt extends HostedEnrollmentGrant {
+  readonly receiver_fingerprint: string;
+  readonly accepted_at_ms: number;
+}
 export interface HostedReceiverInfo {
   readonly offer: ExtensionReceiverOffer;
   readonly fingerprint: string;
   readonly owner_confirmed: boolean;
   readonly receiver_confirmed: boolean;
+  readonly enrollment?: HostedEnrollmentReceipt;
 }
 export interface HostedOwnerContext {
   readonly channel: typeof HOSTED_CHANNEL;
@@ -235,7 +248,7 @@ export type HostedPairResult =
       readonly expires_at_ms: number;
     }
   | { readonly state: "waiting_confirmation" | "paired"; readonly fingerprint: string }
-  | { readonly state: "unavailable" };
+  | { readonly state: "unavailable" | "confirmation_required" };
 export type HostedFieldsResult =
   | { readonly state: "ready"; readonly candidates: readonly FieldDiscovery[] }
   | { readonly state: "unavailable" };
@@ -394,14 +407,88 @@ export function parseHostedSource(raw: unknown): HostedSource {
     return { generation: uuid(value.generation), signing_key: value.signing_key };
   });
 }
+export function parseHostedEnrollmentGrant(raw: unknown): HostedEnrollmentGrant {
+  return guarded(() => {
+    const value = object(raw, [
+      "id",
+      "confirmation_id",
+      "connection",
+      "account_revision",
+      "issued_at_ms",
+      "expires_at_ms",
+    ]);
+    if (
+      typeof value.confirmation_id !== "string" ||
+      !/^[A-Za-z0-9_-]{22}$/.test(value.confirmation_id)
+    )
+      refused();
+    const issued = count(value.issued_at_ms),
+      expires = count(value.expires_at_ms);
+    if (expires <= issued || expires - issued > HOSTED_INVITATION_MS) refused();
+    return {
+      id: uuid(value.id),
+      confirmation_id: value.confirmation_id,
+      connection: handle(value.connection, "c"),
+      account_revision: count(value.account_revision),
+      issued_at_ms: issued,
+      expires_at_ms: expires,
+    };
+  });
+}
+export function parseHostedEnrollmentReceipt(raw: unknown): HostedEnrollmentReceipt {
+  return guarded(() => {
+    const value = object(raw, [
+      "id",
+      "confirmation_id",
+      "connection",
+      "account_revision",
+      "issued_at_ms",
+      "expires_at_ms",
+      "receiver_fingerprint",
+      "accepted_at_ms",
+    ]);
+    const { receiver_fingerprint, accepted_at_ms, ...authority } = value;
+    const grant = parseHostedEnrollmentGrant(authority);
+    const accepted = count(accepted_at_ms);
+    if (accepted < grant.issued_at_ms || accepted >= grant.expires_at_ms) refused();
+    return {
+      ...grant,
+      receiver_fingerprint: fingerprint(receiver_fingerprint),
+      accepted_at_ms: accepted,
+    };
+  });
+}
+export function codeAuthorizedReceiver(
+  receiver: HostedReceiverInfo | null,
+  connection: string,
+  revision: number,
+): boolean {
+  try {
+    if (!receiver?.enrollment || !receiver.owner_confirmed) return false;
+    const receipt = parseHostedEnrollmentReceipt(receiver.enrollment);
+    return (
+      receipt.connection === connection &&
+      receipt.account_revision === revision &&
+      receipt.receiver_fingerprint === receiver.fingerprint &&
+      extensionReceiverFingerprint(receiver.offer) === receipt.receiver_fingerprint
+    );
+  } catch {
+    return false;
+  }
+}
 function receiver(raw: unknown): HostedReceiverInfo {
-  const value = object(raw, ["offer", "fingerprint", "owner_confirmed", "receiver_confirmed"]);
+  const keys = ["offer", "fingerprint", "owner_confirmed", "receiver_confirmed"];
+  if (raw && typeof raw === "object" && Object.hasOwn(raw, "enrollment")) keys.push("enrollment");
+  const value = object(raw, keys);
   if (extensionReceiverFingerprint(value.offer) !== value.fingerprint) refused();
   return {
     offer: parseExtensionReceiverOffer(value.offer),
     fingerprint: fingerprint(value.fingerprint),
     owner_confirmed: bool(value.owner_confirmed),
     receiver_confirmed: bool(value.receiver_confirmed),
+    ...(Object.hasOwn(value, "enrollment")
+      ? { enrollment: parseHostedEnrollmentReceipt(value.enrollment) }
+      : {}),
   };
 }
 export function parseHostedFillOutcome(raw: unknown): HostedFillOutcome {

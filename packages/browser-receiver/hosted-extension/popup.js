@@ -4,7 +4,6 @@ const feedback = document.getElementById("status");
 const title = document.getElementById("status-title");
 const description = document.getElementById("status-description");
 const reset = document.getElementById("reset");
-const confirm = document.getElementById("confirm");
 const connect = document.getElementById("connect");
 const invitation = document.getElementById("invitation");
 let busy = false;
@@ -13,7 +12,7 @@ let current = null;
 async function load(kind, extra = {}) {
   if (busy) return;
   busy = true;
-  reset.disabled = connect.disabled = confirm.disabled = true;
+  reset.disabled = connect.disabled = true;
   try {
     const result = await chrome.runtime.sendMessage({
       channel: "gbb-hosted-receiver-v1",
@@ -31,10 +30,12 @@ async function load(kind, extra = {}) {
       ],
       connecting: ["Connecting…", "Waiting for your access page to recognize this browser."],
       waiting_confirmation: [
-        "Compare the fingerprints",
-        result.receiver_confirmed
-          ? "Confirmed here. Approve this browser on your phone."
-          : "Compare all fingerprint groups with your phone, then confirm on both devices.",
+        "Finishing browser binding…",
+        "Your six-digit confirmation authorized this connection. The browser acknowledgment is automatic.",
+      ],
+      confirmation_required: [
+        "A fresh code is needed",
+        "Disconnect and reconnect Bitwarden on your access page, then give Grok Bot the new six-digit code.",
       ],
       source_locked: [
         "Browser paired",
@@ -55,8 +56,6 @@ async function load(kind, extra = {}) {
   } finally {
     busy = false;
     reset.disabled = connect.disabled = false;
-    confirm.disabled =
-      !current || current.state !== "waiting_confirmation" || current.receiver_confirmed;
   }
 }
 
@@ -65,9 +64,6 @@ document.getElementById("connect-form").addEventListener("submit", (event) => {
   const value = invitation.value.trim();
   invitation.value = "";
   void load("connect", { invitation: value });
-});
-confirm.addEventListener("click", () => {
-  if (current) void load("confirm", { fingerprint: current.fingerprint });
 });
 reset.addEventListener("click", () => {
   void load("reset");

@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { PAGE_BRAND } from "../../../packages/mcp-plugin/src/page-brand.ts";
 import { BUILD_LABEL } from "../../../packages/mcp-plugin/src/public-build.ts";
 import {
   CLI_COMMANDS,
@@ -46,6 +47,35 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
   );
 }
 
+function GrokMark() {
+  return (
+    <svg aria-hidden="true" focusable="false" viewBox={PAGE_BRAND.viewBox}>
+      <image href="/brand.png" width={PAGE_BRAND.width} height={PAGE_BRAND.height} />
+    </svg>
+  );
+}
+
+function VaultMark() {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 64 64"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="10" y="8" width="44" height="46" rx="7" />
+      <rect x="16" y="14" width="32" height="34" rx="4" />
+      <circle cx="31" cy="31" r="8" />
+      <circle cx="31" cy="31" r="3" />
+      <path d="M31 19v4m0 16v4m-12-12h4m16 0h4m-20.5-8.5 3 3m11 11 3 3m0-17-3 3m-11 11-3 3M17 54v4h7v-4m17 0v4h7v-4M54 19h3v10h-3" />
+    </svg>
+  );
+}
+
 export function InstallPage({
   buildLabel = BUILD_LABEL,
   staging = STAGING,
@@ -57,58 +87,63 @@ export function InstallPage({
       <a className="skip-link" href="#grok-bot">
         Skip to setup
       </a>
-      <nav className="masthead" aria-label="Page navigation">
-        <a className="wordmark" href={SITE_ORIGIN}>
-          <span className="brand-mark" aria-hidden="true">
-            gb.
-          </span>{" "}
-          Grokbot Bitwarden
-        </a>
-        <a href="#facts">
-          A few things to know <span aria-hidden="true">↗</span>
-        </a>
-      </nav>
-      <header className="hero">
-        <div>
-          <p className="eyebrow">A companion. A connection. Your control.</p>
-          <h1>Install Grokbot Bitwarden</h1>
+      <div className="connection-welcome">
+        <nav className="masthead" aria-label="Page navigation">
+          <a className="wordmark" href={SITE_ORIGIN} aria-label="Grok Bot and Bitwarden">
+            <span className="brand-signature" aria-hidden="true">
+              <span className="brand-mark">
+                <GrokMark />
+              </span>
+              <span className="brand-link" />
+              <span className="brand-vault">
+                <VaultMark />
+              </span>
+            </span>
+            <span>
+              Grok Bot <span className="brand-divider">/</span> Bitwarden
+            </span>
+          </a>
+          <a href="#facts">
+            A few things to know <span aria-hidden="true">↗</span>
+          </a>
+        </nav>
+        <header className="hero">
+          <p className="eyebrow">Your agent. Your vault. Your say.</p>
+          <h1>
+            Give your agent access.
+            <br />
+            Keep the decisions.
+          </h1>
           <p className="hero-copy">
-            Paste one setup prompt into Grok Bot. Let the agent configure the connector, then open
-            your own access page to unlock Bitwarden and control approvals.
+            {staging
+              ? "Let Grok Bot fill logins, passwords and TOTP codes. You approve each fill from your own device."
+              : "Paste one setup prompt into Grok Bot. Unlock Bitwarden on your own device and control approval decisions."}
           </p>
+          <figure className="connection-route" aria-label="Your access page connects to Grok Bot">
+            <div className="route-end">
+              <span className="route-node route-vault">
+                <VaultMark />
+              </span>
+              <strong>Your access page</strong>
+              <span>Unlock + approval</span>
+            </div>
+            <div className="route-link">
+              <span>{staging ? "Encrypted, approved fields" : "Connection + decisions"}</span>
+              <i aria-hidden="true" />
+            </div>
+            <div className="route-end">
+              <span className="route-node route-grok">
+                <GrokMark />
+              </span>
+              <strong>{staging ? "Grok Bot’s browser" : "Grok Bot"}</strong>
+              <span>{staging ? "Extension + filling" : "Requests + decisions"}</span>
+            </div>
+          </figure>
           <a className="button-link" href="#grok-bot">
             Get the setup prompt <span aria-hidden="true">↓</span>
           </a>
-        </div>
-        <div className="hero-visual" aria-hidden="true">
-          <svg
-            viewBox="0 0 440 300"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            focusable="false"
-          >
-            <circle cx="300" cy="150" r="126" opacity=".15" />
-            <circle cx="300" cy="150" r="107" opacity=".1" />
-            <rect x="25" y="85" width="250" height="165" rx="14" />
-            <path d="M25 118h250M120 250v20m-35 0h110" />
-            <circle cx="45" cy="102" r="2" />
-            <circle cx="58" cy="102" r="2" />
-            <circle cx="71" cy="102" r="2" />
-            <rect x="52" y="140" width="195" height="30" rx="5" />
-            <rect x="52" y="187" width="195" height="30" rx="5" />
-            <path d="M69 155h72M69 202h3m12 0h3m12 0h3m12 0h3" />
-            <rect x="315" y="35" width="87" height="170" rx="15" />
-            <path d="M344 51h29M347 189h23" />
-            <rect x="340" y="104" width="37" height="34" rx="5" />
-            <path d="M348 104V93a11 11 0 0 1 22 0v11M359 118v8" />
-            <path d="M275 176c31 0 10-53 40-53" strokeDasharray="4 9" />
-          </svg>
-          <p>Two sides. One connection.</p>
-        </div>
-      </header>
+        </header>
+      </div>
       <aside className="journey" aria-label="Setup overview">
         <p className="eyebrow">The path from here</p>
         <ol>

@@ -48,6 +48,23 @@ test("hosted tools expose request metadata without claiming native authenticatio
     fields_filled: [],
   });
 });
+test("an expired enrollment authority gives the agent a clear fresh-code result", async () => {
+  // Given: the accepted code's one-use browser enrollment window has ended.
+  const expired: HostedDeliveryPort = {
+    ...port,
+    async pair() {
+      return { state: "confirmation_required" };
+    },
+  };
+
+  // When: Grok asks to attach another receiver.
+  const result = await executeHostedTool("bitwarden_browser_pair", { connection }, expired);
+
+  // Then: the reply requests a fresh ceremony without inventing another invitation.
+  expect(result.isError).not.toBe(true);
+  expect(result.structuredContent).toEqual({ state: "confirmation_required" });
+});
+
 test("invalid inputs, missing deployment support and tainted replies fail without reflection", async () => {
   // Given: unsupported activation and a port that tries to return a plaintext value.
   const tainted = {

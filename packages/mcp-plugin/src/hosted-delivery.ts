@@ -18,10 +18,10 @@ import {
   HOSTED_DISCOVERY_MS,
   HOSTED_FIELD_MASKS,
   HOSTED_INTENT_MS,
-  HOSTED_INVITATION_MS,
   HOSTED_MAX_FRAME_BYTES,
   type HostedDeliveryPort,
   type HostedDiscoveryCandidate,
+  type HostedEnrollmentGrant,
   type HostedFieldsResult,
   type HostedFillCommand,
   type HostedFillIntent,
@@ -34,6 +34,8 @@ import {
   type HostedReceiverResult,
   type HostedSource,
   parseFieldSelection,
+  parseHostedEnrollmentGrant,
+  parseHostedEnrollmentReceipt,
   parseHostedOwnerCommand,
   parseHostedReceiverCommand,
   parseHostedReceiverResult,
@@ -45,6 +47,7 @@ export interface HostedDeliveryHooks {
   owner(
     socket: PairingSocket,
   ): { connection: string; accountRevision: number; bound: boolean; unlocked: boolean } | null;
+  enrollment?(connection: string): HostedEnrollmentGrant | null;
   connection(connection: string): { accountRevision: number; bound: boolean } | null;
   owners(connection: string): PairingSocket[];
   createRequest(
@@ -83,7 +86,13 @@ interface RecordState {
   version: 1;
   connection: string;
   revision: number;
-  invitation: { hash: string; expiresAt: number } | null;
+  invitation: {
+    hash: string;
+    expiresAt: number;
+    raw?: string;
+    grant?: HostedEnrollmentGrant;
+  } | null;
+  spentEnrollmentId: string | null;
   receiver: Receiver | null;
   source: Source | null;
   retiredSources: string[];
@@ -139,6 +148,32 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
   readonly #discovery = new Map<string, PendingDiscovery>();
   readonly #retiredRecords = new WeakSet<RecordState>();
   readonly #retiring = new Set<string>();
+  readonly #enrollmentQueue = new Map<string, Promise<unknown>>();
+
+  async #serializeEnrollment<T>(connection: string, action: () => Promise<T>): Promise<T> {
+    const prior = this.#enrollmentQueue.get(connection) ?? Promise.resolve();
+    const next = prior.catch(() => {}).then(action);
+    this.#enrollmentQueue.set(connection, next);
+    try {
+      return await next;
+    } finally {
+      if (this.#enrollmentQueue.get(connection) === next) this.#enrollmentQueue.delete(connection);
+    }
+  }
+  #grant(record: RecordState): HostedEnrollmentGrant | null {
+    try {
+      const grant = parseHostedEnrollmentGrant(this.hooks.enrollment?.(record.connection));
+      return grant.connection === record.connection &&
+        grant.account_revision === record.revision &&
+        grant.issued_at_ms <= this.now() &&
+        this.now() < grant.expires_at_ms &&
+        grant.id !== record.spentEnrollmentId
+        ? grant
+        : null;
+    } catch {
+      return null;
+    }
+  }
 
   constructor(
     private readonly runtime: PairingRuntime,
@@ -314,6 +349,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
             connection,
             revision: current.accountRevision,
             invitation: null,
+            spentEnrollmentId: null,
             receiver: null,
             source: null,
             retiredSources: [],
@@ -350,7 +386,10 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       !Array.isArray(raw.discoveries) ||
       !Array.isArray(raw.retiredSources) ||
       raw.retiredSources.length > 128 ||
-      !raw.retiredSources.every(isCanonicalUuid)
+      !raw.retiredSources.every(isCanonicalUuid) ||
+      (raw.spentEnrollmentId !== undefined &&
+        raw.spentEnrollmentId !== null &&
+        !isCanonicalUuid(raw.spentEnrollmentId))
     )
       throw new Error("HOSTED_STATE_REFUSED");
     const record: RecordState = {
@@ -358,6 +397,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       connection,
       revision: raw.revision,
       invitation: null,
+      spentEnrollmentId: raw.spentEnrollmentId ?? null,
       receiver: null,
       source: null,
       retiredSources: [...raw.retiredSources],
@@ -378,6 +418,21 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       )
         throw new Error("HOSTED_STATE_REFUSED");
       record.invitation = { hash: raw.invitation.hash, expiresAt: raw.invitation.expiresAt };
+      if (raw.invitation.grant !== undefined) {
+        const grant = parseHostedEnrollmentGrant(raw.invitation.grant);
+        if (
+          typeof raw.invitation.raw !== "string" ||
+          !/^e\.[a-z0-9]{22}\.[A-Za-z0-9_-]{22}$/.test(raw.invitation.raw) ||
+          raw.invitation.raw.split(".")[1] !== connection.slice(2) ||
+          hashBytes(new TextEncoder().encode(raw.invitation.raw)) !== raw.invitation.hash ||
+          grant.connection !== connection ||
+          grant.account_revision !== record.revision ||
+          grant.expires_at_ms !== raw.invitation.expiresAt ||
+          grant.id === record.spentEnrollmentId
+        )
+          throw new Error("HOSTED_STATE_REFUSED");
+        record.invitation = { ...record.invitation, grant, raw: raw.invitation.raw };
+      }
     }
     if (raw.receiver !== null) {
       if (
@@ -396,7 +451,19 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         owner_confirmed: raw.receiver.owner_confirmed,
         receiver_confirmed: raw.receiver.receiver_confirmed,
         socketId: raw.receiver.socketId,
+        ...(raw.receiver.enrollment === undefined
+          ? {}
+          : { enrollment: parseHostedEnrollmentReceipt(raw.receiver.enrollment) }),
       };
+      if (
+        record.receiver.enrollment &&
+        (record.receiver.enrollment.connection !== connection ||
+          record.receiver.enrollment.account_revision !== record.revision ||
+          record.receiver.enrollment.receiver_fingerprint !== record.receiver.fingerprint ||
+          record.receiver.enrollment.id !== record.spentEnrollmentId ||
+          !record.receiver.owner_confirmed)
+      )
+        throw new Error("HOSTED_STATE_REFUSED");
     }
     if (raw.source !== null) {
       if (!object(raw.source) || !isCanonicalUuid(raw.source.socketId))
@@ -474,6 +541,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           fingerprint: record.receiver.fingerprint,
           owner_confirmed: record.receiver.owner_confirmed,
           receiver_confirmed: record.receiver.receiver_confirmed,
+          ...(record.receiver.enrollment ? { enrollment: record.receiver.enrollment } : {}),
         }
       : null;
     const source = this.#sourceSocket(record) ? record.source!.value : null;
@@ -595,31 +663,136 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
 
   async pair(connection: string): Promise<HostedPairResult> {
     try {
-      const record = await this.#record(connection);
-      if (!record || !this.#valid(record)) return { state: "unavailable" };
-      if (record.receiver)
-        return {
-          state: this.#paired(record) ? "paired" : "waiting_confirmation",
-          fingerprint: record.receiver.fingerprint,
-        };
-      const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
-      const nonce = Array.from(this.random(22), (value) => alphabet[value % alphabet.length]).join(
-        "",
-      );
-      if (nonce.length !== 22) return { state: "unavailable" };
-      const invitation = `e.${connection.slice(2)}.${nonce}`;
-      const expiry = this.now() + HOSTED_INVITATION_MS;
-      record.invitation = {
-        hash: hashBytes(new TextEncoder().encode(invitation)),
-        expiresAt: expiry,
-      };
-      await this.#save(record);
-      return this.#valid(record) && record.invitation?.expiresAt === expiry
-        ? { state: "waiting_browser", invitation, expires_at_ms: expiry }
-        : { state: "unavailable" };
+      return await this.#serializeEnrollment(connection, async (): Promise<HostedPairResult> => {
+        const record = await this.#record(connection);
+        if (!record || !this.#valid(record)) return { state: "unavailable" };
+        if (record.receiver)
+          return {
+            state: this.#paired(record) ? "paired" : "waiting_confirmation",
+            fingerprint: record.receiver.fingerprint,
+          };
+        const grant = this.#grant(record);
+        if (!grant) return { state: "confirmation_required" };
+        if (!record.invitation?.grant || record.invitation.grant.id !== grant.id) {
+          const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+          const nonce = Array.from(
+            this.random(22),
+            (value) => alphabet[value % alphabet.length],
+          ).join("");
+          if (nonce.length !== 22) return { state: "unavailable" };
+          const raw = `e.${connection.slice(2)}.${nonce}`;
+          record.invitation = {
+            hash: hashBytes(new TextEncoder().encode(raw)),
+            raw,
+            grant,
+            expiresAt: grant.expires_at_ms,
+          };
+        }
+        const invitation = record.invitation;
+        await this.#save(record);
+        return this.#valid(record) &&
+          this.#grant(record)?.id === grant.id &&
+          record.invitation === invitation &&
+          invitation.raw
+          ? {
+              state: "waiting_browser",
+              invitation: invitation.raw,
+              expires_at_ms: invitation.expiresAt,
+            }
+          : { state: "unavailable" };
+      });
     } catch {
       return { state: "unavailable" };
     }
+  }
+  async #enrollReceiver(
+    socket: PairingSocket,
+    command: { invitation: string; offer: unknown },
+  ): Promise<void> {
+    const connection = "c." + command.invitation.split(".")[1];
+    await this.#serializeEnrollment(connection, async () => {
+      const attachment = this.#attachment(socket);
+      if (
+        socket.readyState !== 1 ||
+        attachment?.role !== "hosted-receiver-pending" ||
+        !integer(attachment.expiresAt) ||
+        this.now() >= attachment.expiresAt
+      )
+        throw new Error("RECEIVER_REFUSED");
+      const record = await this.#record(connection);
+      const invitation = record?.invitation;
+      const grant = record ? this.#grant(record) : null;
+      if (
+        !record ||
+        !this.#valid(record) ||
+        socket.readyState !== 1 ||
+        this.now() >= attachment.expiresAt ||
+        record.receiver ||
+        !invitation?.grant ||
+        !grant ||
+        invitation.grant.id !== grant.id ||
+        this.now() >= invitation.expiresAt ||
+        invitation.hash !== hashBytes(new TextEncoder().encode(command.invitation))
+      )
+        throw new Error("RECEIVER_REFUSED");
+      const offer = parseExtensionReceiverOffer(command.offer);
+      const fingerprint = extensionReceiverFingerprint(offer);
+      const enrollment = parseHostedEnrollmentReceipt({
+        ...grant,
+        receiver_fingerprint: fingerprint,
+        accepted_at_ms: this.now(),
+      });
+      // Spend the one-code authority durably before any recipient can become pinned.
+      record.spentEnrollmentId = grant.id;
+      record.invitation = null;
+      await this.#save(record);
+      if (
+        !this.#valid(record) ||
+        record.revision !== grant.account_revision ||
+        socket.readyState !== 1 ||
+        this.now() >= grant.expires_at_ms ||
+        this.hooks.enrollment?.(connection)?.id !== grant.id
+      )
+        throw new Error("RECEIVER_REFUSED");
+      const socketId = crypto.randomUUID();
+      record.retiredSources = [];
+      const receiver: Receiver = {
+        offer,
+        fingerprint,
+        owner_confirmed: true,
+        receiver_confirmed: false,
+        enrollment,
+        socketId,
+      };
+      // Commit the candidate without making it visible to live-socket authority checks yet.
+      await this.#save({ ...record, receiver });
+      if (this.#retiredRecords.has(record)) {
+        await this.runtime.storage.delete(key(connection));
+        throw new Error("HOSTED_STATE_RETIRED");
+      }
+      if (
+        !this.#valid(record) ||
+        record.revision !== grant.account_revision ||
+        record.spentEnrollmentId !== grant.id ||
+        record.receiver ||
+        socket.readyState !== 1 ||
+        this.now() >= grant.expires_at_ms ||
+        this.hooks.enrollment?.(connection)?.id !== grant.id
+      ) {
+        // A reset or socket loss may have overtaken the candidate write. Preserve the latest state.
+        await this.#save(record);
+        throw new Error("RECEIVER_REFUSED");
+      }
+      record.receiver = receiver;
+      socket.serializeAttachment({
+        role: "hosted-receiver",
+        connection,
+        accountRevision: record.revision,
+        receiverEpoch: offer.receiver_epoch,
+        socketId,
+      });
+      this.#contexts(record);
+    });
   }
   async receiverMessage(socket: PairingSocket, raw: unknown): Promise<void> {
     try {
@@ -632,48 +805,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       const attachment = this.#attachment(socket);
       if (socket.readyState !== 1 || !this.ownsSocket(socket)) return;
       if (command.kind === "receiver.hello") {
-        if (
-          attachment.role !== "hosted-receiver-pending" ||
-          !integer(attachment.expiresAt) ||
-          this.now() >= attachment.expiresAt
-        )
-          throw new Error("RECEIVER_REFUSED");
-        const connection = "c." + command.invitation.split(".")[1];
-        const record = await this.#record(connection);
-        const invitation = record?.invitation;
-        if (
-          !record ||
-          !this.#valid(record) ||
-          record.receiver ||
-          !invitation ||
-          this.now() >= invitation.expiresAt ||
-          invitation.hash !== hashBytes(new TextEncoder().encode(command.invitation))
-        )
-          throw new Error("RECEIVER_REFUSED");
-        const offer = parseExtensionReceiverOffer(command.offer);
-        const socketId = crypto.randomUUID();
-        record.invitation = null;
-        record.retiredSources = [];
-        record.receiver = {
-          offer,
-          fingerprint: extensionReceiverFingerprint(offer),
-          owner_confirmed: false,
-          receiver_confirmed: false,
-          socketId,
-        };
-        socket.serializeAttachment({
-          role: "hosted-receiver",
-          connection,
-          accountRevision: record.revision,
-          receiverEpoch: offer.receiver_epoch,
-          socketId,
-        });
-        await this.#save(record);
-        if (!this.#valid(record) || this.#receiver(record) !== socket) {
-          await this.#sync(record);
-          return;
-        }
-        this.#contexts(record);
+        await this.#enrollReceiver(socket, command);
         return;
       }
       if (

@@ -60,6 +60,8 @@ const relay: {
   /** The masked label the room was given, or null before the first unlock report. */
   account: string | null;
   challenge: { id: string; code: string | null; expiresAt: number } | null;
+  deferDisconnect: boolean;
+  completeDisconnect(): void;
   /** Sends the current state message to every open copy, as the real room broadcasts. */
   broadcastState(): void;
 } = {
@@ -72,6 +74,8 @@ const relay: {
   state: "opened",
   account: null,
   challenge: null,
+  deferDisconnect: false,
+  completeDisconnect: () => {},
   broadcastState: () => {},
 };
 
@@ -126,6 +130,8 @@ let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
  */
 function startPageServer(): ReturnType<typeof Bun.serve> {
   let active: ReturnType<typeof Bun.serve>;
+  // The stand-in keeps unlock reports scoped to each real socket, like the room.
+  const unlockedSockets = new Set<object>();
   /** The fresh state message the real room sends on join and answers every poll with. */
   const stateMessage = () => ({
     type: "state",
@@ -153,6 +159,14 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
   relay.broadcastState = () => {
     const message = JSON.stringify(stateMessage());
     for (const socket of relay.sockets) socket.send(message);
+  };
+  relay.completeDisconnect = () => {
+    unlockedSockets.clear();
+    relay.accountRevision += 1;
+    relay.state = "opened";
+    relay.account = null;
+    relay.challenge = null;
+    relay.broadcastState();
   };
   active = Bun.serve({
     port: 0,
@@ -225,6 +239,7 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         if (parsed.type === "poll") {
           ws.send(JSON.stringify(stateMessage()));
         } else if (parsed.type === "unlocked") {
+          unlockedSockets.add(ws);
           relay.state =
             relay.state === "suspended"
               ? "active"
@@ -242,12 +257,10 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
           };
           relay.broadcastState();
         } else if (parsed.type === "account.disconnect") {
-          relay.accountRevision += 1;
-          relay.state = "opened";
-          relay.account = null;
-          relay.challenge = null;
-          relay.broadcastState();
+          if (!relay.deferDisconnect) relay.completeDisconnect();
         } else if (parsed.type === "lock") {
+          unlockedSockets.delete(ws);
+          if (unlockedSockets.size > 0) return relay.broadcastState();
           if (relay.state === "unlocked" || relay.state === "awaiting_confirmation") {
             relay.state = "opened";
           } else if (relay.state === "active") {
@@ -257,8 +270,9 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         }
       },
       close(ws) {
+        unlockedSockets.delete(ws);
         relay.sockets = relay.sockets.filter((socket) => socket !== ws);
-        if (relay.sockets.length === 0) {
+        if (unlockedSockets.size === 0) {
           if (relay.state === "active") relay.state = "suspended";
           else if (relay.state === "unlocked" || relay.state === "awaiting_confirmation")
             relay.state = "opened";
@@ -627,11 +641,12 @@ describe("the access page in the pinned browser", () => {
         // When: another copy reports connected metadata without unlocking this browser.
         relay.state = "active";
         relay.broadcastState();
-        await Bun.sleep(20);
-        expect(await visible("unlock-form")).toBe(true);
-        expect(await visible("approvals")).toBe(false);
+        await waitFor("the shared connected card", () => visible("disconnect"), 5000);
+        expect(await visible("unlock-form")).toBe(false);
+        expect(await visible("approvals")).toBe(true);
         relay.state = "opened";
         relay.broadcastState();
+        await waitFor("the unconnected card", () => visible("unlock-form"), 5000);
 
         for (let cycle = 0; cycle < 2; cycle += 1) {
           const bindCount = relay.messages.filter(
@@ -961,6 +976,162 @@ describe("the access page in the pinned browser", () => {
     60_000,
   );
 });
+
+test.skipIf(!CHROMIUM)(
+  "two real tabs share Connected and global Disconnect without giving the passive tab vault custody",
+  async () => {
+    // Given: actual app assets and controller crypto run in two Chrome tabs; a
+    // loopback stand-in supplies room broadcasts and synthetic Bitwarden responses.
+    const active = await ensureBrowser();
+    relay.state = "opened";
+    relay.account = null;
+    relay.challenge = null;
+    relay.tokenReply = await tokenResponseFor("copy-synthetic-master", "copy@example.invalid");
+    const targets: string[] = [];
+    const instrument = `${COLLECTORS_SOURCE}
+      window.__custody = {vaultRequests:0,workers:0,unlockReports:0};
+      const originalFetch = window.fetch;
+      window.fetch = function(input, init) {
+        const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+        if(path.startsWith('/vault/')) window.__custody.vaultRequests++;
+        return originalFetch.call(this,input,init);
+      };
+      window.Worker = new Proxy(window.Worker,{construct(target,args){window.__custody.workers++;return Reflect.construct(target,args);}});
+      const originalSend = WebSocket.prototype.send;
+      WebSocket.prototype.send = function(data) {
+        try { if(JSON.parse(data).type === 'unlocked') window.__custody.unlockReports++; } catch {}
+        return originalSend.call(this,data);
+      };
+    `;
+    const open = async () => {
+      const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
+      targets.push(targetId);
+      const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
+      await active.call("Page.enable", {}, sessionId);
+      await active.call("Page.addScriptToEvaluateOnNewDocument", { source: instrument }, sessionId);
+      await active.call(
+        "Page.navigate",
+        { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
+        sessionId,
+      );
+      const evaluate = async (expression: string) =>
+        (
+          await active.call(
+            "Runtime.evaluate",
+            { expression, returnByValue: true, awaitPromise: true },
+            sessionId,
+          )
+        ).result.value;
+      await waitFor(
+        "copy transport connected",
+        () => evaluate("document.getElementById('connection')?.textContent==='Connected'"),
+        5000,
+      );
+      return evaluate;
+    };
+    const connected = (evaluate: Awaited<ReturnType<typeof open>>) =>
+      evaluate(`document.getElementById('unlock-heading').textContent==='Bitwarden connected' &&
+        document.getElementById('unlock-form').hidden && !document.getElementById('disconnect').hidden`);
+    const login = (evaluate: Awaited<ReturnType<typeof open>>) =>
+      evaluate(`!document.getElementById('unlock-form').hidden &&
+        document.getElementById('disconnect').hidden && document.getElementById('approvals').hidden`);
+    try {
+      const source = await open();
+      const passive = await open();
+      for (const disconnectFrom of [passive, source]) {
+        // When: only the source tab signs in and the room broadcasts its unlock.
+        await source(`document.getElementById('unlock-email').value='copy@example.invalid';
+          document.getElementById('unlock-password').value='copy-synthetic-master';
+          document.getElementById('unlock-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));`);
+        await waitFor(
+          "both copies connected",
+          async () => (await connected(source)) && (await connected(passive)),
+          5000,
+        );
+        relay.state = "active";
+        relay.broadcastState();
+        await waitFor(
+          "both bound copies connected",
+          async () => (await connected(source)) && (await connected(passive)),
+          5000,
+        );
+
+        // Then: shared status never derives keys, authenticates or announces an
+        // unlock in the passive tab; its message explicitly states local custody.
+        expect(await passive("window.__custody")).toEqual({
+          vaultRequests: 0,
+          workers: 0,
+          unlockReports: 0,
+        });
+        expect(
+          await passive(
+            "document.getElementById('unlock-status').textContent.includes('This page holds no vault keys.')",
+          ),
+        ).toBe(true);
+        expect(
+          await source(
+            "window.__custody.vaultRequests>=3 && window.__custody.workers>0 && window.__custody.unlockReports>0",
+          ),
+        ).toBe(true);
+
+        // And: backgrounding the passive tab withdraws only its own authority.
+        const messagesBeforeHide = relay.messages.length;
+        await passive(
+          "window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));",
+        );
+        await waitFor(
+          "passive lock handled",
+          async () =>
+            relay.messages
+              .slice(messagesBeforeHide)
+              .some((message) => JSON.parse(message).type === "lock") &&
+            (await connected(source)) &&
+            (await connected(passive)),
+          5000,
+        );
+        expect(relay.state).toBe("active");
+
+        // When: either tab disconnects while an old active snapshot is still in flight.
+        relay.deferDisconnect = true;
+        expect(
+          await disconnectFrom(
+            "document.getElementById('disconnect').click();!document.getElementById('unlock-form').hidden && document.getElementById('disconnect').hidden",
+          ),
+        ).toBe(true);
+        relay.broadcastState();
+        await Bun.sleep(100);
+        expect(await login(disconnectFrom)).toBe(true);
+        relay.completeDisconnect();
+        relay.deferDisconnect = false;
+
+        // Then: the revision reset returns both tabs to login, without unlock echoes.
+        await waitFor(
+          "both copies reset",
+          async () => (await login(source)) && (await login(passive)),
+          5000,
+        );
+        expect(await passive("window.__custody")).toEqual({
+          vaultRequests: 0,
+          workers: 0,
+          unlockReports: 0,
+        });
+      }
+      for (const evaluate of [source, passive]) {
+        expect(
+          await evaluate(
+            "({errors:window.__pageErrors,rejections:window.__unhandledRejections,violations:window.__cspViolations})",
+          ),
+        ).toEqual({ errors: [], rejections: [], violations: [] });
+      }
+    } finally {
+      relay.deferDisconnect = false;
+      relay.tokenReply = null;
+      relay.state = "opened";
+      for (const targetId of targets) await active.call("Target.closeTarget", { targetId });
+    }
+  },
+  30_000,
+);
 
 test.skipIf(!CHROMIUM)(
   "phone confirmation survives pagehide, foreground and a real reload without retaining vault access",

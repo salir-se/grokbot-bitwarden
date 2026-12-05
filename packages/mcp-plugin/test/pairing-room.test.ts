@@ -892,6 +892,7 @@ describe("anonymous access page sessions", () => {
         connectionHandle: "",
         accountLabel: "",
         accountRevision: 0,
+        enrollmentGrant: null,
         confirmationCodeHash: "",
         confirmationId: "",
         confirmationExpiresAt: 0,
@@ -1068,5 +1069,32 @@ describe("access page routes in the Worker", () => {
     expect(rejected.status).toBe(405);
     expect(bare.status).toBe(404);
     expect(script.status).toBe(200);
+  });
+
+  test("the routed access-page logo is public and read-only under the existing security policy", async () => {
+    // Given: a Worker with its real room handler, before any browser has paired.
+    const h = harness();
+    const env = namespace(h.room);
+    const logoUrl = `${PAIRING_ORIGIN}/pair/brand.png`;
+
+    // When: a browser requests the logo through the public Worker route.
+    const logo = await mcpWorker.fetch(new Request(logoUrl), env);
+    const post = await mcpWorker.fetch(new Request(logoUrl, { method: "POST" }), env);
+    const query = await mcpWorker.fetch(new Request(`${logoUrl}?other=1`), env);
+
+    // Then: it receives the unchanged supplied image, without broader asset or write access.
+    expect(logo.status).toBe(200);
+    expect(logo.headers.get("content-type")).toBe("image/png");
+    expect(logo.headers.get("content-security-policy")).toContain("img-src 'self'");
+    expect(logo.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Bun.CryptoHasher("sha256").update(await logo.arrayBuffer()).digest("hex")).toBe(
+      "54439f0ca38e052aab3e8e85280e1bdfe6c820e8a625897400d4d347bf39d017",
+    );
+    expect(post.status).toBe(405);
+    expect(post.headers.get("allow")).toBe("GET");
+    expect(query.status).toBe(400);
+    expect(
+      (await mcpWorker.fetch(new Request(`${PAIRING_ORIGIN}/pair/other.png`), env)).status,
+    ).toBe(404);
   });
 });

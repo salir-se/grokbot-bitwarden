@@ -716,7 +716,7 @@ function buildPairingGuide(
         "The page address is a secret between the connector and the user. Do not publish it, quote it back in chat, or ask the user to paste it.",
         "The owner unlocks Bitwarden on the page itself, with their master password; the keys stay in that browser. Opening the page alone does not finish pairing.",
         `Keep the connection handle ${attempt.connection} from this reply; you need it to confirm and check this connection.`,
-        "Once the user has unlocked Bitwarden on the page and pressed Approve, the page shows a six-digit code. Ask the user to read that code to you, then call bitwarden_pairing_confirm with this connection handle and that code. The page shows it as two groups of three digits with a dash; pass it with or without the dash. The binding succeeds only when you confirm the same fresh code the page shows.",
+        "After the user unlocks Bitwarden, the page shows a six-digit code. Ask for that code, then call bitwarden_pairing_confirm with this connection handle and the code. The page shows two groups of three digits with a dash; pass it with or without the dash. The binding succeeds only when you confirm the same fresh code the page shows.",
         "You may call bitwarden_pairing_status with the connection handle at any time to read the session state. Never guess a code: every refused confirmation looks the same, and wrong attempts use up the small limit.",
       ]
     : [
@@ -727,7 +727,7 @@ function buildPairingGuide(
 
   if (hostedFillAvailable)
     steps.push(
-      "After confirming the six-digit connection code, use bitwarden_browser_pair to pair our unpacked Chrome receiver. Compare the full fingerprint with the owner's access page and confirm both sides. Use bitwarden_browser_fields for temporary field handles and bitwarden_browser_fill for fresh owner-approved encrypted login, password or TOTP input. Legacy approval decisions alone do not release credentials. Never read or repeat filled values into chat; filled does not mean signed in.",
+      "After confirming the six-digit code, immediately call bitwarden_browser_pair and enter its invitation in our installed Chrome receiver. That one code authorizes automatic key binding; no fingerprint comparison or extra owner approval is required. The enrollment window ends 120 seconds after code acceptance, and retries do not extend it. confirmation_required or a receiver reset/loss requires Disconnect and reconnect on the owner page for a fresh code. Use bitwarden_browser_fields for temporary field handles and bitwarden_browser_fill for fresh owner-approved encrypted login, password or TOTP input. Legacy approval decisions alone do not release credentials. Never read or repeat filled values into chat; filled does not mean signed in.",
     );
   const payload = {
     track: MCP_PLUGIN_TRACK,

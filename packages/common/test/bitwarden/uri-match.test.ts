@@ -1,0 +1,103 @@
+import { describe, expect, test } from "bun:test";
+
+import { type BitwardenUriRule, matchesBitwardenUri } from "../../src/bitwarden/index.ts";
+
+describe("saved Bitwarden URI policies with an origin-only target", () => {
+  test("uses the companion's Base domain default and supports saved web schemes and bare hosts", () => {
+    // Given: saved Docker URIs whose scheme, path and subdomain differ from the actual HTTPS target.
+    const saved = [
+      "https://hub.docker.com/account/signup-with-github",
+      "http://hub.docker.com/signup",
+      "hub.docker.com/signup",
+    ];
+
+    // When: Default or explicit Base domain is evaluated.
+    // Then: the same registrable domain qualifies without changing the destination origin.
+    for (const uri of saved) {
+      for (const match of [null, 0] as const)
+        expect(matchesBitwardenUri("https://login.docker.com", { uri, match })).toBe(true);
+    }
+  });
+
+  test("honors Host including nondefault ports and Never without an exact-origin bypass", () => {
+    // Given: an explicit Host policy and an explicit Never policy.
+    const host: BitwardenUriRule = { uri: "http://login.docker.com:8443/path", match: 1 };
+
+    // When: the target has a different scheme, hostname or port.
+    // Then: only the same hostname and port qualifies; Never always refuses that URI.
+    expect(matchesBitwardenUri("https://login.docker.com:8443", host)).toBe(true);
+    expect(matchesBitwardenUri("https://hub.docker.com:8443", host)).toBe(false);
+    expect(matchesBitwardenUri("https://login.docker.com", host)).toBe(false);
+    expect(
+      matchesBitwardenUri("https://login.docker.com", {
+        uri: "http://login.docker.com:80",
+        match: 1,
+      }),
+    ).toBe(true);
+    expect(
+      matchesBitwardenUri("https://login.docker.com", {
+        uri: "https://login.docker.com",
+        match: 5,
+      }),
+    ).toBe(false);
+  });
+
+  test("refuses path-dependent and malformed policies even on the identical origin", () => {
+    // Given: only the browser's canonical origin, with no attested current path.
+    const modes: unknown[] = [2, 3, 4, -1, 6, "0", [], [0], {}, true, 0.5];
+
+    // When: path-dependent or malformed matching rules are supplied.
+    // Then: they cannot fall back to domain or exact-origin matching.
+    for (const match of modes)
+      expect(
+        matchesBitwardenUri("https://docker.com", {
+          uri: "https://docker.com",
+          match,
+        } as BitwardenUriRule),
+      ).toBe(false);
+  });
+
+  test("refuses phishing hosts, independent tenants, unsafe saved URIs and noncanonical destinations", () => {
+    // Given: plausible-looking domain suffixes and malformed saved addresses.
+    const saved = [
+      "https://docker.com.attacker.com",
+      "https://notdocker.com",
+      "https://docker.com@attacker.com",
+      "https://owner@docker.com",
+      "https://docker.com\\attacker.com",
+      "https://docker.com.//login",
+      "https://docker.com\n",
+      "ftp://docker.com",
+      "androidapp://docker.com",
+      "//docker.com",
+      "https://docker.com:0",
+      "https://127.0.0.1",
+      "https://localhost",
+      "",
+    ];
+
+    // When: URI rules are evaluated for the verified Docker origin.
+    // Then: none of these addresses qualifies or infers a URI from a name.
+    for (const uri of saved)
+      expect(matchesBitwardenUri("https://docker.com", { uri, match: 0 })).toBe(false);
+    expect(
+      matchesBitwardenUri("https://alice.blogspot.com", {
+        uri: "https://bob.blogspot.com",
+        match: 0,
+      }),
+    ).toBe(false);
+    expect(
+      matchesBitwardenUri("https://login.xn--mnchen-3ya.de", {
+        uri: "https://münchen.de",
+        match: null,
+      }),
+    ).toBe(true);
+    for (const target of [
+      "http://docker.com",
+      "https://docker.com/path",
+      "https://DOCKER.com",
+      "https://docker.com:443",
+    ])
+      expect(matchesBitwardenUri(target, { uri: "https://docker.com", match: 0 })).toBe(false);
+  });
+});

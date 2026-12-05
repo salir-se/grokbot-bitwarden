@@ -240,19 +240,26 @@ describe("the unlock form view", () => {
     }
   });
 
-  test("a connected room cannot expose controls in a locally locked browser", () => {
-    // Given: another copy connected the room but this browser holds no vault keys.
-    const view = unlockFormView("active", {
-      phase: "idle",
-      message: null,
-      errorCode: null,
-      secondFactor: null,
-      account: null,
-    });
-    // Then: this browser still offers login, never Disconnect or access controls.
-    expect(view.showForm).toBe(true);
-    expect(view.showDisconnect).toBe(false);
-  });
+  test.each(["unlocked", "awaiting_confirmation", "active"] as const)(
+    "%s shows shared connection status without claiming local vault custody",
+    (state) => {
+      // Given: another copy connected the room but this browser holds no vault keys.
+      const view = unlockFormView(state, {
+        phase: "idle",
+        message: null,
+        errorCode: null,
+        secondFactor: null,
+        account: null,
+      });
+      // When: this copy renders the authoritative shared connection.
+      // Then: it offers global Disconnect and states that its own vault is still locked.
+      expect(view.showForm).toBe(false);
+      expect(view.showDisconnect).toBe(true);
+      expect(view.message).toBe(
+        "Bitwarden is connected through another open access page. This page holds no vault keys.",
+      );
+    },
+  );
 
   test("a second-factor or new-device phase shows only the code row with its label", () => {
     // Given: the two code-collecting phases in an opened room
@@ -296,6 +303,66 @@ describe("the unlock form view", () => {
 });
 
 describe("the unlock form wiring", () => {
+  test("a passive copy mirrors Connected and global Disconnect without receiving keys", async () => {
+    // Given: two copies of one connection, with only the first locally unlocked.
+    const source = await harness();
+    const passive = await harness();
+    await source.submit();
+    source.deliverRoomState("active");
+    passive.deliverRoomState("active");
+
+    // When: the passive copy renders and later backgrounds without unlocking locally.
+    expect(passive.element("unlock-heading").textContent).toBe("Bitwarden connected");
+    expect(passive.element("unlock-form").hidden).toBe(true);
+    expect(passive.element("disconnect").hidden).toBe(false);
+    passive.element("unlock-form").dispatch("pagehide", {});
+
+    // Then: both show the shared connection while custody stays solely with the real local source.
+    expect(passive.controller.status.phase).toBe("locked");
+    expect(passive.controller.status.account).toBeNull();
+    expect(passive.unlockedLabels).toEqual([]);
+    expect(passive.element("disconnect").hidden).toBe(false);
+    expect(passive.element("unlock-status").textContent).toContain("another open access page");
+    expect(source.controller.status.phase).toBe("unlocked");
+    expect(source.unlockedLabels.length).toBe(1);
+
+    // When: Disconnect is selected from the passive copy and the revision reset reaches both.
+    passive.element("disconnect").dispatch("click", {});
+    expect(passive.element("unlock-form").hidden).toBe(false);
+    passive.deliverRoomState("active");
+    expect(passive.element("disconnect").hidden).toBe(true);
+    source.deliverReset();
+    passive.deliverReset();
+    source.deliverRoomState("opened");
+    passive.deliverRoomState("opened");
+
+    // Then: both return to login, without the passive copy ever announcing a local unlock.
+    expect(source.controller.status.phase).toBe("locked");
+    expect(source.element("unlock-form").hidden).toBe(false);
+    expect(passive.element("unlock-form").hidden).toBe(false);
+    expect(passive.disconnectedCount.value).toBe(1);
+    expect(passive.unlockedLabels).toEqual([]);
+  });
+
+  test("a shared source becoming connected cancels this copy's unfinished login", async () => {
+    // Given: this copy has a pending local sign-in and typed values.
+    const h = await harness();
+    h.element("unlock-password").value = PASSWORD;
+    h.element("unlock-code").value = "123456";
+    const pending = h.controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+
+    // When: the room reports that another copy already connected the vault.
+    h.deliverRoomState("active");
+    await pending;
+
+    // Then: no hidden authentication or stale field value can establish local custody.
+    expect(h.controller.status.phase).toBe("locked");
+    expect(h.unlockedLabels).toEqual([]);
+    expect(h.element("unlock-password").value === "").toBe(true);
+    expect(h.element("unlock-code").value === "").toBe(true);
+    expect(h.element("disconnect").hidden).toBe(false);
+  });
+
   test("local unlock shows Disconnect and access controls before the room replies; disconnect returns to login", async () => {
     // Given: the login card has no unlocked vault and the room will delay its reply.
     const h = await harness({ echoRoomState: false });
@@ -423,6 +490,11 @@ describe("the unlock form wiring", () => {
 
     // Then: the room was told once and the controller reports locked
     expect(h.lockedCount.value).toBe(1);
+    expect(h.controller.status.phase).toBe("locked");
+
+    // And: the shared card returns to login when the room reports no remaining source
+    h.deliverRoomState("suspended");
+    expect(h.element("unlock-form").hidden).toBe(false);
     expect(h.element("unlock-status").textContent).toContain("locked");
   });
 });

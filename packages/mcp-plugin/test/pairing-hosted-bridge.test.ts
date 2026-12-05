@@ -113,7 +113,7 @@ function harness(hosted = true) {
     const response = await request(path, { headers: { upgrade: "websocket", ...headers } });
     return { response, socket: opened as Socket | null };
   };
-  const owner = async () => {
+  const owner = async (finishBinding = true) => {
     const bootstrap = await request("/pair/bootstrap", { method: "POST" });
     const attempt = (await bootstrap.json()) as { pageUrl: string; connection: string };
     const claim = await room.handle(new Request(attempt.pageUrl));
@@ -123,15 +123,25 @@ function harness(hosted = true) {
     if (response.status !== 101 || !socket) throw new Error("FIXTURE_OWNER_UNAVAILABLE");
     await send(socket, { type: "unlocked", account: { label: "Owner" } });
     await send(socket, { type: "bind" });
-    const code = socket.last("state")?.challenge?.code;
-    const confirm = await request("/pair/internal/confirm", {
-      method: "POST",
-      headers: { [PAIRING_INTERNAL_HEADER]: "worker", "content-type": "application/json" },
-      body: JSON.stringify({ connection: attempt.connection, code }),
-    });
-    if (((await confirm.json()) as { bound: boolean }).bound !== true)
-      throw new Error("FIXTURE_BIND_UNAVAILABLE");
-    return { socket, path, cookie, connection: attempt.connection };
+    const challenge = socket.last("state")?.challenge;
+    const code = challenge?.code;
+    if (finishBinding) {
+      const confirm = await request("/pair/internal/confirm", {
+        method: "POST",
+        headers: { [PAIRING_INTERNAL_HEADER]: "worker", "content-type": "application/json" },
+        body: JSON.stringify({ connection: attempt.connection, code }),
+      });
+      if (((await confirm.json()) as { bound: boolean }).bound !== true)
+        throw new Error("FIXTURE_BIND_UNAVAILABLE");
+    }
+    return {
+      socket,
+      path,
+      cookie,
+      connection: attempt.connection,
+      code,
+      confirmationId: challenge?.id,
+    };
   };
   const receiver = async (connection: string, ownerSocket: Socket) => {
     const invite = (await (await internal("pair", { connection })).json()) as {
@@ -467,7 +477,7 @@ test("hosted invitation creation advances a later legacy alarm", async () => {
   // Given: an established connection whose earlier bootstrap claim no longer sets an earlier deadline.
   const h = harness();
   const owner = await h.owner();
-  h.advance(120_000);
+  h.advance(60_000);
   await h.room.alarm();
   expect(h.runtime.alarm!).toBeGreaterThan(h.now() + 120_000);
   // When: an agent requests a fresh receiver invitation.
@@ -575,3 +585,239 @@ test("a receiver cannot send owner commands across its role boundary", async () 
   expect(owner.socket.last("state").state).toBe("active");
   expect(owner.socket.last("state").accountRevision).toBe(0);
 });
+
+test("only accepted six-digit confirmation creates one durable enrollment grant", async () => {
+  // Given: an unlocked owner displaying a fresh code but not yet bound.
+  const h = harness();
+  const owner = await h.owner(false);
+  const confirm = (code: string) =>
+    h.request("/pair/internal/confirm", {
+      method: "POST",
+      headers: { [PAIRING_INTERNAL_HEADER]: "worker", "content-type": "application/json" },
+      body: JSON.stringify({ connection: owner.connection, code }),
+    });
+  const stored = () =>
+    Object.values(h.runtime.records.get("room").sessions).find(
+      (session: any) => session.connectionHandle === owner.connection,
+    ) as any;
+  // When: a wrong code is refused, followed by the right code and an attempted replay.
+  const wrong = owner.code === "000000" ? "111111" : "000000";
+  expect(await (await confirm(wrong)).json()).toEqual({ bound: false });
+  expect(stored().enrollmentGrant ?? null).toBeNull();
+  h.advance(119_000);
+  expect(await (await confirm(owner.code)).json()).toEqual({ bound: true });
+  const grant = structuredClone(stored().enrollmentGrant);
+  expect(grant).toMatchObject({
+    connection: owner.connection,
+    account_revision: 0,
+    issued_at_ms: h.now(),
+    expires_at_ms: h.now() + 120_000,
+  });
+  expect(grant.confirmation_id).toHaveLength(22);
+  expect(await (await confirm(owner.code)).json()).toEqual({ bound: false });
+  // Then: unlock and replay cannot rotate or extend the successful code's grant.
+  await h.send(owner.socket, { type: "locked" });
+  await h.send(owner.socket, { type: "unlocked", account: { label: "Owner" } });
+  expect(stored().enrollmentGrant).toEqual(grant);
+  await h.send(owner.socket, { type: "account.disconnect" });
+  expect(stored().enrollmentGrant).toBeNull();
+});
+
+test("legacy bound room storage cannot mint replacement enrollment authority", async () => {
+  // Given: an otherwise bound legacy room with no code-authorized grant.
+  const h = harness();
+  const owner = await h.owner();
+  const stored = h.runtime.records.get("room");
+  for (const session of Object.values(stored.sessions) as any[]) delete session.enrollmentGrant;
+  const restored = new PairingRoom(h.runtime, { hosted: true, now: h.now });
+  // When: a fresh actor processes a receiver pairing command.
+  const response = await restored.handle(
+    new Request(PAIRING_ORIGIN + "/pair/internal/hosted", {
+      method: "POST",
+      headers: { [PAIRING_INTERNAL_HEADER]: "worker", "content-type": "application/json" },
+      body: JSON.stringify({ action: "pair", connection: owner.connection }),
+    }),
+  );
+  // Then: legacy active state cannot substitute for a freshly accepted code.
+  expect(await response.json()).toEqual({ state: "confirmation_required" });
+});
+
+test("confirmation storage must commit before it can authorize browser enrollment", async () => {
+  // Given: an owner code whose successful confirmation is waiting on storage.
+  const h = harness();
+  const owner = await h.owner(false);
+  let release!: () => void;
+  let reached!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const resume = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const put = h.runtime.storage.put;
+  let paused = false;
+  h.runtime.storage.put = async (key, value: any) => {
+    if (
+      !paused &&
+      key === "room" &&
+      Object.values(value.sessions).some((session: any) => session.enrollmentGrant)
+    ) {
+      paused = true;
+      reached();
+      await resume;
+    }
+    await put(key, value);
+  };
+  const confirming = h.request("/pair/internal/confirm", {
+    method: "POST",
+    headers: { [PAIRING_INTERNAL_HEADER]: "worker", "content-type": "application/json" },
+    body: JSON.stringify({ connection: owner.connection, code: owner.code }),
+  });
+  await waiting;
+  // When: pairing is requested before that commit acknowledges.
+  expect(await (await h.internal("pair", { connection: owner.connection })).json()).toEqual({
+    state: "confirmation_required",
+  });
+  release();
+  expect(await (await confirming).json()).toEqual({ bound: true });
+  // Then: the committed grant restores after hibernation with its original absolute deadline.
+  const restored = new PairingRoom(h.runtime, { hosted: true, now: h.now });
+  const response = await restored.handle(
+    new Request(PAIRING_ORIGIN + "/pair/internal/hosted", {
+      method: "POST",
+      headers: { [PAIRING_INTERNAL_HEADER]: "worker", "content-type": "application/json" },
+      body: JSON.stringify({ action: "pair", connection: owner.connection }),
+    }),
+  );
+  expect(await response.json()).toMatchObject({
+    state: "waiting_browser",
+    expires_at_ms: h.now() + 120_000,
+  });
+});
+
+test("account reset during confirmation commit cannot leave enrollment authority behind", async () => {
+  // Given: a correct owner code whose commit is paused before persistence.
+  const h = harness();
+  const owner = await h.owner(false);
+  let release!: () => void;
+  let reached!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const resume = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const put = h.runtime.storage.put;
+  let paused = false;
+  h.runtime.storage.put = async (key, value: any) => {
+    if (
+      !paused &&
+      key === "room" &&
+      Object.values(value.sessions).some((session: any) => session.enrollmentGrant)
+    ) {
+      paused = true;
+      reached();
+      await resume;
+    }
+    await put(key, value);
+  };
+  const confirming = h.request("/pair/internal/confirm", {
+    method: "POST",
+    headers: { [PAIRING_INTERNAL_HEADER]: "worker", "content-type": "application/json" },
+    body: JSON.stringify({ connection: owner.connection, code: owner.code }),
+  });
+  await waiting;
+  // When: the owner disconnects the account before the stale write completes.
+  await h.send(owner.socket, { type: "account.disconnect" });
+  release();
+  // Then: confirmation fails and the durable latest revision retains no old grant.
+  expect(await (await confirming).json()).toEqual({ bound: false });
+  const stored = Object.values(h.runtime.records.get("room").sessions)[0] as any;
+  expect(stored.accountRevision).toBe(1);
+  expect(stored.enrollmentGrant).toBeNull();
+});
+
+for (const olderWrite of ["complete", "fail"] as const)
+  for (const newerCommitted of [false, true])
+    test(`older confirmation ${olderWrite} preserves a newer ${newerCommitted ? "committed" : "pending"} code grant`, async () => {
+      // Given: two successive ceremonies on the same session, each with a separately paused commit.
+      const h = harness();
+      const owner = await h.owner(false);
+      const gate = () => {
+        let release!: () => void, reached!: () => void;
+        const waiting = new Promise<void>((resolve) => {
+          reached = resolve;
+        });
+        const resume = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { release, reached, waiting, resume };
+      };
+      const a = gate(),
+        b = gate();
+      const seen = new Set<number>();
+      const put = h.runtime.storage.put;
+      h.runtime.storage.put = async (key, value: any) => {
+        const session = key === "room" ? (Object.values(value.sessions)[0] as any) : null;
+        const revision = session?.enrollmentGrant?.account_revision;
+        if ((revision === 0 || revision === 1) && !seen.has(revision)) {
+          seen.add(revision);
+          const pause = revision === 0 ? a : b;
+          pause.reached();
+          await pause.resume;
+          if (revision === 0 && olderWrite === "fail")
+            throw new Error("SYNTHETIC_OLDER_COMMIT_FAILURE");
+        }
+        await put(key, value);
+      };
+      const confirm = (code: string) =>
+        h
+          .request("/pair/internal/confirm", {
+            method: "POST",
+            headers: { [PAIRING_INTERNAL_HEADER]: "worker", "content-type": "application/json" },
+            body: JSON.stringify({ connection: owner.connection, code }),
+          })
+          .then((response) => response.json())
+          .catch(() => ({ failed: true }));
+      const first = confirm(owner.code);
+      await a.waiting;
+      await h.send(owner.socket, { type: "account.disconnect" });
+      await h.send(owner.socket, {
+        type: "unlocked",
+        accountRevision: 1,
+        account: { label: "Owner" },
+      });
+      await h.send(owner.socket, { type: "bind", accountRevision: 1 });
+      const nextCode = owner.socket.last("state").challenge.code;
+      const second = confirm(nextCode);
+      await b.waiting;
+      // When: the old commit settles while the newer ceremony is still waiting.
+      let secondResult: any;
+      if (newerCommitted) {
+        b.release();
+        secondResult = await second;
+      }
+      a.release();
+      await first;
+      const early = await (await h.internal("pair", { connection: owner.connection })).json();
+      const durableWhilePending = structuredClone(
+        Object.values(h.runtime.records.get("room").sessions)[0],
+      ) as any;
+      if (!newerCommitted) {
+        b.release();
+        secondResult = await second;
+      }
+      // Then: only its own commit can expose the new grant, and old cleanup cannot erase it.
+      expect(early).toMatchObject({
+        state: newerCommitted ? "waiting_browser" : "confirmation_required",
+      });
+      if (newerCommitted) expect(durableWhilePending.enrollmentGrant.account_revision).toBe(1);
+      else expect(durableWhilePending.enrollmentGrant ?? null).toBeNull();
+      expect(secondResult).toEqual({ bound: true });
+      expect(
+        await (await h.internal("pair", { connection: owner.connection })).json(),
+      ).toMatchObject({ state: "waiting_browser" });
+      const final = Object.values(h.runtime.records.get("room").sessions)[0] as any;
+      expect(final.accountRevision).toBe(1);
+      expect(final.enrollmentGrant.account_revision).toBe(1);
+    });

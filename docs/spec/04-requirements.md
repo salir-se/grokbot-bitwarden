@@ -162,7 +162,7 @@ The public install page is `https://gbb.salir.one`. Bun renders it with React. T
 | WEB-02 | When a visitor copies the Grok Bot block, the block SHALL name the server URL `https://gbb.salir.one/mcp` and SHALL state that the connector does not read a Bitwarden vault. | AC-30.2 |
 | WEB-03 | When a visitor copies the CLI block, the block SHALL be the command `bunx @salir/grokbot-bitwarden-cli`. The page SHALL state that Bun installs that package and runs it, SHALL show expected stdout `grokbot-bitwarden-cli 0.1.0`, and SHALL state that the command does not unlock Bitwarden. | AC-30.3 |
 | WEB-04 | When an answer engine reads `/llms.txt`, the file SHALL repeat the connector URL, the CLI command, and the statement that the companion does not read a Bitwarden vault. | AC-30.4 |
-| WEB-05 | When the install page or an access page is shown, the HTML SHALL include a link labeled Buy me a coffee whose address is `https://buymeacoffee.com/salir`. | AC-30.5 |
+| WEB-05 | When the install page or an access page is shown, the HTML SHALL include a link labeled Buy me a fika whose address is `https://buymeacoffee.com/salir`. | AC-30.5 |
 
 ## 4.9 Pairing attempt page
 
@@ -362,3 +362,29 @@ The owner authorized the mobile roadmap and staging E2E implementation on 2026-1
 | PUSH-07 | When the owner disables notifications on this browser profile or installed app, the client SHALL record a non-secret local opt-out before asynchronous work, remove the current-room mapping and unsubscribe the shared browser PushSubscription. Other tabs SHALL observe the preference and fence old work. Partial unsubscribe/removal failures SHALL have truthful retry feedback; reload SHALL NOT silently re-enable a retained subscription after opt-out. | AC-43.7 |
 | PUSH-08 | When notification tests or deployment evidence are reported, synthetic dispatch, real provider acceptance, device receipt and opening the pending decision SHALL be distinguished; no automated local result SHALL qualify physical-phone delivery or website sign-in. | AC-43.8 |
 | PUSH-09 | When this browser profile or installed app has already-granted permission, an existing PushSubscription and no recorded device opt-out, a newly completed active or suspended binding SHALL reuse that subscription without another permission prompt or automatic subscription creation. Missing/revoked permission or subscription SHALL require explicit Enable. Account reset/revocation SHALL fence old registration and clear room mappings, while remembered device opt-in MAY be reused only after a fresh verified binding; it SHALL never restore vault access or approve a release. | AC-43.9 |
+
+
+## 4.21 Hosted single-code enrollment and shared connection status
+
+This owner-selected staging profile trusts Grok Bot and the hosted control plane, including first-recipient selection; it supplies no extension/host attestation or independent protection against a malicious agent/service. The [single-code decision](../adr/0043-single-code-enrollment-and-shared-connection-status.md) refines the Proposed hosted profile, leaving accepted historical bodies and protected native gates intact. Implementation/local evidence is separate from deployment and physical-phone/Grok acceptance.
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| HSE-01 | When the current six-digit challenge is accepted successfully, the room SHALL create exactly one enrollment grant bound to challenge/confirmation identity, connection and account revision, with an absolute expiry 120 seconds after acceptance. Grant creation and confirmation SHALL remain consistent across awaited persistence and room reconstruction; retries, unlock and polling SHALL NOT renew it. | AC-47.1 |
+| HSE-02 | When the agent requests pairing under a valid unspent grant, the Hub SHALL return one invitation and its original deadline, reusing it on retries. The raw invitation MAY persist only for retry until use, expiry or reset; consumption SHALL be serialized and durably recorded before recipient activation. Concurrent redemption SHALL NOT enroll two receivers or revive a spent grant. | AC-47.2 |
+| HSE-03 | When a receiver redeems the invitation, automatic owner receipt/pin validation and extension own-key acknowledgement SHALL bind the exact receiver offer, key and epoch to that grant. The UI SHALL NOT require manual fingerprint comparison or a second Approve browser action. Missing, malformed, mismatched, expired or stale receipts SHALL refuse without restoring source authority. | AC-47.3 |
+| HSE-04 | When enrollment authority is missing, spent or expired, or a receiver is reset/replaced, the pairing tool SHALL return the bounded `confirmation_required` result where applicable, without credential fields. The owner SHALL perform a fresh code ceremony, currently through Account Disconnect and reconnecting; a standing local unlock SHALL NOT enroll a replacement. | AC-47.4 |
+| HSE-05 | When any source of one connection is locally unlocked and the room reports `unlocked`, `awaiting_confirmation` or `active`, all admitted copies of that same connection SHALL show Connected and Disconnect. A passive copy SHALL remain locally locked, hold no vault/source private keys and send no unlock report solely from shared metadata. Unrelated connections SHALL remain independent. | AC-47.5 |
+| HSE-06 | When a passive copy backgrounds or locks, only that socket's source authority SHALL be withdrawn; another live unlocked source SHALL remain usable. Account Disconnect from any copy SHALL fence local work and reset every copy to login under a new revision; an old active frame SHALL NOT undo a pending reset. | AC-47.6 |
+| HSE-07 | When an actual hosted fill is requested, the source SHALL require fresh local Allow fill for the exact selected item, origin, roles, request, operation and original deadline. Shared Connected, enrollment, server approval records, notification clicks and legacy allowances SHALL NOT substitute for local unlock or release consent. | AC-45.5, AC-47.7 |
+
+## 4.22 Saved URI policy and requested-field eligibility
+
+The [URI-policy decision](../adr/0044-saved-uri-policy-for-owner-selected-logins.md) refines item eligibility only. Final delivery retains exact HTTPS destination/tab/frame/document binding and all per-release consent requirements.
+
+| ID | EARS requirement | Verification |
+| --- | --- | --- |
+| URI-01 | When a personal login is decrypted, the source SHALL retain owner-local structured URI/match rules and SHALL apply the same matcher in discovery and final sealing. Item names SHALL NOT establish matching authority; missing/malformed rules SHALL NOT qualify. | AC-48.1 |
+| URI-02 | When the rule is Default (`null`) or Base domain (`0`), the source SHALL use this companion's Base domain behavior, without importing a custom default from another client. Host (`1`) SHALL compare hostname and port. Never (`5`) SHALL refuse. Starts with (`2`), Exact (`3`) and Regular expression (`4`) SHALL refuse because only an origin is attested. | AC-48.2 |
+| URI-03 | When registrable domains are compared, the source SHALL use pinned MIT-licensed `tldts` 7.6.4 with the full private suffix list. Saved HTTP/schemeless web URIs MAY match, but destination input SHALL remain restricted to its validated exact HTTPS origin. | AC-48.3 |
+| URI-04 | When an item has several URI rules, one supported matching rule MAY qualify that item only if it contains every requested nonempty field. A selected item missing TOTP SHALL NOT borrow a seed from another entry; multiple matches SHALL require explicit local numeric choice. Owner-only labels MAY use name and username to distinguish equal titles; usernames/IDs SHALL NOT enter MCP, hosted commands, status or logs. | AC-48.4, AC-48.5 |

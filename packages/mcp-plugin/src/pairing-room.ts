@@ -15,9 +15,11 @@ import {
   HOSTED_MAX_FRAME_BYTES,
   HOSTED_RECEIVER_PATH,
   type HostedDeliveryPort,
+  type HostedEnrollmentGrant,
   type HostedFillCommand,
   isCanonicalUuid,
   parseFieldSelection,
+  parseHostedEnrollmentGrant,
   parseHostedOwnerCommand,
 } from "@salir/gbb-common/browser";
 import { renderSVG } from "uqr";
@@ -173,6 +175,7 @@ interface SessionRecord {
   connectionHandle: string;
   accountLabel: string;
   accountRevision?: number;
+  enrollmentGrant?: HostedEnrollmentGrant | null;
   confirmationCodeHash: string;
   confirmationId: string;
   confirmationExpiresAt: number;
@@ -570,6 +573,19 @@ function readState(value: unknown): RoomState {
       notificationIntents: [],
     };
     const restored = state.sessions[sessionId]!;
+    restored.enrollmentGrant = null;
+    try {
+      const grant = parseHostedEnrollmentGrant(raw.enrollmentGrant);
+      if (
+        completedBinding &&
+        grant.connection === restored.connectionHandle &&
+        grant.account_revision === restored.accountRevision &&
+        grant.issued_at_ms === restored.boundAt
+      )
+        restored.enrollmentGrant = grant;
+    } catch {
+      /* Legacy bindings cannot enroll a new receiver without another code. */
+    }
     if (restored.boundAt !== null && ["active", "suspended"].includes(restored.state)) {
       const subscriptions = raw.notificationSubscriptions;
       if (Array.isArray(subscriptions) && subscriptions.length <= MAX_ADMITTED_BROWSERS) {
@@ -796,6 +812,7 @@ export class PairingRoom {
   readonly #webSocketPair: () => { 0: PairingSocket; 1: PairingSocket };
   readonly #push: PairingPushPort | null;
   readonly #hosted: HostedDeliveryHub | null;
+  readonly #pendingEnrollment = new Map<SessionRecord, HostedEnrollmentGrant>();
   /**
    * The code a page currently displays, kept only while this object is warm so the state
    * message can show it to the page's own sockets. Storage keeps only the hash.
@@ -837,6 +854,12 @@ export class PairingRoom {
               );
               if (!id || !this.#liveSession(id, this.#now())) return null;
               return { accountRevision: session.accountRevision ?? 0, bound: this.#bound(session) };
+            },
+            enrollment: (connection) => {
+              const session = this.#sessionOf(connection);
+              return session && !this.#pendingEnrollment.has(session)
+                ? (session.enrollmentGrant ?? null)
+                : null;
             },
             owners: (connection) => {
               const session = this.#sessionOf(connection);
@@ -902,6 +925,7 @@ export class PairingRoom {
       path === "/pair/app.js" ||
       path === "/pair/app.css" ||
       path === "/pair/kdf-worker.js" ||
+      path === "/pair/brand.png" ||
       path.startsWith("/pair/fonts/")
     ) {
       if (request.method !== "GET")
@@ -1201,6 +1225,7 @@ export class PairingRoom {
           return;
         }
         if (session.boundAt !== null) session.pairingDeadlineAt = now + INITIAL_PAIRING_TTL_MS;
+        session.enrollmentGrant = null;
         session.accountRevision = (session.accountRevision ?? 0) + 1;
         session.state = "opened";
         session.accountLabel = "";
@@ -1588,6 +1613,7 @@ export class PairingRoom {
   ): Promise<void> {
     const session = this.#state.sessions[sessionId];
     if (!session || session.state === "revoked") return;
+    session.enrollmentGrant = null;
     session.state = "revoked";
     session.terminalReason = reason;
     session.pairingDeadlineAt = null;
@@ -1662,8 +1688,36 @@ export class PairingRoom {
     session.state = this.#hasUnlockedSource(sessionId, session) ? "active" : "suspended";
     session.pairingDeadlineAt = null;
     session.boundAt = now;
+    const grant: HostedEnrollmentGrant = {
+      id: crypto.randomUUID(),
+      confirmation_id: session.confirmationId,
+      connection,
+      account_revision: revision,
+      issued_at_ms: now,
+      expires_at_ms: now + CONFIRMATION_TTL_MS,
+    };
+    this.#pendingEnrollment.set(session, grant);
+    session.enrollmentGrant = grant;
     this.#voidConfirmation(sessionId, session);
-    await this.#save();
+    try {
+      await this.#save({ session, grant });
+    } catch (error) {
+      if (this.#pendingEnrollment.get(session) === grant && session.enrollmentGrant === grant)
+        session.enrollmentGrant = null;
+      if (session.enrollmentGrant !== grant) await this.#save();
+      throw error;
+    } finally {
+      if (this.#pendingEnrollment.get(session) === grant) this.#pendingEnrollment.delete(session);
+    }
+    if (
+      session.enrollmentGrant !== grant ||
+      (session.accountRevision ?? 0) !== revision ||
+      !this.#bound(session)
+    ) {
+      // A reset may have committed while confirmation storage waited; repair the latest state.
+      await this.#save();
+      return false;
+    }
     this.#broadcast(sessionId, this.#now());
     return true;
   }
@@ -2178,8 +2232,18 @@ export class PairingRoom {
     if (removed) await this.#save();
   }
 
-  async #save(): Promise<void> {
-    await this.#runtime.storage.put(STORAGE_KEY, this.#snapshot());
+  async #save(confirmation?: {
+    session: SessionRecord;
+    grant: HostedEnrollmentGrant;
+  }): Promise<void> {
+    await this.#runtime.storage.put(STORAGE_KEY, this.#snapshot(confirmation));
+    // Only the ceremony whose grant was included in this committed write may open its live gate.
+    if (
+      confirmation &&
+      this.#pendingEnrollment.get(confirmation.session) === confirmation.grant &&
+      confirmation.session.enrollmentGrant === confirmation.grant
+    )
+      this.#pendingEnrollment.delete(confirmation.session);
     await this.#armAlarm();
   }
 
@@ -2213,12 +2277,23 @@ export class PairingRoom {
     }
   }
 
-  #snapshot(): RoomState {
+  #snapshot(confirmation?: { session: SessionRecord; grant: HostedEnrollmentGrant }): RoomState {
     const copy = <T extends object>(records: Record<string, T>) =>
       Object.fromEntries(Object.entries(records).map(([key, value]) => [key, { ...value }]));
+    const sessions = copy(this.#state.sessions);
+    for (const [id, session] of Object.entries(this.#state.sessions)) {
+      const pending = this.#pendingEnrollment.get(session);
+      if (
+        pending &&
+        (confirmation?.session !== session ||
+          confirmation.grant !== pending ||
+          session.enrollmentGrant !== pending)
+      )
+        sessions[id]!.enrollmentGrant = null;
+    }
     return {
       bootstraps: copy(this.#state.bootstraps),
-      sessions: copy(this.#state.sessions),
+      sessions,
       windows: copy(this.#state.windows),
     };
   }

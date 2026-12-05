@@ -44,6 +44,14 @@ async function fixture() {
   let now = 1_800_000_000_000;
   let revision = 0;
   let bound = true;
+  let enrollment: any = {
+    id: crypto.randomUUID(),
+    confirmation_id: "a".repeat(22),
+    connection: C,
+    account_revision: 0,
+    issued_at_ms: now,
+    expires_at_ms: now + 120_000,
+  };
   let unlocked = true;
   let requests = 0;
   let beforeCreate: (() => Promise<void>) | undefined;
@@ -83,6 +91,7 @@ async function fixture() {
         ? { connection: C, accountRevision: revision, bound, unlocked }
         : null,
     connection: (c) => (c === C ? { accountRevision: revision, bound } : null),
+    enrollment: () => enrollment,
     owners: (c) => (c === C && owner.readyState === 1 ? [owner] : []),
     async createRequest() {
       requests++;
@@ -221,6 +230,10 @@ async function fixture() {
     advance: (ms: number) => {
       now += ms;
     },
+    enrollment: () => enrollment,
+    removeEnrollment: () => {
+      enrollment = null;
+    },
     requestCount: () => requests,
     lock: () => {
       unlocked = false;
@@ -252,7 +265,7 @@ async function fixture() {
   };
 }
 
-test("hosted pairing is bound, one-use and confirmed independently by both browsers", async () => {
+test("hosted pairing spends one code grant and requires the receiving key acknowledgement", async () => {
   // Given: a bound connection and a receiver that has not been approved by either side.
   const f = await fixture();
   expect(await f.hub.pair("c.zyxwvutsrqponmlkjihgfe")).toEqual({ state: "unavailable" });
@@ -262,7 +275,7 @@ test("hosted pairing is bound, one-use and confirmed independently by both brows
   expect(JSON.stringify([...f.records]).includes(invite)).toBe(false);
   expect((await f.hub.pair(C)).state).toBe("waiting_confirmation");
 
-  // When: the owner confirms the exact fingerprint, followed by the receiving popup.
+  // When: a legacy owner message is harmless and the receiving extension acknowledges its own key.
   await f.ownerCommand({ kind: "receiver.approve", fingerprint: f.fingerprint });
   expect((await f.hub.pair(C)).state).toBe("waiting_confirmation");
   await f.hub.receiverMessage(f.receiver, {
@@ -500,7 +513,7 @@ test("reset during legacy request creation cannot admit the stale request", asyn
   expect(outcome.state).toBe("refused");
   expect((await f.hub.fill(command)).state).toBe("refused");
   expect(f.requestCount()).toBe(1);
-  expect((await f.hub.pair(C)).state).toBe("waiting_browser");
+  expect((await f.hub.pair(C)).state).toBe("confirmation_required");
 });
 
 test("revision changes during a durable prepare fence the later receiver effect", async () => {
@@ -526,8 +539,8 @@ test("receiver loss invalidates pairing and source while retaining replay tombst
   // When: that receiver disconnects.
   f.receiver.close();
   await f.hub.closed(f.receiver);
-  // Then: a fresh invitation is necessary and the old operation stays refused.
-  expect((await f.hub.pair(C)).state).toBe("waiting_browser");
+  // Then: a fresh six-digit code is necessary and the old operation stays refused.
+  expect((await f.hub.pair(C)).state).toBe("confirmation_required");
   expect((await f.hub.fill(p.command)).state).toBe("refused");
   expect(f.owner.frames.at(-1)?.source).toBeNull();
 });
@@ -807,7 +820,7 @@ test("stale revisions and malformed receiver frames cannot revive a paired socke
   await f.hub.receiverMessage(f.receiver, "{invalid");
   // Then: the socket closes and the previous recipient no longer authorizes delivery.
   expect(f.receiver.readyState).toBe(3);
-  expect((await f.hub.pair(C)).state).toBe("waiting_browser");
+  expect((await f.hub.pair(C)).state).toBe("confirmation_required");
 });
 
 test("current pings and context requests expose bounded metadata only", async () => {
@@ -1017,6 +1030,11 @@ test("retention cleanup preserves other live connections and recovers index capa
   const original = f.hooks.connection;
   f.hooks.connection = (connection) =>
     connection === next ? { accountRevision: 0, bound: true } : original(connection);
+  f.hooks.enrollment = (connection) => ({
+    ...f.enrollment(),
+    connection,
+    id: connection === next ? "00000000-0000-4000-8000-000000000001" : f.enrollment().id,
+  });
   f.reconstruct();
   expect((await f.hub.pair(next)).state).toBe("unavailable");
   // When: cleanup removes only sessions the legacy owner confirms are gone.
@@ -1026,4 +1044,193 @@ test("retention cleanup preserves other live connections and recovers index capa
   expect(f.records.has("hosted-delivery:" + C)).toBe(true);
   expect((await f.hub.pair(next)).state).toBe("waiting_browser");
   expect(f.records.get("hosted-delivery:index")).toEqual([C, next]);
+});
+
+test("accepted code reserves one invitation with unchanged deadline across retries and hibernation", async () => {
+  // Given: one code-authorized grant and no receiver yet.
+  const f = await fixture();
+  const grant = f.enrollment();
+  // When: concurrent calls and a reconstructed actor request the browser invitation.
+  const [first, concurrent] = await Promise.all([f.hub.pair(C), f.hub.pair(C)]);
+  f.advance(1000);
+  f.reconstruct();
+  const restored = await f.hub.pair(C);
+  // Then: every retry returns the same reservation, bounded from code acceptance.
+  expect(first).toEqual(concurrent);
+  expect(restored).toEqual(first);
+  expect(restored).toMatchObject({ state: "waiting_browser", expires_at_ms: grant.expires_at_ms });
+});
+
+test("legacy binding and expired code authority require another six-digit confirmation", async () => {
+  // Given: a live legacy binding that never accepted a code under the enrollment contract.
+  const f = await fixture();
+  f.removeEnrollment();
+  // When: it requests a new receiver.
+  // Then: active/unlocked state cannot create enrollment authority.
+  expect(await f.hub.pair(C)).toEqual({ state: "confirmation_required" });
+  const expired = await fixture();
+  expired.advance(120_000);
+  expect(await expired.hub.pair(C)).toEqual({ state: "confirmation_required" });
+});
+
+test("one code authorizes the exact receiver receipt without a separate owner gesture", async () => {
+  // Given: one successful code grant and its invitation.
+  const f = await fixture();
+  const grant = f.enrollment();
+  await f.pair();
+  // When: the receiver acknowledges its own pinned offer automatically.
+  expect(f.last("receiver.context").receiver).toMatchObject({
+    owner_confirmed: true,
+    receiver_confirmed: false,
+    enrollment: { ...grant, receiver_fingerprint: f.fingerprint, accepted_at_ms: f.now() },
+  });
+  await f.hub.receiverMessage(f.receiver, {
+    channel: HOSTED_CHANNEL,
+    kind: "receiver.confirm",
+    accountRevision: 0,
+    fingerprint: f.fingerprint,
+  });
+  // Then: it is paired and losing that key cannot reuse the consumed code authority.
+  expect((await f.hub.pair(C)).state).toBe("paired");
+  f.receiver.close();
+  await f.hub.closed(f.receiver);
+  f.reconstruct();
+  expect(await f.hub.pair(C)).toEqual({ state: "confirmation_required" });
+});
+
+test("concurrent receiver offers cannot bind two keys using one accepted code", async () => {
+  // Given: one grant reservation and two fresh pending receiver sockets.
+  const f = await fixture();
+  const invitation = await f.hub.pair(C);
+  if (invitation.state !== "waiting_browser") throw new Error("FIXTURE_PAIR_FAILED");
+  const other = new Socket();
+  f.runtime.accept(other);
+  f.hub.openReceiver(other);
+  const key = await createRecipientKey();
+  const otherOffer = {
+    version: 1 as const,
+    receiver_epoch: crypto.randomUUID(),
+    recipient_public_key: key.publicKey,
+  };
+  // When: both actual sockets race to enroll different recipient keys.
+  await Promise.all([
+    f.hub.receiverMessage(f.receiver, {
+      channel: HOSTED_CHANNEL,
+      kind: "receiver.hello",
+      invitation: invitation.invitation,
+      offer: f.offer,
+    }),
+    f.hub.receiverMessage(other, {
+      channel: HOSTED_CHANNEL,
+      kind: "receiver.hello",
+      invitation: invitation.invitation,
+      offer: otherOffer,
+    }),
+  ]);
+  // Then: one exact key is pinned durably and the competing socket closes.
+  expect([f.receiver.readyState, other.readyState].sort()).toEqual([1, 3]);
+  expect(f.records.get("hosted-delivery:" + C).receiver.fingerprint).toBe(f.fingerprint);
+  f.reconstruct();
+  expect((await f.hub.pair(C)).state).toBe("waiting_confirmation");
+});
+
+test("a failed recipient pin cannot resurrect authority already spent durably", async () => {
+  // Given: a reserved code grant whose recipient write fails after the spend commits.
+  const f = await fixture();
+  const invite = await f.hub.pair(C);
+  f.beforePut(async () => {
+    f.beforePut(async () => {
+      throw new Error("SYNTHETIC_STORAGE_FAILURE");
+    });
+  });
+  // When: hello cannot persist the exact recipient, and the actor later hibernates.
+  await f.hub.receiverMessage(f.receiver, {
+    channel: HOSTED_CHANNEL,
+    kind: "receiver.hello",
+    invitation: (invite as any).invitation,
+    offer: f.offer,
+  });
+  f.reconstruct();
+  // Then: no public receiver is acknowledged and the spent code cannot authorize a replacement.
+  expect(f.receiver.frames.some((frame) => frame.kind === "receiver.context")).toBe(false);
+  expect(await f.hub.pair(C)).toEqual({ state: "confirmation_required" });
+});
+
+test("expiry or revision change while the grant spend waits cannot pin a recipient", async () => {
+  for (const change of ["expire", "reset"]) {
+    // Given: a fresh reservation whose durable spend is still in flight.
+    const f = await fixture();
+    const invite = await f.hub.pair(C);
+    f.beforePut(async () => {
+      if (change === "expire") f.advance(120_000);
+      else f.reset();
+    });
+    // When: its original authority stops being valid before recipient pinning.
+    await f.hub.receiverMessage(f.receiver, {
+      channel: HOSTED_CHANNEL,
+      kind: "receiver.hello",
+      invitation: (invite as any).invitation,
+      offer: f.offer,
+    });
+    // Then: no enrollment context reaches either browser and a new code is required.
+    expect(f.receiver.frames.some((frame) => frame.kind === "receiver.context")).toBe(false);
+    expect(await f.hub.pair(C)).toEqual({ state: "confirmation_required" });
+  }
+});
+
+test("a candidate key remains unavailable until its exact pin commits", async () => {
+  // Given: an invitation whose receiver pin write is paused after spending the code.
+  const f = await fixture();
+  const invitation = await f.hub.pair(C);
+  let release!: () => void;
+  let reached!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const resume = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.beforePut(async () => {
+    f.beforePut(async () => {
+      reached();
+      await resume;
+    });
+  });
+  const hello = f.hub.receiverMessage(f.receiver, {
+    channel: HOSTED_CHANNEL,
+    kind: "receiver.hello",
+    invitation: (invitation as any).invitation,
+    offer: f.offer,
+  });
+  await waiting;
+  // When: the same socket attempts its key acknowledgement before that pin commits.
+  await f.hub.receiverMessage(f.receiver, {
+    channel: HOSTED_CHANNEL,
+    kind: "receiver.confirm",
+    accountRevision: 0,
+    fingerprint: f.fingerprint,
+  });
+  // Then: no live receiver authority exists yet and no context can escape early.
+  expect(f.receiver.frames).toHaveLength(0);
+  expect((f.receiver.attachment as any).role).toBe("hosted-receiver-pending");
+  release();
+  await hello;
+  expect(f.last("receiver.context").receiver.receiver_confirmed).toBe(false);
+});
+
+test("legacy live pins resume without granting authority to enroll another key", async () => {
+  // Given: an existing manually paired receiver from before code enrollment receipts.
+  const f = await fixture();
+  await f.paired();
+  const stored = f.records.get("hosted-delivery:" + C);
+  delete stored.receiver.enrollment;
+  delete stored.spentEnrollmentId;
+  f.removeEnrollment();
+  f.reconstruct();
+  // When: the still-live original socket resumes after hibernation.
+  // Then: only that established key remains paired; disconnect cannot mint a replacement invitation.
+  expect((await f.hub.pair(C)).state).toBe("paired");
+  f.receiver.close();
+  await f.hub.closed(f.receiver);
+  expect(await f.hub.pair(C)).toEqual({ state: "confirmation_required" });
 });

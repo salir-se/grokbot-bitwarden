@@ -11,6 +11,59 @@ import {
 } from "../src/pairing-page.ts";
 
 describe("anonymous access page", () => {
+  test("carries the approved connection identity from the cobalt shell into the first task", async () => {
+    // Given: the owner selected the connection design for the live access workspace.
+    const body = await accessPage().text();
+    const matches: string[] = [];
+    const selectors = [
+      ".blue-shell .masthead .paired-brand .grok-mark svg",
+      ".blue-shell .masthead .paired-brand .vault-mark svg",
+      ".blue-shell .masthead #connection",
+      "#hosted-owner .request-heading .grok-mark svg",
+      "#hosted-owner .request-heading #hosted-owner-heading",
+    ];
+    const rewriter = new HTMLRewriter();
+    for (const selector of selectors)
+      rewriter.on(selector, {
+        element() {
+          matches.push(selector);
+        },
+      });
+
+    // When: the actual served markup is inspected rather than the design study.
+    await rewriter.transform(new Response(body)).text();
+
+    // Then: the paired marks and live connection status share the branded shell,
+    // and pending fills remain before the vault controls and secondary invitation.
+    expect(matches).toEqual(selectors);
+    expect(body).toContain("Grok Bot Bitwarden");
+    expect(body).not.toContain("Grokbot Bitwarden");
+    expect(body).toContain("Your access, in your hands.");
+    expect(body).toContain("Allow this fill?");
+    expect(body.indexOf('id="hosted-owner"')).toBeLessThan(body.indexOf('id="unlock"'));
+    expect(body.indexOf('id="unlock"')).toBeLessThan(body.indexOf('id="handoff-panel"'));
+    expect(ACCESS_PAGE_STYLE).toContain(".blue-shell :focus-visible { outline-color: #fff; }");
+  });
+
+  test("serves the supplied brand as a same-origin image under the existing security policy", async () => {
+    // Given: the paired marks use the approved image without allowing external images.
+    const body = await accessPage().text();
+    const image = pairingAsset("/pair/brand.png");
+
+    // When: the browser loads the local image referenced by the decorative SVG.
+    const bytes = new Uint8Array(await image!.arrayBuffer());
+
+    // Then: the asset is a PNG and keeps the page's closed image policy and cache discipline.
+    expect(body).toContain('href="/pair/brand.png"');
+    expect(body).not.toContain('href="data:image');
+    expect([...bytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect(image!.headers.get("content-type")).toBe("image/png");
+    expect(image!.headers.get("cache-control")).toBe("no-store");
+    expect(image!.headers.get("content-security-policy")).toBe(
+      ACCESS_PAGE_HEADERS["content-security-policy"] ?? null,
+    );
+  });
+
   test("keeps hosted fill consent distinct from decision-only allowances", async () => {
     // Given: the owner can pair a browser and review actual credential fills on this page.
     const body = await accessPage().text();
@@ -20,7 +73,8 @@ describe("anonymous access page", () => {
     expect(tasks).toBeGreaterThan(0);
     expect(tasks).toBeLessThan(body.indexOf('id="receiver-pairing"'));
     expect(body).toContain('id="receiver-copy"');
-    expect(body).toContain('id="receiver-approve"');
+    expect(body).not.toContain('id="receiver-approve"');
+    expect(body).not.toContain("Compare the entire fingerprint");
     expect(body).toContain("Every credential fill needs a fresh Allow fill on this device.");
     expect(body).toContain(
       "Access allowances only record decisions; they cannot release credentials.",
@@ -111,7 +165,7 @@ describe("anonymous access page", () => {
       '<script src="/pair/app.js" defer></script>',
       '<link rel="stylesheet" href="/pair/app.css">',
       'href="https://buymeacoffee.com/salir"',
-      "Buy me a coffee",
+      "Buy me a fika",
     ]) {
       expect(body).toContain(text);
     }

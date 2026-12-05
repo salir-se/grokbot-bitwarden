@@ -63,7 +63,7 @@ export class OwnerDeliverySession {
     return extensionReceiverFingerprint(offer);
   }
 
-  /** Called after the owner independently compares the entire receiver-offer fingerprint. */
+  /** Called after the page validates the code-authorized receiver's exact public identity. */
   enroll(offer: ReceiverEnrollment, confirmedFingerprint: string): void {
     if (
       this.#revoked ||

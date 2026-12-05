@@ -314,6 +314,169 @@ describe("unlock cancellation", () => {
 });
 
 describe("selected item delivery", () => {
+  test("a Never URI does not erase another explicit Base domain URI on the same item", async () => {
+    // Given: one item with a forbidden URI and a separate permitted sibling-domain URI.
+    const item = await loginCipher("Multiple URIs", "https://login.docker.com");
+    const login = item.login as { uris: Array<{ uri: string; match: number | null }> };
+    login.uris[0]!.match = 5;
+    login.uris.push({
+      uri: await encryptWithType2(
+        new Uint8Array(64).fill(0x42),
+        new TextEncoder().encode("https://hub.docker.com/login"),
+      ),
+      match: 0,
+    });
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    try {
+      // When: discovery and release evaluate the rules independently.
+      const matches = await h.controller.findLogins("https://login.docker.com");
+      const sealed = await h.controller.sealLoginForReceiver({
+        website: "https://login.docker.com",
+        itemId: String(item.id),
+        recipientPublicKey: recipient.publicKey,
+        binding: new Uint8Array([2]),
+        fields: ["password"],
+      });
+      const opened = await openRecipient(recipient, sealed, new Uint8Array([2]));
+      try {
+        // Then: the matching URI authorizes only this item's selected fields, despite another Never URI.
+        expect(matches.length === 1 && matches[0]?.id === item.id).toBe(true);
+        expect(
+          opened.expose(
+            (bytes) =>
+              JSON.parse(new TextDecoder().decode(bytes)).password === "site-password-value",
+          ),
+        ).toBe(true);
+      } finally {
+        opened.zeroize();
+      }
+    } finally {
+      h.controller.lock();
+    }
+  });
+
+  test("discovers and seals a sibling-domain login under its saved URI policy", async () => {
+    // Given: two personal Docker entries, one without any website, and one with a saved sibling URI.
+    const absent = await loginCipher("hub.docker.com", "https://hub.docker.com");
+    (absent.login as Record<string, unknown>).uris = [];
+    (absent.login as Record<string, unknown>).totp = await encryptWithType2(
+      new Uint8Array(64).fill(0x42),
+      new TextEncoder().encode("JBSWY3DPEHPK3PXP"),
+    );
+    const saved = await loginCipher("Docker", "https://hub.docker.com/account/signup-with-github");
+    (saved.login as Record<string, unknown>).username = await encryptWithType2(
+      new Uint8Array(64).fill(0x42),
+      new TextEncoder().encode("synthetic-docker-user"),
+    );
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [absent, saved] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    const binding = new Uint8Array([9, 3]);
+
+    // When: the actual HTTPS login origin requests username and password from the selected matching item.
+    const matches = await h.controller.findLogins("https://login.docker.com", {
+      fields: ["username", "password"],
+    });
+    const sealed = await h.controller.sealLoginForReceiver({
+      website: "https://login.docker.com",
+      itemId: String(saved.id),
+      recipientPublicKey: recipient.publicKey,
+      binding,
+      fields: ["username", "password"],
+    });
+    const opened = await openRecipient(recipient, sealed, binding);
+    try {
+      const fields = opened.expose((bytes) => JSON.parse(new TextDecoder().decode(bytes)));
+
+      // Then: discovery and release agree, only the receiver opens the selected credentials, and absent TOTP is not borrowed.
+      expect(matches.length === 1 && matches[0]?.id === saved.id).toBe(true);
+      expect(
+        fields.username === "synthetic-docker-user" && fields.password === "site-password-value",
+      ).toBe(true);
+      expect(Object.keys(fields).sort()).toEqual(["password", "username"]);
+      expect(
+        await h.controller.findLogins("https://login.docker.com", {
+          exactOrigin: true,
+          fields: ["password"],
+        }),
+      ).toEqual([]);
+      expect(
+        await h.controller.findLogins("https://login.docker.com", { fields: ["totp"] }),
+      ).toEqual([]);
+      for (const itemId of [String(absent.id), String(saved.id)])
+        await expect(
+          h.controller.sealLoginForReceiver({
+            website: "https://login.docker.com",
+            itemId,
+            recipientPublicKey: recipient.publicKey,
+            binding,
+            fields: ["totp"],
+          }),
+        ).rejects.toThrow("RELEASE_REFUSED");
+    } finally {
+      opened.zeroize();
+      h.controller.lock();
+    }
+  });
+
+  test("discovery and sealing both honor Never, Host, path-dependent and malformed URI policies", async () => {
+    // Given: saved rules which must not qualify even when the requested origin itself matches.
+    const modes: unknown[] = [1, 2, 3, 4, 5, "0", [0], {}, -1, 6];
+    const items = await Promise.all(
+      modes.map(async (match, index) => {
+        const item = await loginCipher(
+          `Restricted${index}`,
+          match === 1 ? "https://docker.com:8443/path" : "https://docker.com",
+        );
+        const login = item.login as { uris: Array<{ match: unknown }> };
+        login.uris[0]!.match = match;
+        return item;
+      }),
+    );
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: items } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    try {
+      // When: both discovery and selected-item release inspect those rules independently.
+      // Then: an exact origin shortcut never bypasses the saved restriction.
+      expect(await h.controller.findLogins("https://docker.com")).toEqual([]);
+      expect(await h.controller.findLogins("https://docker.com", { exactOrigin: true })).toEqual(
+        [],
+      );
+      for (const item of items)
+        await expect(
+          h.controller.sealLoginForReceiver({
+            website: "https://docker.com",
+            itemId: String(item.id),
+            recipientPublicKey: recipient.publicKey,
+            binding: new Uint8Array([1]),
+            fields: ["password"],
+          }),
+        ).rejects.toThrow("RELEASE_REFUSED");
+
+      // And: a matching Host port qualifies under both discovery and the release recheck.
+      expect((await h.controller.findLogins("https://docker.com:8443")).length).toBe(1);
+      const sealed = await h.controller.sealLoginForReceiver({
+        website: "https://docker.com:8443",
+        itemId: String(items[0]!.id),
+        recipientPublicKey: recipient.publicKey,
+        binding: new Uint8Array([1]),
+        fields: ["password"],
+      });
+      const opened = await openRecipient(recipient, sealed, new Uint8Array([1]));
+      expect(
+        opened.expose(
+          (bytes) => JSON.parse(new TextDecoder().decode(bytes)).password === "site-password-value",
+        ),
+      ).toBe(true);
+      opened.zeroize();
+    } finally {
+      h.controller.lock();
+    }
+  });
+
   test("seals only requested fields to the enrolled recipient and exact binding", async () => {
     // Given: the owner's unlocked personal item and a recipient whose private key stays separate.
     const item = await loginCipher("Example", "https://example.com/login");
@@ -379,7 +542,7 @@ describe("selected item delivery", () => {
   });
 
   test("refuses unavailable, foreign-origin, invalid-field and locked item releases", async () => {
-    // Given: a vault item for one precise origin, without a TOTP seed.
+    // Given: a vault item for one domain, without a TOTP seed.
     const item = await loginCipher("Example", "https://example.com/login");
     const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
     await unlocked(h.controller);
@@ -394,7 +557,7 @@ describe("selected item delivery", () => {
 
     // When: a request selects another origin, absent item or field, or malformed roles.
     for (const change of [
-      { website: "https://login.example.com" },
+      { website: "https://login.other.com" },
       { website: "http://example.com" },
       { itemId: "missing" },
       { fields: ["totp"] },
@@ -772,6 +935,43 @@ describe("the page unlock controller", () => {
     expect(await h.controller.findLogins("https://unrelated.invalid/")).toEqual([]);
     h.controller.lock();
     expect(await h.controller.findLogins("https://example.com/")).toEqual([]);
+  });
+
+  test("keeps duplicate login names distinguishable by username only on the owner's page", async () => {
+    // Given: two personal logins have the same item name and different accounts for one site.
+    const accounts = ["synthetic-first-account", "synthetic-second-account"];
+    const items = await Promise.all(
+      accounts.map(async (username, index) => {
+        const item = await loginCipher("hub.docker.com", "https://hub.docker.com");
+        item.id = `local-account-${index}`;
+        (item.login as Record<string, unknown>).username = await encryptWithType2(
+          new Uint8Array(64).fill(0x42),
+          new TextEncoder().encode(username),
+        );
+        return item;
+      }),
+    );
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: items } } });
+    await unlocked(h.controller);
+
+    try {
+      // When: the owner page asks for its local matching account choices.
+      const matches = await h.controller.findLogins("https://login.docker.com", {
+        fields: ["username"],
+      });
+
+      // Then: each local choice retains its account label without adding it to status or requests.
+      expect(matches.length).toBe(2);
+      expect(
+        matches.every(
+          (match, index) => match.name === "hub.docker.com" && match.username === accounts[index],
+        ),
+      ).toBe(true);
+      const outward = JSON.stringify({ status: h.controller.status, requests: h.relay.requests });
+      expect(accounts.every((username) => !outward.includes(username))).toBe(true);
+    } finally {
+      h.controller.lock();
+    }
   });
 
   test("never puts a secret into a message, a status, or an error code", async () => {

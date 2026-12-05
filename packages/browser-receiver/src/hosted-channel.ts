@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import {
+  codeAuthorizedReceiver,
   createRecipientKey,
   extensionReceiverFingerprint,
   type ExtensionReceiverOffer,
@@ -37,7 +38,12 @@ type Context = Extract<HostedReceiverFrame, { kind: "receiver.context" }>;
 export interface HostedPopupStatus {
   readonly ok: true;
   readonly state:
-    "disconnected" | "connecting" | "waiting_confirmation" | "source_locked" | "ready";
+    | "disconnected"
+    | "connecting"
+    | "waiting_confirmation"
+    | "confirmation_required"
+    | "source_locked"
+    | "ready";
   readonly offer: ExtensionReceiverOffer;
   readonly fingerprint: string;
   readonly owner_confirmed: boolean;
@@ -173,7 +179,9 @@ export class HostedChannel {
       : !this.#context
         ? "connecting"
         : !this.#paired()
-          ? "waiting_confirmation"
+          ? this.#context.receiver.enrollment
+            ? "waiting_confirmation"
+            : "confirmation_required"
           : !this.#receiver
             ? "source_locked"
             : "ready";
@@ -292,7 +300,30 @@ export class HostedChannel {
             extensionReceiverFingerprint(this.#offer())
         )
           refused();
+        if (
+          frame.receiver.enrollment &&
+          !codeAuthorizedReceiver(frame.receiver, frame.connection, frame.accountRevision)
+        )
+          refused();
+        if (
+          this.#context?.receiver.enrollment &&
+          frame.receiver.enrollment?.id !== this.#context.receiver.enrollment.id
+        )
+          refused();
         this.#context = frame;
+        if (
+          !this.#localConfirmed &&
+          codeAuthorizedReceiver(frame.receiver, frame.connection, frame.accountRevision)
+        ) {
+          this.#localConfirmed = true;
+          this.#send({
+            channel: HOSTED_CHANNEL,
+            kind: "receiver.confirm",
+            accountRevision: frame.accountRevision,
+            fingerprint: frame.receiver.fingerprint,
+          });
+          if (!live()) return;
+        }
         this.#syncSource();
         return;
       }

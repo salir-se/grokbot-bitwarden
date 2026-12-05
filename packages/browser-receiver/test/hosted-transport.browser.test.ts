@@ -40,6 +40,8 @@ test("the actual hosted artifact pairs on both sides and receives only encrypted
   let ownerConfirmed = false;
   let receiverConfirmed = false;
   let fingerprint = "";
+  const confirmedAt = Date.now();
+  const enrollmentId = crypto.randomUUID();
   const context = () => ({
     channel: HOSTED_CHANNEL,
     kind: "receiver.context",
@@ -50,6 +52,20 @@ test("the actual hosted artifact pairs on both sides and receives only encrypted
       fingerprint,
       owner_confirmed: ownerConfirmed,
       receiver_confirmed: receiverConfirmed,
+      ...(ownerConfirmed
+        ? {
+            enrollment: {
+              id: enrollmentId,
+              confirmation_id: "a".repeat(22),
+              connection: `c.${"a".repeat(22)}`,
+              account_revision: 0,
+              issued_at_ms: confirmedAt,
+              expires_at_ms: confirmedAt + 120_000,
+              receiver_fingerprint: fingerprint,
+              accepted_at_ms: confirmedAt + 1,
+            },
+          }
+        : {}),
     },
     source,
   });
@@ -159,25 +175,25 @@ test("the actual hosted artifact pairs on both sides and receives only encrypted
       }
     });
 
-    // When: the popup connects and independently confirms the complete receiver offer fingerprint.
+    // When: the popup connects before receiving the code-authorized enrollment receipt.
     await popupCall("connect", { invitation: `e.${"a".repeat(22)}.${"b".repeat(22)}` });
     await until(async () => offer);
     fingerprint = (await popupCall("offer")).fingerprint;
     peer!.send(JSON.stringify(context()));
     await until(async () => {
       const result = await popupCall("offer");
-      return result.state === "waiting_confirmation" ? result : undefined;
+      return result.state === "confirmation_required" ? result : undefined;
     });
-    await popupCall("confirm", { fingerprint });
-    await until(async () => (receiverConfirmed ? true : undefined));
-    // Then: confirmation in the popup alone cannot enable browser input.
-    expect((await popupCall("offer")).state).toBe("waiting_confirmation");
+    // Then: a context without that receipt cannot enable browser input.
+    expect(receiverConfirmed).toBe(false);
+    // And: the accepted code's receipt automatically binds the receiver's own key.
     ownerConfirmed = true;
     peer!.send(JSON.stringify(context()));
     await until(async () => {
       const result = await popupCall("offer");
       return result.state === "ready" ? result : undefined;
     });
+    expect(receiverConfirmed).toBe(true);
     await browser.call("Target.closeTarget", { targetId: popup.targetId });
 
     // When: a fresh HTTPS target is inspected through the authenticated private channel.

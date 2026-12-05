@@ -3,8 +3,10 @@ import { expect, test } from "bun:test";
 import {
   createRecipientKey,
   extensionReceiverFingerprint,
+  type HostedEnrollmentReceipt,
   type HostedOwnerCommand,
   type HostedOwnerFrame,
+  type HostedReceiverInfo,
   sealRecipient,
   SecretBytes,
 } from "@salir/gbb-common/browser";
@@ -14,17 +16,17 @@ import type { UnlockController } from "../pairing-app/unlock/controller.ts";
 
 async function fixture(count = 1) {
   const recipient = await createRecipientKey();
-  const receiver = {
-    offer: {
-      version: 1 as const,
-      receiver_epoch: crypto.randomUUID(),
-      recipient_public_key: recipient.publicKey,
-    },
-    fingerprint: "",
+  const offer = {
+    version: 1 as const,
+    receiver_epoch: crypto.randomUUID(),
+    recipient_public_key: recipient.publicKey,
+  };
+  const receiver: HostedReceiverInfo = {
+    offer,
+    fingerprint: extensionReceiverFingerprint(offer),
     owner_confirmed: true,
     receiver_confirmed: true,
   };
-  receiver.fingerprint = extensionReceiverFingerprint(receiver.offer);
   const commands: Array<Omit<HostedOwnerCommand, "channel" | "accountRevision">> = [];
   const messages: Array<(frame: HostedOwnerFrame) => void> = [];
   const connections: Array<(online: boolean) => void> = [];
@@ -67,7 +69,8 @@ async function fixture(count = 1) {
     async findLogins() {
       return Array.from({ length: count }, (_, i) => ({
         id: `local-item-${i}`,
-        name: `Local login ${i}`,
+        name: count > 1 ? "Docker account" : `Local login ${i}`,
+        ...(count > 1 ? { username: `local-account-${i}` } : {}),
         hasPassword: true,
         hasTotp: false,
       }));
@@ -132,6 +135,21 @@ async function fixture(count = 1) {
     await Promise.all(pendingSeals);
     for (let n = 0; n < 20; n++) await Promise.resolve();
   };
+  function authorize(changes: Partial<HostedEnrollmentReceipt> = {}) {
+    const enrollment: HostedEnrollmentReceipt = {
+      id: crypto.randomUUID(),
+      confirmation_id: "a".repeat(22),
+      connection: context.connection,
+      account_revision: context.accountRevision,
+      issued_at_ms: now,
+      expires_at_ms: now + 120_000,
+      receiver_fingerprint: receiver.fingerprint,
+      accepted_at_ms: now + 1,
+      ...changes,
+    };
+    context.receiver = { ...receiver, enrollment };
+    frame();
+  }
   for (const fn of stateListeners) fn("active");
   for (const fn of connections) fn(true);
   frame();
@@ -142,6 +160,7 @@ async function fixture(count = 1) {
     context,
     intent,
     frame,
+    authorize,
     settle,
     view: () => state!,
     releases: () => releases,
@@ -155,8 +174,7 @@ async function fixture(count = 1) {
       for (const fn of connections) fn(false);
     },
     async enrolled() {
-      flow.approveBrowser();
-      frame();
+      authorize();
       const open = commands.find((c: any) => c.kind === "source.open") as any;
       context.source = open.source;
       frame();
@@ -223,13 +241,65 @@ test("multiple local matches require an explicit numeric choice", async () => {
   // Given: two eligible logins whose raw identifiers remain in this page only.
   const f = await fixture(2);
   await f.enrolled();
+  expect(f.view().requests[0]?.names).toEqual([
+    "Docker account (local-account-0)",
+    "Docker account (local-account-1)",
+  ]);
   // When: Allow has no choice, and then the owner selects the second local option.
   await f.flow.allow(f.intent.operation_id, null);
   expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
   await f.flow.allow(f.intent.operation_id, 1);
   // Then: only the explicit choice makes the request ready, with no item metadata on the wire.
   expect(f.commands.filter((c) => c.kind === "fill.ready").length).toBe(1);
-  expect(/local-item|Local login/.test(JSON.stringify(f.commands))).toBe(false);
+  expect(
+    /local-item|Local login|Docker account|local-account/.test(JSON.stringify(f.commands)),
+  ).toBe(false);
+  f.flow.stop();
+});
+
+test("an empty choice explains the saved website requirement and cannot release anything", async () => {
+  // Given: no saved login satisfies the requested website and fields.
+  const f = await fixture(0);
+  await f.enrolled();
+
+  // When: the owner reviews the pending fill.
+  const request = f.view().requests[0]!;
+
+  // Then: the disabled control explains how to fix the entry, without guessing from its item name.
+  expect(request.canAllow).toBe(false);
+  expect(request.message).toContain("Website");
+  expect(request.message).toContain("item name");
+  await f.flow.allow(f.intent.operation_id, 0);
+  expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+  f.flow.stop();
+});
+
+test("a receipt for another account revision cannot silently enroll a browser", async () => {
+  // Given: this connection has not authorized the receipt's account revision.
+  const f = await fixture();
+
+  // When: an unrelated receipt is presented with otherwise confirmed server flags.
+  f.authorize({ account_revision: 1 });
+  await f.settle();
+
+  // Then: no public pin or source authority is created.
+  expect(f.stored.size).toBe(0);
+  expect(f.commands.some((c) => c.kind === "source.open")).toBe(false);
+  f.flow.stop();
+});
+
+test("an already pinned receiver cannot be replaced within the same connection revision", async () => {
+  // Given: this connection revision already remembers a different receiver key.
+  const f = await fixture();
+  f.stored.set(`gbb-receiver:${f.context.connection}:0`, "f".repeat(64));
+
+  // When: another otherwise valid enrollment receipt arrives for that revision.
+  f.authorize();
+  await f.settle();
+
+  // Then: the established identity is preserved and the replacement receives no source authority.
+  expect([...f.stored.values()]).toEqual(["f".repeat(64)]);
+  expect(f.commands.some((c) => c.kind === "source.open")).toBe(false);
   f.flow.stop();
 });
 
@@ -248,15 +318,16 @@ test("locking revokes release authority while retaining only the paired public f
   f.flow.stop();
 });
 
-test("the owner can approve browser identity while locked without opening a source", async () => {
-  // Given: pairing is needed while this page holds no vault keys.
+test("the accepted code's receiver receipt can restore public identity while the vault is locked", async () => {
+  // Given: the code authorized a browser while this page holds no vault keys.
   const f = await fixture();
   f.lock();
-  // When: the owner confirms the independently compared fingerprint.
-  f.flow.approveBrowser();
+  // When: the admitted page receives the enrollment receipt for that exact browser.
+  f.authorize();
   f.frame();
-  // Then: only browser identity confirmation is sent, never source authority.
-  expect(f.commands.some((command) => command.kind === "receiver.approve")).toBe(true);
+  // Then: public identity is remembered without another approval or source authority.
+  expect([...f.stored.values()]).toEqual([f.receiver.fingerprint]);
+  expect(f.commands.some((command) => command.kind === "receiver.approve")).toBe(false);
   expect(f.commands.some((command) => command.kind === "source.open")).toBe(false);
   f.flow.stop();
 });
@@ -265,8 +336,8 @@ test("another active source is never replaced by this page", async () => {
   // Given: another owner page already supplies this browser connection.
   const f = await fixture();
   f.context.source = { generation: crypto.randomUUID(), signing_key: "A".repeat(43) + "=" };
-  // When: this owner approves the paired public receiver identity.
-  f.flow.approveBrowser();
+  // When: this copy receives the same code-authorized receiver identity.
+  f.authorize();
   f.frame();
   await f.settle();
   // Then: this page waits without opening or closing the other page's source.

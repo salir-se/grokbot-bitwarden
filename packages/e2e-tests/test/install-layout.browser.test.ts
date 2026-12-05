@@ -6,6 +6,7 @@ import { createDockerChromiumRunner } from "../../../scripts/docker-chromium.ts"
 import { buildSite, writeSite } from "../../../sites/gbb/build.ts";
 import { GROK_CONNECTOR, STAGING_GROK_CONNECTOR } from "../../../sites/gbb/src/content.ts";
 import { launchChromium } from "../../fill-executor/src/chromium-pipe.ts";
+import { accessPage, pairingAsset } from "../../mcp-plugin/src/pairing-page.ts";
 
 const root = resolve(import.meta.dir, "../../..");
 const snapshots = join(import.meta.dir, "visual-baselines/install-layout");
@@ -26,6 +27,7 @@ const cases = [
   { name: "staging-mobile", staging: true, width: 390, height: 844 },
 ];
 let scratch: string;
+let accessServer: ReturnType<typeof Bun.serve> | undefined;
 let runner: Awaited<ReturnType<typeof createDockerChromiumRunner>> | undefined;
 let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
 const servers = new Map<boolean, ReturnType<typeof Bun.serve>>();
@@ -55,13 +57,35 @@ beforeAll(async () => {
           fetch(request) {
             const path = new URL(request.url).pathname;
             if (path === "/") return new Response(Bun.file(join(directory, "index.html")));
-            if (path === "/install.js" || /^\/fonts\/[a-z0-9.-]+\.woff2$/.test(path))
+            if (
+              path === "/brand.png" ||
+              path === "/install.js" ||
+              /^\/fonts\/[a-z0-9.-]+\.woff2$/.test(path)
+            )
               return new Response(Bun.file(join(directory, path.slice(1))));
             return new Response(null, { status: 404 });
           },
         }),
       );
     }
+  if (!deployed)
+    accessServer = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/pair/visual") return accessPage();
+        // This is a deterministic render fixture, not an authenticated source or transport journey.
+        if (path === "/pair/app.js")
+          return new Response("", { headers: { "content-type": "text/javascript" } });
+        if (path === "/pair/visual-qr.svg")
+          return new Response(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25"><rect width="25" height="25" fill="white"/><path fill="black" d="M1 1h7v7H1zm16 0h7v7h-7zM1 17h7v7H1zM10 1h3v3h-3zm1 5h4v4h-4zM1 10h4v4H1zm6 0h3v5H7zm6 2h3v3h-3zm5-2h6v4h-6zM10 17h4v7h-4zm7 0h3v3h-3zm4 4h3v3h-3z"/><path fill="white" d="M2 2h5v5H2zm16 0h5v5h-5zM2 18h5v5H2z"/><path fill="black" d="M3 3h3v3H3zm16 0h3v3h-3zM3 19h3v3H3z"/></svg>',
+            { headers: { "content-type": "image/svg+xml" } },
+          );
+        return pairingAsset(path) ?? new Response(null, { status: 404 });
+      },
+    });
   const extension = join(scratch, "empty-extension");
   await mkdir(extension);
   await writeFile(
@@ -79,7 +103,11 @@ afterAll(async () => {
     await browser?.stop();
   } finally {
     try {
-      await Promise.all([...servers.values()].map((server) => server.stop(true)));
+      await Promise.all(
+        [...servers.values(), ...(accessServer ? [accessServer] : [])].map((server) =>
+          server.stop(true),
+        ),
+      );
     } finally {
       await runner?.stop();
     }
@@ -120,7 +148,7 @@ async function compareImage(sessionId: string, actual: string, expected: Uint8Ar
   return evaluate(
     sessionId,
     `(async()=>{
-    const decode=async(data)=>{const image=new Image();image.src='data:image/png;base64,'+data;await image.decode();const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;const context=canvas.getContext('2d');context.drawImage(image,0,0);return {width:image.width,height:image.height,pixels:context.getImageData(0,0,image.width,image.height).data};};
+    const decode=async(data)=>{const image=await createImageBitmap(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type:'image/png'}));const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;const context=canvas.getContext('2d');context.drawImage(image,0,0);const decoded={width:image.width,height:image.height,pixels:context.getImageData(0,0,image.width,image.height).data};image.close();return decoded;};
     const actual=await decode(${JSON.stringify(actual)}),expected=await decode(${JSON.stringify(Buffer.from(expected).toString("base64"))});
     if(actual.width!==expected.width||actual.height!==expected.height)return {sameSize:false,changedRatio:1};
     let changed=0;
@@ -128,6 +156,37 @@ async function compareImage(sessionId: string, actual: string, expected: Uint8Ar
     return {sameSize:true,changedRatio:changed/(actual.width*actual.height)};
   })()`,
   );
+}
+
+async function snapshot(sessionId: string, name: string, options: object) {
+  const shot = await browser!.call("Page.captureScreenshot", options, sessionId);
+  const png = Buffer.from(shot.data, "base64");
+  await writeFile(join(evidence, `${name}.png`), png);
+  return { data: shot.data as string, png, name };
+}
+
+async function checkSnapshot(
+  sessionId: string,
+  shot: { data: string; png: Uint8Array; name: string },
+) {
+  const path = join(snapshots, `${shot.name}.png`);
+  if (update) {
+    await mkdir(snapshots, { recursive: true });
+    await writeFile(path, shot.png);
+    return;
+  }
+  const baseline = Bun.file(path);
+  if (!(await baseline.exists()))
+    throw new Error(
+      `Missing ${shot.name} visual baseline; inspect the actual render before updating`,
+    );
+  const difference = await compareImage(
+    sessionId,
+    shot.data,
+    new Uint8Array(await baseline.arrayBuffer()),
+  );
+  expect(difference.sameSize).toBe(true);
+  expect(difference.changedRatio).toBeLessThan(0.005);
 }
 
 for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)) {
@@ -167,6 +226,15 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
         ).toBe(true);
 
       // When: Chrome lays out the full staging or default content at desktop or phone width.
+      const hero = await evaluate(
+        sessionId,
+        `(()=>{const hero=document.querySelector('.hero'),r=hero.getBoundingClientRect();return {bottom:r.bottom,brand:!!document.querySelector('.masthead image[href="/brand.png"]'),diagram:hero.querySelectorAll('image[href="/brand.png"]').length};})()`,
+      );
+      const heroShot = await snapshot(sessionId, `${scenario.name}-hero`, {
+        format: "png",
+        captureBeyondViewport: true,
+        clip: { x: 0, y: 0, width: scenario.width, height: Math.ceil(hero.bottom), scale: 1 },
+      });
       const layout = await evaluate(
         sessionId,
         `(()=>{
@@ -177,6 +245,8 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
       );
 
       // Then: copy controls stay compact, legible and aligned without horizontal overflow or a displaced extra row.
+      expect(hero.brand).toBe(true);
+      expect(hero.diagram).toBeGreaterThan(0);
       expect(layout.pageWidth).toBeLessThanOrEqual(scenario.width);
       expect(layout.copy.height).toBeLessThan(600);
       expect(layout.preview.height).toBeLessThanOrEqual(Math.min(384, scenario.height / 2) + 1);
@@ -250,6 +320,8 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
         }
       }
 
+      await checkSnapshot(sessionId, heroShot);
+
       // And: scrolling is keyboard accessible and copying always includes the complete instructions.
       await evaluate(
         sessionId,
@@ -279,6 +351,109 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
       expect(
         await evaluate(sessionId, "document.querySelector('#grok-bot pre').scrollTop > 0"),
       ).toBe(true);
+    } finally {
+      await browser!.call("Target.closeTarget", { targetId });
+    }
+  }, 15000);
+}
+
+for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
+  test(`access-${scenario.width > 640 ? "desktop" : "mobile"}: actual access markup keeps the synthetic pending decision first`, async () => {
+    // Given: actual access HTML, styles, CSP and brand assets with no authentication or vault runtime.
+    const { targetId } = await browser!.call("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await browser!.call("Target.attachToTarget", { targetId, flatten: true });
+    try {
+      await browser!.call("Target.activateTarget", { targetId });
+      await browser!.call(
+        "Emulation.setDeviceMetricsOverride",
+        {
+          width: scenario.width,
+          height: scenario.height,
+          deviceScaleFactor: 1,
+          mobile: scenario.width < 640,
+        },
+        sessionId,
+      );
+      await browser!.call(
+        "Emulation.setEmulatedMedia",
+        { features: [{ name: "prefers-reduced-motion", value: "reduce" }] },
+        sessionId,
+      );
+      await browser!.call(
+        "Page.navigate",
+        { url: new URL("/pair/visual", accessServer!.url).href },
+        sessionId,
+      );
+      const deadline = Date.now() + 5000;
+      while (
+        !(await evaluate(
+          sessionId,
+          "document.readyState==='complete' && !!document.querySelector('#hosted-fill-list')",
+        ))
+      ) {
+        if (Date.now() >= deadline) throw new Error("Access render did not become ready");
+        await Bun.sleep(20);
+      }
+      await evaluate(sessionId, "document.fonts.ready");
+
+      // When: bounded synthetic owner-only metadata is shown; no socket, real account, code or release is involved.
+      await evaluate(
+        sessionId,
+        `(()=>{
+        const q=s=>document.querySelector(s);
+        q('#connection').textContent='Connected';q('#hosted-owner').hidden=false;
+        q('#hosted-owner-status').textContent='Browser connected. Every fill needs your approval on this device.';
+        q('#unlock-heading').textContent='Bitwarden connected';q('#unlock-form').hidden=true;
+        q('#unlock-status').textContent='';q('#disconnect').hidden=false;q('#session').hidden=false;
+        q('#binding').textContent='Bitwarden connected on this device';
+        if(q('#vault-custody'))q('#vault-custody').hidden=true;
+        q('#requests').hidden=true;q('#approvals').hidden=true;
+        const row=document.createElement('li');row.id='hosted-request-r.'+'v'.repeat(22);row.tabIndex=-1;
+        const add=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;row.appendChild(node);return node;};
+        add('h3','https://login.example.com');add('p','Requested fields: username, password, TOTP code');
+        add('p','Sign in to Example');add('p','Choose a login, then allow this fill.');
+        const label=add('label','Choose the login on this device'),select=document.createElement('select');
+        for(const text of ['Example (owner@example.invalid)','Example (other@example.invalid)']){const option=document.createElement('option');option.textContent=text;select.appendChild(option);}label.appendChild(select);
+        const allow=add('button','Allow fill');allow.type='button';const deny=add('button','Deny');deny.type='button';deny.className='secondary';q('#hosted-fill-list').replaceChildren(row);
+        q('#handoff-panel').open=true;q('#handoff').src='/pair/visual-qr.svg';q('#handoff').alt='Synthetic invitation illustration';q('#handoff').hidden=false;
+        q('#handoff-countdown').textContent='24s';q('#handoff-progress').setAttribute('stroke-dashoffset','20');q('#copy-invitation').disabled=false;
+        if(q('.build-stamp'))q('.build-stamp').textContent='v0.1.0 · visual fixture';
+        return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      })()`,
+      );
+      await evaluate(sessionId, "Promise.all(Array.from(document.images,image=>image.decode()))");
+      const layout = await evaluate(
+        sessionId,
+        `(()=>{
+        const q=s=>document.querySelector(s),rect=s=>{const r=q(s).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
+        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead image[href="/pair/brand.png"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),allow:rect('#hosted-fill-list button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list select'),formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
+      })()`,
+      );
+      const name = `access-${scenario.width > 640 ? "desktop" : "mobile"}`;
+      const shot = await snapshot(sessionId, name, {
+        format: "png",
+        captureBeyondViewport: true,
+        clip: { x: 0, y: 0, width: scenario.width, height: layout.height, scale: 1 },
+      });
+
+      // Then: branding is present, the pending action precedes account controls, and touch targets stay usable.
+      expect(layout.brand).toBe(true);
+      expect(layout.width).toBeLessThanOrEqual(scenario.width);
+      expect(layout.formHidden && layout.disconnectVisible).toBe(true);
+      expect(layout.request.bottom).toBeLessThanOrEqual(layout.account.y);
+      expect(layout.allow.height).toBeGreaterThanOrEqual(44);
+      expect(layout.deny.height).toBeGreaterThanOrEqual(44);
+      expect(layout.chooser.width).toBeLessThanOrEqual(layout.request.width);
+      if (scenario.width > 640) {
+        expect(layout.invitation.x).toBeGreaterThanOrEqual(layout.request.right);
+        expect(Math.abs(layout.invitation.y - layout.request.y)).toBeLessThan(1);
+      } else {
+        expect(layout.invitation.y).toBeGreaterThanOrEqual(layout.account.bottom);
+        expect(layout.allow.bottom).toBeLessThanOrEqual(scenario.height);
+      }
+
+      // And: reviewed pixels protect this render-only scenario; separate journeys qualify real approval and delivery.
+      await checkSnapshot(sessionId, shot);
     } finally {
       await browser!.call("Target.closeTarget", { targetId });
     }

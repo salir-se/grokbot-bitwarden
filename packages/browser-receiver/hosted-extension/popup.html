@@ -21,7 +21,7 @@
         <div>
           <h2 id="status-title">Pair this browser</h2>
           <p id="status-description">
-            Connect with an invitation from Grok Bot, then compare the fingerprint on your phone.
+            Grok Bot completes browser setup after your six-digit confirmation.
           </p>
         </div>
       </section>
@@ -43,23 +43,17 @@
         </form>
       </section>
       <section class="identity" aria-labelledby="identity-title">
-        <p class="step">Receiver enrollment</p>
-        <h2 id="identity-title">Check the public fingerprint</h2>
-        <p>
-          Compare the complete fingerprint with your phone. Confirm here and press Approve browser
-          on your access page.
-        </p>
-        <label for="fingerprint">SHA-256 receiver and session fingerprint</label>
-        <output id="fingerprint" class="fingerprint">Preparing public identity…</output>
-        <button id="confirm" type="button" disabled>Confirm browser</button>
+        <h2 id="identity-title">Connection details</h2>
         <details>
-          <summary>Public enrollment data</summary>
+          <summary>Public connection identity</summary>
+          <label for="fingerprint">SHA-256 receiver and session fingerprint</label>
+          <output id="fingerprint" class="fingerprint">Preparing public identity…</output>
           <label for="enrollment-offer">Public setup data · contains no private key</label>
           <textarea id="enrollment-offer" readonly spellcheck="false" rows="6"></textarea>
         </details>
         <button id="reset" type="button" disabled>Reset connection</button>
         <p class="hint">
-          A new identity invalidates this receiver session. Private keys remain in temporary
+          A reset requires a fresh six-digit confirmation. Private keys remain in temporary
           extension memory and disappear when its worker restarts.
         </p>
       </section>

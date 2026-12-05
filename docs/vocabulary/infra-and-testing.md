@@ -20,6 +20,7 @@
 
 | Term | Canonical meaning | Does not establish |
 | --- | --- | --- |
+| **Shared-copy Chrome regression** | Actual app/controller/KDF assets and two Chrome tabs with loopback WebSockets; stand-in room and vault responses prove the named UI/custody behavior. | Real server aggregation, physical-phone behavior or QR admission |
 | **Isolated hosted component test** | One independently runnable protocol, install, discovery, owner-consent, receiver or lifecycle suite with named injected ports/fixtures. | A composed real-vault or deployed journey |
 | **Actor Docker qualification** | `bun run test:docker-vault`: real disposable Vaultwarden and Docker Chrome input with private test orchestration. | Live hosted transport, production Grok identity or a physical approval ceremony |
 | **Hosted Docker network qualification** | `bun scripts/docker-vault-journey.ts --hosted`: actual owner page, local Worker/DO and receiver channel composed with a real disposable vault. | Deployed staging, Bitwarden Cloud or public website compatibility |
