@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,6 +22,7 @@ import {
 } from "@salir/gbb-common";
 import { openSqliteRepository } from "@salir/gbb-common/repository/sqlite";
 
+import { recordTestPhase } from "../../../scripts/test/performance.ts";
 import { startLocalWrangler } from "../../../scripts/test/wrangler-harness.ts";
 import { buildReceiver } from "../../browser-receiver/build.ts";
 import {
@@ -39,6 +40,34 @@ import { startLoginLabServer } from "../../login-lab/src/index.ts";
 const E2E_VAULTWARDEN_URL = process.env.E2E_VAULTWARDEN_URL;
 const MIGRATIONS_DIR = resolve(import.meta.dir, "../../../migrations");
 const RELAY_ENTRY = resolve(import.meta.dir, "../../ap-relay/src/worker.ts");
+
+let sharedRelay: Awaited<ReturnType<typeof startLocalWrangler>> | undefined;
+let relayRoot: string | undefined;
+
+beforeAll(async () => {
+  const started = performance.now();
+  relayRoot = await mkdtemp(join(tmpdir(), "gbb-e2e-sec-relay-"));
+  const relayToml = join(relayRoot, "relay.toml");
+  try {
+    await writeFile(
+      relayToml,
+      `name = "e2e-security-relay"\nmain = ${JSON.stringify(RELAY_ENTRY)}\ncompatibility_date = "2025-07-01"\n[vars]\nAPP_ENV = "local"\n[[durable_objects.bindings]]\nname = "PEER_RELAY_DO"\nclass_name = "PeerRelayDurableObject"\n[[durable_objects.bindings]]\nname = "CONNECTION_GATEWAY_DO"\nclass_name = "ConnectionGatewayDurableObject"\n[[migrations]]\ntag = "e2e-v1"\nnew_sqlite_classes = ["PeerRelayDurableObject", "ConnectionGatewayDurableObject"]\n`,
+    );
+    sharedRelay = await startLocalWrangler(relayToml);
+    recordTestPhase("security.relay.setup", performance.now() - started);
+  } catch (error) {
+    await rm(relayRoot, { recursive: true, force: true });
+    throw error;
+  }
+}, 30_000);
+
+afterAll(async () => {
+  try {
+    await sharedRelay?.stop();
+  } finally {
+    if (relayRoot) await rm(relayRoot, { recursive: true, force: true });
+  }
+}, 10_000);
 
 function noteRejection(kind: "request" | "status", value: unknown) {
   const code =
@@ -334,6 +363,9 @@ async function createE2eStack(options: {
   readonly notes?: string;
   readonly fillOrigins?: readonly string[];
 }) {
+  // Only relay transport is shared; each stack owns fresh authority, peer identity and browser state.
+  const relay = sharedRelay;
+  if (!relay) throw new Error("E2E_RELAY_UNAVAILABLE");
   const root = await mkdtemp(join(tmpdir(), "gbb-e2e-sec-"));
   const lab = await startHttpsLoginLab();
   const authority = await LocalKeyAuthority.open({ directory: join(root, "authority") });
@@ -341,7 +373,6 @@ async function createE2eStack(options: {
   const cdpEvents: string[] = [];
   const toolTranscripts: unknown[] = [];
 
-  let relay: Awaited<ReturnType<typeof startLocalWrangler>> | undefined;
   let peer: Awaited<ReturnType<typeof startFucRelayPeer>> | undefined;
   let host: Awaited<ReturnType<typeof startBrowserHost>> | undefined;
   let controller: OpaqueController | undefined;
@@ -355,19 +386,12 @@ async function createE2eStack(options: {
     await proxy?.stop(true);
     await host?.management.stop().catch(() => {});
     peer?.stop();
-    await relay?.stop().catch(() => {});
     authority.close();
     await lab.stop();
     await rm(root, { recursive: true, force: true });
   };
 
   try {
-    const relayToml = join(root, "relay.toml");
-    await writeFile(
-      relayToml,
-      `name = "e2e-security-relay"\nmain = ${JSON.stringify(RELAY_ENTRY)}\ncompatibility_date = "2025-07-01"\n[vars]\nAPP_ENV = "local"\n[[durable_objects.bindings]]\nname = "PEER_RELAY_DO"\nclass_name = "PeerRelayDurableObject"\n[[durable_objects.bindings]]\nname = "CONNECTION_GATEWAY_DO"\nclass_name = "ConnectionGatewayDurableObject"\n[[migrations]]\ntag = "e2e-v1"\nnew_sqlite_classes = ["PeerRelayDurableObject", "ConnectionGatewayDurableObject"]\n`,
-    );
-    relay = await startLocalWrangler(relayToml);
     const relayUrl = relay.url.replace("http:", "ws:") + "/ws";
 
     const targetHost = new URL(lab.origin).hostname;

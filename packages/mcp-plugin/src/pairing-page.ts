@@ -9,6 +9,7 @@ import { PAIRING_KDF_WORKER_SCRIPT } from "./kdf-worker.bundle.ts";
  */
 import { PAGE_FONT_NOTICE, PAGE_FONTS, pageFontCss } from "./page-fonts.ts";
 import { PAIRING_APP_SCRIPT } from "./pairing-app.bundle.ts";
+import { BUILD_LABEL } from "./public-build.ts";
 
 /**
  * The page's content security policy. `wasm-unsafe-eval` in `script-src` is the one
@@ -82,8 +83,22 @@ p { margin: 0 0 1rem; }
 .handoff-card { position: sticky; top: 1.5rem; border: 1px solid var(--line); border-radius: .9rem; padding: 1.5rem; background: var(--surface); }
 .handoff-card h2 { font-size: 1.3rem; line-height: 1.35; letter-spacing: -.035em; }
 .handoff-card p:not(.eyebrow) { color: var(--muted); font-size: .79rem; }
-.qr-frame { display: grid; place-items: center; margin: 1.4rem 0; padding: .5rem; border: 1px solid var(--line); border-radius: .6rem; background: #fff; }
+.qr-frame { display: grid; place-items: center; aspect-ratio: 1; margin: 1.4rem 0; padding: .5rem; border: 1px solid var(--line); border-radius: .6rem; background: #fff; }
 #handoff { display: block; width: 100%; max-width: 240px; height: auto; aspect-ratio: 1; }
+.handoff-actions { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin: -.5rem 0 1rem; }
+.invitation-clock { display: inline-flex; align-items: center; gap: .55rem; color: var(--muted); font-size: .75rem; }
+.invitation-clock svg { width: 2rem; height: 2rem; transform: rotate(-90deg); }
+.invitation-clock .clock-track { stroke: var(--line); }
+#handoff-progress { stroke: var(--accent); }
+#handoff-countdown { color: var(--ink); font-size: .9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+#copy-invitation { flex: none; width: 2.8rem; min-width: 2.8rem; padding: .65rem; border: 1px solid var(--line); color: var(--accent); background: var(--surface); }
+#copy-invitation svg { width: 1.2rem; height: 1.2rem; }
+#copy-invitation:disabled { cursor: default; }
+#invitation-status:empty { display: none; }
+#invitation-status { margin-top: -.5rem; min-height: 1.3em; }
+.pairing-window { display: inline-flex; align-items: center; gap: .45rem; border: 1px solid #ffffff66; border-radius: .45rem; padding: .35rem .65rem; color: #fff; font-size: .8rem; }
+#pairing-countdown { font-variant-numeric: tabular-nums; }
+.terminal-notice { grid-column: 1 / -1; margin: 0; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: .6rem; padding: 1rem 1.2rem; background: var(--surface); color: var(--ink); }
 .handoff-card .copy-count { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.1rem; color: var(--ink); }
 #pages { min-width: 1.8rem; border-radius: .35rem; padding: .1rem .5rem; background: var(--tint); color: var(--accent); text-align: center; font-variant-numeric: tabular-nums; font-weight: 650; }
 .private-note { margin: 0; padding-top: 1rem; border-top: 1px solid var(--line); }
@@ -105,12 +120,14 @@ p { margin: 0 0 1rem; }
 #unlock-code-label { grid-column: 1 / -1; font-size: .8rem; }
 #unlock-code-row input { letter-spacing: .15em; font-variant-numeric: tabular-nums; }
 #unlock-status:empty { min-height: 0; margin: 0; }
-#unlock-status { min-height: 1.3em; margin: .85rem 0 0; color: var(--accent); font-size: .82rem; }
+#unlock-status { text-align: center; min-height: 1.3em; margin: .85rem 0 0; color: var(--accent); font-size: .82rem; }
 button { display: inline-flex; justify-content: center; align-items: center; min-height: 2.8rem; padding: .7rem 1.2rem; border: 1px solid transparent; border-radius: 999px; color: #fff; background: var(--accent); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; }
 button:hover { filter: brightness(1.12); }
 button:disabled { opacity: .6; cursor: wait; }
 #unlock-button { margin-top: .2rem; border-radius: .5rem; }
 #renew { margin-top: .8rem; border-color: var(--line); color: var(--ink); background: var(--surface); }
+#disconnect { display: block; margin-inline: auto; }
+#session { text-align: center; }
 #disconnect, #stop-allowance { margin-top: .5rem; border-color: #edbdc5; color: #a12233; background: #fff5f5; }
 #challenge { margin: .8rem 0; padding: 1rem; border-radius: .6rem; background: var(--tint); font-size: .85rem; }
 #challenge-code { margin-left: .5rem; color: var(--accent); font-family: ui-monospace, monospace; font-size: 1.8rem; font-weight: 650; letter-spacing: .13em; }
@@ -134,6 +151,7 @@ button:disabled { opacity: .6; cursor: wait; }
 #approvals .unavailable { margin: 1.3rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .76rem; }
 footer { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-top: 1rem; border-top: 1px solid var(--line); padding: 1.6rem 0 2.2rem; color: var(--muted); font-size: .75rem; }
 footer p { margin: 0; }
+.build-stamp { display: block; margin-top: .3rem; color: var(--muted); font-family: ui-monospace, monospace; font-size: .72rem; font-variant-numeric: tabular-nums; }
 .notice { max-width: 40rem; margin: 5rem auto 7rem; border: 1px solid var(--line); border-radius: 1rem; padding: 3rem; background: var(--surface); }
 .notice p { color: var(--muted); }
 .access-heading::before { position: absolute; z-index: -1; right: -7rem; bottom: -22rem; width: 43rem; height: 43rem; border-radius: 50%; background: #0c3276; box-shadow: 0 0 0 6rem #0c327626; opacity: .35; content: ""; }
@@ -200,8 +218,7 @@ const ASSETS: Readonly<Record<string, PageAsset>> = {
   },
 };
 
-const COFFEE_LINK =
-  '<footer><p>Grokbot Bitwarden · Owner access</p><a class="coffee-button" href="https://buymeacoffee.com/salir" rel="noreferrer noopener"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-2 17H7L5 8Z" fill="#fff"/><path d="m4 4-1 4h18l-1-4H4Zm3-3h10l2 3H5l2-3Z" fill="#fff"/><path d="m6 12 1 9h10l1-9H6Z" fill="#ffdd00"/></svg><span>Buy me a coffee</span></a></footer>';
+const COFFEE_LINK = `<footer><p>Grokbot Bitwarden · Owner access<span class="build-stamp">${escapeHtml(BUILD_LABEL)}</span></p><a class="coffee-button" href="https://buymeacoffee.com/salir" rel="noreferrer noopener"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-2 17H7L5 8Z" fill="#fff"/><path d="m4 4-1 4h18l-1-4H4Zm3-3h10l2 3H5l2-3Z" fill="#fff"/><path d="m6 12 1 9h10l1-9H6Z" fill="#ffdd00"/></svg><span>Buy me a coffee</span></a></footer>`;
 const STYLE_SHEET = '<link rel="stylesheet" href="/pair/app.css">';
 const PAGE_SCRIPT = '<script src="/pair/app.js" defer></script>';
 
@@ -216,7 +233,7 @@ function escapeHtml(text: string): string {
 function page(
   title: string,
   body: string,
-  status: 200 | 404 | 410 | 426,
+  status: 200 | 404 | 409 | 410 | 426,
   withScript: boolean,
 ): Response {
   const script = withScript ? PAGE_SCRIPT : "";
@@ -229,8 +246,9 @@ export function accessPage(): Response {
   return page(
     "Grok Bot access",
     `<main id="main-content" class="access-layout" tabindex="-1">
-<header class="access-heading"><div><p class="eyebrow">You decide what happens next</p><h1>Access page</h1><p class="intro-copy">This browser stores the page address locally and keeps a live connection open.</p></div><div class="page-status"><span>Page connection</span><p id="connection" role="status">Connecting</p></div><svg class="access-illustration" viewBox="0 0 160 110" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="47" height="87" rx="9"/><path d="M25 21h15M25 84h15"/><rect x="70" y="30" width="80" height="59" rx="7"/><path d="M70 46h80M100 89v11m-14 0h29M56 59h14"/><rect x="96" y="58" width="27" height="20" rx="3"/><path d="M102 58v-5a8 8 0 0 1 15 0v5"/></svg><p class="mode">This page uses anonymous session-secret mode. Anyone who has its address can open it.</p></header>
-<aside class="handoff-card" aria-labelledby="handoff-heading"><p class="eyebrow">On another device</p><h2 id="handoff-heading">Keep your access page close.</h2><p>Scan the code below with another browser. It changes often.</p><div class="qr-frame"><img id="handoff" alt="Code for another browser" width="240" height="240"></div><p class="copy-count">Open copies: <span id="pages">1</span></p><p class="private-note">The page address stays on this screen only, in the address bar. Keep it private.</p></aside>
+<header class="access-heading"><div><p class="eyebrow">You decide what happens next</p><h1>Access page</h1><p class="intro-copy">This browser stores the page address locally and keeps a live connection open.</p><p id="pairing-window" class="pairing-window" role="timer" aria-live="off" hidden>Finish pairing within <strong id="pairing-countdown"></strong></p></div><div class="page-status"><span>Page connection</span><p id="connection" role="status">Connecting</p></div><svg class="access-illustration" viewBox="0 0 160 110" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="47" height="87" rx="9"/><path d="M25 21h15M25 84h15"/><rect x="70" y="30" width="80" height="59" rx="7"/><path d="M70 46h80M100 89v11m-14 0h29M56 59h14"/><rect x="96" y="58" width="27" height="20" rx="3"/><path d="M102 58v-5a8 8 0 0 1 15 0v5"/></svg><p class="mode">This page uses anonymous session-secret mode with browser admission. Other browsers need its QR code or invitation link.</p></header>
+<p id="page-ended" class="terminal-notice" role="alert" hidden></p>
+<aside id="handoff-panel" class="handoff-card" aria-labelledby="handoff-heading"><p class="eyebrow">On another device</p><h2 id="handoff-heading">Keep your access page close.</h2><p>Scan the QR code or copy its invitation link to admit another browser. Each invitation lasts 30 seconds.</p><div class="qr-frame"><img id="handoff" alt="Invitation code for another browser" width="240" height="240" hidden></div><div class="handoff-actions"><div class="invitation-clock" role="timer" aria-live="off" aria-label="Invitation time remaining"><svg viewBox="0 0 36 36" fill="none" stroke-width="3" aria-hidden="true" focusable="false"><circle class="clock-track" cx="18" cy="18" r="15"/><circle id="handoff-progress" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><span><strong id="handoff-countdown">0s</strong> remaining</span></div><button id="copy-invitation" type="button" aria-label="Copy invitation link" title="Copy invitation link" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></button></div><p id="invitation-status" role="status"></p><p class="copy-count">Open copies: <span id="pages">1</span></p><p class="private-note">The page address stays in this browser. Share only the short-lived invitation with a browser you trust.</p></aside>
 <div class="control-stack">
 <section id="unlock"><div class="unlock-heading"><svg class="section-art" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="6" y="6" width="36" height="34" rx="6"/><rect x="11" y="11" width="25" height="24" rx="3"/><circle cx="23" cy="23" r="6"/><path d="M23 14v3m0 12v3m-9-9h3m12 0h3m-15-6 2 2m8 8 2 2m0-12-2 2m-8 8-2 2M12 40v3h6v-3m13 0v3h6v-3"/></svg><p class="section-step">Your vault, on this device</p><h2 id="unlock-heading">Connect Bitwarden</h2></div><p id="unlock-copy">Type your Bitwarden master password to unlock your vault in this browser. The password and the vault keys stay in this page's memory: nothing is stored on this site or in this browser, and the keys are wiped when you disconnect or close the page. Unlocking a suspended session resumes the connection. Classic accounts with authenticator-app or e-mail second factors work; other sign-in types are refused.</p><p id="unlock-note">Unlocking starts connection verification with Grok Bot. A Bitwarden passkey is not available here.</p><form id="unlock-form" autocomplete="off"><label>Region<select id="unlock-region" autocomplete="off"><option value="us">Bitwarden US (bitwarden.com)</option><option value="eu">Bitwarden EU (bitwarden.eu)</option></select></label><label>E-mail<input id="unlock-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><label>Master password<input id="unlock-password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><button id="unlock-button" type="submit">Unlock Bitwarden</button></form><p id="unlock-code-row" hidden><label id="unlock-code-label" for="unlock-code">Code</label> <input id="unlock-code" type="text" autocomplete="off" inputmode="numeric"> <button id="unlock-continue" type="button">Continue</button></p><p id="unlock-status" role="status"></p><button id="disconnect" type="button" hidden>Disconnect</button>
 <div id="session" hidden><p id="binding">Not connected to Bitwarden yet</p><p id="challenge" hidden>Code: <span id="challenge-code"></span></p><button id="renew" type="button" hidden>Show a new code</button></div></section>
@@ -242,7 +260,7 @@ export function accessPage(): Response {
 }
 
 /** A page that explains, without details, why an address or code cannot be used. */
-export function noticePage(status: 404 | 410 | 426, heading: string, text: string): Response {
+export function noticePage(status: 404 | 409 | 410 | 426, heading: string, text: string): Response {
   return page(
     heading,
     `<main id="main-content" class="notice" tabindex="-1"><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(text)}</p></main>`,

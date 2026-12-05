@@ -26,6 +26,8 @@ import { tokenResponseFor } from "./fixtures/unlock-token.ts";
 
 const PAGE_PATH = "/pair/s.smokesmokesmokesmokesmoke";
 const SOCKET_PATH = `${PAGE_PATH}/ws`;
+const INVITATION_CODE = "abcdefghijklmnopqrstuv";
+const INVITATION_QR_PATH = `/pair/qr/join/${INVITATION_CODE}.svg`;
 
 // The page's timing constants, read from the socket source so the waits track the
 // real values instead of a copy that can drift.
@@ -126,8 +128,13 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
     type: "state",
     accountRevision: relay.accountRevision,
     openPages: 1,
-    handoffSvgPath: "/pair/qr/join/synthetic.svg",
-    handoffExpiresInMs: 120_000,
+    handoffSvgPath: INVITATION_QR_PATH,
+    handoffExpiresInMs: 30_000,
+    pairingExpiresInMs:
+      relay.state === "active" || relay.state === "suspended" || relay.state === "revoked"
+        ? null
+        : 600_000,
+    terminalReason: null,
     state: relay.state,
     account: relay.state === "opened" ? null : relay.account,
     challenge: null,
@@ -167,7 +174,7 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         });
       }
       if (path === "/vault/api/sync") return Response.json({ ciphers: [] });
-      if (path === "/pair/qr/join/synthetic.svg")
+      if (path === INVITATION_QR_PATH)
         return new Response(renderSVG("https://example.com/synthetic-ui-review"), {
           headers: { "content-type": "image/svg+xml" },
         });
@@ -347,16 +354,20 @@ describe("the access page in the pinned browser", () => {
 
       // And: the page keeps its liveness poll alive over one full interval with no
       // uncaught error — a broken timer would stop after the very first poll
-      const remaining = POLL_MS + 2_000 - (Date.now() - loadStartedAt);
-      if (remaining > 0) await Bun.sleep(remaining);
-      const pollCount = relay.messages.slice(messagesBefore).filter((message) => {
-        try {
-          return (JSON.parse(message) as { type?: string }).type === "poll";
-        } catch {
-          return false;
-        }
-      }).length;
-      expect(pollCount).toBeGreaterThanOrEqual(2);
+      const pollCount = () =>
+        relay.messages.slice(messagesBefore).filter((message) => {
+          try {
+            return (JSON.parse(message) as { type?: string }).type === "poll";
+          } catch {
+            return false;
+          }
+        }).length;
+      await waitFor(
+        "the second real liveness poll",
+        () => pollCount() >= 2,
+        Math.max(0, POLL_MS + 2_000 - (Date.now() - loadStartedAt)),
+      );
+      expect(pollCount()).toBeGreaterThanOrEqual(2);
       const afterPolls = await evaluate(
         "({ errors: window.__pageErrors, rejections: window.__unhandledRejections })",
       );
@@ -514,6 +525,57 @@ describe("the access page in the pinned browser", () => {
         });
         expect(coffee.height).toBeGreaterThanOrEqual(44);
 
+        // And: the current QR invitation can be copied without revealing the page address.
+        await active.call("Browser.grantPermissions", {
+          origin: `http://127.0.0.1:${server!.port}`,
+          permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+        });
+        await active.call("Page.bringToFront", {}, sessionId);
+        await waitFor(
+          "the current invitation",
+          async () => await evaluate("!document.getElementById('copy-invitation').disabled"),
+          5000,
+        );
+        await active.call(
+          "Runtime.evaluate",
+          {
+            expression: "document.getElementById('copy-invitation').click()",
+            userGesture: true,
+          },
+          sessionId,
+        );
+        await waitFor(
+          "copy feedback",
+          async () =>
+            await evaluate(
+              "document.getElementById('invitation-status').textContent === 'Invitation copied'",
+            ),
+          5000,
+        );
+        const copied = await active.call(
+          "Runtime.evaluate",
+          {
+            expression: `navigator.clipboard.readText().then(value => value === location.origin + '/pair/join/${INVITATION_CODE}')`,
+            awaitPromise: true,
+            returnByValue: true,
+          },
+          sessionId,
+        );
+        expect(copied.result.value).toBe(true);
+        const firstSeconds = await evaluate(
+          "parseInt(document.getElementById('handoff-countdown').textContent)",
+        );
+        expect(firstSeconds).toBeGreaterThan(0);
+        expect(firstSeconds).toBeLessThanOrEqual(30);
+        await waitFor(
+          "the invitation countdown to advance",
+          async () =>
+            (await evaluate("parseInt(document.getElementById('handoff-countdown').textContent)")) <
+            firstSeconds,
+          2000,
+        );
+        expect(await visible("pairing-window")).toBe(true);
+
         // Then: the initial card offers login, without connection or access controls.
         expect(await visible("unlock-form")).toBe(true);
         for (const id of [
@@ -566,6 +628,14 @@ describe("the access page in the pinned browser", () => {
             "Bitwarden connected",
           );
           expect(await evaluate("document.getElementById('unlock-password').value")).toBe("");
+          const alignment = await evaluate(`(() => {
+            const card = document.getElementById('unlock').getBoundingClientRect();
+            const button = document.getElementById('disconnect').getBoundingClientRect();
+            return {status:getComputedStyle(document.getElementById('unlock-status')).textAlign,
+              binding:getComputedStyle(document.getElementById('session')).textAlign,
+              centered:Math.abs((button.left+button.right-card.left-card.right)/2)<1};
+          })()`);
+          expect(alignment).toEqual({ status: "center", binding: "center", centered: true });
           await waitFor(
             "automatic first-pairing confirmation",
             async () => await visible("challenge"),
@@ -630,6 +700,34 @@ describe("the access page in the pinned browser", () => {
           expect(await visible("unlock-form")).toBe(true);
           expect(await visible("approvals")).toBe(false);
         }
+        // When: the server expires the unfinished pairing after the last disconnect.
+        relay.sockets.at(-1)!.send(
+          JSON.stringify({
+            type: "state",
+            accountRevision: relay.accountRevision,
+            state: "revoked",
+            terminalReason: "pairing_expired",
+            pairingExpiresInMs: 0,
+            account: null,
+            challenge: null,
+            policy: null,
+            requests: [],
+            mode: "ask_every_time",
+            openPages: 0,
+            handoffSvgPath: "",
+            handoffExpiresInMs: 0,
+            boundAt: null,
+          }),
+        );
+
+        // Then: the page becomes inert and asks for a fresh pairing link.
+        await waitFor("the pairing expiry notice", () => visible("page-ended"), 5000);
+        expect(await evaluate("document.getElementById('page-ended').textContent")).toBe(
+          "Pairing time expired. Ask Grok Bot for a new link.",
+        );
+        expect(await visible("unlock")).toBe(false);
+        expect(await visible("handoff-panel")).toBe(false);
+        expect(await evaluate("document.getElementById('copy-invitation').disabled")).toBe(true);
         expect(
           await evaluate(
             "({errors:window.__pageErrors,rejections:window.__unhandledRejections,violations:window.__cspViolations})",

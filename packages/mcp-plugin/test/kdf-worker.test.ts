@@ -3,7 +3,12 @@ import { describe, expect, test } from "bun:test";
 import { deriveMasterKey } from "@salir/gbb-common/bitwarden";
 import { argon2id } from "hash-wasm";
 
-import { deriveMasterKeyWithHashWasm, handleKdfRequest } from "../pairing-app/unlock/kdf-worker.ts";
+import {
+  deriveMasterKeyWithHashWasm,
+  handleKdfRequest,
+  type KdfReply,
+  listenForKdfRequests,
+} from "../pairing-app/unlock/kdf-worker.ts";
 
 /**
  * The page's key-derivation worker, decided without a browser: the same module runs in
@@ -25,6 +30,40 @@ function hex(bytes: Uint8Array): string {
 }
 
 describe("the page key-derivation worker module", () => {
+  test("a failed reply transfer wipes the still-owned key and password before returning a fixed refusal", async () => {
+    // Given: the worker transport fails before moving ownership of its derived key.
+    const password = PASSWORD.slice();
+    let derived: Uint8Array | undefined;
+    let listener: ((event: MessageEvent) => void) | undefined;
+    let resolve!: (reply: KdfReply) => void;
+    const result = new Promise<KdfReply>((done) => {
+      resolve = done;
+    });
+    listenForKdfRequests({
+      addEventListener(_type, handler) {
+        listener = handler;
+      },
+      postMessage(reply) {
+        if (reply.ok) {
+          derived = reply.masterKey;
+          throw new DOMException("synthetic transfer failure", "DataCloneError");
+        }
+        resolve(reply);
+      },
+    });
+
+    // When: a valid derivation completes but its reply cannot be transferred.
+    listener!({
+      data: { id: 8, password, salt: EMAIL_SALT, config: { kdf: 0, iterations: 5000 } },
+    } as MessageEvent);
+    const reply = await result;
+
+    // Then: retained buffers are zeroed and transport details never reach the page.
+    expect(reply).toEqual({ id: 8, ok: false, code: "KDF_FAILED" });
+    expect(derived?.every((byte) => byte === 0)).toBe(true);
+    expect(password.every((byte) => byte === 0)).toBe(true);
+  });
+
   test("derives the PBKDF2 master key exactly as the primitives do", async () => {
     // Given: a PBKDF2 account configuration from a valid prelogin reply
     const config = { kdf: 0, iterations: 5000, memoryMiB: null, parallelism: null };

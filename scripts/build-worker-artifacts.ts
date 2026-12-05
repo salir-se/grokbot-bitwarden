@@ -42,6 +42,8 @@ export async function buildWorkerArtifacts(root: string, output: string, sourceS
           join(root, `packages/${worker}/wrangler.toml`),
           "--outdir",
           target,
+          "--define",
+          `GBB_BUILD_SHA:${JSON.stringify(sourceSha)}`,
         ],
         root,
       );

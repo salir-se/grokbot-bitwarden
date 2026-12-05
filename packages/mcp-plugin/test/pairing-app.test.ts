@@ -90,6 +90,24 @@ describe("the access page session view", () => {
     expect(view.message).toBe("This access page was disconnected. Ask Grok Bot for a new link.");
   });
 
+  test("a pairing deadline names the expiry rather than a voluntary disconnect", () => {
+    // Given: pairing ended before Grok Bot confirmed the connection.
+    const snapshot = {
+      state: "revoked" as const,
+      account: null,
+      challenge: null,
+      terminalReason: "pairing_expired" as const,
+    };
+
+    // When: the terminal view is built.
+    const view = sessionView(snapshot);
+
+    // Then: the owner is asked to restart pairing, with no remaining action or code.
+    expect(view.message).toBe("Pairing time expired. Ask Grok Bot for a new link.");
+    expect(view.code).toBeNull();
+    expect(view.showRenew).toBe(false);
+  });
+
   test("codes and countdowns are formatted for reading aloud", () => {
     // Given: a raw six-digit code and a countdown just under one second past a minute
     // When: each is formatted

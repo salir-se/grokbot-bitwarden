@@ -100,6 +100,7 @@ interface SocketPair {
 
 interface Harness {
   readonly room: PairingRoom;
+  rememberClaim(response: Response): string;
   openSocket(sessionPath: string): Promise<SocketPair>;
   send(pair: SocketPair, message: unknown): Promise<void>;
   /** Sends without expecting a reply; used for messages the room must ignore. */
@@ -108,6 +109,7 @@ interface Harness {
 }
 
 function harness(): Harness {
+  const cookies = new Map<string, string>();
   let now = START;
   let pair: SocketPair | null = null;
   const pending: Promise<void>[] = [];
@@ -128,10 +130,21 @@ function harness(): Harness {
   };
   return {
     room,
+    rememberClaim: (response) => {
+      const path = new URL(response.headers.get("location")!).pathname;
+      const cookie = response.headers.get("set-cookie")?.split(";")[0] ?? "";
+      expect(cookie.length > 0).toBe(true);
+      cookies.set(path, cookie);
+      return path;
+    },
     openSocket: async (sessionPath) => {
       const response = await room.handle(
         new Request(`https://gbb.salir.one${sessionPath}/ws`, {
-          headers: { upgrade: "websocket" },
+          headers: {
+            upgrade: "websocket",
+            origin: "https://gbb.salir.one",
+            cookie: cookies.get(sessionPath) ?? "",
+          },
         }),
       );
       await settle();
@@ -167,7 +180,7 @@ async function unlock(h: Harness): Promise<{ pair: SocketPair; connection: strin
   const attempt = (await bootstrap.json()) as { pageUrl: string; connection: string };
   const redirect = await h.room.handle(new Request(attempt.pageUrl));
   expect(redirect.status).toBe(302);
-  const sessionPath = (redirect.headers.get("location") ?? "").replace("https://gbb.salir.one", "");
+  const sessionPath = h.rememberClaim(redirect);
   const pair = await h.openSocket(sessionPath);
   await h.send(pair, { type: "unlocked", account: { label: "jo***@example.com" } });
   expect(h.lastState(pair).state).toBe("unlocked");

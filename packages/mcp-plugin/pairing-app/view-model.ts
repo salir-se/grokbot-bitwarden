@@ -17,6 +17,7 @@ export interface SessionSnapshot {
   readonly state: SessionState;
   readonly account: string | null;
   readonly challenge: SessionChallenge | null;
+  readonly terminalReason?: "pairing_expired" | null;
 }
 
 /** What the page shows for one snapshot. */
@@ -87,7 +88,10 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
   }
   if (state === "revoked") {
     return {
-      message: "This access page was disconnected. Ask Grok Bot for a new link.",
+      message:
+        snapshot.terminalReason === "pairing_expired"
+          ? "Pairing time expired. Ask Grok Bot for a new link."
+          : "This access page was disconnected. Ask Grok Bot for a new link.",
       code: null,
       expiresIn: null,
       showRenew: false,

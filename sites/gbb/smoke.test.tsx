@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import manifest from "../../package.json";
 import { buildSite } from "./build.ts";
 import {
   CLI_COMMANDS,
@@ -22,7 +23,8 @@ function ldGraph(html: string) {
 
 test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO and GEO", async () => {
   // Given: the public install site is built with Bun's React renderer
-  const site = await buildSite();
+  const sourceSha = "a".repeat(40);
+  const site = await buildSite(sourceSha);
 
   // When: a browser or crawler reads the shipped HTML, robots, sitemap, and answer-engine notes
   const html = site.html;
@@ -37,6 +39,8 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   expect(html).toContain('property="og:title"');
   expect(html).toContain('name="twitter:card"');
   expect(html).toContain("application/ld+json");
+  expect(html).toContain(`v${manifest.version} · aaaaaaaa`);
+  expect(site.script.includes(sourceSha)).toBe(true);
   expect(html).toContain('"@type":"HowTo"');
   expect(html).toContain('"@type":"FAQPage"');
 
@@ -80,6 +84,7 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   expect(robots).toContain("Allow: /");
   expect(sitemap).toContain(`${SITE_ORIGIN}/`);
   expect(site.script.length).toBeGreaterThan(0);
+  await expect(buildSite("not-a-source-revision")).rejects.toThrow("INVALID_BUILD_REVISION");
 });
 
 test("install page describes pairing, unlock and approval with the honest limits", async () => {

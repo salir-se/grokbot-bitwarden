@@ -7,6 +7,7 @@ import {
   PAGE_FONTS,
   pageFontCss,
 } from "../../packages/mcp-plugin/src/page-fonts.ts";
+import { buildLabel } from "../../packages/mcp-plugin/src/public-build.ts";
 import {
   CLI_COMMANDS,
   CLI_REASONS,
@@ -134,13 +135,26 @@ export function sitemapText() {
 `;
 }
 
-export async function buildSite() {
-  const rendered = renderPage();
+export async function buildSite(sourceSha?: string) {
+  const revision =
+    sourceSha ??
+    Bun.spawnSync(["git", "rev-parse", "HEAD"], {
+      cwd: rootDir,
+      stdout: "pipe",
+      stderr: "ignore",
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    })
+      .stdout.toString()
+      .trim();
+  if (revision !== "" && !/^[0-9a-f]{40}$/.test(revision))
+    throw new Error("INVALID_BUILD_REVISION");
+  const rendered = renderPage(buildLabel(revision));
   const built = await Bun.build({
     entrypoints: [join(rootDir, "src/main.tsx")],
     target: "browser",
     minify: true,
     format: "esm",
+    define: { GBB_BUILD_SHA: JSON.stringify(revision) },
   });
   if (!built.success) throw new Error("install site bundle failed");
   const script = await built.outputs[0]!.text();

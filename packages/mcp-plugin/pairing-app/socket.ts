@@ -10,7 +10,12 @@ import {
   approvalsView,
   type PendingRequestView,
 } from "./approvals.ts";
-import { type SessionChallenge, type SessionState, sessionView } from "./view-model.ts";
+import {
+  formatCountdown,
+  type SessionChallenge,
+  type SessionState,
+  sessionView,
+} from "./view-model.ts";
 
 interface StateMessage {
   type: "state";
@@ -18,6 +23,8 @@ interface StateMessage {
   openPages: number;
   handoffSvgPath: string;
   handoffExpiresInMs: number;
+  pairingExpiresInMs?: number | null;
+  terminalReason?: "pairing_expired" | null;
   state: SessionState;
   account: string | null;
   challenge: SessionChallenge | null;
@@ -41,6 +48,14 @@ export interface PairingPageElements {
   renew: HTMLButtonElement | null;
   pages: Element | null;
   handoff: HTMLImageElement | null;
+  handoffPanel: HTMLElement | null;
+  handoffCountdown: HTMLElement | null;
+  handoffProgress: HTMLElement | null;
+  copyInvitation: HTMLButtonElement | null;
+  invitationStatus: HTMLElement | null;
+  pairingWindow: HTMLElement | null;
+  pairingCountdown: HTMLElement | null;
+  pageEnded: HTMLElement | null;
   status: Element | null;
   /** The approvals panel: mode radios, duration options, allowance line, stop, and lists. */
   modeAsk: HTMLInputElement | null;
@@ -60,6 +75,8 @@ export interface PairingPageHost {
   create(tag: string): HTMLElement;
   confirm(message: string): boolean;
   websocket(path: string): WebSocket;
+  copyToClipboard(text: string): Promise<void>;
+  now(): number;
   setTimeout(handler: () => void, ms: number): number;
   clearTimeout(handle: number): void;
 }
@@ -72,6 +89,8 @@ function defaultHost(browser: {
     confirm(message?: string): boolean;
     setTimeout(handler: () => void, ms: number): number;
     clearTimeout(handle: number): void;
+    navigator?: { clipboard?: { writeText(text: string): Promise<void> } };
+    performance?: { now(): number };
   };
 }): PairingPageHost {
   return {
@@ -83,6 +102,12 @@ function defaultHost(browser: {
       const protocol = browser.location.protocol === "https:" ? "wss:" : "ws:";
       return new WebSocket(protocol + "//" + browser.location.host + path);
     },
+    copyToClipboard: (text) => {
+      const clipboard = browser.window.navigator?.clipboard;
+      if (!clipboard) return Promise.reject(new Error("CLIPBOARD_UNAVAILABLE"));
+      return clipboard.writeText(text);
+    },
+    now: () => browser.window.performance?.now() ?? Date.now(),
     // The timers are read from the window so every call keeps the window as its
     // receiver: a browser throws "Illegal invocation" when a window method runs on
     // another object, which broke the liveness poll, the reconnect and every cancel.
@@ -192,6 +217,14 @@ export function startPairingPage(browser?: Window): {
     renew: host.element("renew") as HTMLButtonElement | null,
     pages: host.element("pages"),
     handoff: host.element("handoff") as HTMLImageElement | null,
+    handoffPanel: host.element("handoff-panel"),
+    handoffCountdown: host.element("handoff-countdown"),
+    handoffProgress: host.element("handoff-progress"),
+    copyInvitation: host.element("copy-invitation") as HTMLButtonElement | null,
+    invitationStatus: host.element("invitation-status"),
+    pairingWindow: host.element("pairing-window"),
+    pairingCountdown: host.element("pairing-countdown"),
+    pageEnded: host.element("page-ended"),
     status: host.element("connection"),
     modeAsk: host.element("mode-ask") as HTMLInputElement | null,
     modeTimed: host.element("mode-timed") as HTMLInputElement | null,
@@ -207,6 +240,12 @@ export function startPairingPage(browser?: Window): {
   let socket: WebSocket | null = null;
   let pollTimer: number | null = null;
   let retryTimer: number | null = null;
+  let clockTimer: number | null = null;
+  let pairingDeadline: number | null = null;
+  let invitationDeadline = 0;
+  let invitationPath = "";
+  let requestedFreshInvitation = false;
+  let latestSnapshot: StateMessage | null = null;
   let stopped = false;
   let lastState: SessionState = "opened";
   let accountRevision = 0;
@@ -227,9 +266,90 @@ export function startPairingPage(browser?: Window): {
   }
 
   function send(message: unknown): boolean {
+    if (stopped) return false;
+    if (pairingDeadline !== null && host.now() >= pairingDeadline) {
+      expirePairing();
+      return false;
+    }
     if (!socket || socket.readyState !== 1) return false;
     socket.send(JSON.stringify({ ...(message as Record<string, unknown>), accountRevision }));
     return true;
+  }
+
+  function finish(message: StateMessage): void {
+    pendingReset = null;
+    pendingUnlock = null;
+    startBinding = false;
+    shownChallenge = null;
+    pairingDeadline = null;
+    invitationDeadline = 0;
+    invitationPath = "";
+    stop();
+    render(message);
+    showStatus(message.terminalReason === "pairing_expired" ? "Pairing expired" : "Disconnected");
+  }
+
+  function expirePairing(): void {
+    if (!latestSnapshot) return;
+    finish({
+      ...latestSnapshot,
+      state: "revoked",
+      terminalReason: "pairing_expired",
+      pairingExpiresInMs: 0,
+      account: null,
+      challenge: null,
+      handoffSvgPath: "",
+      handoffExpiresInMs: 0,
+      policy: null,
+      requests: [],
+      mode: "ask_every_time",
+    });
+  }
+
+  function refreshClock(): void {
+    if (clockTimer !== null) host.clearTimeout(clockTimer);
+    clockTimer = null;
+    const now = host.now();
+    if (!stopped && pairingDeadline !== null && now >= pairingDeadline) {
+      expirePairing();
+      return;
+    }
+    const remaining = stopped ? 0 : Math.min(30_000, Math.max(0, invitationDeadline - now));
+    const invitationReady = remaining > 0 && invitationPath !== "";
+    if (elements.handoff) elements.handoff.hidden = !invitationReady;
+    if (elements.copyInvitation) elements.copyInvitation.disabled = !invitationReady;
+    if (elements.handoffCountdown)
+      elements.handoffCountdown.textContent = `${Math.ceil(remaining / 1000)}s`;
+    elements.handoffProgress?.setAttribute("stroke-dashoffset", String(100 - remaining / 300));
+    if (elements.pairingWindow) elements.pairingWindow.hidden = pairingDeadline === null || stopped;
+    if (elements.pairingCountdown)
+      elements.pairingCountdown.textContent =
+        pairingDeadline === null ? "" : formatCountdown(pairingDeadline - now);
+    if (!stopped && invitationDeadline > 0 && !invitationReady && !requestedFreshInvitation) {
+      requestedFreshInvitation = true;
+      if (elements.invitationStatus)
+        elements.invitationStatus.textContent = "Waiting for a fresh invitation";
+      send({ type: "poll" });
+    }
+    if (!stopped && (pairingDeadline !== null || invitationDeadline > 0))
+      clockTimer = host.setTimeout(refreshClock, 1000);
+  }
+
+  async function copyInvitation(): Promise<void> {
+    refreshClock();
+    if (stopped || !invitationPath || host.now() >= invitationDeadline) return;
+    const path = invitationPath;
+    try {
+      await host.copyToClipboard(`${host.location.protocol}//${host.location.host}${path}`);
+      if (elements.invitationStatus)
+        elements.invitationStatus.textContent =
+          path === invitationPath && host.now() < invitationDeadline
+            ? "Invitation copied"
+            : "Invitation changed. Copy again.";
+    } catch {
+      if (elements.invitationStatus)
+        elements.invitationStatus.textContent = "Copy unavailable. Scan the QR code instead.";
+    }
   }
 
   /** Renders one list item of pending requests, with Approve and Deny for the owner. */
@@ -306,6 +426,7 @@ export function startPairingPage(browser?: Window): {
   }
 
   function render(message: StateMessage): void {
+    latestSnapshot = message;
     lastState = message.state;
     for (const listener of stateListeners) listener(message.state);
     const challenge =
@@ -316,6 +437,7 @@ export function startPairingPage(browser?: Window): {
       state: message.state,
       account: message.account,
       challenge,
+      terminalReason: message.terminalReason ?? null,
     });
     if (elements.binding) elements.binding.textContent = view.message;
     if (elements.code) {
@@ -324,14 +446,37 @@ export function startPairingPage(browser?: Window): {
     }
     if (elements.renew) elements.renew.hidden = !view.showRenew;
     if (elements.pages) elements.pages.textContent = String(message.openPages);
+    const invitation = /^\/pair\/qr\/join\/([A-Za-z0-9_-]{22})\.svg$/.exec(message.handoffSvgPath);
+    if (message.state !== "revoked" && invitation && Number.isFinite(message.handoffExpiresInMs)) {
+      const path = `/pair/join/${invitation[1]}`;
+      const deadline = host.now() + Math.min(30_000, Math.max(0, message.handoffExpiresInMs));
+      if (path !== invitationPath) {
+        invitationDeadline = deadline;
+        requestedFreshInvitation = false;
+        if (elements.invitationStatus) elements.invitationStatus.textContent = "";
+      } else invitationDeadline = Math.min(invitationDeadline, deadline);
+      invitationPath = path;
+    } else {
+      invitationPath = "";
+      invitationDeadline = 0;
+    }
     if (
       elements.handoff &&
-      message.handoffSvgPath &&
+      invitation &&
+      invitationDeadline > host.now() &&
+      message.state !== "revoked" &&
       elements.handoff.getAttribute("src") !== message.handoffSvgPath
     ) {
       elements.handoff.setAttribute("src", message.handoffSvgPath);
     }
     renderApprovals(message);
+    const terminal = message.state === "revoked";
+    if (elements.handoffPanel) elements.handoffPanel.hidden = terminal;
+    if (elements.pageEnded) {
+      elements.pageEnded.hidden = !terminal;
+      elements.pageEnded.textContent = terminal ? view.message : "";
+    }
+    refreshClock();
     if (message.state === "unlocked" && startBinding) {
       startBinding = false;
       send({ type: "bind" });
@@ -339,6 +484,7 @@ export function startPairingPage(browser?: Window): {
   }
 
   function receive(raw: unknown): void {
+    if (stopped) return;
     let message: StateMessage;
     try {
       message = JSON.parse(String(raw)) as StateMessage;
@@ -353,16 +499,25 @@ export function startPairingPage(browser?: Window): {
       startBinding = false;
       pendingUnlock = null;
       shownChallenge = null;
+      pairingDeadline = null;
       if (pendingReset !== null && revision > pendingReset) pendingReset = null;
       for (const listener of resetListeners) listener();
     }
     if (message.state === "revoked") {
-      pendingReset = null;
-      pendingUnlock = null;
-      startBinding = false;
-      render(message);
-      stop();
+      finish(message);
       return;
+    }
+    if (message.state === "active" || message.state === "suspended") pairingDeadline = null;
+    else if (typeof message.pairingExpiresInMs === "number") {
+      const duration = Number.isFinite(message.pairingExpiresInMs)
+        ? Math.min(600_000, Math.max(0, message.pairingExpiresInMs))
+        : 0;
+      const deadline = host.now() + duration;
+      pairingDeadline = pairingDeadline === null ? deadline : Math.min(pairingDeadline, deadline);
+      if (pairingDeadline <= host.now()) {
+        finish({ ...message, state: "revoked", terminalReason: "pairing_expired" });
+        return;
+      }
     }
     if (pendingReset !== null) {
       send({ type: "account.disconnect" });
@@ -411,6 +566,7 @@ export function startPairingPage(browser?: Window): {
   if (elements.renew) {
     elements.renew.addEventListener("click", () => send({ type: "bind" }));
   }
+  elements.copyInvitation?.addEventListener("click", copyInvitation);
   if (elements.modeAsk) {
     elements.modeAsk.addEventListener("change", () => {
       // Back to ask every time; the room confirms with the next state broadcast.
@@ -469,6 +625,7 @@ export function startPairingPage(browser?: Window): {
     stopped = true;
     if (pollTimer !== null) host.clearTimeout(pollTimer);
     if (retryTimer !== null) host.clearTimeout(retryTimer);
+    if (clockTimer !== null) host.clearTimeout(clockTimer);
     socket?.close();
   }
 
@@ -481,6 +638,7 @@ export function startPairingPage(browser?: Window): {
      * nothing can pretend to unlock today.
      */
     notifyBitwardenUnlocked(label: string): void {
+      if (stopped) return;
       startBinding = true;
       pendingUnlock = label;
       if (send({ type: "unlocked", account: { label } })) pendingUnlock = null;
@@ -497,7 +655,12 @@ export function startPairingPage(browser?: Window): {
       send({ type: "lock" });
     },
     canConnect(): boolean {
-      return !stopped && pendingReset === null && socket?.readyState === 1;
+      return (
+        !stopped &&
+        pendingReset === null &&
+        socket?.readyState === 1 &&
+        (pairingDeadline === null || host.now() < pairingDeadline)
+      );
     },
     disconnectBitwarden(): void {
       startBinding = false;

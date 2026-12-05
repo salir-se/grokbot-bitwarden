@@ -101,9 +101,21 @@ function nextState(socket: WebSocket): Promise<Record<string, unknown>> {
   });
 }
 
-function openPage(path: string): Promise<WebSocket> {
+function claimCookie(response: Response): string {
+  const cookie = response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  expect(cookie.length > 0).toBe(true);
+  return cookie;
+}
+
+function openPage(path: string, cookie: string): Promise<WebSocket> {
   return new Promise((resolveSocket, reject) => {
-    const socket = new WebSocket(`${origin.replace("http", "ws")}${path}/ws`);
+    // Bun accepts client headers; the shared DOM declaration exposes browser arguments only.
+    const BunWebSocket = WebSocket as unknown as {
+      new (url: string, options: { headers: Record<string, string> }): WebSocket;
+    };
+    const socket = new BunWebSocket(`${origin.replace("http", "ws")}${path}/ws`, {
+      headers: { cookie, origin },
+    });
     const timer = setTimeout(() => reject(new Error("The page socket did not open")), 15_000);
     socket.onopen = () => {
       clearTimeout(timer);
@@ -126,11 +138,12 @@ describe("access page sessions in the Cloudflare runtime", () => {
       redirect: "manual",
     });
     const path = new URL(claimed.headers.get("location")!).pathname;
+    const cookie = claimCookie(claimed);
 
-    // When: two browsers open the page and the first asks for the current state
-    const first = await openPage(path);
+    // When: two tabs of the admitted browser open the page and the first polls.
+    const first = await openPage(path, cookie);
     const initial = await nextState(first);
-    const second = await openPage(path);
+    const second = await openPage(path, cookie);
     await nextState(second);
     first.send(JSON.stringify({ type: "poll" }));
     const polled = await nextState(first);
@@ -139,16 +152,22 @@ describe("access page sessions in the Cloudflare runtime", () => {
     expect(claimed.status).toBe(302);
     expect(initial).toMatchObject({ type: "state", openPages: 1 });
     expect(polled).toMatchObject({ type: "state", openPages: 2 });
+    expect(typeof initial.pairingExpiresInMs).toBe("number");
+    expect(initial.terminalReason).toBeNull();
     const codePath = String(polled.handoffSvgPath);
     const code = codePath.slice(JOIN_CODE_PREFIX.length, -".svg".length);
-    const joined = await fetch(`${origin}/pair/join/${code}`, { redirect: "manual" });
     const image = await fetch(`${origin}${codePath}`);
+    const joined = await fetch(`${origin}/pair/join/${code}`, { redirect: "manual" });
     expect(joined.status).toBe(302);
+    const secondBrowserCookie = claimCookie(joined);
     expect(joined.headers.get("location")).toBe(`${PAIRING_ORIGIN}${path}`);
     expect(image.headers.get("content-type")).toBe("image/svg+xml");
 
     // And: the page and its script reach a real browser with the strict headers
-    const page = await fetch(`${origin}${path}`);
+    const page = await fetch(`${origin}${path}`, { headers: { cookie: secondBrowserCookie } });
+    expect(page.status).toBe(200);
+    // And: copying the address alone never admits another browser.
+    expect((await fetch(`${origin}${path}`)).status).toBe(409);
     const script = await fetch(`${origin}/pair/app.js`);
     expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(page.headers.get("x-frame-options")).toBe("DENY");
@@ -204,6 +223,7 @@ describe("access page sessions in the Cloudflare runtime", () => {
       redirect: "manual",
     });
     const path = new URL(claimed.headers.get("location")!.replace(PAIRING_ORIGIN, origin)).pathname;
+    const cookie = claimCookie(claimed);
 
     // When: two copies of the page open live sockets
     const everyMessage = (socket: WebSocket): Promise<Record<string, unknown>>[] => {
@@ -234,7 +254,7 @@ describe("access page sessions in the Cloudflare runtime", () => {
       return received;
     };
 
-    const first = await openPage(path);
+    const first = await openPage(path, cookie);
     const firstMessages = everyMessage(first);
     const initial = await firstMessages[0]!;
     expect(initial).toMatchObject({ type: "state", state: "opened", account: null });
@@ -245,7 +265,7 @@ describe("access page sessions in the Cloudflare runtime", () => {
     expect(unlocked).toMatchObject({ type: "state", state: "unlocked", account: "Owner example" });
 
     // And: the owner presses Approve, so both copies hear the fresh code
-    const second = await openPage(path);
+    const second = await openPage(path, cookie);
     const secondMessages = everyMessage(second);
     const secondInitial = await secondMessages[0]!;
     expect(secondInitial).toMatchObject({ type: "state", state: "unlocked" });
@@ -329,6 +349,8 @@ describe("access page sessions in the Cloudflare runtime", () => {
     const activeFirst = await firstMessages[4]!;
     const activeSecond = await secondMessages[3]!;
     expect(activeFirst).toMatchObject({ type: "state", state: "active" });
+    expect(activeFirst.pairingExpiresInMs).toBeNull();
+    expect(activeFirst.terminalReason).toBeNull();
     expect(typeof activeFirst.boundAt).toBe("string");
     expect(activeSecond).toMatchObject({ type: "state", state: "active" });
 
@@ -378,6 +400,7 @@ describe("access page sessions in the Cloudflare runtime", () => {
       redirect: "manual",
     });
     const path = new URL(claimed.headers.get("location")!.replace(PAIRING_ORIGIN, origin)).pathname;
+    const cookie = claimCookie(claimed);
 
     const queue = (socket: WebSocket, label: string): Promise<Record<string, unknown>>[] => {
       const received: Promise<Record<string, unknown>>[] = [];
@@ -420,9 +443,9 @@ describe("access page sessions in the Cloudflare runtime", () => {
         }),
       }).then((response) => response.json());
 
-    const first = await openPage(path);
+    const first = await openPage(path, cookie);
     const firstMessages = queue(first, "1");
-    const second = await openPage(path);
+    const second = await openPage(path, cookie);
     const secondMessages = queue(second, "2");
     await firstMessages[0]!;
     await secondMessages[0]!;

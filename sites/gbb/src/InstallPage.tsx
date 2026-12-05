@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { BUILD_LABEL } from "../../../packages/mcp-plugin/src/public-build.ts";
 import {
   CLI_COMMANDS,
   CLI_REASONS,
@@ -38,7 +39,7 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
   );
 }
 
-export function InstallPage() {
+export function InstallPage({ buildLabel = BUILD_LABEL }: { buildLabel?: string } = {}) {
   return (
     <>
       <a className="skip-link" href="#grok-bot">
@@ -194,7 +195,11 @@ export function InstallPage() {
         </section>
       </main>
       <footer>
-        <p className="origin">{SITE_ORIGIN}</p>
+        <p className="origin">
+          {SITE_ORIGIN}
+          <br />
+          {buildLabel}
+        </p>
         <a className="coffee-button" href={COFFEE_URL} rel="noreferrer noopener">
           <svg
             aria-hidden="true"

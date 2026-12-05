@@ -32,6 +32,8 @@ interface StateMessage {
   openPages: number;
   handoffSvgPath: string;
   handoffExpiresInMs: number;
+  pairingExpiresInMs: number | null;
+  terminalReason: "pairing_expired" | null;
   state: PairingSessionState;
   account: string | null;
   challenge: { code: string; expiresInMs: number } | null;
@@ -81,6 +83,7 @@ class FakeSocket implements PairingSocket {
 class MemoryRuntime implements PairingRuntime {
   readonly records = new Map<string, unknown>();
   readonly live: PairingSocket[] = [];
+  alarm: number | null = null;
 
   readonly storage = {
     get: async (key: string) => this.records.get(key),
@@ -90,9 +93,13 @@ class MemoryRuntime implements PairingRuntime {
     delete: async (key: string) => {
       this.records.delete(key);
     },
-    getAlarm: async () => null,
-    setAlarm: async () => {},
-    deleteAlarm: async () => {},
+    getAlarm: async () => this.alarm,
+    setAlarm: async (time: number) => {
+      this.alarm = time;
+    },
+    deleteAlarm: async () => {
+      this.alarm = null;
+    },
   };
 
   sockets(): readonly PairingSocket[] {
@@ -113,6 +120,8 @@ interface Harness {
   readonly room: PairingRoom;
   readonly runtime: MemoryRuntime;
   advance(milliseconds: number): void;
+  rememberClaim(response: Response): string;
+  pageRequest(path: string): Request;
   openSocket(sessionPath: string): Promise<SocketPair>;
   send(server: FakeSocket, message: unknown): Promise<void>;
   closeSocket(server: FakeSocket): Promise<void>;
@@ -125,6 +134,7 @@ interface Harness {
 
 function harness(): Harness {
   const runtime = new MemoryRuntime();
+  const cookies = new Map<string, string>();
   let now = START;
   let pending: SocketPair | null = null;
   const room = new PairingRoom(runtime, {
@@ -142,8 +152,22 @@ function harness(): Harness {
     advance: (milliseconds) => {
       now += milliseconds;
     },
+    rememberClaim: (response) => {
+      const path = new URL(response.headers.get("location")!).pathname;
+      const cookie = response.headers.get("set-cookie")?.split(";")[0] ?? "";
+      expect(cookie.length > 0).toBe(true);
+      cookies.set(path, cookie);
+      return path;
+    },
+    pageRequest: (path) => get(path, { cookie: cookies.get(path) ?? "" }),
     openSocket: async (sessionPath) => {
-      const response = await room.handle(get(`${sessionPath}/ws`, { upgrade: "websocket" }));
+      const response = await room.handle(
+        get(`${sessionPath}/ws`, {
+          upgrade: "websocket",
+          origin: PAIRING_ORIGIN,
+          cookie: cookies.get(sessionPath) ?? "",
+        }),
+      );
       const pair = pending;
       pending = null;
       if (!pair) throw new Error("The room did not open a socket");
@@ -191,7 +215,7 @@ async function openedPage(
 ): Promise<{ path: string; pair: SocketPair; connection: string }> {
   const attempt = await createLink(h);
   const claimed = await h.room.handle(get(new URL(attempt.pageUrl).pathname));
-  const path = new URL(claimed.headers.get("location")!).pathname;
+  const path = h.rememberClaim(claimed);
   const pair = await h.openSocket(path);
   return { path, pair, connection: attempt.connection };
 }
@@ -311,9 +335,9 @@ describe("the owner's approval mode on the session", () => {
   });
 
   test("until disconnect grants no expiry, after the owner confirms the danger", async () => {
-    // Given: an open access page
+    // Given: the owner already confirmed an active account connection.
     const h = harness();
-    const { pair } = await openedPage(h);
+    const { pair } = await activePage(h);
 
     // When: the owner allows everything until disconnect
     await h.send(pair.server, { type: "policy.set", mode: "allow_all_until_disconnect" });
@@ -482,7 +506,7 @@ describe("the owner's approval mode on the session", () => {
     expect((await requestLogin(h, connection)).request).toBeUndefined();
 
     // When: the owner logs in again on the same page under the current revision.
-    expect((await h.room.handle(get(path))).status).toBe(200);
+    expect((await h.room.handle(h.pageRequest(path))).status).toBe(200);
     await h.send(pair.server, {
       type: "unlocked",
       account: { label: "New account" },
