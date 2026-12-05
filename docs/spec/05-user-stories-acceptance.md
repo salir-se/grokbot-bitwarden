@@ -486,6 +486,8 @@ As a Vault Owner, I recognize the Bitwarden visual language, can follow setup, u
 
 - AC-39.6 Given either built public page, When its footer renders, Then it shows `v<package-version> · <eight-character-commit>` from the immutable artifact; unavailable development provenance is labeled honestly, no render-time request fetches a latest commit, and the stamp is not described as proof of clean source or release qualification.
 
+- AC-39.7 Given default and staging install content at 1280-pixel desktop and 390-pixel mobile widths, When the browser lays out the full setup prompt, Then downloads remain grouped with the prompt, desktop uses the wider right column, mobile stacks without horizontal overflow, the preview is at most 24rem or half the viewport height, and the Copy button stays outside the scrolling preview and copies the full text. Reviewed screenshot baselines and explicit geometry assertions detect a displaced card or unbounded height; keyboard input can scroll the preview.
+
 ## US-40 Connect and disconnect Bitwarden with one account card [M]
 
 As a Vault Owner, I use login and Disconnect as the two account states. Controls that grant access or change allowances appear only after this browser successfully unlocks Bitwarden; a pending code or decision can remain visible while locked, and Disconnect restores login on the same page.

@@ -128,6 +128,12 @@ jobs:
       - name: Provision pinned Chrome only for browser-dependent layers
         if: contains(fromJSON('["browser","security","chaos"]'), matrix.layer)
         uses: ./.github/actions/setup-cft
+      - name: Provision the pinned Docker Chrome visual fixture
+        if: matrix.layer == 'browser'
+        run: >-
+          bun -e 'import { DOCKER_CHROMIUM_IMAGE } from "./scripts/docker-chromium.ts";
+          process.exitCode = await Bun.spawn(["docker", "pull", DOCKER_CHROMIUM_IMAGE],
+          {stdout:"inherit",stderr:"inherit"}).exited'
       - name: Start Vaultwarden for real server probes
         if: matrix.layer == 'integration'
         run: |

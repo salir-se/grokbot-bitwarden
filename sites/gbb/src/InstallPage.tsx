@@ -29,7 +29,7 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
         <span>Ready to copy</span>
         <span aria-hidden="true">↗</span>
       </div>
-      <pre>
+      <pre tabIndex={0} role="region" aria-label={`${label} preview`}>
         <code>{text}</code>
       </pre>
       <button
@@ -153,18 +153,20 @@ export function InstallPage({
               chat.
             </p>
           </div>
-          {staging && (
-            <p className="small-note">
-              Staging receiver:{" "}
-              <a href={RECEIVER_ZIP_PATH} download>
-                Download the unpacked extension ZIP
-              </a>
-              {" · "}
-              <a href={RECEIVER_RECEIPT_PATH}>Source and SHA-256 receipt</a>. Extract it, then use
-              Chrome&apos;s Load unpacked control; downloading alone does not install it.
-            </p>
-          )}
-          <CopyBlock label="Copy setup prompt" text={prompt} />
+          <div className="setup-content">
+            {staging && (
+              <p className="small-note">
+                Staging receiver:{" "}
+                <a href={RECEIVER_ZIP_PATH} download>
+                  Download the unpacked extension ZIP
+                </a>
+                {" · "}
+                <a href={RECEIVER_RECEIPT_PATH}>Source and SHA-256 receipt</a>. Extract it, then use
+                Chrome&apos;s Load unpacked control; downloading alone does not install it.
+              </p>
+            )}
+            <CopyBlock label="Copy setup prompt" text={prompt} />
+          </div>
         </section>
         <section id="cli" className="setup-section">
           <div className="section-intro">

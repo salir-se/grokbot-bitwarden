@@ -243,6 +243,18 @@ button:hover {
   scroll-margin-top: 2rem;
 }
 
+.setup-content {
+  min-width: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.setup-content > .small-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 .cli-reasons {
   grid-column: 1 / -1;
   display: grid;
@@ -291,7 +303,8 @@ button:hover {
 
 pre {
   margin: 0 0 1.25rem;
-  overflow-x: auto;
+  max-height: min(24rem, 50vh);
+  overflow: auto;
   padding: 1.25rem;
   border-radius: 0.3rem;
   background: var(--soft);

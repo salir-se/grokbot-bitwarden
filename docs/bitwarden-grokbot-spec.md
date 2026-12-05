@@ -356,6 +356,8 @@ This profile trusts the agent's browser runtime and destination page, which can 
 
 **Account-card interaction selected on 2026-12-04:** the access page has two steady account states: login and Disconnect. Successful local vault unlock immediately hides the form and reveals Disconnect plus access controls; Allow and allowance controls are absent before unlock. A valid pending code with Copy, or a pending decision with Deny and an unlock instruction, may remain visible without granting access. First connection verification starts automatically and stays inline. Account Disconnect synchronously wipes local keys, clears shared binding/approvals/requests, fences older account revisions, and returns to login on the same page. This is separate from the retained terminal revocation command and page-close lock lifecycle.
 
+Landing layout correction: default and staging setup keep the introduction and prompt in two desktop columns, with extension downloads grouped above the prompt. On phones the same content stacks in order. Long previews scroll within a bounded, keyboard-focusable region; the separate Copy button always copies the complete prompt. Rendered desktop/mobile screenshot baselines and geometry assertions cover both build variants.
+
 Typography refinement: the install and access pages use bundled Roboto Slab display text and Roboto Condensed reading/UI text, replacing generic installed sans-serif defaults. The selected Apache-2.0 font subsets and notices are served locally; fonts do not contact an external service.
 
 
@@ -1450,6 +1452,8 @@ As a Vault Owner, I recognize the Bitwarden visual language, can follow setup, u
 - AC-39.5 Given either public page, When its support footer renders, Then Buy me a coffee appears as a yellow button with black text, a decorative cup and visible keyboard focus, retains the existing destination, and remains usable on mobile without loading a third-party widget.
 
 - AC-39.6 Given either built public page, When its footer renders, Then it shows `v<package-version> · <eight-character-commit>` from the immutable artifact; unavailable development provenance is labeled honestly, no render-time request fetches a latest commit, and the stamp is not described as proof of clean source or release qualification.
+
+- AC-39.7 Given default and staging install content at 1280-pixel desktop and 390-pixel mobile widths, When the browser lays out the full setup prompt, Then downloads remain grouped with the prompt, desktop uses the wider right column, mobile stacks without horizontal overflow, the preview is at most 24rem or half the viewport height, and the Copy button stays outside the scrolling preview and copies the full text. Reviewed screenshot baselines and explicit geometry assertions detect a displaced card or unbounded height; keyboard input can scroll the preview.
 
 ## US-40 Connect and disconnect Bitwarden with one account card [M]
 

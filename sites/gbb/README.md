@@ -33,3 +33,37 @@ The install build vendors the shared page fonts under `/fonts/` with their full 
 Both public-page footers show `v<package-version> · <eight-character-commit>` from immutable build metadata. The stamp identifies the built artifact source revision, does not fetch the latest remote commit, and labels unavailable development provenance rather than inventing a hash. It does not certify a clean working tree or a qualified release. Build/render tests verify the stamp; the access-page template uses the same metadata contract.
 
 Setup and safety copy must describe current browser admission: first claim sets a Secure, HttpOnly, SameSite=Lax per-room cookie; same-browser tabs work, another browser needs the current one-time thirty-second invitation, and unfinished setup has a fixed ten-minute deadline until Grok Bot confirms the code. Cookie loss or terminal expiry requires a current invitation or fresh pairing. The setup countdown, invitation timer and approval-allowance durations are separate. See the [owner-selected admission and deadline rationale](../../docs/adr/0039-browser-admission-and-pairing-deadlines.md); it does not activate protected fill, API-key unlock, self-hosted routing or hardware cutoff.
+
+### Rendered layout regressions
+
+The default and staging setup sections group download links and the full-prompt copy control in one column. Desktop keeps it beside the introduction; phone widths stack it below. A focusable preview scrolls within `min(24rem, 50vh)` while its Copy button remains outside and copies every instruction.
+
+Run the four screenshot/geometry/copy/keyboard cases independently with:
+
+```bash
+bun test packages/e2e-tests/test/install-layout.browser.test.ts
+```
+
+This reuses the already qualified pinned Docker Chrome image (including its system fonts) against the actual built HTML, JavaScript and bundled fonts, covering both build variants at 1280×900 and 390×844. The browser test lane includes it automatically; CI explicitly provisions that same image before the lane. Local runs require the image already present; the test never pulls an image or skips an unavailable browser. One browser/container is reused across all four cases. Reviewed PNG baselines are in `packages/e2e-tests/test/visual-baselines/install-layout`; actual renders are written to ignored `.output/ui-review/install-layout`. Dimensions must match, and fewer than 0.5% of pixels may differ by more than 32 channel levels to allow minor antialiasing. A deliberate card displacement proves the comparison rejects a visual change.
+
+After inspecting new renders, update baselines explicitly (never in CI):
+
+```bash
+GBB_UPDATE_VISUALS=1 bun test packages/e2e-tests/test/install-layout.browser.test.ts
+```
+
+Screenshot approval complements the structural assertions; a passing content/HTML smoke alone does not establish layout correctness. Mobile viewport emulation does not qualify every physical browser or device.
+
+To provision the same public fixture once on a new development host:
+
+```bash
+bun -e 'import { DOCKER_CHROMIUM_IMAGE } from "./scripts/docker-chromium.ts"; process.exitCode = await Bun.spawn(["docker", "pull", DOCKER_CHROMIUM_IMAGE], {stdout:"inherit",stderr:"inherit"}).exited'
+```
+
+To check the deployed staging page against those same baselines and its current checkout's commit stamp, without updating references:
+
+```bash
+GBB_VISUAL_BASE_URL=https://gbb.salir.one bun test packages/e2e-tests/test/install-layout.browser.test.ts
+```
+
+The deployed check runs only the two staging viewports and refuses baseline updates or other remote origins. It does not open an access page or touch vault credentials.

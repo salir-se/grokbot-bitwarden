@@ -18,6 +18,8 @@ This profile trusts the agent's browser runtime and destination page, which can 
 
 **Account-card interaction selected on 2026-12-04:** the access page has two steady account states: login and Disconnect. Successful local vault unlock immediately hides the form and reveals Disconnect plus access controls; Allow and allowance controls are absent before unlock. A valid pending code with Copy, or a pending decision with Deny and an unlock instruction, may remain visible without granting access. First connection verification starts automatically and stays inline. Account Disconnect synchronously wipes local keys, clears shared binding/approvals/requests, fences older account revisions, and returns to login on the same page. This is separate from the retained terminal revocation command and page-close lock lifecycle.
 
+Landing layout correction: default and staging setup keep the introduction and prompt in two desktop columns, with extension downloads grouped above the prompt. On phones the same content stacks in order. Long previews scroll within a bounded, keyboard-focusable region; the separate Copy button always copies the complete prompt. Rendered desktop/mobile screenshot baselines and geometry assertions cover both build variants.
+
 Typography refinement: the install and access pages use bundled Roboto Slab display text and Roboto Condensed reading/UI text, replacing generic installed sans-serif defaults. The selected Apache-2.0 font subsets and notices are served locally; fonts do not contact an external service.
 
 
