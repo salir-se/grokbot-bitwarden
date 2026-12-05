@@ -54,6 +54,8 @@ GBB_UPDATE_VISUALS=1 bun test packages/e2e-tests/test/install-layout.browser.tes
 
 Screenshot approval complements the structural assertions; a passing content/HTML smoke alone does not establish layout correctness. Mobile viewport emulation does not qualify every physical browser or device.
 
+If the CI browser lane fails, it reruns this public-page fixture in isolation to retain its actual setup failure. This fixture uses no account, vault or credential values; credential-bearing browser suites retain their private diagnostics policy.
+
 To provision the same public fixture once on a new development host:
 
 ```bash
