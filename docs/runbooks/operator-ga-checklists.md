@@ -40,9 +40,9 @@ Verify these controls using GitHub Settings or `gh api` before promoting or tagg
 - [ ] **Verify `can_approve_pull_request_reviews` & self-review prevention:**
   - Confirm GitHub Actions cannot approve pull requests (`default_workflow_permissions: read`, `can_approve_pull_request_reviews: false` at repo/org settings).
   - Verify both `staging` and `production` GitHub Environments have **Required reviewers** enabled and **`prevent_self_review: true`** (`deploy.yml` queries the GitHub Environments API and aborts promotion if `prevent_self_review !== true`).
-- [ ] **Register `credential_provider_bitwarden` feature-flag tracking issue:**
-  - Run the `gh issue create` command documented in [`docs/plan/feature-flag-credential-provider-bitwarden.md`](../plan/feature-flag-credential-provider-bitwarden.md#3-operator-registration-command-gh-issue-create).
-  - Replace the `TODO(#<issue-number>)` placeholder in `docs/plan/feature-flag-credential-provider-bitwarden.md` with the live issue reference.
+- [x] **Register feature-flag tracking issues:**
+  - `credential_provider_bitwarden`: [#24](https://github.com/salir-se/grokbot-bitwarden/issues/24), with the [registration and graduation checklist](../plan/feature-flag-credential-provider-bitwarden.md).
+  - `allow_item_name_discovery`: [#26](https://github.com/salir-se/grokbot-bitwarden/issues/26), with the [registration and graduation checklist](../plan/feature-flag-allow-item-name-discovery.md).
 
 ---
 
