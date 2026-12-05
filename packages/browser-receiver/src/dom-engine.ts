@@ -7,6 +7,8 @@ import {
   SecretBytes,
 } from "@salir/gbb-common/browser";
 
+import { formControls } from "./dom-controls.ts";
+
 type Fields = 0 | 1 | 2 | 3;
 interface RecordState {
   binding: FillBinding;
@@ -208,7 +210,7 @@ export class ReceiverDomEngine {
       action.href !== record.action ||
       (form.target && form.target !== "_self") ||
       form.enctype !== "application/x-www-form-urlencoded" ||
-      Array.from(form.elements).some((element) =>
+      formControls(form).some((element) =>
         ["formaction", "formmethod", "formtarget", "formenctype"].some((name) =>
           element.hasAttribute(name),
         ),
@@ -232,7 +234,7 @@ export class ReceiverDomEngine {
         fail("UNSUPPORTED_PAGE");
       this.#field(field, origin, requireFocus);
     }
-    const credentials = Array.from(form.elements).filter(
+    const credentials = formControls(form).filter(
       (element): element is HTMLInputElement =>
         element instanceof this.#view.HTMLInputElement &&
         !["hidden", "submit", "button", "checkbox", "radio"].includes(element.type),
@@ -283,7 +285,7 @@ export class ReceiverDomEngine {
     const forms = this.#forms();
     if (forms.length !== 1) fail("UNSUPPORTED_PAGE");
     const form = forms[0]!;
-    const inputs = Array.from(form.elements).filter(
+    const inputs = formControls(form).filter(
       (element): element is HTMLInputElement => element instanceof this.#view.HTMLInputElement,
     );
     const candidates = {
@@ -382,7 +384,7 @@ export class ReceiverDomEngine {
   #candidate(origin: string, requireFocus: boolean): FormCandidate {
     this.#pageActive(origin, requireFocus);
     const candidates = this.#forms().filter((form) =>
-      Array.from(form.elements).some(
+      formControls(form).some(
         (element) =>
           element instanceof this.#view.HTMLInputElement &&
           (element.type === "password" || element.autocomplete === "username"),
@@ -391,7 +393,7 @@ export class ReceiverDomEngine {
     if (!candidates.length) fail("NO_LOGIN_FORM");
     if (candidates.length !== 1) fail("UNSUPPORTED_PAGE");
     const form = candidates[0]!;
-    const inputs = Array.from(form.elements).filter(
+    const inputs = formControls(form).filter(
       (element): element is HTMLInputElement => element instanceof this.#view.HTMLInputElement,
     );
     const usernames = inputs.filter(

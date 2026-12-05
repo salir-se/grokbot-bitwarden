@@ -281,3 +281,10 @@ queries (`bun:sqlite` / Cloudflare D1) — is both a correctness and a latency/c
 Compiled test executables live in scratch owned by the outer runner and are removed after the child
 exits, including failed runs. Direct `bun test` calls use explicit per-file `afterAll` cleanup. Bun's
 test runner skips process-exit listeners, so those listeners cannot own this cleanup.
+
+
+## Opt-in Docker vault-to-browser qualification
+
+Run `bun run test:docker-vault` after provisioning the exact local images in the [trusted-browser qualification decision](../adr/0041-trusted-agent-browser-docker-qualification.md). This starts a volatile Vaultwarden and separate owner/agent Chrome containers, runs the actual source controller and trusted receiver, and verifies submitted username/password/TOTP at an independent HTTPS fixture. The local MCP HTTP handler uses a fixture principal and private driver orchestration; this is not deployed Grok/Cloudflare transport qualification. Ordinary verification explicitly skips these two opt-in scenarios; the dedicated command enables both and fails on missing prerequisites. Component browser tests and deterministic refusal tests remain in the regular pyramid.
+
+The runner honors `TMPDIR`, uses RAM-backed tmpfs for vault data, publishes only a random loopback vault port, exposes no TCP debugging endpoint, and cleans owned containers/scratch on normal completion, signals and bounded failure. Container metadata/daemon errors and credentials are not reported. Image unavailability requires explicit provisioning, not a fallback to a fake vault or personal browser.

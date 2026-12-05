@@ -101,3 +101,20 @@ The local peer labels decisions `explicit-owner-fixture`. This is scripted proto
 ## Test execution and timings
 
 DOM browser cases have independent names and fresh tabs, explicit completion witnesses and per-case counter deltas. Real MV3/frame/layout/security proof remains in browser/security/chaos lanes; managed receiver refusal and metadata matrices retain their encrypted authority fixtures. Use `bun run test:browser`, `bun run test:security`, `bun run test:chaos` or the complete `bun run test`; `.output/test-performance/` reports every result above 100 ms.
+
+## Trusted-agent browser qualification
+
+`TrustedExtensionFillReceiver` is an explicit ordinary-browser profile: the owner trusts the agent's browser runtime and destination website. It verifies source signatures and recipient ciphertext, pins connection/source/receiver epochs, consumes operations once, computes TOTP locally and returns only fixed status/roles. It shares selected-input validation with the stricter protected-host receiver without supplying fake quarantine evidence. It is not yet activated by the hosted artifact.
+
+Opaque field handles bind the actual DOM objects and one-time operation. The initial local profile supports same-origin ancestor chains and open shadow roots; cross-origin and opaque frames refuse. Values stay in private extension messages, never discovery metadata or MCP replies. The destination page and privileged browser operator can observe inserted values.
+
+```mermaid
+flowchart LR
+  O[Owner browser source] -->|Signed ciphertext| R[Trusted receiver]
+  C[Chrome document identity] --> F[One-time field selection]
+  R -->|Private values| F
+  F -->|Native setter| P[Approved page]
+  R -->|Status and roles| M[MCP coordinator]
+```
+
+Run `bun run test:docker-vault` for real Vaultwarden sync, two Docker Chrome profiles, actual input and independent website acceptance. The command needs the immutable images documented in [the qualification decision](../../docs/adr/0041-trusted-agent-browser-docker-qualification.md) already present locally. It uses private test facades and scripted owner approval, not deployed Grok/relay wiring. For existing component browser suites alone, run `bun scripts/docker-chromium.ts packages/browser-receiver/test/extension-fields.browser.test.ts packages/browser-receiver/test/hosted-extension.browser.test.ts`. Both runners honor `TMPDIR` and remove only owned containers/scratch.

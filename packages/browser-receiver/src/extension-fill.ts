@@ -2,15 +2,15 @@ import {
   DeliveryInbox,
   type ExtensionFillBinding,
   type FillTarget,
-  generateTotpCode,
   metadataBytes,
   parseExtensionFillBinding,
   parseFillTarget,
-  parseTotpInput,
   SecretBytes,
 } from "@salir/gbb-common/browser";
 
-export type ExtensionFieldRole = "username" | "password" | "totp";
+import { type ExtensionFieldRole, prepareExtensionInput } from "./extension-input.ts";
+
+export type { ExtensionFieldRole } from "./extension-input.ts";
 export interface ExtensionFillResult {
   readonly state: "filled" | "unavailable" | "refused" | "input_unknown";
   readonly fields_filled: readonly ExtensionFieldRole[];
@@ -43,44 +43,6 @@ export interface ProtectedFillBroker {
 
 const ROLES = ["username", "password", "totp"] as const;
 const rejected: ExtensionFillResult = { state: "refused", fields_filled: [] };
-
-async function inputValues(
-  item: SecretBytes,
-  fields: number,
-  now: number,
-): Promise<{ values: SecretBytes; validUntil: number }> {
-  const raw: unknown = item.expose((bytes) =>
-    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-  );
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("FILL_REFUSED");
-  const record = raw as Record<string, unknown>;
-  const requested = ROLES.filter((_, index) => (fields & (1 << index)) !== 0);
-  if (
-    Object.keys(record).length !== requested.length ||
-    requested.some((role) => !Object.hasOwn(record, role))
-  )
-    throw new Error("FILL_REFUSED");
-  const values: Partial<Record<ExtensionFieldRole, string>> = {};
-  let validUntil = Number.POSITIVE_INFINITY;
-  for (const role of requested) {
-    const value = record[role];
-    if (typeof value !== "string" || !value.length || value.length > 4_096)
-      throw new Error("FILL_REFUSED");
-    if (role !== "totp") {
-      values[role] = value;
-    } else {
-      // Owner-signed releases carry seeds; bare codes have no verifiable counter lifetime.
-      const parsed = parseTotpInput(value);
-      try {
-        values.totp = await generateTotpCode(parsed.secret, { ...parsed, timestampMs: now });
-        validUntil = (Math.floor(now / (parsed.periodSec * 1_000)) + 1) * parsed.periodSec * 1_000;
-      } finally {
-        parsed.secret.zeroize();
-      }
-    }
-  }
-  return { values: SecretBytes.fromUtf8(JSON.stringify(values)), validUntil };
-}
 
 /** One pinned source/recipient epoch, with no credential persistence or reusable fill grant. */
 export class ExtensionFillReceiver {
@@ -132,7 +94,7 @@ export class ExtensionFillReceiver {
         return rejected;
       item = await this.#inbox.open(delivery, binding);
       if (!this.#current(binding)) return rejected;
-      const prepared = await inputValues(item, binding.fields, this.now());
+      const prepared = await prepareExtensionInput(item, binding.fields, this.now());
       values = prepared.values;
       item.zeroize();
       const authorized = () => this.#current(binding) && this.now() < prepared.validUntil;
