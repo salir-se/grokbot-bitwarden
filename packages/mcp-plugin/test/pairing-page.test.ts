@@ -11,6 +11,68 @@ import {
 } from "../src/pairing-page.ts";
 
 describe("anonymous access page", () => {
+  test("keeps confirmation available independently of local vault controls", async () => {
+    // Given: a phone owner needs to copy the pairing code after returning to the page.
+    const body = await accessPage().text();
+    const matches = new Map<string, number>();
+    const rewriter = new HTMLRewriter();
+    for (const selector of [
+      "#session #challenge",
+      "#challenge #challenge-code",
+      "#challenge #challenge-countdown",
+      '#challenge button#copy-confirmation-code[type="button"]',
+      '#challenge #confirmation-status[role="status"]',
+    ]) {
+      rewriter.on(selector, {
+        element() {
+          matches.set(selector, (matches.get(selector) ?? 0) + 1);
+        },
+      });
+    }
+
+    // When: the page's semantic structure is inspected before any vault is unlocked.
+    await rewriter.transform(new Response(body)).text();
+
+    // Then: code and copy feedback are outside the vault-local visibility container.
+    expect(matches.get("#session #challenge") ?? 0).toBe(0);
+    for (const count of [...matches.values()]) expect(count).toBe(1);
+    expect(matches.size).toBe(4);
+    expect(body.indexOf('id="challenge"')).toBeLessThan(body.indexOf('id="unlock-form"'));
+    expect(body).toContain("Copy code");
+  });
+
+  test("puts waiting decisions before settings and makes device invitations secondary", async () => {
+    // Given: an owner opens the phone page to respond to Grok Bot.
+    const body = await accessPage().text();
+    const matches: string[] = [];
+    const rewriter = new HTMLRewriter();
+    for (const selector of [
+      "#requests[hidden] #request-list",
+      '#requests #request-focus-status[role="status"]',
+      "#handoff-panel[open] > summary",
+      '#notification-panel[hidden] #notification-button[type="button"]',
+      '#notification-panel #notification-status[role="status"]',
+      "#notification-panel #notification-install",
+      "#unlock details.vault-details > summary",
+      '#durations input[name="approval-duration"]',
+    ]) {
+      rewriter.on(selector, {
+        element() {
+          matches.push(selector);
+        },
+      });
+    }
+
+    // When: the available tasks and their document order are inspected.
+    await rewriter.transform(new Response(body)).text();
+
+    // Then: a pending request can be reached before account settings, with trust details retained.
+    expect(matches.length).toBe(10);
+    expect(body.indexOf('id="requests"')).toBeLessThan(body.indexOf('id="unlock"'));
+    expect(body.indexOf('id="request-list"')).toBeLessThan(body.indexOf('id="mode-ask"'));
+    expect(body).toContain('id="vault-custody"');
+  });
+
   test("names its control mode and loads code from this origin only", async () => {
     // Given: an owner who opened the pairing link
     // When: the access page is shown

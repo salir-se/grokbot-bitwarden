@@ -893,11 +893,14 @@ describe("anonymous access page sessions", () => {
         accountLabel: "",
         accountRevision: 0,
         confirmationCodeHash: "",
+        confirmationId: "",
         confirmationExpiresAt: 0,
         wrongAttempts: 0,
         boundAt: null,
         policy: { revision: 1, allowance: null },
         requests: [],
+        notificationSubscriptions: [],
+        notificationIntents: [],
       },
     });
   });

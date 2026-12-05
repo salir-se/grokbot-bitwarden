@@ -1,0 +1,600 @@
+import { beforeAll, expect, test } from "bun:test";
+
+import {
+  PAIRING_INTERNAL_HEADER,
+  PAIRING_ORIGIN,
+  PairingRoom,
+  type PairingRuntime,
+  type PairingSocket,
+} from "../src/pairing-room.ts";
+import type { PairingPushPort, PushSubscription } from "../src/push.ts";
+
+let subscription: PushSubscription;
+beforeAll(async () => {
+  const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+    "deriveBits",
+  ]);
+  subscription = {
+    endpoint: "https://fcm.googleapis.com/wp/synthetic",
+    keys: {
+      p256dh: Buffer.from(await crypto.subtle.exportKey("raw", keys.publicKey)).toString(
+        "base64url",
+      ),
+      auth: Buffer.alloc(16, 7).toString("base64url"),
+    },
+  };
+});
+
+class Socket implements PairingSocket {
+  readyState = 1;
+  attachment: unknown;
+  messages: Array<Record<string, any>> = [];
+  send(value: string) {
+    this.messages.push(JSON.parse(value));
+  }
+  close() {
+    this.readyState = 3;
+  }
+  serializeAttachment(value: unknown) {
+    this.attachment = value;
+  }
+  deserializeAttachment() {
+    return this.attachment;
+  }
+}
+
+async function fixture(
+  options: {
+    send?: PairingPushPort["send"];
+    unavailable?: boolean;
+    background?: boolean;
+    unbound?: boolean;
+  } = {},
+) {
+  let now = 1_700_000_000_000;
+  const records = new Map<string, any>();
+  const cookies = new Map<string, string>();
+  const sockets: Socket[] = [];
+  const delivered: string[] = [];
+  const jobs: Promise<unknown>[] = [];
+  const push: PairingPushPort = {
+    publicKey: "synthetic-public-vapid-key",
+    send:
+      options.send ??
+      (async (_sub, intent, _ttl, current = () => true) => {
+        if (!current()) return "failed";
+        delivered.push(intent);
+        return "accepted";
+      }),
+  };
+  const runtime: PairingRuntime = {
+    storage: {
+      get: async (key) => records.get(key),
+      put: async (key, value) => {
+        records.set(key, structuredClone(value));
+      },
+      delete: async (key) => {
+        records.delete(key);
+      },
+      getAlarm: async () => null,
+      setAlarm: async (time) => {
+        if (time <= 0) throw new Error("Invalid alarm");
+      },
+      deleteAlarm: async () => {},
+    },
+    sockets: () => sockets,
+    accept: (socket) => {
+      sockets.push(socket as Socket);
+    },
+    ...(options.background
+      ? {
+          waitUntil: (task: Promise<unknown>) => {
+            jobs.push(task);
+          },
+        }
+      : {}),
+  };
+  const roomOptions = {
+    now: () => now,
+    ...(options.unavailable ? {} : { push }),
+    webSocketPair: () => ({ 0: new Socket(), 1: new Socket() }),
+  };
+  let room = new PairingRoom(runtime, roomOptions);
+  const headers = () => ({
+    cookie: [...cookies.values()].join("; "),
+    origin: PAIRING_ORIGIN,
+    "content-type": "application/json",
+  });
+  const internal = (path: string, body: unknown) =>
+    room.handle(
+      new Request(PAIRING_ORIGIN + path, {
+        method: "POST",
+        headers: { [PAIRING_INTERNAL_HEADER]: "yes" },
+        body: JSON.stringify(body),
+      }),
+    );
+  const createPage = async () => {
+    const created = await room.handle(
+      new Request(PAIRING_ORIGIN + "/pair/bootstrap", { method: "POST" }),
+    );
+    const attempt = (await created.json()) as { pageUrl: string; connection: string };
+    const claimed = await room.handle(new Request(attempt.pageUrl));
+    const cookie = claimed.headers.get("set-cookie")!.split(";")[0]!;
+    cookies.set(cookie.slice(0, cookie.indexOf("=")), cookie);
+    const path = new URL(claimed.headers.get("location")!).pathname;
+    await room.handle(
+      new Request(PAIRING_ORIGIN + path + "/ws", {
+        headers: { ...headers(), upgrade: "websocket" },
+      }),
+    );
+    const socket = sockets.at(-1)!;
+    if (!options.unbound) {
+      await room.webSocketMessage(
+        socket,
+        JSON.stringify({ type: "unlocked", account: { label: "test@example.invalid" } }),
+      );
+      await room.webSocketMessage(socket, JSON.stringify({ type: "bind" }));
+      const code = socket.messages.at(-1)!.challenge.code;
+      const confirmation = await internal("/pair/internal/confirm", {
+        connection: attempt.connection,
+        code,
+      });
+      expect(await confirmation.json()).toEqual({ bound: true });
+    }
+    return { path, socket, connection: attempt.connection };
+  };
+  const page = await createPage();
+  const request = (method: string, body?: unknown, customHeaders?: Record<string, string>) =>
+    room.handle(
+      new Request(PAIRING_ORIGIN + page.path + "/notifications", {
+        method,
+        headers: customHeaders ?? headers(),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+    );
+  return {
+    get room() {
+      return room;
+    },
+    page,
+    records,
+    delivered,
+    jobs,
+    headers,
+    request,
+    createPage,
+    advance: (amount: number) => {
+      now += amount;
+    },
+    reconstruct: () => {
+      room = new PairingRoom(runtime, roomOptions);
+    },
+    state: () => records.get("room").sessions[page.path.slice(6)],
+    subscribe: () => request("POST", { accountRevision: 0, subscription }),
+    send: (value: unknown) => room.webSocketMessage(page.socket, JSON.stringify(value)),
+    login: async () =>
+      (await (
+        await internal("/pair/internal/request-login", {
+          connection: page.connection,
+          website: "https://example.com",
+          reason: "Synthetic decision",
+        })
+      ).json()) as any,
+    resolve: (intent: string, admitted = true) =>
+      room.handle(
+        new Request(PAIRING_ORIGIN + "/pair/notifications/resolve/" + intent, {
+          headers: admitted ? headers() : {},
+        }),
+      ),
+  };
+}
+
+test("notification mutations reject malformed, oversized, foreign and stale requests", async () => {
+  // Given: an admitted bound browser can configure its own notification subscription.
+  const f = await fixture();
+
+  // When: malformed shapes, oversized bodies, stale revisions or foreign origins are supplied.
+  for (const body of [
+    null,
+    {},
+    { accountRevision: 0, subscription, extra: true },
+    { accountRevision: 0, subscription: { ...subscription, expirationTime: null } },
+    { accountRevision: 0, subscription, padding: "x".repeat(4096) },
+  ])
+    expect((await f.request("POST", body)).status).toBe(400);
+  expect((await f.request("POST", { accountRevision: 1, subscription })).status).toBe(409);
+  expect(
+    (
+      await f.request(
+        "POST",
+        { accountRevision: 0, subscription },
+        { ...f.headers(), origin: "https://foreign.invalid" },
+      )
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await f.request(
+        "POST",
+        { accountRevision: 0, subscription },
+        { origin: PAIRING_ORIGIN, "content-type": "application/json" },
+      )
+    ).status,
+  ).toBe(403);
+
+  // Then: no invalid request registers or dispatches a push.
+  expect(await (await f.request("GET")).json()).toEqual({
+    available: true,
+    enabled: false,
+    publicKey: "synthetic-public-vapid-key",
+    accountRevision: 0,
+  });
+  expect(f.delivered).toHaveLength(0);
+});
+
+test("unconfigured or unbound rooms cannot register notifications", async () => {
+  // Given: one deployment lacks push configuration and another page has not been verified.
+  const unavailable = await fixture({ unavailable: true });
+  const unbound = await fixture({ unbound: true });
+
+  // When: each admitted browser attempts to enable notifications.
+  expect((await unavailable.subscribe()).status).toBe(503);
+  expect((await unbound.subscribe()).status).toBe(409);
+
+  // Then: unavailable settings expose no key and no subscription credentials.
+  expect(await (await unavailable.request("GET")).json()).toEqual({
+    available: false,
+    enabled: false,
+    publicKey: "",
+    accountRevision: 0,
+  });
+});
+
+test("resume chooses the most recent admitted page and never discloses pages to strangers", async () => {
+  // Given: this browser has two admitted pages while a foreign browser has neither cookie.
+  const f = await fixture();
+  f.advance(1);
+  const latest = await f.createPage();
+
+  // When: each browser opens the standalone start page.
+  const own = await f.room.handle(
+    new Request(PAIRING_ORIGIN + "/pair/resume", { headers: f.headers() }),
+  );
+  const foreign = await f.room.handle(new Request(PAIRING_ORIGIN + "/pair/resume"));
+
+  // Then: only the admitted browser resumes its most recent page.
+  expect(new URL(own.headers.get("location")!).pathname).toBe(latest.path);
+  expect(foreign.status).toBe(200);
+  expect((await foreign.text()).includes(latest.path)).toBe(false);
+});
+
+test("intent resolution is private, expires without renewal and stores no raw intent", async () => {
+  // Given: an enabled owner receives one pending request notification.
+  const f = await fixture();
+  await f.subscribe();
+  const request = await f.login();
+  const intent = f.delivered[0]!;
+
+  // When: the intent is resolved by a stranger, its owner, and then after settlement.
+  expect((await f.resolve("z".repeat(22))).status).toBe(404);
+  expect((await f.resolve(intent, false)).status).toBe(403);
+  expect(await (await f.resolve(intent)).json()).toEqual({
+    path: f.page.path,
+    requestId: request.request.id,
+  });
+  expect(JSON.stringify(f.records.get("room")).includes(intent)).toBe(false);
+  await f.send({ type: "request.decide", id: request.request.id, decision: "denied" });
+
+  // Then: a decided request cannot be revived by the old notification.
+  expect((await f.resolve(intent)).status).toBe(410);
+});
+
+test("reset during notification delivery withdraws the push and its private resolver", async () => {
+  // Given: encryption is in progress when the owner disconnects the account.
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let dispatched = 0;
+  const f = await fixture({
+    send: async (_sub, _intent, _ttl, current) => {
+      entered();
+      await held;
+      if (!current!()) return "failed";
+      dispatched++;
+      return "accepted";
+    },
+  });
+  await f.subscribe();
+  const pending = f.login();
+  await started;
+
+  // When: reset withdraws the subscription and pending decision before encryption finishes.
+  await f.send({ type: "account.disconnect" });
+  release();
+  await pending;
+
+  // Then: no provider dispatch occurs, and no notification state remains attached.
+  expect(dispatched).toBe(0);
+  expect(f.state().notificationSubscriptions).toEqual([]);
+  expect(f.state().notificationIntents).toEqual([]);
+});
+
+test("a stale gone result cannot delete a replacement subscription", async () => {
+  // Given: an older provider request is in flight when the browser registers a replacement.
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const f = await fixture({
+    send: async () => {
+      entered();
+      await held;
+      return "gone";
+    },
+  });
+  await f.subscribe();
+  const pending = f.login();
+  await started;
+
+  // When: replacement wins before the old provider reports an expired subscription.
+  await f.subscribe();
+  release();
+  await pending;
+
+  // Then: the browser's current subscription remains enabled.
+  expect(((await (await f.request("GET")).json()) as { enabled: boolean }).enabled).toBe(true);
+});
+
+test("allowances do not dispatch notifications and concurrent requests retain their quota", async () => {
+  // Given: an active owner enabled notifications and an allowance.
+  const f = await fixture();
+  await f.subscribe();
+  await f.send({ type: "policy.set", mode: "allow_all_until_disconnect" });
+
+  // When: an allowed request is created, then the allowance is stopped and requests race.
+  expect((await f.login()).request.state).toBe("auto_approved");
+  expect(f.delivered).toHaveLength(0);
+  await f.send({ type: "policy.stop" });
+  const outcomes = await Promise.all(Array.from({ length: 5 }, () => f.login()));
+
+  // Then: only three pending decisions consume slots and produce opaque wake-ups.
+  expect(outcomes.filter((outcome) => outcome.request?.state === "pending")).toHaveLength(3);
+  expect(
+    outcomes.filter((outcome) => outcome.error?.code === "LOGIN_REQUEST_LIMITED"),
+  ).toHaveLength(2);
+  expect(f.delivered).toHaveLength(3);
+});
+
+test("reconstruction restores valid subscriptions but drops corrupt or stale registrations", async () => {
+  // Given: a bound owner persisted a valid notification subscription.
+  const f = await fixture();
+  await f.subscribe();
+  f.reconstruct();
+  expect(((await (await f.request("GET")).json()) as { enabled: boolean }).enabled).toBe(true);
+
+  // When: a persisted registration claims a different account revision.
+  f.state().notificationSubscriptions[0].accountRevision = 1;
+  f.reconstruct();
+
+  // Then: that stale registration cannot enable push after recovery.
+  expect(((await (await f.request("GET")).json()) as { enabled: boolean }).enabled).toBe(false);
+});
+
+test("disable affects only this browser's room subscription", async () => {
+  // Given: two admitted browsers opted in to notifications for the same room.
+  const f = await fixture();
+  await f.subscribe();
+  const path = f.page.socket.messages.at(-1)!.handoffSvgPath as string;
+  const invitation = path.replace("/pair/qr/join/", "/pair/join/").replace(/\.svg$/, "");
+  const joined = await f.room.handle(new Request(PAIRING_ORIGIN + invitation));
+  const otherCookie = joined.headers.get("set-cookie")!.split(";")[0]!;
+  const otherHeaders = { ...f.headers(), cookie: otherCookie };
+  const settings = PAIRING_ORIGIN + f.page.path + "/notifications";
+  expect(
+    (
+      await f.room.handle(
+        new Request(settings, {
+          method: "POST",
+          headers: otherHeaders,
+          body: JSON.stringify({ accountRevision: 0, subscription }),
+        }),
+      )
+    ).status,
+  ).toBe(200);
+
+  // When: this browser disables its own notifications.
+  expect((await f.request("DELETE", { accountRevision: 0 })).status).toBe(200);
+
+  // Then: the other browser remains registered and receives the pending decision.
+  expect(((await (await f.request("GET")).json()) as { enabled: boolean }).enabled).toBe(false);
+  expect(
+    (
+      (await (await f.room.handle(new Request(settings, { headers: otherHeaders }))).json()) as {
+        enabled: boolean;
+      }
+    ).enabled,
+  ).toBe(true);
+  await f.login();
+  expect(f.delivered).toHaveLength(1);
+});
+
+test("production background delivery is withdrawn when notifications are disabled", async () => {
+  // Given: the provider is still encrypting after the metadata response is returned.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let dispatched = 0;
+  const f = await fixture({
+    background: true,
+    send: async (_sub, _intent, _ttl, current) => {
+      await held;
+      if (!current!()) return "failed";
+      dispatched++;
+      return "accepted";
+    },
+  });
+  await f.subscribe();
+  expect((await f.login()).request.state).toBe("pending");
+  expect(f.jobs).toHaveLength(1);
+
+  // When: the owner disables this subscription before dispatch.
+  await f.request("DELETE", { accountRevision: 0 });
+  release();
+  await Promise.all(f.jobs);
+
+  // Then: no push is dispatched and the undecided request remains pending.
+  expect(dispatched).toBe(0);
+  expect(f.state().requests[0].state).toBe("pending");
+});
+
+test("reset during streamed subscription input cannot register stale account settings", async () => {
+  // Given: a valid settings body is still arriving when the account is reset.
+  const f = await fixture();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const reading = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      entered();
+      await held;
+      controller.enqueue(
+        new TextEncoder().encode(JSON.stringify({ accountRevision: 0, subscription })),
+      );
+      controller.close();
+    },
+  });
+  const pending = f.room.handle(
+    new Request(PAIRING_ORIGIN + f.page.path + "/notifications", {
+      method: "POST",
+      headers: f.headers(),
+      body: stream,
+    }),
+  );
+  await reading;
+
+  // When: the connection revision changes before the body is processed.
+  await f.send({ type: "account.disconnect" });
+  release();
+
+  // Then: the old body is rejected and cannot restore a subscription.
+  expect((await pending).status).toBe(409);
+  expect(f.state().notificationSubscriptions).toEqual([]);
+});
+
+test("a current gone subscription is removed without altering the pending request", async () => {
+  // Given: a push provider has permanently discarded the registered subscription.
+  const f = await fixture({ send: async () => "gone" });
+  await f.subscribe();
+
+  // When: the pending decision's wake-up is rejected as gone.
+  const result = await f.login();
+
+  // Then: only the subscription is removed, with no automatic request decision.
+  expect(result.request.state).toBe("pending");
+  expect(f.state().notificationSubscriptions).toEqual([]);
+  expect(((await (await f.request("GET")).json()) as { enabled: boolean }).enabled).toBe(false);
+});
+
+test("notification routes reject wrong methods and malformed JSON without changing registration", async () => {
+  // Given: an admitted bound browser has a valid subscription.
+  const f = await fixture();
+  await f.subscribe();
+  const url = PAIRING_ORIGIN + f.page.path + "/notifications";
+
+  // When: wrong methods, non-JSON input or invalid JSON is sent.
+  expect((await f.request("PUT")).status).toBe(405);
+  expect((await f.request("DELETE", { accountRevision: 0, extra: true })).status).toBe(400);
+  expect((await f.request("POST")).status).toBe(400);
+  expect(
+    (await f.room.handle(new Request(url, { method: "POST", headers: f.headers(), body: "{" })))
+      .status,
+  ).toBe(400);
+  expect(
+    (
+      await f.request(
+        "POST",
+        { accountRevision: 0, subscription },
+        { ...f.headers(), "content-type": "text/plain" },
+      )
+    ).status,
+  ).toBe(400);
+  expect(
+    (await f.room.handle(new Request(PAIRING_ORIGIN + "/pair/resume", { method: "POST" }))).status,
+  ).toBe(405);
+  expect(
+    (
+      await f.room.handle(
+        new Request(PAIRING_ORIGIN + "/pair/notifications/resolve/" + "z".repeat(22), {
+          method: "POST",
+        }),
+      )
+    ).status,
+  ).toBe(405);
+
+  // Then: no malformed input changes the browser's current subscription.
+  expect(((await (await f.request("GET")).json()) as { enabled: boolean }).enabled).toBe(true);
+});
+
+test("public notification assets are served without reading the private room", async () => {
+  // Given: public assets must remain available without opening any private session state.
+  const fail = async () => {
+    throw new Error("Private state must not be read");
+  };
+  const room = new PairingRoom({
+    storage: {
+      get: fail,
+      put: fail,
+      delete: fail,
+      getAlarm: fail,
+      setAlarm: fail,
+      deleteAlarm: fail,
+    },
+    sockets: () => [],
+    accept: () => {},
+  });
+
+  // When: the browser requests the fixed service worker and install assets.
+  for (const path of ["/pair/sw.js", "/pair/resume.js", "/pair/manifest.webmanifest"]) {
+    expect((await room.handle(new Request(PAIRING_ORIGIN + path))).status).toBe(200);
+    expect((await room.handle(new Request(PAIRING_ORIGIN + path, { method: "POST" }))).status).toBe(
+      405,
+    );
+  }
+
+  // Then: the service worker is confined to the owner application's pairing scope.
+  expect(
+    (await room.handle(new Request(PAIRING_ORIGIN + "/pair/sw.js"))).headers.get(
+      "service-worker-allowed",
+    ),
+  ).toBe("/pair/");
+});
+
+test("corrupt persisted subscription data cannot survive reconstruction", async () => {
+  // Given: persisted registration data contains fields outside the strict subscription contract.
+  const f = await fixture();
+  await f.subscribe();
+  f.state().notificationSubscriptions[0].subscription.private = "must not survive";
+
+  // When: a fresh Durable Object restores the stored room.
+  f.reconstruct();
+
+  // Then: the registration is discarded and cannot cause any push delivery.
+  expect(((await (await f.request("GET")).json()) as { enabled: boolean }).enabled).toBe(false);
+  await f.login();
+  expect(f.delivered).toHaveLength(0);
+});

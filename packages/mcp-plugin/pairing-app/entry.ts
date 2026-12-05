@@ -4,6 +4,7 @@
  * serves from this origin only (packages/mcp-plugin/src/pairing-app.bundle.ts).
  */
 
+import { wireNotifications } from "./notifications.ts";
 import { startPairingPage } from "./socket.ts";
 import { wireUnlockUi } from "./unlock/ui.ts";
 
@@ -15,6 +16,7 @@ const page = startPairingPage();
  * Disconnect or the page closing wipes it.
  */
 wireUnlockUi(page);
+wireNotifications(page);
 
 /**
  * Integration point the Bitwarden unlock flow calls once the vault is unlocked in this

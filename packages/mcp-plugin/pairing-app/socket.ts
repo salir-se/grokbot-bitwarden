@@ -10,6 +10,7 @@ import {
   approvalsView,
   type PendingRequestView,
 } from "./approvals.ts";
+import { clearConfirmation, restoreConfirmation, saveConfirmation } from "./confirmation.ts";
 import {
   formatCountdown,
   type SessionChallenge,
@@ -45,6 +46,10 @@ const APPROVALS_DB = "gbb-access-approvals";
 export interface PairingPageElements {
   binding: Element | null;
   code: Element | null;
+  challenge: HTMLElement | null;
+  challengeCountdown: HTMLElement | null;
+  copyCode: HTMLButtonElement | null;
+  confirmationStatus: HTMLElement | null;
   renew: HTMLButtonElement | null;
   pages: Element | null;
   handoff: HTMLImageElement | null;
@@ -66,6 +71,9 @@ export interface PairingPageElements {
   allowance: HTMLElement | null;
   stopAllowance: HTMLButtonElement | null;
   requestList: HTMLElement | null;
+  requests: HTMLElement | null;
+  requestHeading: HTMLElement | null;
+  requestFocusStatus: HTMLElement | null;
   activityList: HTMLElement | null;
 }
 
@@ -76,6 +84,9 @@ export interface PairingPageHost {
   confirm(message: string): boolean;
   websocket(path: string): WebSocket;
   copyToClipboard(text: string): Promise<void>;
+  confirmationStorage: Storage | undefined;
+  onResume(handler: () => void): void;
+  isNarrow(): boolean;
   now(): number;
   setTimeout(handler: () => void, ms: number): number;
   clearTimeout(handle: number): void;
@@ -91,8 +102,17 @@ function defaultHost(browser: {
     clearTimeout(handle: number): void;
     navigator?: { clipboard?: { writeText(text: string): Promise<void> } };
     performance?: { now(): number };
+    sessionStorage?: Storage;
+    addEventListener?(type: string, handler: () => void): void;
+    matchMedia?(query: string): { matches: boolean };
   };
 }): PairingPageHost {
+  let confirmationStorage: Storage | undefined;
+  try {
+    confirmationStorage = browser.window.sessionStorage;
+  } catch {
+    /* Optional tab storage. */
+  }
   return {
     location: browser.location,
     element: (id) => browser.document.getElementById(id),
@@ -108,6 +128,20 @@ function defaultHost(browser: {
       return clipboard.writeText(text);
     },
     now: () => browser.window.performance?.now() ?? Date.now(),
+    confirmationStorage,
+    onResume: (handler) => {
+      browser.window.addEventListener?.("pageshow", handler);
+      browser.document.addEventListener?.("visibilitychange", () => {
+        if (browser.document.visibilityState === "visible") handler();
+      });
+    },
+    isNarrow: () => {
+      try {
+        return browser.window.matchMedia?.("(max-width: 640px)").matches ?? false;
+      } catch {
+        return false;
+      }
+    },
     // The timers are read from the window so every call keeps the window as its
     // receiver: a browser throws "Illegal invocation" when a window method runs on
     // another object, which broke the liveness poll, the reconnect and every cancel.
@@ -168,6 +202,8 @@ export function startPairingPage(browser?: Window): {
   notifyBitwardenLocked(): void;
   canConnect(): boolean;
   disconnectBitwarden(): void;
+  accountRevision(): number;
+  focusRequest(id: string): void;
   onAccountReset(listener: () => void): void;
   onState(listener: (state: SessionState) => void): void;
   stop(): void;
@@ -214,6 +250,10 @@ export function startPairingPage(browser?: Window): {
   const elements: PairingPageElements = {
     binding: host.element("binding"),
     code: host.element("challenge-code"),
+    challenge: host.element("challenge"),
+    challengeCountdown: host.element("challenge-countdown"),
+    copyCode: host.element("copy-confirmation-code") as HTMLButtonElement | null,
+    confirmationStatus: host.element("confirmation-status"),
     renew: host.element("renew") as HTMLButtonElement | null,
     pages: host.element("pages"),
     handoff: host.element("handoff") as HTMLImageElement | null,
@@ -234,6 +274,9 @@ export function startPairingPage(browser?: Window): {
     allowance: host.element("allowance"),
     stopAllowance: host.element("stop-allowance") as HTMLButtonElement | null,
     requestList: host.element("request-list"),
+    requests: host.element("requests"),
+    requestHeading: host.element("requests-heading"),
+    requestFocusStatus: host.element("request-focus-status"),
     activityList: host.element("activity-list"),
   };
 
@@ -252,6 +295,22 @@ export function startPairingPage(browser?: Window): {
   let startBinding = false;
   let pendingReset: number | null = null;
   let pendingUnlock: string | null = null;
+  let localUnlocked = false;
+  let confirmationDeadline: number | null = null;
+  let confirmationWallDeadline: number | null = null;
+  let requestedFocus: string | null = null;
+  let requestOrder = "";
+  const requestRows = new Map<
+    string,
+    {
+      row: HTMLElement;
+      website: HTMLElement;
+      reason: HTMLElement;
+      countdown: HTMLElement;
+      allow: HTMLButtonElement;
+      deny: HTMLButtonElement;
+    }
+  >();
   const resetListeners = new Set<() => void>();
   /** The code this page already showed; later messages may omit it. */
   let shownChallenge: SessionChallenge | null = null;
@@ -263,6 +322,142 @@ export function startPairingPage(browser?: Window): {
 
   function showStatus(text: string): void {
     if (elements.status) elements.status.textContent = text;
+  }
+
+  function clearCode(clearStored = true): void {
+    shownChallenge = null;
+    confirmationDeadline = null;
+    confirmationWallDeadline = null;
+    if (clearStored) clearConfirmation(host.confirmationStorage, host.location.pathname);
+    if (elements.confirmationStatus) elements.confirmationStatus.textContent = "";
+    if (elements.code) elements.code.textContent = "";
+    if (elements.challengeCountdown) elements.challengeCountdown.textContent = "";
+    if (elements.challenge) elements.challenge.hidden = true;
+    if (elements.copyCode) elements.copyCode.disabled = true;
+    if (elements.renew) elements.renew.hidden = true;
+  }
+
+  function syncConfirmation(message: StateMessage): void {
+    const challenge = message.challenge;
+    if (
+      !["opened", "unlocked", "awaiting_confirmation"].includes(message.state) ||
+      !challenge ||
+      !Number.isFinite(challenge.expiresInMs) ||
+      (challenge.code !== null &&
+        (typeof challenge.code !== "string" || !/^[0-9]{6}$/.test(challenge.code))) ||
+      (challenge.id !== undefined && !/^[A-Za-z0-9_-]{22}$/.test(challenge.id)) ||
+      (challenge.expiresAt !== undefined &&
+        (!Number.isSafeInteger(challenge.expiresAt) || challenge.expiresAt <= 0))
+    ) {
+      clearCode();
+      return;
+    }
+    const sameId = !!challenge.id && shownChallenge?.id === challenge.id;
+    const same = sameId && shownChallenge?.expiresAt === challenge.expiresAt;
+    const previousDeadline = confirmationDeadline;
+    const previousWallDeadline = confirmationWallDeadline;
+    if (!same) {
+      if (shownChallenge !== null)
+        clearConfirmation(host.confirmationStorage, host.location.pathname);
+      if (elements.confirmationStatus) elements.confirmationStatus.textContent = "";
+    }
+    const restored = restoreConfirmation(
+      host.confirmationStorage,
+      host.location.pathname,
+      challenge,
+      accountRevision,
+    );
+    let code = challenge.code ?? restored?.code ?? null;
+    if (code === null && same) code = shownChallenge?.code ?? null;
+    const duration = Math.min(120_000, Math.max(0, restored?.expiresInMs ?? challenge.expiresInMs));
+    const deadline = host.now() + duration;
+    confirmationDeadline =
+      sameId && previousDeadline !== null ? Math.min(previousDeadline, deadline) : deadline;
+    const wallDeadline = Date.now() + duration;
+    confirmationWallDeadline =
+      sameId && previousWallDeadline !== null
+        ? Math.min(previousWallDeadline, wallDeadline)
+        : wallDeadline;
+    shownChallenge = { ...challenge, code };
+    if (challenge.code !== null && confirmationDeadline > host.now())
+      saveConfirmation(
+        host.confirmationStorage,
+        host.location.pathname,
+        {
+          ...challenge,
+          expiresInMs: confirmationDeadline - host.now(),
+        },
+        accountRevision,
+      );
+  }
+
+  function confirmationRemaining(): number {
+    return confirmationDeadline === null
+      ? 0
+      : Math.max(
+          0,
+          Math.min(confirmationDeadline - host.now(), (confirmationWallDeadline ?? 0) - Date.now()),
+        );
+  }
+
+  function renderConfirmation(): void {
+    if (!latestSnapshot) return;
+    const remaining = confirmationRemaining();
+    if (shownChallenge && remaining <= 0) {
+      shownChallenge = { ...shownChallenge, code: null, expiresInMs: 0 };
+      clearConfirmation(host.confirmationStorage, host.location.pathname);
+      if (elements.confirmationStatus)
+        elements.confirmationStatus.textContent =
+          "This code expired. Unlock Bitwarden for a new code.";
+    }
+    const view = sessionView({
+      state: latestSnapshot.state,
+      account: latestSnapshot.account,
+      challenge: shownChallenge ? { ...shownChallenge, expiresInMs: remaining } : null,
+      terminalReason: latestSnapshot.terminalReason ?? null,
+    });
+    if (elements.binding) elements.binding.textContent = view.message;
+    if (elements.code) elements.code.textContent = view.code ?? "";
+    if (elements.challenge) elements.challenge.hidden = shownChallenge === null;
+    if (elements.challengeCountdown)
+      elements.challengeCountdown.textContent = remaining > 0 ? formatCountdown(remaining) : "0:00";
+    if (elements.copyCode) elements.copyCode.disabled = stopped || view.code === null;
+    if (shownChallenge && view.code === null && elements.confirmationStatus)
+      elements.confirmationStatus.textContent = view.message;
+    if (elements.renew) {
+      elements.renew.hidden = !view.showRenew;
+      elements.renew.disabled = !localUnlocked || stopped || socket?.readyState !== 1;
+    }
+  }
+
+  async function copyCode(): Promise<void> {
+    refreshClock();
+    if (
+      stopped ||
+      !shownChallenge?.code ||
+      confirmationDeadline === null ||
+      host.now() >= confirmationDeadline
+    )
+      return;
+    const code = shownChallenge.code;
+    const identity = shownChallenge;
+    const revision = accountRevision;
+    try {
+      await host.copyToClipboard(code);
+      if (!shownChallenge || stopped) return;
+      if (elements.confirmationStatus)
+        elements.confirmationStatus.textContent =
+          shownChallenge.code === code &&
+          shownChallenge.id === identity.id &&
+          accountRevision === revision &&
+          confirmationRemaining() > 0
+            ? "Code copied"
+            : "Code changed. Copy again.";
+    } catch {
+      if (!shownChallenge || stopped) return;
+      if (elements.confirmationStatus)
+        elements.confirmationStatus.textContent = "Copy unavailable. Select and copy the code.";
+    }
   }
 
   function send(message: unknown): boolean {
@@ -280,7 +475,8 @@ export function startPairingPage(browser?: Window): {
     pendingReset = null;
     pendingUnlock = null;
     startBinding = false;
-    shownChallenge = null;
+    localUnlocked = false;
+    clearCode();
     pairingDeadline = null;
     invitationDeadline = 0;
     invitationPath = "";
@@ -314,6 +510,8 @@ export function startPairingPage(browser?: Window): {
       expirePairing();
       return;
     }
+    renderConfirmation();
+    if (latestSnapshot) renderRequests(latestSnapshot);
     const remaining = stopped ? 0 : Math.min(30_000, Math.max(0, invitationDeadline - now));
     const invitationReady = remaining > 0 && invitationPath !== "";
     if (elements.handoff) elements.handoff.hidden = !invitationReady;
@@ -331,7 +529,13 @@ export function startPairingPage(browser?: Window): {
         elements.invitationStatus.textContent = "Waiting for a fresh invitation";
       send({ type: "poll" });
     }
-    if (!stopped && (pairingDeadline !== null || invitationDeadline > 0))
+    if (
+      !stopped &&
+      (pairingDeadline !== null ||
+        invitationDeadline > 0 ||
+        confirmationDeadline !== null ||
+        requestRows.size > 0)
+    )
       clockTimer = host.setTimeout(refreshClock, 1000);
   }
 
@@ -354,30 +558,83 @@ export function startPairingPage(browser?: Window): {
 
   /** Renders one list item of pending requests, with Approve and Deny for the owner. */
   function requestItem(item: PendingRequestView): HTMLElement {
+    const existing = requestRows.get(item.id);
+    if (existing) {
+      existing.website.textContent = item.website;
+      existing.reason.textContent = item.reason;
+      existing.reason.hidden = !item.reason;
+      existing.countdown.textContent = `Expires in ${item.countdown}`;
+      existing.allow.disabled = !localUnlocked || stopped || socket?.readyState !== 1;
+      existing.deny.disabled = stopped || socket?.readyState !== 1;
+      return existing.row;
+    }
     const row = host.create("li");
+    row.setAttribute("id", `request-${item.id}`);
+    row.setAttribute("tabindex", "-1");
     const website = host.create("strong");
     website.textContent = item.website;
     row.appendChild(website);
-    if (item.reason) {
-      const reason = host.create("span");
-      reason.textContent = ` — ${item.reason}`;
-      row.appendChild(reason);
-    }
+    const reason = host.create("span");
+    reason.textContent = item.reason;
+    reason.hidden = !item.reason;
+    row.appendChild(reason);
     const countdown = host.create("span");
-    countdown.textContent = ` — decides in ${item.countdown}`;
+    countdown.textContent = `Expires in ${item.countdown}`;
     row.appendChild(countdown);
+    const buttons: HTMLButtonElement[] = [];
     for (const [decision, label] of [
-      ["approve", "Approve"],
+      ["approve", "Allow"],
       ["denied", "Deny"],
     ] as const) {
-      const button = host.create("button");
+      const button = host.create("button") as HTMLButtonElement;
       button.setAttribute("type", "button");
       button.textContent = label;
       button.setAttribute("data-request", item.id);
       button.setAttribute("data-decision", decision);
+      button.disabled =
+        stopped || socket?.readyState !== 1 || (decision === "approve" && !localUnlocked);
+      buttons.push(button);
       row.appendChild(button);
     }
+    requestRows.set(item.id, {
+      row,
+      website,
+      reason,
+      countdown,
+      allow: buttons[0]!,
+      deny: buttons[1]!,
+    });
     return row;
+  }
+
+  function renderRequests(message: StateMessage, fresh = false): void {
+    const view = approvalsView(message.policy, message.requests, Date.now());
+    const bound = message.boundAt != null && message.state !== "revoked" && pendingReset === null;
+    const pending = bound ? view.pending : [];
+    const ids = new Set(pending.map((item) => item.id));
+    for (const id of requestRows.keys()) if (!ids.has(id)) requestRows.delete(id);
+    const rows = pending.map(requestItem);
+    const order = pending.map((item) => item.id).join(",");
+    if (elements.requestList && order !== requestOrder)
+      elements.requestList.replaceChildren(...rows);
+    requestOrder = order;
+    if (elements.requests)
+      elements.requests.hidden =
+        !bound || (pending.length === 0 && !elements.requestFocusStatus?.textContent);
+    if (fresh && requestedFocus !== null) {
+      const row = requestRows.get(requestedFocus)?.row;
+      requestedFocus = null;
+      if (elements.requestFocusStatus)
+        elements.requestFocusStatus.textContent = row
+          ? ""
+          : "This request was already handled or has expired.";
+      try {
+        (row ?? elements.requestHeading)?.focus({ preventScroll: true });
+        (row ?? elements.requestHeading)?.scrollIntoView({ block: "center", behavior: "auto" });
+      } catch {
+        /* Focus is an enhancement; the visible request remains available. */
+      }
+    }
   }
 
   /** Renders one activity item: website, outcome, time. Never a sign-in. */
@@ -417,9 +674,7 @@ export function startPairingPage(browser?: Window): {
     }
     if (elements.stopAllowance) elements.stopAllowance.hidden = !view.showStop;
 
-    if (elements.requestList) {
-      elements.requestList.replaceChildren(...view.pending.map(requestItem));
-    }
+    renderRequests(message, true);
     if (elements.activityList) {
       elements.activityList.replaceChildren(...view.activity.map(activityItem));
     }
@@ -429,22 +684,15 @@ export function startPairingPage(browser?: Window): {
     latestSnapshot = message;
     lastState = message.state;
     for (const listener of stateListeners) listener(message.state);
-    const challenge =
-      message.challenge ?? (message.state === "awaiting_confirmation" ? shownChallenge : null);
-    if (message.challenge !== null) shownChallenge = message.challenge;
+    syncConfirmation(message);
 
     const view = sessionView({
       state: message.state,
       account: message.account,
-      challenge,
+      challenge: shownChallenge,
       terminalReason: message.terminalReason ?? null,
     });
-    if (elements.binding) elements.binding.textContent = view.message;
-    if (elements.code) {
-      elements.code.textContent = view.code ?? "";
-      if (elements.code.parentElement) elements.code.parentElement.hidden = view.code === null;
-    }
-    if (elements.renew) elements.renew.hidden = !view.showRenew;
+    renderConfirmation();
     if (elements.pages) elements.pages.textContent = String(message.openPages);
     const invitation = /^\/pair\/qr\/join\/([A-Za-z0-9_-]{22})\.svg$/.exec(message.handoffSvgPath);
     if (message.state !== "revoked" && invitation && Number.isFinite(message.handoffExpiresInMs)) {
@@ -498,7 +746,8 @@ export function startPairingPage(browser?: Window): {
       accountRevision = revision;
       startBinding = false;
       pendingUnlock = null;
-      shownChallenge = null;
+      localUnlocked = false;
+      clearCode(latestSnapshot !== null);
       pairingDeadline = null;
       if (pendingReset !== null && revision > pendingReset) pendingReset = null;
       for (const listener of resetListeners) listener();
@@ -529,15 +778,23 @@ export function startPairingPage(browser?: Window): {
   }
 
   function connect(): void {
-    if (stopped) return;
-    socket = host.websocket(host.location.pathname + "/ws");
-    socket.onopen = () => {
+    if (stopped || socket?.readyState === 0 || socket?.readyState === 1) return;
+    if (retryTimer !== null) host.clearTimeout(retryTimer);
+    retryTimer = null;
+    if (pollTimer !== null) host.clearTimeout(pollTimer);
+    const current = host.websocket(host.location.pathname + "/ws");
+    socket = current;
+    let retired = false;
+    const live = () => !stopped && !retired && socket === current;
+    current.onopen = () => {
+      if (!live()) return;
       showStatus("Connected");
       // Offer what this browser kept before the first poll, so a reload restores the
       // owner's allowance with its original expiry.
       const revisionAtConnect = accountRevision;
       void loadStoredPolicy().then((policy) => {
         if (
+          live() &&
           pendingReset === null &&
           accountRevision === revisionAtConnect &&
           policy !== null &&
@@ -546,27 +803,34 @@ export function startPairingPage(browser?: Window): {
           send({ type: "policy.sync", policy });
       });
       const poll = () => {
-        if (!socket || socket.readyState !== 1) return;
-        send({ type: "poll" });
-        pollTimer = host.setTimeout(poll, POLL_MS);
+        if (!live() || current.readyState !== 1) return;
+        if (send({ type: "poll" })) pollTimer = host.setTimeout(poll, POLL_MS);
       };
       poll();
     };
-    socket.onmessage = (event) => receive(event.data);
-    socket.onclose = () => {
+    current.onmessage = (event) => {
+      if (live()) receive(event.data);
+    };
+    current.onclose = () => {
+      if (!live()) return;
+      retired = true;
       if (pollTimer !== null) host.clearTimeout(pollTimer);
-      if (stopped) return;
       for (const listener of stateListeners) listener(lastState);
       showStatus(lastState === "revoked" ? "Disconnected" : "Reconnecting");
       retryTimer = host.setTimeout(connect, RETRY_MS);
     };
-    socket.onerror = () => socket?.close();
+    current.onerror = () => {
+      if (live()) current.close();
+    };
   }
 
   if (elements.renew) {
-    elements.renew.addEventListener("click", () => send({ type: "bind" }));
+    elements.renew.addEventListener("click", () => {
+      if (localUnlocked) send({ type: "bind" });
+    });
   }
   elements.copyInvitation?.addEventListener("click", copyInvitation);
+  elements.copyCode?.addEventListener("click", copyCode);
   if (elements.modeAsk) {
     elements.modeAsk.addEventListener("change", () => {
       // Back to ask every time; the room confirms with the next state broadcast.
@@ -615,11 +879,28 @@ export function startPairingPage(browser?: Window): {
       if (!target) return;
       const id = target.getAttribute("data-request");
       const decision = target.getAttribute("data-decision");
-      if (id && (decision === "approve" || decision === "denied")) {
+      const current = latestSnapshot;
+      const waiting =
+        current?.boundAt != null &&
+        pendingReset === null &&
+        current.state !== "revoked" &&
+        approvalsView(current.policy, current.requests, Date.now()).pending.some(
+          (item) => item.id === id,
+        );
+      if (waiting && id && (decision === "denied" || (decision === "approve" && localUnlocked))) {
         send({ type: "request.decide", id, decision });
       }
     });
   }
+
+  if (host.isNarrow() && elements.handoffPanel && "open" in elements.handoffPanel)
+    (elements.handoffPanel as HTMLDetailsElement).open = false;
+  host.onResume(() => {
+    refreshClock();
+    if (stopped) return;
+    if (socket?.readyState === 1) send({ type: "poll" });
+    else connect();
+  });
 
   function stop(): void {
     stopped = true;
@@ -640,8 +921,10 @@ export function startPairingPage(browser?: Window): {
     notifyBitwardenUnlocked(label: string): void {
       if (stopped) return;
       startBinding = true;
+      localUnlocked = true;
       pendingUnlock = label;
       if (send({ type: "unlocked", account: { label } })) pendingUnlock = null;
+      if (latestSnapshot) renderRequests(latestSnapshot);
     },
     /**
      * Tells the room that Bitwarden is locked in this browser again (the unlock work
@@ -650,9 +933,12 @@ export function startPairingPage(browser?: Window): {
      * suspends; other states change nothing.
      */
     notifyBitwardenLocked(): void {
+      localUnlocked = false;
       pendingUnlock = null;
       startBinding = false;
       send({ type: "lock" });
+      if (latestSnapshot) renderRequests(latestSnapshot);
+      renderConfirmation();
     },
     canConnect(): boolean {
       return (
@@ -663,11 +949,24 @@ export function startPairingPage(browser?: Window): {
       );
     },
     disconnectBitwarden(): void {
+      localUnlocked = false;
       startBinding = false;
       pendingUnlock = null;
       pendingReset = accountRevision;
-      shownChallenge = null;
+      clearCode();
       send({ type: "account.disconnect" });
+      if (latestSnapshot) renderRequests(latestSnapshot);
+    },
+    accountRevision(): number {
+      return accountRevision;
+    },
+    focusRequest(id: string): void {
+      if (stopped || !/^r\.[A-Za-z0-9_-]{22}$/.test(id)) return;
+      requestedFocus = id;
+      if (elements.requestFocusStatus)
+        elements.requestFocusStatus.textContent = "Refreshing this request…";
+      if (socket?.readyState === 1) send({ type: "poll" });
+      else connect();
     },
     onAccountReset(listener: () => void): void {
       resetListeners.add(listener);

@@ -184,6 +184,13 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
     // The room reported the session revoked: nothing is left to protect, so the keys
     // go at once. The room already knows; no message is sent.
     if (state === "revoked") controller.lock();
+    if (
+      (state === "opened" || state === "suspended") &&
+      controller.status.phase === "unlocked" &&
+      controller.status.account !== null &&
+      page.canConnect()
+    )
+      page.notifyBitwardenUnlocked(controller.status.account);
   });
 
   if (elements.form) {

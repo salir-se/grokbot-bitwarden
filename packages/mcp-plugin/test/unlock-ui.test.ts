@@ -81,6 +81,27 @@ interface Harness {
   submit(): Promise<void>;
 }
 
+test("returning to a connected page reannounces an unlock only while this page still owns its vault keys", async () => {
+  // Given: the owner's vault remains unlocked while its transport was suspended.
+  const h = await harness();
+  await h.submit();
+  expect(h.unlockedLabels).toHaveLength(1);
+
+  // When: the recovered socket reports that the paired connection is suspended.
+  h.deliverRoomState("suspended");
+
+  // Then: the existing local unlock resumes access without asking for the master password again.
+  expect(h.unlockedLabels).toHaveLength(2);
+
+  // And: a real local lock or account reset can never be undone by foreground state messages.
+  h.controller.lock();
+  h.deliverRoomState("opened");
+  h.deliverRoomState("suspended");
+  h.deliverReset();
+  h.deliverRoomState("suspended");
+  expect(h.unlockedLabels).toHaveLength(2);
+});
+
 /** Wires the unlock UI against fake elements, a fake relay and a fake worker. */
 async function harness(options?: {
   tokenReply?: ScriptedReply;

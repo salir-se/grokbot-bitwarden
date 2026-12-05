@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
+import { restoreConfirmation, saveConfirmation } from "../pairing-app/confirmation.ts";
 import { startPairingPage } from "../pairing-app/socket.ts";
 
 const originalWebSocket = globalThis.WebSocket;
@@ -9,8 +10,14 @@ afterEach(() => {
   Date.now = originalNow;
 });
 
-function harness(copyFails = false) {
+function harness(
+  copyFails = false,
+  storage: Map<string, string> | null = new Map(),
+  narrow = false,
+) {
   const sockets: FakeSocket[] = [];
+  const lifecycle = new Map<string, () => void>();
+  let visibility = "visible";
   const timers = new Map<number, { callback: () => void; at: number }>();
   let now = 1_700_000_000_000;
   let wallClockOffset = 0;
@@ -20,9 +27,13 @@ function harness(copyFails = false) {
     textContent = "";
     hidden = false;
     disabled = false;
+    open = true;
+    focused = 0;
+    scrolled = 0;
+    children: FakeElement[] = [];
     readonly attributes = new Map<string, string>();
-    readonly listeners = new Map<string, () => unknown>();
-    addEventListener(type: string, handler: () => unknown) {
+    readonly listeners = new Map<string, (event?: unknown) => unknown>();
+    addEventListener(type: string, handler: (event?: unknown) => unknown) {
       this.listeners.set(type, handler);
     }
     setAttribute(name: string, value: string) {
@@ -33,6 +44,21 @@ function harness(copyFails = false) {
     }
     removeAttribute(name: string) {
       this.attributes.delete(name);
+    }
+    appendChild(child: FakeElement) {
+      this.children.push(child);
+    }
+    replaceChildren(...children: FakeElement[]) {
+      this.children = children;
+    }
+    focus() {
+      this.focused++;
+    }
+    scrollIntoView() {
+      this.scrolled++;
+    }
+    closest() {
+      return this.attributes.has("data-request") ? this : null;
     }
   }
   const elements = new Map(
@@ -48,6 +74,17 @@ function harness(copyFails = false) {
       "pairing-window",
       "pairing-countdown",
       "page-ended",
+      "challenge",
+      "challenge-code",
+      "challenge-countdown",
+      "copy-confirmation-code",
+      "confirmation-status",
+      "renew",
+      "requests",
+      "requests-heading",
+      "request-focus-status",
+      "request-list",
+      "activity-list",
     ].map((id) => [id, new FakeElement()]),
   );
   let nextTimer = 0;
@@ -57,7 +94,7 @@ function harness(copyFails = false) {
     onclose: (() => void) | null = null;
     onerror: (() => void) | null = null;
     onmessage: ((event: { data: string }) => void) | null = null;
-    readonly sent: Array<{ type: string; accountRevision: number }> = [];
+    readonly sent: Array<{ type: string; accountRevision: number; decision?: string }> = [];
     constructor(_url: string) {
       sockets.push(this);
     }
@@ -100,7 +137,11 @@ function harness(copyFails = false) {
     },
     document: {
       getElementById: (id: string) => elements.get(id) ?? null,
-      createElement: () => ({}),
+      createElement: () => new FakeElement(),
+      get visibilityState() {
+        return visibility;
+      },
+      addEventListener: (type: string, handler: () => void) => lifecycle.set(type, handler),
     },
     navigator: {
       clipboard: {
@@ -111,6 +152,16 @@ function harness(copyFails = false) {
       },
     },
     performance: { now: () => now },
+    get sessionStorage() {
+      if (storage === null) throw new Error("storage refused");
+      return {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+      };
+    },
+    matchMedia: () => ({ matches: narrow }),
+    addEventListener: (type: string, handler: () => void) => lifecycle.set(type, handler),
     confirm: () => true,
     setTimeout: (callback: () => void, ms: number) => {
       timers.set(++nextTimer, { callback, at: now + ms });
@@ -123,6 +174,13 @@ function harness(copyFails = false) {
     page,
     socket,
     copied,
+    storage,
+    sockets,
+    resume: () => lifecycle.get("pageshow")?.(),
+    visibility: (state: string) => {
+      visibility = state;
+      lifecycle.get("visibilitychange")?.();
+    },
     element: (id: string) => elements.get(id)!,
     changeWallClock: (offset: number) => {
       wallClockOffset = offset;
@@ -133,6 +191,11 @@ function harness(copyFails = false) {
     copy: async () => {
       await elements.get("copy-invitation")!.listeners.get("click")?.();
     },
+    copyCode: async () => {
+      await elements.get("copy-confirmation-code")!.listeners.get("click")?.();
+    },
+    decide: (button: FakeElement) =>
+      elements.get("request-list")!.listeners.get("click")?.({ target: button }),
     advance(ms: number) {
       now += ms;
       for (const [id, timer] of [...timers])
@@ -142,13 +205,362 @@ function harness(copyFails = false) {
         }
     },
     reconnect() {
-      const [id, timer] = [...timers.entries()].at(-1)!;
+      const [id, timer] = [...timers.entries()].find(([, timer]) => timer.at === now + 1500)!;
       timers.delete(id);
       timer.callback();
       socket().open();
     },
   };
 }
+
+const challenge = (overrides: Record<string, unknown> = {}) => ({
+  id: "abcdefghijklmnopqrstuv",
+  code: "123456",
+  expiresAt: 1_700_000_120_000,
+  expiresInMs: 120_000,
+  ...overrides,
+});
+
+test("confirmation survives reload only after matching authoritative challenge metadata", async () => {
+  // Given: this tab displayed an unexpired server challenge before a reload.
+  const storage = new Map<string, string>();
+  const first = harness(false, storage);
+  first.socket().open();
+  first.socket().receive("awaiting_confirmation", 3, { challenge: challenge() });
+  first.page.stop();
+  const restored = harness(false, storage);
+  restored.socket().open();
+  expect(restored.element("challenge-code").textContent).toBe("");
+
+  // When: the server confirms the same revision, identifier and original expiry while vault keys are absent.
+  restored
+    .socket()
+    .receive("opened", 3, { challenge: challenge({ code: null, expiresInMs: 100_000 }) });
+  await restored.copyCode();
+
+  // Then: only the six-digit confirmation is restored, never an unlock or a new binding.
+  expect(restored.element("challenge").hidden).toBe(false);
+  expect(restored.copied[0] === "123456").toBe(true);
+  expect(restored.socket().sent.some(({ type }) => type === "unlocked" || type === "bind")).toBe(
+    false,
+  );
+  expect(restored.element("confirmation-status").textContent).toBe("Code copied");
+  restored.page.stop();
+});
+
+test("background timer delays cannot keep confirmation copy alive beyond original expiry", async () => {
+  // Given: a displayed code and a timer delayed while the phone is in another app.
+  const h = harness();
+  h.socket().open();
+  h.socket().receive("awaiting_confirmation", 0, { challenge: challenge({ expiresInMs: 1000 }) });
+  h.elapseWithoutTimers(1000);
+
+  // When: the owner returns and tries copying before timer callbacks run.
+  h.resume();
+  await h.copyCode();
+
+  // Then: the old code and its stored copy are gone without extending the deadline or starting another bind.
+  expect(h.element("challenge-code").textContent).toBe("");
+  expect(h.element("copy-confirmation-code").disabled).toBe(true);
+  expect(h.copied.length).toBe(0);
+  expect(h.storage!.size).toBe(0);
+  expect(h.socket().sent.some(({ type }) => type === "bind")).toBe(false);
+  h.page.stop();
+});
+
+test.each(["active", "suspended", "revoked"])("%s clears a cached confirmation", async (state) => {
+  // Given: the local tab displayed a confirmation.
+  const h = harness();
+  h.socket().open();
+  h.socket().receive("awaiting_confirmation", 0, { challenge: challenge() });
+
+  // When: the authoritative server says pairing completed or ended.
+  h.socket().receive(state);
+  await h.copyCode();
+
+  // Then: no old confirmation remains visible, stored or copyable.
+  expect(h.element("challenge-code").textContent).toBe("");
+  expect(h.storage!.size).toBe(0);
+  expect(h.copied.length).toBe(0);
+  h.page.stop();
+});
+
+test("a null server challenge and local Disconnect clear code immediately", async () => {
+  // Given: the owner displayed a valid code.
+  const h = harness();
+  h.socket().open();
+  h.socket().receive("awaiting_confirmation", 0, { challenge: challenge() });
+  // When: the server withdraws that challenge, and later the owner disconnects a replacement.
+  h.socket().receive("awaiting_confirmation", 0, { challenge: null });
+  expect(h.element("challenge-code").textContent).toBe("");
+  h.socket().receive("awaiting_confirmation", 0, { challenge: challenge() });
+  h.page.disconnectBitwarden();
+  await h.copyCode();
+  // Then: no asynchronous reset acknowledgment is needed to remove the code.
+  expect(h.element("challenge-code").textContent).toBe("");
+  expect(h.storage!.size).toBe(0);
+  expect(h.copied.length).toBe(0);
+  h.page.stop();
+});
+
+test("foreground recovery fences callbacks from the retired transport", () => {
+  // Given: a phone resumes while its previous socket is still closing.
+  const h = harness();
+  const old = h.socket();
+  old.open();
+  old.receive("awaiting_confirmation", 0, { challenge: challenge() });
+  old.readyState = 2;
+  // When: foreground recovery opens a replacement and old events arrive late.
+  h.resume();
+  const current = h.socket();
+  current.open();
+  current.receive("opened", 1);
+  old.receive("awaiting_confirmation", 1, { challenge: challenge() });
+  old.onerror?.();
+  old.onclose?.();
+  old.onopen?.();
+  // Then: retired events neither resurrect a code nor close the current socket.
+  expect(h.sockets.length).toBe(2);
+  expect(current.readyState).toBe(1);
+  expect(h.element("challenge-code").textContent).toBe("");
+  expect(h.element("connection").textContent).toBe("Connected");
+  expect(h.page.accountRevision()).toBe(1);
+  h.page.stop();
+});
+
+test("closed transport cannot deliver a later confirmation while its retry is pending", () => {
+  // Given: the room has no current confirmation and its transport closes.
+  const h = harness();
+  const old = h.socket();
+  old.open();
+  old.receive("opened");
+  old.close();
+  // When: a queued callback from that closed socket arrives before reconnect.
+  old.receive("awaiting_confirmation", 0, { challenge: challenge() });
+  // Then: the callback cannot restore confirmation authority from a retired connection.
+  expect(h.element("challenge-code").textContent === "").toBe(true);
+  expect(h.storage!.size).toBe(0);
+  h.page.stop();
+});
+
+test("locked request metadata permits Deny but blocks Allow and focuses only after an explicit notification", () => {
+  // Given: a suspended bound session has one pending request and this tab holds no vault keys.
+  const h = harness();
+  h.socket().open();
+  const request = {
+    id: "r.abcdefghijklmnopqrstuv",
+    website: "https://example.com",
+    reason: "Continue the task",
+    state: "pending",
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
+  };
+  const frame = { boundAt: "2026-12-05T00:00:00.000Z", requests: [request] };
+  h.socket().receive("suspended", 0, frame);
+  const row = h.element("request-list").children[0]!;
+  const allow = row.children.find((el) => el.getAttribute("data-decision") === "approve")!;
+  const deny = row.children.find((el) => el.getAttribute("data-decision") === "denied")!;
+  // When: the user requests the highlighted notification and fresh metadata arrives.
+  expect(row.focused).toBe(0);
+  h.decide(allow);
+  h.decide(deny);
+  h.page.focusRequest(request.id);
+  h.socket().receive("suspended", 0, frame);
+  // Then: only Deny was sent, and focus/scroll happen once for that explicit request.
+  expect(h.element("requests").hidden).toBe(false);
+  expect(allow.disabled).toBe(true);
+  expect(
+    h
+      .socket()
+      .sent.filter(({ type }) => type === "request.decide")
+      .map(({ decision }) => decision),
+  ).toEqual(["denied"]);
+  expect(row.focused).toBe(1);
+  expect(row.scrolled).toBe(1);
+  h.socket().receive("suspended", 0, frame);
+  expect(row.focused).toBe(1);
+  h.page.stop();
+});
+
+test.each([
+  { revision: 1, metadata: challenge({ code: null }) },
+  { revision: 0, metadata: challenge({ id: "zyxwvutsrqponmlkjihgfe", code: null }) },
+  { revision: 0, metadata: challenge({ expiresAt: 1_700_000_130_000, code: null }) },
+])("a restored code cannot cross a changed challenge binding", async ({ revision, metadata }) => {
+  // Given: an original code was cached by this tab.
+  const storage = new Map<string, string>();
+  const first = harness(false, storage);
+  first.socket().open();
+  first.socket().receive("awaiting_confirmation", 0, { challenge: challenge() });
+  first.page.stop();
+  // When: a reload receives another revision, identifier or original expiry.
+  const h = harness(false, storage);
+  h.socket().open();
+  h.socket().receive("opened", revision, { challenge: metadata });
+  await h.copyCode();
+  // Then: the mismatched code is discarded rather than displayed or copied.
+  expect(h.element("challenge-code").textContent === "").toBe(true);
+  expect(storage.size).toBe(0);
+  expect(h.copied.length).toBe(0);
+  h.page.stop();
+});
+
+test("locked foreground and repeated snapshots never restart the original confirmation deadline", async () => {
+  // Given: the code was issued with only ten seconds remaining.
+  const h = harness();
+  h.socket().open();
+  h.socket().receive("awaiting_confirmation", 0, { challenge: challenge({ expiresInMs: 10_000 }) });
+  h.advance(5000);
+  h.page.notifyBitwardenLocked();
+  h.visibility("hidden");
+  // When: foreground metadata advertises a longer duration for the same challenge and the wall clock changes.
+  const count = h.socket().sent.length;
+  h.visibility("visible");
+  expect(
+    h
+      .socket()
+      .sent.slice(count)
+      .map(({ type }) => type),
+  ).toEqual(["poll"]);
+  h.socket().receive("opened", 0, { challenge: challenge({ code: null, expiresInMs: 120_000 }) });
+  expect(h.element("challenge").hidden).toBe(false);
+  expect(h.element("challenge-countdown").textContent).toBe("0:05");
+  h.changeWallClock(-60_000);
+  h.advance(5000);
+  await h.copyCode();
+  // Then: the original monotonic deadline wins even while the vault is locked.
+  expect(h.element("copy-confirmation-code").disabled).toBe(true);
+  expect(h.copied.length).toBe(0);
+  h.page.stop();
+});
+
+test("storage refusal preserves only the current live code and clipboard failures use fixed feedback", async () => {
+  // Given: this browser denies tab storage and clipboard access.
+  const h = harness(true, null);
+  h.socket().open();
+  h.socket().receive("awaiting_confirmation", 0, { challenge: challenge() });
+  // When: later metadata omits the code and the owner presses Copy.
+  h.socket().receive("opened", 0, { challenge: challenge({ code: null }) });
+  await h.copyCode();
+  // Then: matching live memory still displays it, and no clipboard details reach the feedback.
+  expect(h.element("challenge-code").textContent === "123-456").toBe(true);
+  expect(h.element("confirmation-status").textContent).toBe(
+    "Copy unavailable. Select and copy the code.",
+  );
+  h.page.stop();
+});
+
+test("an expired notification target gives fixed feedback without focusing an unrelated row", () => {
+  // Given: the owner opens a notification whose request is already finished.
+  const h = harness();
+  h.socket().open();
+  h.page.focusRequest("r.abcdefghijklmnopqrstuv");
+  // When: the server refresh confirms no request remains.
+  h.socket().receive("suspended", 0, { boundAt: "2026-12-05T00:00:00Z", requests: [] });
+  // Then: a visible status explains the stale notification and focuses the decision heading once.
+  expect(h.element("requests").hidden).toBe(false);
+  expect(h.element("requests-heading").focused).toBe(1);
+  expect(h.element("request-focus-status").textContent).toBe(
+    "This request was already handled or has expired.",
+  );
+  h.socket().receive("suspended", 0, { boundAt: "2026-12-05T00:00:00Z", requests: [] });
+  expect(h.element("requests-heading").focused).toBe(1);
+  h.page.stop();
+});
+
+test("phone invitation disclosure collapses only at startup", () => {
+  // Given: the phone layout starts with invitations as a secondary task.
+  const h = harness(false, new Map(), true);
+  expect(h.element("handoff-panel").open).toBe(false);
+  // When: the user opens the disclosure and later returns to the page.
+  h.element("handoff-panel").open = true;
+  h.socket().open();
+  h.resume();
+  // Then: foreground updates preserve that deliberate choice.
+  expect(h.element("handoff-panel").open).toBe(true);
+  h.page.stop();
+});
+
+test("reload cannot extend a code beyond the tab's originally cached lifetime", async () => {
+  // Given: the tab cached a two-minute code fifty seconds before reloading.
+  const storage = new Map<string, string>();
+  const first = harness(false, storage);
+  first.socket().open();
+  first.socket().receive("awaiting_confirmation", 0, { challenge: challenge() });
+  first.page.stop();
+  const h = harness(false, storage);
+  h.elapseWithoutTimers(50_000);
+  h.socket().open();
+  // When: matching metadata offers a duration longer than the original cached remainder.
+  h.socket().receive("opened", 0, { challenge: challenge({ code: null }) });
+  expect(h.element("challenge-countdown").textContent).toBe("1:10");
+  h.elapseWithoutTimers(70_000);
+  await h.copyCode();
+  // Then: the original cache deadline still ends copying and removes the stored code.
+  expect(h.copied.length).toBe(0);
+  expect(storage.size).toBe(0);
+  h.page.stop();
+});
+
+test("confirmation expires on resume even when the device paused its monotonic clock", async () => {
+  // Given: the code's monotonic clock stopped advancing while the phone slept.
+  const h = harness();
+  h.socket().open();
+  h.socket().receive("awaiting_confirmation", 0, { challenge: challenge() });
+  // When: wall time passes the original lifetime before foreground timers resume.
+  h.changeWallClock(121_000);
+  h.resume();
+  await h.copyCode();
+  // Then: the independent wall-time ceiling prevents copying a stale code.
+  expect(h.copied.length).toBe(0);
+  expect(h.element("copy-confirmation-code").disabled).toBe(true);
+  h.page.stop();
+});
+
+test("the retained confirmation contains only its short-lived binding fields", () => {
+  // Given: the room issues a valid confirmation after a local unlock.
+  const h = harness();
+  h.socket().open();
+  h.page.notifyBitwardenUnlocked("ow***@example.com");
+  // When: that confirmation is retained for a tab reload.
+  h.socket().receive("awaiting_confirmation", 0, { challenge: challenge() });
+  const cached = JSON.parse([...h.storage!.values()][0]!);
+  // Then: vault state and keys are absent; only the code and its exact challenge binding are stored.
+  expect(Object.keys(cached).sort()).toEqual([
+    "cachedUntil",
+    "code",
+    "expiresAt",
+    "id",
+    "revision",
+  ]);
+  expect(cached.code === "123456").toBe(true);
+  h.page.stop();
+});
+
+test.each([
+  "not-json",
+  JSON.stringify({
+    code: "123456",
+    id: "abcdefghijklmnopqrstuv",
+    revision: 0,
+    expiresAt: 1_700_000_120_000,
+    cachedUntil: 1_700_000_120_000,
+    extra: true,
+  }),
+])("corrupt tab storage cannot supply a confirmation", async (value) => {
+  // Given: previously retained tab data is malformed or contains unapproved fields.
+  const storage = new Map([["gbb-confirmation:/pair/s.synthetic-socket-fixture", value]]);
+  const h = harness(false, storage);
+  h.socket().open();
+  // When: valid server metadata asks this tab to recover the code.
+  h.socket().receive("opened", 0, { challenge: challenge({ code: null }) });
+  await h.copyCode();
+  // Then: recovery refuses that data and removes it without producing a diagnostic containing it.
+  expect(h.element("challenge-code").textContent === "").toBe(true);
+  expect(storage.size).toBe(0);
+  expect(h.copied.length).toBe(0);
+  h.page.stop();
+});
 
 test("a queued unlock is discarded when the vault locks before transport recovery", () => {
   // Given: the transport was lost before the unlock could be reported.
@@ -349,4 +761,38 @@ test("terminal revocation wins over a pending reusable disconnect", () => {
   expect(states.at(-1)).toBe("revoked");
   expect(h.socket().readyState).toBe(3);
   expect(h.page.canConnect()).toBe(false);
+});
+
+test("fractional browser timing retains the code without extending its cache deadline", () => {
+  // Given: performance.now leaves a fractional millisecond in the remaining code lifetime.
+  const values = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return values.size;
+    },
+    clear: () => values.clear(),
+    key: (index) => [...values.keys()][index] ?? null,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => {
+      values.set(key, value);
+    },
+    removeItem: (key) => {
+      values.delete(key);
+    },
+  };
+  const original = challenge({ expiresInMs: 119_999.875 });
+
+  // When: this tab saves the challenge and receives matching metadata after a reload.
+  saveConfirmation(storage, "/pair/s.fractional", original, 0, 1_700_000_000_000);
+  const restored = restoreConfirmation(
+    storage,
+    "/pair/s.fractional",
+    { ...original, code: null },
+    0,
+    1_700_000_001_000,
+  );
+
+  // Then: the six digits survive, bounded conservatively by the original deadline.
+  expect(restored?.code === "123456").toBe(true);
+  expect(restored?.expiresInMs).toBe(118_999);
 });

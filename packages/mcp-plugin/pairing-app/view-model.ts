@@ -8,7 +8,9 @@ export type SessionState =
   "opened" | "unlocked" | "awaiting_confirmation" | "active" | "suspended" | "revoked";
 
 export interface SessionChallenge {
-  readonly code: string;
+  readonly code: string | null;
+  readonly id?: string;
+  readonly expiresAt?: number;
   readonly expiresInMs: number;
 }
 
@@ -44,9 +46,16 @@ export function formatCountdown(expiresInMs: number): string {
 
 export function sessionView(snapshot: SessionSnapshot): SessionView {
   const { state, account, challenge } = snapshot;
-  const code = challenge === null ? null : formatCode(challenge.code);
+  const pending = ["opened", "unlocked", "awaiting_confirmation"].includes(state);
+  const code =
+    challenge === null ||
+    challenge.code === null ||
+    !Number.isFinite(challenge.expiresInMs) ||
+    challenge.expiresInMs <= 0
+      ? null
+      : formatCode(challenge.code);
 
-  if (state === "awaiting_confirmation" && code !== null) {
+  if (pending && code !== null) {
     return {
       message: `Tell Grok Bot this code: ${code} — it expires in ${formatCountdown(challenge!.expiresInMs)}`,
       code,
@@ -54,9 +63,12 @@ export function sessionView(snapshot: SessionSnapshot): SessionView {
       showRenew: true,
     };
   }
-  if (state === "awaiting_confirmation") {
+  if (state === "awaiting_confirmation" || (pending && challenge !== null)) {
     return {
-      message: "The confirmation code is no longer shown. Press Show a new code for a fresh one.",
+      message:
+        challenge !== null && challenge.expiresInMs <= 0
+          ? "This code is no longer valid. Unlock Bitwarden for a new code."
+          : "Unlock Bitwarden and press Show a new code, or return to the tab that showed it.",
       code: null,
       expiresIn: null,
       showRenew: true,

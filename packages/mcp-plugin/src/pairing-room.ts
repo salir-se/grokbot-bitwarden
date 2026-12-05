@@ -12,7 +12,15 @@ import {
 } from "@salir/gbb-common";
 import { renderSVG } from "uqr";
 
+import { notificationAsset, resumePage } from "./notification-assets.ts";
 import { ACCESS_PAGE_HEADERS, accessPage, noticePage, pairingAsset } from "./pairing-page.ts";
+import {
+  createPushPort,
+  type PairingPushPort,
+  parsePushSubscription,
+  type PushEnv,
+  type PushSubscription,
+} from "./push.ts";
 
 /**
  * Anonymous access page sessions behind `/pair/...` (ADR-032).
@@ -153,6 +161,7 @@ interface SessionRecord {
   accountLabel: string;
   accountRevision?: number;
   confirmationCodeHash: string;
+  confirmationId: string;
   confirmationExpiresAt: number;
   wrongAttempts: number;
   boundAt: number | null;
@@ -160,6 +169,20 @@ interface SessionRecord {
   policy: unknown;
   /** The newest requests first, at most the hourly limit, each exactly the record shape. */
   requests: LoginRequestRecord[];
+  notificationSubscriptions: NotificationSubscription[];
+  notificationIntents: NotificationIntent[];
+}
+
+interface NotificationSubscription {
+  browserHash: string;
+  accountRevision: number;
+  subscription: PushSubscription;
+}
+
+interface NotificationIntent {
+  hash: string;
+  requestId: string;
+  accountRevision: number;
 }
 
 interface ClientWindow {
@@ -197,9 +220,11 @@ export interface PairingRuntime {
   readonly storage: PairingStorage;
   sockets(): readonly PairingSocket[];
   accept(socket: PairingSocket): void;
+  waitUntil?(task: Promise<unknown>): void;
 }
 
 export interface PairingRoomOptions {
+  readonly push?: PairingPushPort;
   readonly random?: (size: number) => Uint8Array;
   readonly now?: () => number;
   /** Exists only in the Cloudflare runtime; tests supply their own pair. */
@@ -207,6 +232,7 @@ export interface PairingRoomOptions {
 }
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
+const OPAQUE_TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
 const CLIENT_ADDRESS_RE = /^[0-9a-f:.]{3,64}$/i;
 const STORAGE_KEY = "room";
 const BROWSER_COOKIE_PREFIX = "__Host-gbb-browser-";
@@ -267,6 +293,59 @@ const DISCONNECTED_HEADING = "This access page was disconnected";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function exactFields(value: unknown, fields: string[]): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === fields.length &&
+    Object.keys(value).every((key) => fields.includes(key))
+  );
+}
+
+async function notificationBody(request: Request): Promise<unknown> {
+  if (
+    request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
+      "application/json" ||
+    !request.body
+  )
+    return null;
+  const reader = request.body.getReader();
+  try {
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > 4096) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function privateJson(value: unknown): Response {
+  return Response.json(value, {
+    headers: {
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    },
+  });
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -352,6 +431,9 @@ function pruneRequests(session: SessionRecord): void {
   if (session.requests.length > MAX_LOGIN_REQUESTS_PER_HOUR) {
     session.requests = session.requests.slice(0, MAX_LOGIN_REQUESTS_PER_HOUR);
   }
+  session.notificationIntents = session.notificationIntents.filter((intent) =>
+    session.requests.some((request) => request.id === intent.requestId),
+  );
 }
 
 function emptyState(): RoomState {
@@ -439,6 +521,10 @@ function readState(value: unknown): RoomState {
         /^[0-9a-f]{64}$/.test(raw.confirmationCodeHash)
           ? raw.confirmationCodeHash
           : "",
+      confirmationId:
+        typeof raw.confirmationId === "string" && OPAQUE_TOKEN_RE.test(raw.confirmationId)
+          ? raw.confirmationId
+          : "",
       confirmationExpiresAt: isFiniteNumber(raw.confirmationExpiresAt)
         ? raw.confirmationExpiresAt
         : 0,
@@ -458,7 +544,55 @@ function readState(value: unknown): RoomState {
             .flatMap((entry) => (isLoginRequestRecord(entry) ? [entry] : []))
             .slice(0, MAX_LOGIN_REQUESTS_PER_HOUR)
         : [],
+      notificationSubscriptions: [],
+      notificationIntents: [],
     };
+    const restored = state.sessions[sessionId]!;
+    if (restored.boundAt !== null && ["active", "suspended"].includes(restored.state)) {
+      const subscriptions = raw.notificationSubscriptions;
+      if (Array.isArray(subscriptions) && subscriptions.length <= MAX_ADMITTED_BROWSERS) {
+        const parsed = subscriptions.map((entry) => {
+          if (
+            !exactFields(entry, ["browserHash", "accountRevision", "subscription"]) ||
+            typeof entry.browserHash !== "string" ||
+            !restored.browserHashes.includes(entry.browserHash) ||
+            entry.accountRevision !== (restored.accountRevision ?? 0)
+          )
+            return null;
+          const subscription = parsePushSubscription(entry.subscription);
+          return subscription
+            ? {
+                browserHash: entry.browserHash,
+                accountRevision: entry.accountRevision as number,
+                subscription,
+              }
+            : null;
+        });
+        if (
+          parsed.every((entry) => entry !== null) &&
+          new Set(parsed.map((entry) => entry.browserHash)).size === parsed.length
+        )
+          restored.notificationSubscriptions = parsed;
+      }
+      const intents = raw.notificationIntents;
+      if (
+        Array.isArray(intents) &&
+        intents.length <= MAX_LOGIN_REQUESTS_PER_HOUR &&
+        intents.every(
+          (entry) =>
+            exactFields(entry, ["hash", "requestId", "accountRevision"]) &&
+            typeof entry.hash === "string" &&
+            /^[0-9a-f]{64}$/.test(entry.hash) &&
+            entry.accountRevision === (restored.accountRevision ?? 0) &&
+            restored.requests.some((request) => request.id === entry.requestId),
+        )
+      )
+        restored.notificationIntents = intents.map((entry) => ({
+          hash: entry.hash,
+          requestId: entry.requestId,
+          accountRevision: entry.accountRevision,
+        }));
+    }
   }
 
   for (const [client, raw] of Object.entries(isRecord(value.windows) ? value.windows : {})) {
@@ -638,6 +772,7 @@ export class PairingRoom {
   readonly #random: (size: number) => Uint8Array;
   readonly #now: () => number;
   readonly #webSocketPair: () => { 0: PairingSocket; 1: PairingSocket };
+  readonly #push: PairingPushPort | null;
   /**
    * The code a page currently displays, kept only while this object is warm so the state
    * message can show it to the page's own sockets. Storage keeps only the hash.
@@ -649,13 +784,17 @@ export class PairingRoom {
     this.#random = options.random ?? ((size) => crypto.getRandomValues(new Uint8Array(size)));
     this.#now = options.now ?? Date.now;
     this.#webSocketPair = options.webSocketPair ?? (() => new WebSocketPair());
+    this.#push = options.push ?? null;
   }
 
-  /** Every HTTP request below `/pair/`. Reads never clean up; only growth and the alarm do. */
+  /** Every request enforces terminal pairing expiry; growth and alarms also remove idle records. */
   async handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
     if (url.search.length > 0) return plainText(400, "Query parameters are not allowed.");
+    const notification = notificationAsset(path);
+    if (notification)
+      return request.method === "GET" ? notification : plainText(405, "Use GET.", { allow: "GET" });
 
     if (path === "/pair/bootstrap") {
       return request.method === "POST"
@@ -708,6 +847,12 @@ export class PairingRoom {
 
     const state = await this.#load();
     const now = this.#now();
+
+    if (path === "/pair/resume") return this.#resume(request);
+    const settings = /^\/pair\/(s\.[A-Za-z0-9_-]{16,128})\/notifications$/.exec(path);
+    if (settings) return this.#notifications(request, settings[1]!);
+    const resolve = /^\/pair\/notifications\/resolve\/([A-Za-z0-9_-]{22})$/.exec(path);
+    if (resolve) return this.#resolveNotification(request, resolve[1]!);
 
     const bootstrap = BOOTSTRAP_PAGE.exec(path) ?? BOOTSTRAP_CODE.exec(path);
     if (bootstrap) return this.#openBootstrap(state, bootstrap[1]!, path, request, now);
@@ -805,9 +950,17 @@ export class PairingRoom {
           session.state === "suspended" ||
           session.state === "opened"
         ) {
-          if (session.state === "opened") this.#voidConfirmation(sessionId, session);
+          const resumeConfirmation =
+            session.state === "opened" && this.#confirmationCurrent(session, now);
+          if (session.state === "opened" && !resumeConfirmation)
+            this.#voidConfirmation(sessionId, session);
           session.accountLabel = parsed.label;
-          session.state = session.state === "suspended" ? "active" : "unlocked";
+          session.state =
+            session.state === "suspended"
+              ? "active"
+              : resumeConfirmation
+                ? "awaiting_confirmation"
+                : "unlocked";
           await this.#save();
           this.#broadcast(sessionId, this.#now());
         }
@@ -832,6 +985,7 @@ export class PairingRoom {
             return;
           session.state = "awaiting_confirmation";
           session.confirmationCodeHash = codeHash;
+          session.confirmationId = token(this.#random);
           session.confirmationExpiresAt = Math.min(
             currentNow + CONFIRMATION_TTL_MS,
             session.pairingDeadlineAt ?? Infinity,
@@ -855,6 +1009,8 @@ export class PairingRoom {
         this.#voidConfirmation(sessionId, session);
         session.policy = endAllOnDisconnect(session.policy);
         session.requests = [];
+        session.notificationSubscriptions = [];
+        session.notificationIntents = [];
         await this.#save();
         this.#broadcast(sessionId, this.#now());
         return;
@@ -893,7 +1049,14 @@ export class PairingRoom {
         // decision is recorded as the owner's choice and nothing more.
         const changed = sweepRequests(session, now);
         const request = session.requests.find((candidate) => candidate.id === parsed.id);
-        if (request && request.state === "pending" && now < request.expiresAt) {
+        if (
+          request &&
+          request.state === "pending" &&
+          now < request.expiresAt &&
+          session.boundAt !== null &&
+          (session.state === "active" ||
+            (session.state === "suspended" && parsed.decision === "denied"))
+        ) {
           request.state = parsed.decision === "approve" ? "approved" : "denied";
           await this.#save();
           this.#broadcast(sessionId, this.#now());
@@ -909,10 +1072,9 @@ export class PairingRoom {
         // The page reports that Bitwarden is locked again in its browser - the owner
         // pressed Lock Bitwarden, or the page is going away. Keys lived only in that
         // page's memory, so the room falls back exactly as it does when the last copy
-        // closes: `unlocked` and `awaiting_confirmation` return to `opened` with the
-        // code voided, and an `active` session suspends until a fresh unlock report.
+        // closes: pending verification returns to `opened` with its original nonce,
+        // code hash, expiry and attempt budget; a completed connection suspends.
         if (session.state === "unlocked" || session.state === "awaiting_confirmation") {
-          this.#voidConfirmation(sessionId, session);
           session.state = "opened";
           session.accountLabel = "";
           await this.#save();
@@ -928,7 +1090,7 @@ export class PairingRoom {
 
   /**
    * The last open copy of a page went away. Keys live only in page memory, so an unlocked
-   * or awaiting session falls back to `opened` with its code voided; an active session is
+   * or awaiting session falls back to `opened` with its existing verification intact; an active session is
    * suspended until a copy reports the unlock again.
    */
   async webSocketClose(socket: PairingSocket): Promise<void> {
@@ -949,9 +1111,7 @@ export class PairingRoom {
       );
     if (remaining) return;
 
-    this.#displayCodes.delete(sessionId);
     if (session.state === "unlocked" || session.state === "awaiting_confirmation") {
-      this.#voidConfirmation(sessionId, session);
       session.state = "opened";
       session.accountLabel = "";
       await this.#save();
@@ -1068,11 +1228,14 @@ export class PairingRoom {
       connectionHandle: record.connection,
       accountLabel: "",
       confirmationCodeHash: "",
+      confirmationId: "",
       confirmationExpiresAt: 0,
       wrongAttempts: 0,
       boundAt: null,
       policy: { ...DEFAULT_APPROVAL_POLICY },
       requests: [],
+      notificationSubscriptions: [],
+      notificationIntents: [],
     };
     await this.#save();
     await this.#expireDue();
@@ -1153,7 +1316,7 @@ export class PairingRoom {
     handoffExpiresInMs: number;
     state: PairingSessionState;
     account: string | null;
-    challenge: { code: string; expiresInMs: number } | null;
+    challenge: { id: string; code: string | null; expiresInMs: number; expiresAt: number } | null;
     boundAt: string | null;
     pairingExpiresInMs: number | null;
     terminalReason: "pairing_expired" | null;
@@ -1165,8 +1328,23 @@ export class PairingRoom {
     const state = session?.state ?? "opened";
     const display = this.#displayCodes.get(sessionId);
     const challenge =
-      state === "awaiting_confirmation" && display !== undefined && now < display.expiresAt
-        ? { code: display.code, expiresInMs: display.expiresAt - now }
+      session &&
+      ["opened", "unlocked", "awaiting_confirmation"].includes(state) &&
+      session.confirmationId !== "" &&
+      session.confirmationCodeHash !== ""
+        ? {
+            id: session.confirmationId,
+            code:
+              this.#confirmationCurrent(session, now) &&
+              display !== undefined &&
+              display.expiresAt === session.confirmationExpiresAt
+                ? display.code
+                : null,
+            expiresInMs: this.#confirmationCurrent(session, now)
+              ? session.confirmationExpiresAt - now
+              : 0,
+            expiresAt: session.confirmationExpiresAt,
+          }
         : null;
     return {
       type: "state",
@@ -1209,6 +1387,7 @@ export class PairingRoom {
   /** Drops everything a confirmation ceremony left behind, keeping the binding intact. */
   #voidConfirmation(sessionId: string, session: SessionRecord): void {
     session.confirmationCodeHash = "";
+    session.confirmationId = "";
     session.confirmationExpiresAt = 0;
     session.wrongAttempts = 0;
     this.#displayCodes.delete(sessionId);
@@ -1230,6 +1409,7 @@ export class PairingRoom {
     session.handoffExpiresAt = 0;
     session.accountLabel = "";
     session.confirmationCodeHash = "";
+    session.confirmationId = "";
     session.confirmationExpiresAt = 0;
     session.wrongAttempts = 0;
     session.boundAt = null;
@@ -1237,6 +1417,8 @@ export class PairingRoom {
     // stale copy can beat, and no request of this page is kept.
     session.policy = endAllOnDisconnect(session.policy);
     session.requests = [];
+    session.notificationSubscriptions = [];
+    session.notificationIntents = [];
     this.#displayCodes.delete(sessionId);
     await this.#save();
 
@@ -1249,7 +1431,8 @@ export class PairingRoom {
   }
 
   /**
-   * Grok Bot's side of the ceremony: the session binds only while it awaits confirmation,
+   * Grok Bot confirms the current ceremony, including while its owner page is closed.
+   * Confirmation from `opened` completes the binding as suspended until a fresh unlock;
    * the code is unexpired, fewer than the attempt limit failed, and the code matches. Every
    * refusal looks the same from outside, so nothing can be learned by trying.
    */
@@ -1275,28 +1458,36 @@ export class PairingRoom {
       return false;
     }
     if (
-      session.state !== "awaiting_confirmation" ||
-      now >= session.confirmationExpiresAt ||
-      session.wrongAttempts >= MAX_CONFIRMATION_ATTEMPTS ||
+      !["awaiting_confirmation", "opened"].includes(session.state) ||
+      !this.#confirmationCurrent(session, now) ||
       !sameDigest(session.confirmationCodeHash, codeHash)
     ) {
       if (
-        session.state === "awaiting_confirmation" &&
-        now < session.confirmationExpiresAt &&
-        session.wrongAttempts < MAX_CONFIRMATION_ATTEMPTS
+        ["awaiting_confirmation", "opened"].includes(session.state) &&
+        this.#confirmationCurrent(session, now)
       ) {
         session.wrongAttempts += 1;
         await this.#save();
       }
       return false;
     }
-    session.state = "active";
+    session.state = session.state === "opened" ? "suspended" : "active";
     session.pairingDeadlineAt = null;
     session.boundAt = now;
     this.#voidConfirmation(sessionId, session);
     await this.#save();
     this.#broadcast(sessionId, this.#now());
     return true;
+  }
+
+  #confirmationCurrent(session: SessionRecord, now: number): boolean {
+    return (
+      session.confirmationId !== "" &&
+      session.confirmationCodeHash !== "" &&
+      session.boundAt === null &&
+      now < session.confirmationExpiresAt &&
+      session.wrongAttempts < MAX_CONFIRMATION_ATTEMPTS
+    );
   }
 
   /** The read-only view of one connection; an unknown handle says so without details. */
@@ -1318,9 +1509,209 @@ export class PairingRoom {
     );
   }
 
+  #bound(session: SessionRecord): boolean {
+    return session.boundAt !== null && ["active", "suspended"].includes(session.state);
+  }
+
+  async #resume(request: Request): Promise<Response> {
+    if (request.method !== "GET") return plainText(405, "Use GET.", { allow: "GET" });
+    const candidates = Object.entries(this.#state.sessions).sort(
+      (a, b) => b[1].lastSeenAt - a[1].lastSeenAt,
+    );
+    for (const [id, session] of candidates) {
+      if (session.state === "revoked" || !this.#liveSession(id, this.#now())) continue;
+      if (!(await this.#browserAdmitted(request, id))) continue;
+      await this.#expireDue();
+      if (!this.#ended(id) && this.#liveSession(id, this.#now())) return this.#redirect(id);
+    }
+    return resumePage();
+  }
+
+  #notificationSettings(session: SessionRecord, browserHash: string): Response {
+    return privateJson({
+      available: this.#push !== null,
+      enabled:
+        this.#push !== null &&
+        session.notificationSubscriptions.some(
+          (entry) =>
+            entry.browserHash === browserHash &&
+            entry.accountRevision === (session.accountRevision ?? 0),
+        ),
+      publicKey: this.#push?.publicKey ?? "",
+      accountRevision: session.accountRevision ?? 0,
+    });
+  }
+
+  async #notifications(request: Request, id: string): Promise<Response> {
+    const session = this.#state.sessions[id];
+    const browserHash = await this.#browserAdmitted(request, id);
+    await this.#expireDue();
+    if (!session || !browserHash || !session.browserHashes.includes(browserHash))
+      return plainText(403, "Browser admission required.");
+    if (!this.#bound(session) || !this.#liveSession(id, this.#now()))
+      return plainText(409, "A verified connection is required.");
+    if (request.method === "GET") return this.#notificationSettings(session, browserHash);
+    if (request.method !== "POST" && request.method !== "DELETE")
+      return plainText(405, "Use GET, POST or DELETE.", { allow: "GET, POST, DELETE" });
+    if (request.headers.get("origin") !== new URL(request.url).origin)
+      return plainText(403, "Same-origin request required.");
+    if (!this.#push) return plainText(503, "Notifications are unavailable.");
+    const body = await notificationBody(request);
+    await this.#expireDue();
+    if (
+      !exactFields(
+        body,
+        request.method === "POST" ? ["accountRevision", "subscription"] : ["accountRevision"],
+      ) ||
+      typeof body.accountRevision !== "number" ||
+      !Number.isSafeInteger(body.accountRevision) ||
+      body.accountRevision < 0
+    )
+      return plainText(400, "Invalid notification settings.");
+    const subscription =
+      request.method === "POST" ? parsePushSubscription(body.subscription) : null;
+    if (request.method === "POST" && !subscription) return plainText(400, "Invalid subscription.");
+    const revision = body.accountRevision;
+    const current = () =>
+      this.#state.sessions[id] === session &&
+      this.#bound(session) &&
+      (session.accountRevision ?? 0) === revision &&
+      session.browserHashes.includes(browserHash) &&
+      !!this.#liveSession(id, this.#now());
+    if (!current()) return plainText(409, "The connection changed.");
+    session.notificationSubscriptions = session.notificationSubscriptions.filter(
+      (entry) => entry.browserHash !== browserHash,
+    );
+    if (subscription)
+      session.notificationSubscriptions.push({
+        browserHash,
+        accountRevision: revision,
+        subscription,
+      });
+    await this.#save();
+    await this.#expireDue();
+    return current()
+      ? this.#notificationSettings(session, browserHash)
+      : plainText(409, "The connection changed.");
+  }
+
+  async #resolveNotification(request: Request, value: string): Promise<Response> {
+    if (request.method !== "GET") return plainText(405, "Use GET.", { allow: "GET" });
+    const hash = await sha256Hex(value);
+    await this.#expireDue();
+    const found = Object.entries(this.#state.sessions).find(([, session]) =>
+      session.notificationIntents.some((intent) => sameDigest(intent.hash, hash)),
+    );
+    if (!found) return plainText(404, "Notification not found.");
+    const [id, session] = found;
+    const browserHash = await this.#browserAdmitted(request, id);
+    await this.#expireDue();
+    if (!browserHash || !session.browserHashes.includes(browserHash))
+      return plainText(403, "Browser admission required.");
+    const intent = session.notificationIntents.find((entry) => sameDigest(entry.hash, hash));
+    const record = session.requests.find((entry) => entry.id === intent?.requestId);
+    if (
+      !intent ||
+      intent.accountRevision !== (session.accountRevision ?? 0) ||
+      !this.#bound(session) ||
+      !this.#liveSession(id, this.#now()) ||
+      !record ||
+      record.state !== "pending" ||
+      this.#now() >= record.expiresAt
+    )
+      return plainText(410, "This decision is no longer pending.");
+    return privateJson({ path: `/pair/${id}`, requestId: record.id });
+  }
+
+  #requestOwned(
+    id: string,
+    session: SessionRecord,
+    request: LoginRequestRecord,
+    revision: number,
+  ): boolean {
+    return (
+      this.#state.sessions[id] === session &&
+      (session.accountRevision ?? 0) === revision &&
+      this.#bound(session) &&
+      !!this.#liveSession(id, this.#now()) &&
+      session.requests.includes(request)
+    );
+  }
+
+  #pushCurrent(
+    id: string,
+    session: SessionRecord,
+    request: LoginRequestRecord,
+    revision: number,
+    entry: NotificationSubscription,
+  ): boolean {
+    return (
+      this.#requestOwned(id, session, request, revision) &&
+      request.state === "pending" &&
+      this.#now() < request.expiresAt &&
+      session.notificationSubscriptions.includes(entry) &&
+      entry.accountRevision === revision &&
+      session.browserHashes.includes(entry.browserHash)
+    );
+  }
+
+  async #notify(
+    id: string,
+    session: SessionRecord,
+    request: LoginRequestRecord,
+    revision: number,
+  ): Promise<void> {
+    if (
+      !this.#push ||
+      request.state !== "pending" ||
+      session.notificationSubscriptions.length === 0
+    )
+      return;
+    const value = token(this.#random);
+    const hash = await sha256Hex(value);
+    if (
+      !this.#requestOwned(id, session, request, revision) ||
+      request.state !== "pending" ||
+      this.#now() >= request.expiresAt
+    )
+      return;
+    session.notificationIntents.unshift({ hash, requestId: request.id, accountRevision: revision });
+    pruneRequests(session);
+    await this.#save();
+    const push = this.#push;
+    const delivery = Promise.all(
+      session.notificationSubscriptions.map(async (entry) => {
+        const current = () => this.#pushCurrent(id, session, request, revision, entry);
+        if (!current()) return;
+        try {
+          const outcome = await push.send(
+            entry.subscription,
+            value,
+            Math.min(180, Math.ceil((request.expiresAt - this.#now()) / 1000)),
+            current,
+          );
+          if (
+            outcome === "gone" &&
+            session.notificationSubscriptions.includes(entry) &&
+            entry.accountRevision === (session.accountRevision ?? 0)
+          ) {
+            session.notificationSubscriptions = session.notificationSubscriptions.filter(
+              (candidate) => candidate !== entry,
+            );
+            await this.#save();
+          }
+        } catch {
+          /* Notification transport failures never change the request or escape into diagnostics. */
+        }
+      }),
+    );
+    if (this.#runtime.waitUntil) this.#runtime.waitUntil(delivery);
+    else await delivery;
+  }
+
   /**
    * Grok Bot asks for a login. The website and reason are checked before anything is
-   * stored; only an active session may ask; the pending and hourly limits refuse the
+   * stored; active sessions and notified suspended bindings may ask; quota limits refuse the
    * rest; and an active allowance answers at once instead of waiting for the owner. The
    * record is the decision only — nothing is looked up, released, or delivered.
    */
@@ -1357,7 +1748,20 @@ export class PairingRoom {
     const now = this.#now();
 
     const aged = sweepRequests(session, now);
-    if (session.state !== "active") {
+    if (
+      !this.#liveSession(sessionId, now) ||
+      (session.state !== "active" &&
+        !(
+          session.state === "suspended" &&
+          this.#bound(session) &&
+          this.#push &&
+          session.notificationSubscriptions.some(
+            (entry) =>
+              entry.accountRevision === (session.accountRevision ?? 0) &&
+              session.browserHashes.includes(entry.browserHash),
+          )
+        ))
+    ) {
       if (aged) await this.#save();
       return { error: { code: "SESSION_NOT_ACTIVE", state: session.state } };
     }
@@ -1376,14 +1780,21 @@ export class PairingRoom {
       id: `r.${token(this.#random)}`,
       website: origin,
       reason: cleanReason,
-      state: decision.promptOwner ? "pending" : "auto_approved",
+      state: session.state === "suspended" || decision.promptOwner ? "pending" : "auto_approved",
       createdAt: now,
       expiresAt: now + REQUEST_TTL_MS,
     };
     session.requests.unshift(record);
     pruneRequests(session);
+    const revision = session.accountRevision ?? 0;
     await this.#save();
+    if (!this.#requestOwned(sessionId, session, record, revision))
+      return { error: { code: "REQUEST_NOT_FOUND" } };
     this.#broadcast(sessionId, this.#now());
+    await this.#notify(sessionId, session, record, revision);
+    if (!this.#requestOwned(sessionId, session, record, revision))
+      return { error: { code: "REQUEST_NOT_FOUND" } };
+    sweepRequests(session, this.#now());
     return { request: requestView(record) };
   }
 
@@ -1630,6 +2041,7 @@ export interface PairingObjectContext {
   readonly storage: PairingStorage;
   getWebSockets(): readonly unknown[];
   acceptWebSocket(socket: unknown): void;
+  waitUntil?(task: Promise<unknown>): void;
 }
 
 declare const WebSocketPair: { new (): { 0: PairingSocket; 1: PairingSocket } };
@@ -1638,14 +2050,18 @@ declare const WebSocketPair: { new (): { 0: PairingSocket; 1: PairingSocket } };
 export class PairingSessionDurableObject {
   readonly #room: PairingRoom;
 
-  constructor(context: PairingObjectContext) {
+  constructor(context: PairingObjectContext, env?: PushEnv) {
+    const push = createPushPort(env ?? {});
     this.#room = new PairingRoom(
       {
         storage: context.storage,
         sockets: () => context.getWebSockets().map((socket) => socket as PairingSocket),
         accept: (socket) => context.acceptWebSocket(socket),
+        ...(context.waitUntil
+          ? { waitUntil: (task: Promise<unknown>) => context.waitUntil!(task) }
+          : {}),
       },
-      { webSocketPair: () => new WebSocketPair() },
+      { webSocketPair: () => new WebSocketPair(), ...(push ? { push } : {}) },
     );
   }
 

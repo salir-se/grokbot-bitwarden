@@ -26,7 +26,7 @@ export const ACCESS_PAGE_HEADERS: Readonly<Record<string, string>> = {
   // the browser shows escaped source instead of the page.
   "content-type": "text/html; charset=utf-8",
   "content-security-policy":
-    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -80,7 +80,10 @@ p { margin: 0 0 1rem; }
 .page-status > span { display: block; margin-bottom: .45rem; }
 #connection { display: inline-flex; align-items: center; gap: .5rem; margin: .1rem 0 0; border: 1px solid var(--line); border-radius: 999px; padding: .45rem .8rem; background: var(--surface); color: var(--muted); font-size: .75rem; white-space: nowrap; }
 #connection::before { width: .4rem; height: .4rem; border-radius: 50%; background: currentColor; content: ""; }
-.handoff-card { position: sticky; top: 1.5rem; border: 1px solid var(--line); border-radius: .9rem; padding: 1.5rem; background: var(--surface); }
+.handoff-card { grid-column: 1; grid-row: 2; position: sticky; top: 1.5rem; border: 1px solid var(--line); border-radius: .9rem; padding: 1.5rem; background: var(--surface); }
+.handoff-card > summary { color: var(--ink); font-family: "Roboto Slab", Georgia, serif; font-size: 1.1rem; font-weight: 600; }
+.handoff-card[open] > summary { margin-bottom: 1rem; }
+summary { cursor: pointer; min-height: 2.8rem; align-content: center; }
 .handoff-card h2 { font-size: 1.3rem; line-height: 1.35; letter-spacing: -.035em; }
 .handoff-card p:not(.eyebrow) { color: var(--muted); font-size: .79rem; }
 .qr-frame { display: grid; place-items: center; aspect-ratio: 1; margin: 1.4rem 0; padding: .5rem; border: 1px solid var(--line); border-radius: .6rem; background: #fff; }
@@ -102,7 +105,7 @@ p { margin: 0 0 1rem; }
 .handoff-card .copy-count { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.1rem; color: var(--ink); }
 #pages { min-width: 1.8rem; border-radius: .35rem; padding: .1rem .5rem; background: var(--tint); color: var(--accent); text-align: center; font-variant-numeric: tabular-nums; font-weight: 650; }
 .private-note { margin: 0; padding-top: 1rem; border-top: 1px solid var(--line); }
-.control-stack { display: grid; min-width: 0; gap: 1.25rem; }
+.control-stack { grid-column: 2; grid-row: 2; display: grid; min-width: 0; gap: 1.25rem; }
 .control-stack > section { border: 1px solid var(--line); border-radius: .9rem; padding: 1.65rem; background: var(--surface); }
 .section-step { margin: 0 0 .55rem; color: var(--accent); font-size: .66rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 #unlock-copy, #unlock-note, #approvals > p, #binding { color: var(--muted); font-size: .95rem; }
@@ -110,7 +113,7 @@ p { margin: 0 0 1rem; }
 #unlock form { display: grid; grid-template-columns: 1fr; gap: 1rem; margin: 1.4rem 0 .7rem; max-width: 32rem; margin-inline: auto; }
 #unlock form > label { display: grid; gap: .4rem; color: var(--ink); font-size: .9rem; font-weight: 550; }
 #unlock form > label:nth-child(3), #unlock-button { grid-column: 1 / -1; }
-#unlock input, #unlock select { width: 100%; min-width: 0; min-height: 2.9rem; padding: .7rem .8rem; border: 1px solid #aeb5bf; border-radius: .5rem; color: var(--ink); background: #fafbfd; font: inherit; font-size: .85rem; }
+#unlock input, #unlock select { width: 100%; min-width: 0; min-height: 3rem; padding: .7rem .8rem; border: 1px solid #aeb5bf; border-radius: .5rem; color: var(--ink); background: #fafbfd; font: inherit; font-size: 1rem; }
 #unlock input:hover, #unlock select:hover { border-color: var(--accent); }
 #unlock input:disabled, #unlock select:disabled { background: var(--paper); color: var(--muted); }
 #unlock-password {
@@ -129,8 +132,32 @@ button:disabled { opacity: .6; cursor: wait; }
 #disconnect { display: block; margin-inline: auto; }
 #session { text-align: center; }
 #disconnect, #stop-allowance { margin-top: .5rem; border-color: #edbdc5; color: #a12233; background: #fff5f5; }
-#challenge { margin: .8rem 0; padding: 1rem; border-radius: .6rem; background: var(--tint); font-size: .85rem; }
-#challenge-code { margin-left: .5rem; color: var(--accent); font-family: ui-monospace, monospace; font-size: 1.8rem; font-weight: 650; letter-spacing: .13em; }
+#challenge { margin: 0 0 1.2rem; padding: 1.25rem; border: 1px solid #b5cdff; border-radius: .6rem; background: var(--tint); text-align: center; }
+#challenge h2 { font-size: 1.35rem; }
+#challenge p { margin-bottom: .65rem; }
+#challenge-code { display: block; color: #0c3276; font-family: ui-monospace, monospace; font-size: clamp(2rem, 8vw, 2.7rem); font-weight: 650; line-height: 1.3; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.confirmation-expiry { color: var(--muted); font-size: .9rem; }
+#challenge-countdown { color: var(--ink); font-variant-numeric: tabular-nums; }
+#copy-confirmation-code { width: 100%; min-height: 3rem; border-radius: .5rem; font-size: 1rem; }
+#confirmation-status:empty, #request-focus-status:empty { display: none; }
+#confirmation-status { margin-top: .65rem; color: var(--accent); }
+#unlock:has(#challenge:not([hidden])) > .unlock-heading { display: none; }
+#vault-custody { color: var(--muted); font-size: 1rem; }
+#unlock:has(#disconnect:not([hidden])) #vault-custody { display: none; }
+.vault-details { margin-top: .8rem; color: var(--muted); font-size: .9rem; }
+.vault-details > summary, .access-settings > summary, .activity-details > summary, .access-trust > summary { color: var(--ink); font-size: 1rem; font-weight: 600; }
+.vault-details[open] > summary, .access-settings[open] > summary, .activity-details[open] > summary, .access-trust[open] > summary { margin-bottom: .7rem; }
+.activity-details { margin-top: 1rem; }
+.access-trust { padding: .3rem 1rem; color: var(--muted); font-size: .9rem; }
+.access-trust p { margin-bottom: .7rem; }
+#requests { border-top: 3px solid var(--accent); }
+#requests h2:focus { outline-offset: .3rem; }
+#requests > p, #notification-panel > p { color: var(--muted); font-size: 1rem; }
+#requests #request-list > li { font-size: 1rem; }
+#request-list strong { font-size: 1.2rem; }
+#request-list button { min-height: 3rem; min-width: 7rem; font-size: 1rem; border-radius: .5rem; }
+#notification-button { min-height: 3rem; font-size: 1rem; border-radius: .5rem; }
+#notification-status:empty { display: none; }
 #approvals fieldset { display: grid; gap: .65rem; margin: 1.3rem 0 0; border: 0; padding: 0; }
 #approvals legend { margin-bottom: .7rem; color: var(--muted); font-size: .75rem; }
 #approvals label { display: flex; align-items: center; gap: .65rem; min-height: 3rem; border: 1px solid var(--line); border-radius: .5rem; padding: .7rem .85rem; font-size: .95rem; cursor: pointer; }
@@ -176,31 +203,43 @@ footer p { margin: 0; }
 
 @media (max-width: 640px) {
   body { padding: 0 1rem; }
-  .masthead { min-height: 4.7rem; gap: .7rem; }
-  .masthead > p { font-size: .68rem; }
+  .masthead { min-height: 3.8rem; gap: .7rem; }
+  .masthead > p { font-size: .75rem; }
   .wordmark { gap: .5rem; font-size: .8rem; }
   .brand-mark { width: 2rem; height: 2rem; font-size: 1rem; }
-  .access-layout { display: flex; flex-direction: column; gap: 1.4rem; padding: 2rem 0; }
-  .access-heading { display: grid; grid-template-columns: 1fr auto; gap: .8rem; width: 100%; padding: 1.4rem; border-radius: .8rem; }
+  .access-layout { display: flex; flex-direction: column; gap: 1rem; padding: 1rem 0; }
+  .access-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .65rem; align-items: center; width: 100%; padding: 1rem; border-radius: .8rem; }
   h1 { font-size: 2.5rem; }
   .page-status { margin-bottom: .8rem; text-align: left; }
   #connection { margin: 0; }
   .mode { margin-top: .8rem; font-size: .75rem; }
-  .control-stack { order: 1; width: 100%; }
+  .control-stack { width: 100%; gap: 1rem; }
   .control-stack > section { padding: 1.2rem; border-radius: .75rem; }
-  .handoff-card { position: static; order: 2; width: 100%; padding: 1.5rem; }
+  .handoff-card { position: static; width: 100%; padding: 1rem 1.2rem; }
   .qr-frame { max-width: 16rem; margin-left: auto; margin-right: auto; }
   #durations { grid-template-columns: 1fr; padding-left: 1rem; }
   #durations label { justify-content: start; padding: .7rem; }
-  #challenge-code { display: block; margin: .3rem 0 0; }
+  #challenge { padding: 1rem; }
+  #challenge-code { margin: .3rem 0; }
+  #unlock .unlock-heading { margin-bottom: .65rem; }
+  #unlock .section-art, #unlock .section-step { display: none; }
+  #unlock .unlock-heading h2 { margin-bottom: .6rem; font-size: 1.3rem; }
+  #unlock form { margin-top: .9rem; gap: .8rem; }
+  #unlock form > label { font-size: 1rem; }
+  #unlock-button, #disconnect { min-height: 3rem; font-size: 1rem; }
+  #unlock-status, #binding { font-size: 1rem; }
+  #unlock-status { margin-top: .65rem; }
+  #request-list button { width: calc(50% - .4rem); min-width: 0; margin-right: .4rem; }
+  #notification-button { width: 100%; }
   .notice { margin: 2rem 0 4rem; padding: 1.5rem; }
   .notice h1 { font-size: 2rem; }
   footer { align-items: start; flex-direction: column; gap: .6rem; }
-  .access-heading > div:first-child { grid-column: 1 / -1; }
-  .access-heading h1 { font-size: 2.3rem; }
-  .access-heading .page-status { grid-column: 1; grid-row: 2; align-self: center; margin: 0; }
-  .access-heading .mode { margin-top: 0; }
-  .access-illustration { position: static; display: block; grid-column: 2; grid-row: 2; width: 6rem; opacity: .75; }
+  .access-heading > div:first-child { grid-column: 1; }
+  .access-heading h1 { margin: 0; font-size: 1.65rem; }
+  .access-heading .eyebrow, .access-heading .intro-copy, .access-heading .page-status > span, .access-illustration { display: none; }
+  .access-heading .page-status { margin: 0; }
+  .pairing-window { flex-wrap: wrap; margin-top: .6rem; padding: .2rem .4rem; font-size: .8rem; }
+  footer { padding-bottom: max(2.2rem, env(safe-area-inset-bottom)); }
 }
 `;
 
@@ -237,7 +276,7 @@ function page(
   withScript: boolean,
 ): Response {
   const script = withScript ? PAGE_SCRIPT : "";
-  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>${escapeHtml(title)}</title>${STYLE_SHEET}</head><body><a class="skip-link" href="#main-content">Skip to access controls</a><header class="masthead"><a class="wordmark" href="/"><span class="brand-mark" aria-hidden="true">gb.</span> Grokbot Bitwarden</a><p>Your access workspace</p></header>${body}${COFFEE_LINK}${script}</body></html>`;
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#175ddc"><link rel="manifest" href="/pair/manifest.webmanifest"><link rel="apple-touch-icon" href="/pair/icon-192.png"><meta name="robots" content="noindex, nofollow"><title>${escapeHtml(title)}</title>${STYLE_SHEET}</head><body><a class="skip-link" href="#main-content">Skip to access controls</a><header class="masthead"><a class="wordmark" href="/"><span class="brand-mark" aria-hidden="true">gb.</span> Grokbot Bitwarden</a><p>Your access workspace</p></header>${body}${COFFEE_LINK}${script}</body></html>`;
   return new Response(html, { status, headers: ACCESS_PAGE_HEADERS });
 }
 
@@ -246,14 +285,23 @@ export function accessPage(): Response {
   return page(
     "Grok Bot access",
     `<main id="main-content" class="access-layout" tabindex="-1">
-<header class="access-heading"><div><p class="eyebrow">You decide what happens next</p><h1>Access page</h1><p class="intro-copy">This browser stores the page address locally and keeps a live connection open.</p><p id="pairing-window" class="pairing-window" role="timer" aria-live="off" hidden>Finish pairing within <strong id="pairing-countdown"></strong></p></div><div class="page-status"><span>Page connection</span><p id="connection" role="status">Connecting</p></div><svg class="access-illustration" viewBox="0 0 160 110" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="47" height="87" rx="9"/><path d="M25 21h15M25 84h15"/><rect x="70" y="30" width="80" height="59" rx="7"/><path d="M70 46h80M100 89v11m-14 0h29M56 59h14"/><rect x="96" y="58" width="27" height="20" rx="3"/><path d="M102 58v-5a8 8 0 0 1 15 0v5"/></svg><p class="mode">This page uses anonymous session-secret mode with browser admission. Other browsers need its QR code or invitation link.</p></header>
+<header class="access-heading"><div><p class="eyebrow">You decide what happens next</p><h1>Access page</h1><p class="intro-copy">Control Grok Bot's access to your vault.</p><p id="pairing-window" class="pairing-window" role="timer" aria-live="off" hidden>Finish pairing within <strong id="pairing-countdown"></strong></p></div><div class="page-status"><span>Page connection</span><p id="connection" role="status">Connecting</p></div><svg class="access-illustration" viewBox="0 0 160 110" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="47" height="87" rx="9"/><path d="M25 21h15M25 84h15"/><rect x="70" y="30" width="80" height="59" rx="7"/><path d="M70 46h80M100 89v11m-14 0h29M56 59h14"/><rect x="96" y="58" width="27" height="20" rx="3"/><path d="M102 58v-5a8 8 0 0 1 15 0v5"/></svg></header>
 <p id="page-ended" class="terminal-notice" role="alert" hidden></p>
-<aside id="handoff-panel" class="handoff-card" aria-labelledby="handoff-heading"><p class="eyebrow">On another device</p><h2 id="handoff-heading">Keep your access page close.</h2><p>Scan the QR code or copy its invitation link to admit another browser. Each invitation lasts 30 seconds.</p><div class="qr-frame"><img id="handoff" alt="Invitation code for another browser" width="240" height="240" hidden></div><div class="handoff-actions"><div class="invitation-clock" role="timer" aria-live="off" aria-label="Invitation time remaining"><svg viewBox="0 0 36 36" fill="none" stroke-width="3" aria-hidden="true" focusable="false"><circle class="clock-track" cx="18" cy="18" r="15"/><circle id="handoff-progress" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><span><strong id="handoff-countdown">0s</strong> remaining</span></div><button id="copy-invitation" type="button" aria-label="Copy invitation link" title="Copy invitation link" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></button></div><p id="invitation-status" role="status"></p><p class="copy-count">Open copies: <span id="pages">1</span></p><p class="private-note">The page address stays in this browser. Share only the short-lived invitation with a browser you trust.</p></aside>
 <div class="control-stack">
-<section id="unlock"><div class="unlock-heading"><svg class="section-art" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="6" y="6" width="36" height="34" rx="6"/><rect x="11" y="11" width="25" height="24" rx="3"/><circle cx="23" cy="23" r="6"/><path d="M23 14v3m0 12v3m-9-9h3m12 0h3m-15-6 2 2m8 8 2 2m0-12-2 2m-8 8-2 2M12 40v3h6v-3m13 0v3h6v-3"/></svg><p class="section-step">Your vault, on this device</p><h2 id="unlock-heading">Connect Bitwarden</h2></div><p id="unlock-copy">Type your Bitwarden master password to unlock your vault in this browser. The password and the vault keys stay in this page's memory: nothing is stored on this site or in this browser, and the keys are wiped when you disconnect or close the page. Unlocking a suspended session resumes the connection. Classic accounts with authenticator-app or e-mail second factors work; other sign-in types are refused.</p><p id="unlock-note">Unlocking starts connection verification with Grok Bot. A Bitwarden passkey is not available here.</p><form id="unlock-form" autocomplete="off"><label>Region<select id="unlock-region" autocomplete="off"><option value="us">Bitwarden US (bitwarden.com)</option><option value="eu">Bitwarden EU (bitwarden.eu)</option></select></label><label>E-mail<input id="unlock-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><label>Master password<input id="unlock-password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><button id="unlock-button" type="submit">Unlock Bitwarden</button></form><p id="unlock-code-row" hidden><label id="unlock-code-label" for="unlock-code">Code</label> <input id="unlock-code" type="text" autocomplete="off" inputmode="numeric"> <button id="unlock-continue" type="button">Continue</button></p><p id="unlock-status" role="status"></p><button id="disconnect" type="button" hidden>Disconnect</button>
-<div id="session" hidden><p id="binding">Not connected to Bitwarden yet</p><p id="challenge" hidden>Code: <span id="challenge-code"></span></p><button id="renew" type="button" hidden>Show a new code</button></div></section>
-<section id="approvals" hidden><p class="section-step">Stay in control</p><h2>Approvals</h2><p>Choose when this page should ask you before Grok Bot uses a login. An allowance only skips asking you here; it never signs anything in and never releases a credential.</p><fieldset><legend>Approval mode</legend><label><input type="radio" name="approval-mode" id="mode-ask" checked> Ask me every time</label><label><input type="radio" name="approval-mode" id="mode-timed"> Allow everything for a while</label><span id="durations" hidden><label><input type="radio" name="approval-duration" id="duration-10-minutes"> 10 minutes</label><label><input type="radio" name="approval-duration" id="duration-1-hour"> 1 hour</label><label><input type="radio" name="approval-duration" id="duration-1-day"> 1 day</label></span><label><input type="radio" name="approval-mode" id="mode-until"> Allow everything until I disconnect</label><p id="until-warning" hidden>Danger: until disconnect has no timer. It stays on until you stop it here or press Disconnect.</p></fieldset><p id="allowance" hidden></p><button id="stop-allowance" type="button" hidden>Stop allowing</button><h3>Needs your decision</h3><ul id="request-list"></ul><p class="empty-note">No requests waiting. New requests will appear here.</p><h3>Activity</h3><ul id="activity-list"></ul><p class="empty-note">No decisions yet. Approved and denied requests will appear here.</p><p class="unavailable">A decision here records your choice only. Nothing is looked up in Bitwarden, released, or delivered, and no entry here means anyone signed in anywhere.</p></section>
-</div></main>`,
+<section id="requests" aria-labelledby="requests-heading" hidden><p class="section-step">Grok Bot is waiting</p><h2 id="requests-heading" tabindex="-1">Needs your decision</h2><p>Review the website and reason before you decide.</p><p id="request-focus-status" role="status" aria-live="polite"></p><ul id="request-list"></ul><p class="empty-note">No requests waiting. New requests will appear here.</p></section>
+<section id="unlock">
+<section id="challenge" aria-labelledby="confirmation-heading" hidden><p class="section-step">One last step</p><h2 id="confirmation-heading">Finish connecting Grok Bot</h2><p>Copy this code and paste it into Grok Bot.</p><p><span id="challenge-code" aria-label="Confirmation code"></span></p><p class="confirmation-expiry">Code expires in <strong id="challenge-countdown"></strong></p><button id="copy-confirmation-code" type="button" aria-label="Copy confirmation code" disabled>Copy code</button><p id="confirmation-status" role="status" aria-live="polite"></p><button id="renew" type="button" hidden>Show a new code</button></section>
+<div class="unlock-heading"><svg class="section-art" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="6" y="6" width="36" height="34" rx="6"/><rect x="11" y="11" width="25" height="24" rx="3"/><circle cx="23" cy="23" r="6"/><path d="M23 14v3m0 12v3m-9-9h3m12 0h3m-15-6 2 2m8 8 2 2m0-12-2 2m-8 8-2 2M12 40v3h6v-3m13 0v3h6v-3"/></svg><p class="section-step">Your vault, on this device</p><h2 id="unlock-heading">Connect Bitwarden</h2></div>
+<p id="unlock-copy"><span id="vault-custody">Your vault keys stay in this page's memory. Disconnect or close the page to lock access.</span></p>
+<form id="unlock-form" autocomplete="off"><label>Region<select id="unlock-region" autocomplete="off"><option value="us">Bitwarden US (bitwarden.com)</option><option value="eu">Bitwarden EU (bitwarden.eu)</option></select></label><label>E-mail<input id="unlock-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><label>Master password<input id="unlock-password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><button id="unlock-button" type="submit">Unlock Bitwarden</button></form>
+<p id="unlock-code-row" hidden><label id="unlock-code-label" for="unlock-code">Code</label> <input id="unlock-code" type="text" autocomplete="off" inputmode="numeric"> <button id="unlock-continue" type="button">Continue</button></p><p id="unlock-status" role="status"></p><button id="disconnect" type="button" hidden>Disconnect</button>
+<div id="session" hidden><p id="binding">Not connected to Bitwarden yet</p></div>
+<details class="vault-details"><summary>How your vault stays protected</summary><p>Type your Bitwarden master password to unlock your vault in this browser. The password and the vault keys stay in this page's memory: nothing is stored on this site or in this browser, and the keys are wiped when you disconnect or close the page. Unlocking a suspended session resumes the connection. Classic accounts with authenticator-app or e-mail second factors work; other sign-in types are refused.</p><p>Unlocking starts connection verification with Grok Bot. A Bitwarden passkey is not available here.</p></details></section>
+<section id="notification-panel" aria-labelledby="notification-heading" hidden><h2 id="notification-heading">Stay informed</h2><p>Get a notification when Grok Bot needs your decision.</p><button id="notification-button" type="button">Enable notifications</button><p id="notification-status" role="status" aria-live="polite"></p><p id="notification-install" hidden></p></section>
+<section id="approvals" hidden><p class="section-step">Stay in control</p><h2>Access settings</h2><p id="allowance" hidden></p><button id="stop-allowance" type="button" hidden>Stop allowing</button><details class="access-settings"><summary>When Grok Bot should ask</summary><p>Choose when this page should ask you before Grok Bot uses a login. An allowance only skips asking you here; it never signs anything in and never releases a credential.</p><fieldset><legend>Approval mode</legend><label><input type="radio" name="approval-mode" id="mode-ask" checked> Ask me every time</label><label><input type="radio" name="approval-mode" id="mode-timed"> Allow everything for a while</label><span id="durations" hidden><label><input type="radio" name="approval-duration" id="duration-10-minutes"> 10 minutes</label><label><input type="radio" name="approval-duration" id="duration-1-hour"> 1 hour</label><label><input type="radio" name="approval-duration" id="duration-1-day"> 1 day</label></span><label><input type="radio" name="approval-mode" id="mode-until"> Allow everything until I disconnect</label><p id="until-warning" hidden>Danger: until disconnect has no timer. It stays on until you stop it here or press Disconnect.</p></fieldset></details><details class="activity-details"><summary>Recent activity</summary><ul id="activity-list"></ul><p class="empty-note">No decisions yet. Approved and denied requests will appear here.</p></details><p class="unavailable">A decision here records your choice only. Nothing is looked up in Bitwarden, released, or delivered, and no entry here means anyone signed in anywhere.</p></section>
+<details class="access-trust"><summary>About this access page</summary><p>This browser stores the page address locally and keeps a live connection open.</p><p>This page uses anonymous session-secret mode with browser admission. Other browsers need its QR code or invitation link.</p></details>
+</div>
+<details id="handoff-panel" class="handoff-card" open><summary id="handoff-heading">Add another device</summary><p>Scan the QR code or copy its invitation link to admit another browser. Each invitation lasts 30 seconds.</p><div class="qr-frame"><img id="handoff" alt="Invitation code for another browser" width="240" height="240" hidden></div><div class="handoff-actions"><div class="invitation-clock" role="timer" aria-live="off" aria-label="Invitation time remaining"><svg viewBox="0 0 36 36" fill="none" stroke-width="3" aria-hidden="true" focusable="false"><circle class="clock-track" cx="18" cy="18" r="15"/><circle id="handoff-progress" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><span><strong id="handoff-countdown">0s</strong> remaining</span></div><button id="copy-invitation" type="button" aria-label="Copy invitation link" title="Copy invitation link" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></button></div><p id="invitation-status" role="status"></p><p class="copy-count">Open copies: <span id="pages">1</span></p><p class="private-note">The page address stays in this browser. Share only the short-lived invitation with a browser you trust.</p></details></main>`,
     200,
     true,
   );

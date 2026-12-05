@@ -61,6 +61,32 @@ describe("the access page session view", () => {
     expect(view.showRenew).toBe(true);
   });
 
+  test.each(["opened", "unlocked", "awaiting_confirmation"] as const)(
+    "%s preserves the unexpired pairing instruction independently of vault custody",
+    (state) => {
+      // Given: the server still recognizes the original confirmation while local vault keys may be absent.
+      const challenge = { code: "123456", expiresInMs: 65_000 };
+      // When: the pending session view is rendered.
+      const view = sessionView({ state, account: null, challenge });
+      // Then: the confirmation and original remaining time remain readable.
+      expect(view.code === "123-456").toBe(true);
+      expect(view.expiresIn).toBe("1:05");
+    },
+  );
+
+  test.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    "invalid confirmation lifetime never displays its code",
+    (expiresInMs) => {
+      // Given: confirmation metadata has an expired or malformed lifetime.
+      const challenge = { code: "123456", expiresInMs };
+      // When: the pending view is built.
+      const view = sessionView({ state: "awaiting_confirmation", account: null, challenge });
+      // Then: the code cannot be shown with a false expiry countdown.
+      expect(view.code === null).toBe(true);
+      expect(view.expiresIn).toBeNull();
+    },
+  );
+
   test("an active page reports the live access, a suspended one asks to unlock again", () => {
     // Given: the two bound states
     const active = sessionView({

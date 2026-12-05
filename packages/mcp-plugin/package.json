@@ -11,6 +11,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@block65/webcrypto-web-push": "2.0.0",
     "@salir/gbb-common": "workspace:*",
     "hash-wasm": "^4.13.0",
     "uqr": "^0.1.3"

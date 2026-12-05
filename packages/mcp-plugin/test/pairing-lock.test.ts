@@ -218,22 +218,22 @@ describe("the room's lock message", () => {
     expect(state.challenge).toBeNull();
   });
 
-  test("voids a waiting confirmation and returns to opened", async () => {
+  test("locks vault access while retaining the original pending confirmation", async () => {
     // Given: an unlocked page whose owner approved, so a fresh code is waiting
     const h = harness();
     const { pair, connection } = await unlock(h);
     await h.send(pair, { type: "bind" });
     expect(h.lastState(pair).state).toBe("awaiting_confirmation");
     expect(h.lastState(pair).challenge).not.toBeNull();
+    const challenge = structuredClone(h.lastState(pair).challenge);
 
     // When: the page reports the lock before Grok Bot could confirm
     await h.send(pair, { type: "lock" });
 
-    // Then: the ceremony is voided and the session is back to opened, and the old
-    // code no longer confirms anything
+    // Then: vault access is locked, while the same expiring confirmation remains available.
     const state = h.lastState(pair);
     expect(state.state).toBe("opened");
-    expect(state.challenge).toBeNull();
+    expect(state.challenge).toEqual(challenge);
     expect(state.account).toBeNull();
     void connection;
   });
