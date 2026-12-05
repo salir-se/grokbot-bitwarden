@@ -19,34 +19,56 @@
       <section class="status" aria-labelledby="status-title">
         <span class="status-dot" aria-hidden="true"></span>
         <div>
-          <h2 id="status-title">Protected fill unavailable</h2>
-          <p>
-            Browser observation protection has not been qualified. This extension cannot fill
-            credentials in this browser yet.
+          <h2 id="status-title">Pair this browser</h2>
+          <p id="status-description">
+            Connect with an invitation from Grok Bot, then compare the fingerprint on your phone.
           </p>
         </div>
+      </section>
+      <section class="identity" aria-labelledby="connect-title">
+        <h2 id="connect-title">Connect to your access page</h2>
+        <form id="connect-form">
+          <label for="invitation">Browser invitation</label>
+          <input
+            id="invitation"
+            type="text"
+            required
+            maxlength="80"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="e.…"
+          />
+          <button id="connect" type="submit">Connect browser</button>
+        </form>
       </section>
       <section class="identity" aria-labelledby="identity-title">
         <p class="step">Receiver enrollment</p>
         <h2 id="identity-title">Check the public fingerprint</h2>
         <p>
-          Use this identity when a trusted pairing flow asks you to verify this browser. Publishing
-          it does not authorize a fill.
+          Compare the complete fingerprint with your phone. Confirm here and press Approve browser
+          on your access page.
         </p>
         <label for="fingerprint">SHA-256 receiver and session fingerprint</label>
         <output id="fingerprint" class="fingerprint">Preparing public identity…</output>
+        <button id="confirm" type="button" disabled>Confirm browser</button>
         <details>
           <summary>Public enrollment data</summary>
           <label for="enrollment-offer">Public setup data · contains no private key</label>
           <textarea id="enrollment-offer" readonly spellcheck="false" rows="6"></textarea>
         </details>
-        <button id="reset" type="button" disabled>Generate a new identity</button>
+        <button id="reset" type="button" disabled>Reset connection</button>
         <p class="hint">
           A new identity invalidates this receiver session. Private keys remain in temporary
           extension memory and disappear when its worker restarts.
         </p>
       </section>
       <p id="status" class="feedback" role="status" aria-live="polite">Preparing receiver…</p>
+      <p class="hint">
+        The extension can access HTTPS pages. Your browser and the website can access filled fields.
+        Secrets stay out of our tool replies; this does not isolate them from the trusted browser
+        runtime.
+      </p>
       <footer>
         <a href="https://gbb.salir.one" target="_blank" rel="noopener noreferrer"
           >Open setup page <span class="sr-only">(opens a new tab)</span

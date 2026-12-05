@@ -43,6 +43,8 @@
     "test:protocol": "bun scripts/run-tests.ts protocol",
     "test:integration": "bun scripts/run-tests.ts integration",
     "test:docker-vault": "bun scripts/docker-vault-journey.ts",
+    "test:docker-hosted": "bun scripts/docker-vault-journey.ts --hosted",
+    "dev:receiver": "bun scripts/dev-hosted-extension.ts",
     "test:browser": "bun scripts/run-tests.ts browser",
     "test:security": "bun scripts/run-tests.ts security",
     "test:chaos": "bun scripts/run-tests.ts chaos",

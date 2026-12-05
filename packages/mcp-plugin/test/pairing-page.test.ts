@@ -11,6 +11,21 @@ import {
 } from "../src/pairing-page.ts";
 
 describe("anonymous access page", () => {
+  test("keeps hosted fill consent distinct from decision-only allowances", async () => {
+    // Given: the owner can pair a browser and review actual credential fills on this page.
+    const body = await accessPage().text();
+    // When: the task order and consent explanation are inspected.
+    const tasks = body.indexOf('id="hosted-fill-list"');
+    // Then: fills precede secondary fingerprint details, and broad allowances never promise credential release.
+    expect(tasks).toBeGreaterThan(0);
+    expect(tasks).toBeLessThan(body.indexOf('id="receiver-pairing"'));
+    expect(body).toContain('id="receiver-copy"');
+    expect(body).toContain('id="receiver-approve"');
+    expect(body).toContain("Every credential fill needs a fresh Allow fill on this device.");
+    expect(body).toContain(
+      "Access allowances only record decisions; they cannot release credentials.",
+    );
+  });
   test("keeps confirmation available independently of local vault controls", async () => {
     // Given: a phone owner needs to copy the pairing code after returning to the page.
     const body = await accessPage().text();

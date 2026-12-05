@@ -76,3 +76,11 @@ mise run dev:down
 ## Test execution and timings
 
 The required CI pyramid now runs browser, security canary and chaos cases as independent jobs, with Vaultwarden probes provisioned in the integration lane. The scheduled/manual E2E workflow remains additional qualification. `bun run test` executes the complete serial inventory; scoped `test:<layer>` commands and `.output/test-performance/` evidence expose every result above 100 ms. The load/soak job explicitly reports that its suite is not implemented.
+
+## Isolated hosted delivery qualification
+
+The trusted hosted profile has its small unit/browser suites beside their production packages, so installation, fake browser APIs, real page layouts/frames, pairing, consent, encrypted delivery and receipt/lifecycle failures can be repeated independently. Use the [command and evidence matrix](../../docs/architecture/testing-strategy.md#hosted-delivery-tests-run-the-smallest-relevant-slice-first) before running a full journey.
+
+`bun run test:docker-vault` runs the existing real-vault actor/driver qualification. `bun run test:docker-hosted` instead composes the actual owner page, local Worker/DO, metadata MCP and installable trusted receiver through their network channels, with real disposable Vaultwarden and Docker Chrome. Both require the preprovisioned immutable images and owned cleanup documented in [the Docker decision](../../docs/adr/0041-trusted-agent-browser-docker-qualification.md). Ordinary test runs may skip opt-in scenarios; a skip is no execution evidence, and the dedicated runner fails on missing prerequisites.
+
+These use scripted owner decisions and local website/upstream fixtures. Record deployed staging separately at the actual source/build/extension revision. Physical phone notification receipt, actual Grok installation and live public website authentication need their own observations. Input success, form submission and signed-in state are distinct. The trusted-browser profile does not satisfy protected native observation-isolation canaries, which remain required for that separate profile.

@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import manifest from "../../package.json";
-import { buildSite } from "./build.ts";
+import { buildSite, writeSite } from "./build.ts";
 import {
   CLI_COMMANDS,
   CLI_REASONS,
@@ -13,6 +16,56 @@ import {
   MCP_URL,
   SITE_ORIGIN,
 } from "./src/content.ts";
+
+test("staging setup offers the actual unpacked receiver while the default site stays unchanged", async () => {
+  // Given: the same exact source revision for public/default and explicit staging builds.
+  const sourceSha = "c".repeat(40);
+  // When: each environment renders its install guidance and downloadable payloads.
+  const production = await buildSite(sourceSha);
+  const staging = await buildSite(sourceSha, { staging: true });
+  // Then: only staging advertises the receiver and its actual three-tool flow.
+  expect(production.receiver).toBeUndefined();
+  expect(production.html).not.toContain("gbb-trusted-receiver.zip");
+  expect(staging.receiver?.zip.byteLength).toBeGreaterThan(0);
+  expect(staging.html).toContain("/downloads/gbb-trusted-receiver.zip");
+  expect(staging.html).toContain("/downloads/gbb-trusted-receiver.receipt.json");
+  for (const text of [
+    "chrome://extensions",
+    "Load unpacked",
+    "bitwarden_browser_pair",
+    "bitwarden_browser_fields",
+    "bitwarden_browser_fill",
+    "input_unknown",
+    "same idempotency_key",
+    "Confirm browser",
+    "Approve browser",
+  ]) {
+    expect(staging.html).toContain(text);
+    expect(staging.llms).toContain(text);
+  }
+  expect(staging.html).not.toContain("cannot put the login into a page");
+  expect(staging.html).not.toContain(
+    "Website autofill and persistent CLI access are not available in this build.",
+  );
+  expect(staging.script).toContain("bitwarden_browser_pair");
+  // And: writing a production build over staging output cannot leave a hidden staging download.
+  const directory = await mkdtemp(join(tmpdir(), "gbb-staging-install-"));
+  try {
+    await writeSite(staging, directory);
+    expect(await Bun.file(join(directory, "downloads/gbb-trusted-receiver.zip")).exists()).toBe(
+      true,
+    );
+    await writeSite(production, directory);
+    expect(await Bun.file(join(directory, "downloads/gbb-trusted-receiver.zip")).exists()).toBe(
+      false,
+    );
+    expect(
+      await Bun.file(join(directory, "downloads/gbb-trusted-receiver.receipt.json")).exists(),
+    ).toBe(false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 function ldGraph(html: string) {
   const script = /<script type="application\/ld\+json">(.*?)<\/script>/.exec(html);

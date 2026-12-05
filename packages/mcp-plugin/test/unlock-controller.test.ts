@@ -755,6 +755,19 @@ describe("the page unlock controller", () => {
     expect(matches.every((match) => match.hasPassword && !match.hasTotp)).toBe(true);
     expect(matches.every((match) => typeof match.id === "string")).toBe(true);
 
+    // And: actual delivery can narrow eligibility to exact origin and the requested roles.
+    const exact = await h.controller.findLogins("https://example.com", {
+      exactOrigin: true,
+      fields: ["password"],
+    });
+    expect(exact.length === 1 && exact[0]?.name === "Exact").toBe(true);
+    expect(
+      await h.controller.findLogins("https://example.com", {
+        exactOrigin: true,
+        fields: ["username"],
+      }),
+    ).toEqual([]);
+
     // And: an unknown site finds nothing, and a locked controller finds nothing
     expect(await h.controller.findLogins("https://unrelated.invalid/")).toEqual([]);
     h.controller.lock();

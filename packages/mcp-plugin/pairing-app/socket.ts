@@ -5,12 +5,19 @@
  */
 
 import {
+  HOSTED_CHANNEL,
+  type HostedOwnerFrame,
+  parseHostedOwnerFrame,
+} from "@salir/gbb-common/browser";
+
+import {
   type ActivityItemView,
   type ApprovalsView,
   approvalsView,
   type PendingRequestView,
 } from "./approvals.ts";
 import { clearConfirmation, restoreConfirmation, saveConfirmation } from "./confirmation.ts";
+import type { HostedOwnerPort } from "./hosted-owner.ts";
 import {
   formatCountdown,
   type SessionChallenge,
@@ -36,6 +43,7 @@ interface StateMessage {
   mode: string;
   /** The session's recent requests, newest first, each with exactly the allowed fields. */
   requests: unknown[];
+  hostedRequestIds?: string[];
 }
 
 const POLL_MS = 5000;
@@ -198,6 +206,7 @@ function storePolicy(policy: unknown): void {
 }
 
 export function startPairingPage(browser?: Window): {
+  hosted: HostedOwnerPort;
   notifyBitwardenUnlocked(label: string): void;
   notifyBitwardenLocked(): void;
   canConnect(): boolean;
@@ -319,6 +328,12 @@ export function startPairingPage(browser?: Window): {
 
   /** Listeners that follow the room's session state (the unlock area uses them). */
   const stateListeners = new Set<(state: SessionState) => void>();
+  const hostedMessages = new Set<(frame: HostedOwnerFrame) => void>();
+  const hostedConnections = new Set<(online: boolean) => void>();
+  const hostedFocusListeners = new Set<(id: string) => void>();
+  let announcedHostedRequests = new Set<string>();
+  let queuedHostedFocus: string | null = null;
+  let hiddenLegacyRequests = new Set<string>();
 
   function showStatus(text: string): void {
     if (elements.status) elements.status.textContent = text;
@@ -610,7 +625,11 @@ export function startPairingPage(browser?: Window): {
   function renderRequests(message: StateMessage, fresh = false): void {
     const view = approvalsView(message.policy, message.requests, Date.now());
     const bound = message.boundAt != null && message.state !== "revoked" && pendingReset === null;
-    const pending = bound ? view.pending : [];
+    const pending = bound
+      ? view.pending.filter(
+          (item) => !hiddenLegacyRequests.has(item.id) && !announcedHostedRequests.has(item.id),
+        )
+      : [];
     const ids = new Set(pending.map((item) => item.id));
     for (const id of requestRows.keys()) if (!ids.has(id)) requestRows.delete(id);
     const rows = pending.map(requestItem);
@@ -621,6 +640,16 @@ export function startPairingPage(browser?: Window): {
     if (elements.requests)
       elements.requests.hidden =
         !bound || (pending.length === 0 && !elements.requestFocusStatus?.textContent);
+    if (
+      requestedFocus !== null &&
+      (hiddenLegacyRequests.has(requestedFocus) || announcedHostedRequests.has(requestedFocus))
+    ) {
+      queuedHostedFocus = requestedFocus;
+      requestedFocus = null;
+      if (elements.requestFocusStatus) elements.requestFocusStatus.textContent = "";
+      for (const listener of hostedFocusListeners) listener(queuedHostedFocus);
+      if (hostedFocusListeners.size > 0) queuedHostedFocus = null;
+    }
     if (fresh && requestedFocus !== null) {
       const row = requestRows.get(requestedFocus)?.row;
       requestedFocus = null;
@@ -739,7 +768,27 @@ export function startPairingPage(browser?: Window): {
     } catch {
       return;
     }
+    if ((message as unknown as { channel?: unknown })?.channel === HOSTED_CHANNEL) {
+      try {
+        const frame = parseHostedOwnerFrame(message);
+        if (frame.accountRevision !== accountRevision || pendingReset !== null) return;
+        for (const listener of hostedMessages) listener(frame);
+      } catch {
+        /* Invalid hosted metadata never enters local consent or release authority. */
+      }
+      return;
+    }
     if (!message || message.type !== "state") return;
+    if (
+      message.hostedRequestIds !== undefined &&
+      (!Array.isArray(message.hostedRequestIds) ||
+        message.hostedRequestIds.length > 100 ||
+        message.hostedRequestIds.some(
+          (id) => typeof id !== "string" || !/^r\.[A-Za-z0-9_-]{22}$/.test(id),
+        ) ||
+        new Set(message.hostedRequestIds).size !== message.hostedRequestIds.length)
+    )
+      return;
     const revision = message.accountRevision ?? 0;
     if (!Number.isSafeInteger(revision) || revision < accountRevision) return;
     if (revision > accountRevision) {
@@ -747,6 +796,9 @@ export function startPairingPage(browser?: Window): {
       startBinding = false;
       pendingUnlock = null;
       localUnlocked = false;
+      hiddenLegacyRequests.clear();
+      announcedHostedRequests.clear();
+      queuedHostedFocus = null;
       clearCode(latestSnapshot !== null);
       pairingDeadline = null;
       if (pendingReset !== null && revision > pendingReset) pendingReset = null;
@@ -756,6 +808,8 @@ export function startPairingPage(browser?: Window): {
       finish(message);
       return;
     }
+    if (message.hostedRequestIds !== undefined)
+      announcedHostedRequests = new Set(message.hostedRequestIds);
     if (message.state === "active" || message.state === "suspended") pairingDeadline = null;
     else if (typeof message.pairingExpiresInMs === "number") {
       const duration = Number.isFinite(message.pairingExpiresInMs)
@@ -789,6 +843,7 @@ export function startPairingPage(browser?: Window): {
     current.onopen = () => {
       if (!live()) return;
       showStatus("Connected");
+      for (const listener of hostedConnections) listener(true);
       // Offer what this browser kept before the first poll, so a reload restores the
       // owner's allowance with its original expiry.
       const revisionAtConnect = accountRevision;
@@ -814,6 +869,7 @@ export function startPairingPage(browser?: Window): {
     current.onclose = () => {
       if (!live()) return;
       retired = true;
+      for (const listener of hostedConnections) listener(false);
       if (pollTimer !== null) host.clearTimeout(pollTimer);
       for (const listener of stateListeners) listener(lastState);
       showStatus(lastState === "revoked" ? "Disconnected" : "Reconnecting");
@@ -904,6 +960,7 @@ export function startPairingPage(browser?: Window): {
 
   function stop(): void {
     stopped = true;
+    for (const listener of hostedConnections) listener(false);
     if (pollTimer !== null) host.clearTimeout(pollTimer);
     if (retryTimer !== null) host.clearTimeout(retryTimer);
     if (clockTimer !== null) host.clearTimeout(clockTimer);
@@ -913,6 +970,33 @@ export function startPairingPage(browser?: Window): {
   connect();
 
   return {
+    hosted: {
+      copyFingerprint(text) {
+        if (!/^[a-f0-9]{64}$/.test(text)) return Promise.reject(new Error("CLIPBOARD_UNAVAILABLE"));
+        return host.copyToClipboard(text);
+      },
+      send(command) {
+        return pendingReset === null && send({ ...command, channel: HOSTED_CHANNEL });
+      },
+      onMessage(listener) {
+        hostedMessages.add(listener);
+      },
+      onConnection(listener) {
+        hostedConnections.add(listener);
+        listener(!stopped && socket?.readyState === 1);
+      },
+      onRequestFocus(listener) {
+        hostedFocusListeners.add(listener);
+        if (queuedHostedFocus !== null) {
+          listener(queuedHostedFocus);
+          queuedHostedFocus = null;
+        }
+      },
+      hideLegacyRequests(ids) {
+        hiddenLegacyRequests = new Set(ids.filter((id) => /^r\.[A-Za-z0-9_-]{22}$/.test(id)));
+        if (latestSnapshot) renderRequests(latestSnapshot);
+      },
+    },
     /**
      * Integration point for the Bitwarden unlock work: once that browser has unlocked the
      * vault, it calls this with a short display label. No page element is wired to it, so
@@ -962,6 +1046,14 @@ export function startPairingPage(browser?: Window): {
     },
     focusRequest(id: string): void {
       if (stopped || !/^r\.[A-Za-z0-9_-]{22}$/.test(id)) return;
+      if (hiddenLegacyRequests.has(id) || announcedHostedRequests.has(id)) {
+        if (elements.requestFocusStatus) elements.requestFocusStatus.textContent = "";
+        queuedHostedFocus = id;
+        for (const listener of hostedFocusListeners) listener(id);
+        if (hostedFocusListeners.size > 0) queuedHostedFocus = null;
+        send({ channel: HOSTED_CHANNEL, kind: "context" });
+        return;
+      }
       requestedFocus = id;
       if (elements.requestFocusStatus)
         elements.requestFocusStatus.textContent = "Refreshing this request…";

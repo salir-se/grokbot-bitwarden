@@ -537,6 +537,83 @@ test("the retained confirmation contains only its short-lived binding fields", (
   h.page.stop();
 });
 
+test("the private hosted port injects its envelope and refuses malformed or foreign-revision frames", () => {
+  // Given: a live page with its own immutable account revision.
+  const h = harness();
+  const states: boolean[] = [];
+  let frames = 0;
+  h.page.hosted.onConnection((value) => states.push(value));
+  h.page.hosted.onMessage(() => frames++);
+  h.socket().open();
+  h.socket().receive("active", 0);
+  // When: a private context is requested and owner frames cross the transport boundary.
+  h.page.hosted.send({ kind: "context", channel: "untrusted", accountRevision: 99 } as never);
+  const sent = h.socket().sent.at(-1) as unknown as {
+    channel: string;
+    kind: string;
+    accountRevision: number;
+  };
+  const context = {
+    channel: "gbb-hosted-v1",
+    kind: "context",
+    connection: "c.abcdefghijklmnopqrstuv",
+    accountRevision: 0,
+    receiver: null,
+    source: null,
+    requests: [],
+  };
+  for (const frame of [
+    context,
+    { ...context, accountRevision: 1 },
+    { ...context, connection: "invalid" },
+  ])
+    h.socket().onmessage?.({ data: JSON.stringify(frame) });
+  // Then: only validated matching metadata arrives and model-provided envelopes cannot replace the page's.
+  expect(
+    sent.channel === "gbb-hosted-v1" && sent.kind === "context" && sent.accountRevision === 0,
+  ).toBe(true);
+  expect(frames).toBe(1);
+  h.socket().close();
+  expect(states).toEqual([false, true, false]);
+  h.page.stop();
+});
+
+test("announced hosted requests hide decision-only rows and queue metadata-only notification focus", () => {
+  // Given: hosted metadata is announced before its private context arrives.
+  const h = harness();
+  h.socket().open();
+  const id = "r.abcdefghijklmnopqrstuv";
+  const request = {
+    id,
+    website: "https://example.com",
+    reason: "Continue task",
+    state: "pending",
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
+  };
+  h.socket().receive("suspended", 0, {
+    boundAt: "2026-12-05T00:00:00Z",
+    requests: [request],
+    hostedRequestIds: [id],
+  });
+  // When: the notification opens before the owner view subscribes to focus requests.
+  h.element("request-focus-status").textContent =
+    "This request was already handled or has expired.";
+  h.page.focusRequest(id);
+  const focused: string[] = [];
+  h.page.hosted.onRequestFocus((value) => focused.push(value));
+  // Then: focus is delegated once without exposing duplicate legacy Allow buttons or stale-result feedback.
+  expect(h.element("requests").hidden).toBe(true);
+  expect(h.element("request-list").children).toEqual([]);
+  expect(focused[0] === id).toBe(true);
+  expect(h.element("request-focus-status").textContent.includes("already handled")).toBe(false);
+  expect(h.socket().sent.some(({ type }) => type === "request.decide")).toBe(false);
+  // And: malformed hosted identities cannot advance this page's account revision.
+  h.socket().receive("active", 7, { hostedRequestIds: ["not-a-request"] });
+  expect(h.page.accountRevision()).toBe(0);
+  h.page.stop();
+});
+
 test.each([
   "not-json",
   JSON.stringify({
@@ -795,4 +872,17 @@ test("fractional browser timing retains the code without extending its cache dea
   // Then: the six digits survive, bounded conservatively by the original deadline.
   expect(restored?.code === "123456").toBe(true);
   expect(restored?.expiresInMs).toBe(118_999);
+});
+
+test("the private hosted port copies only a public browser fingerprint through the existing owner clipboard action", async () => {
+  // Given: the owner's admitted browser and its existing public-metadata copy action.
+  const h = harness();
+  // When: the hosted card copies a fingerprint or rejects non-fingerprint content.
+  await h.page.hosted.copyFingerprint!("a".repeat(64));
+  await expect(h.page.hosted.copyFingerprint!("private value")).rejects.toThrow(
+    "CLIPBOARD_UNAVAILABLE",
+  );
+  // Then: only the bounded public fingerprint reaches the clipboard.
+  expect(h.copied).toEqual(["a".repeat(64)]);
+  h.page.stop();
 });

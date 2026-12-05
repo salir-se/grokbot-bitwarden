@@ -10,8 +10,19 @@ import {
   mergeApprovalPolicies,
   stopAllowance,
 } from "@salir/gbb-common";
+import {
+  HOSTED_CHANNEL,
+  HOSTED_MAX_FRAME_BYTES,
+  HOSTED_RECEIVER_PATH,
+  type HostedDeliveryPort,
+  type HostedFillCommand,
+  isCanonicalUuid,
+  parseFieldSelection,
+  parseHostedOwnerCommand,
+} from "@salir/gbb-common/browser";
 import { renderSVG } from "uqr";
 
+import { HostedDeliveryHub } from "./hosted-delivery.ts";
 import { notificationAsset, resumePage } from "./notification-assets.ts";
 import { ACCESS_PAGE_HEADERS, accessPage, noticePage, pairingAsset } from "./pairing-page.ts";
 import {
@@ -96,6 +107,7 @@ export interface LoginRequestView {
 
 /** The room's own record adds exactly the two times the page's countdowns need. */
 interface LoginRequestRecord extends LoginRequestView {
+  readonly hosted?: true;
   /** Pending ages to expired in place; the other states are final. */
   state: LoginRequestState;
   readonly createdAt: number;
@@ -108,6 +120,7 @@ export type LoginRequestPortError =
 
 /** How Grok Bot's side of the binding reaches the room: confirm, read the state, and ask for a login. */
 export interface PairingSessionPort {
+  readonly hosted?: HostedDeliveryPort;
   confirm(input: { readonly connection: string; readonly code: string }): Promise<{
     readonly bound: boolean;
   }>;
@@ -224,6 +237,7 @@ export interface PairingRuntime {
 }
 
 export interface PairingRoomOptions {
+  readonly hosted?: boolean;
   readonly push?: PairingPushPort;
   readonly random?: (size: number) => Uint8Array;
   readonly now?: () => number;
@@ -393,7 +407,15 @@ function parseReason(value: unknown): string | null {
 function isLoginRequestRecord(value: unknown): value is LoginRequestRecord {
   if (!isRecord(value)) return false;
   const keys = Object.keys(value).sort();
-  const expected = ["createdAt", "expiresAt", "id", "reason", "state", "website"].sort();
+  const expected = [
+    "createdAt",
+    "expiresAt",
+    "id",
+    "reason",
+    "state",
+    "website",
+    ...(value.hosted === true ? ["hosted"] : []),
+  ].sort();
   if (keys.length !== expected.length || expected.some((key) => !keys.includes(key))) return false;
   return (
     typeof value.id === "string" &&
@@ -773,6 +795,7 @@ export class PairingRoom {
   readonly #now: () => number;
   readonly #webSocketPair: () => { 0: PairingSocket; 1: PairingSocket };
   readonly #push: PairingPushPort | null;
+  readonly #hosted: HostedDeliveryHub | null;
   /**
    * The code a page currently displays, kept only while this object is warm so the state
    * message can show it to the page's own sockets. Storage keeps only the hash.
@@ -785,6 +808,79 @@ export class PairingRoom {
     this.#now = options.now ?? Date.now;
     this.#webSocketPair = options.webSocketPair ?? (() => new WebSocketPair());
     this.#push = options.push ?? null;
+    this.#hosted = options.hosted
+      ? new HostedDeliveryHub(
+          runtime,
+          {
+            owner: (socket) => {
+              const id = this.#attachment(socket),
+                session = id ? this.#state.sessions[id] : undefined;
+              if (
+                !session ||
+                socket.readyState !== 1 ||
+                !this.#socketAdmitted(socket, session) ||
+                !this.#liveSession(id!, this.#now())
+              )
+                return null;
+              return {
+                connection: session.connectionHandle,
+                accountRevision: session.accountRevision ?? 0,
+                bound: this.#bound(session),
+                unlocked: this.#socketUnlocked(socket, session),
+              };
+            },
+            connection: (connection) => {
+              const session = this.#sessionOf(connection);
+              if (!session) return null;
+              const id = Object.keys(this.#state.sessions).find(
+                (id) => this.#state.sessions[id] === session,
+              );
+              if (!id || !this.#liveSession(id, this.#now())) return null;
+              return { accountRevision: session.accountRevision ?? 0, bound: this.#bound(session) };
+            },
+            owners: (connection) => {
+              const session = this.#sessionOf(connection);
+              if (!session) return [];
+              return this.#runtime
+                .sockets()
+                .filter(
+                  (socket) =>
+                    socket.readyState === 1 &&
+                    this.#attachment(socket) !== null &&
+                    this.#state.sessions[this.#attachment(socket)!] === session &&
+                    this.#socketAdmitted(socket, session),
+                );
+            },
+            createRequest: async (connection, website, reason) => {
+              const result = await this.#requestLogin(connection, website, reason, true);
+              if (!("request" in result)) return null;
+              const record = this.#sessionOf(connection)?.requests.find(
+                (record) => record.id === result.request.id,
+              );
+              return record ? { id: record.id, expires_at_ms: record.expiresAt } : null;
+            },
+            decideRequest: async (connection, id, decision) => {
+              const session = this.#sessionOf(connection),
+                record = session?.requests.find((record) => record.id === id);
+              if (
+                !session ||
+                !record ||
+                record.state !== "pending" ||
+                this.#now() >= record.expiresAt
+              )
+                return;
+              record.state = decision === "approve" ? "approved" : "denied";
+              await this.#save();
+              const sessionId = Object.keys(this.#state.sessions).find(
+                (id) => this.#state.sessions[id] === session,
+              );
+              if (sessionId) this.#broadcast(sessionId, this.#now());
+            },
+          },
+          this.#now,
+          this.#random,
+        )
+      : null;
   }
 
   /** Every request enforces terminal pairing expiry; growth and alarms also remove idle records. */
@@ -813,6 +909,78 @@ export class PairingRoom {
       return pairingAsset(path) ?? this.#notValid();
     }
 
+    if (path === HOSTED_RECEIVER_PATH) {
+      if (
+        !this.#hosted ||
+        request.method !== "GET" ||
+        request.headers.get("upgrade")?.toLowerCase() !== "websocket" ||
+        !/^chrome-extension:\/\/[a-p]{32}$/.test(request.headers.get("origin") ?? "")
+      )
+        return this.#notValid();
+      await this.#load();
+      const pair = this.#webSocketPair();
+      this.#hosted.openReceiver(pair[1]);
+      this.#runtime.accept(pair[1]);
+      await this.#armAlarm();
+      const init = { status: 101, webSocket: pair[0] };
+      return new Response(null, init);
+    }
+    if (path === "/pair/internal/hosted") {
+      if (
+        !this.#hosted ||
+        !request.headers.has(PAIRING_INTERNAL_HEADER) ||
+        request.method !== "POST"
+      )
+        return this.#notValid();
+      const body = await request.json().catch(() => null);
+      if (
+        !isRecord(body) ||
+        typeof body.connection !== "string" ||
+        !HANDLE_RE.test(body.connection)
+      )
+        return privateJson({ state: "unavailable" });
+      await this.#load();
+      if (body.action === "pair" && exactFields(body, ["action", "connection"])) {
+        const result = await this.#hosted.pair(body.connection);
+        await this.#armAlarm();
+        return privateJson(result);
+      }
+      if (
+        body.action === "fields" &&
+        exactFields(body, ["action", "connection", "website"]) &&
+        parseWebsite(body.website) === body.website
+      ) {
+        const result = await this.#hosted.fields(body.connection, body.website as string);
+        await this.#armAlarm();
+        return privateJson(result);
+      }
+      if (body.action === "fill") {
+        const { action, ...command } = body;
+        try {
+          const required = ["connection", "website", "mode", "idempotency_key"];
+          if (
+            !required.every((key) => Object.hasOwn(command, key)) ||
+            !Object.keys(command).every((key) =>
+              [...required, "reason", "selection"].includes(key),
+            ) ||
+            parseWebsite(command.website) !== command.website ||
+            typeof command.mode !== "string" ||
+            !["login", "username", "password", "totp"].includes(command.mode) ||
+            typeof command.idempotency_key !== "string" ||
+            !isCanonicalUuid(command.idempotency_key) ||
+            (command.reason !== undefined && parseReason(command.reason) === null)
+          )
+            throw Error();
+          if (command.selection !== undefined) parseFieldSelection(command.selection);
+          const result = await this.#hosted.fill(command as unknown as HostedFillCommand);
+          await this.#armAlarm();
+          return privateJson(result);
+        } catch {
+          return privateJson({ state: "unavailable" });
+        }
+      }
+      return this.#notValid();
+    }
     if (path === INTERNAL_CONFIRM || path === INTERNAL_STATUS) {
       if (!request.headers.has(PAIRING_INTERNAL_HEADER)) return this.#notValid();
       if (request.method !== "POST") return plainText(405, "Use POST.", { allow: "POST" });
@@ -903,6 +1071,35 @@ export class PairingRoom {
    * changes nothing, and messages a state does not allow change nothing either.
    */
   async webSocketMessage(socket: PairingSocket, message: string | ArrayBuffer): Promise<void> {
+    if (this.#hosted?.ownsSocket(socket)) {
+      await this.#load();
+      if (
+        typeof message !== "string" ||
+        new TextEncoder().encode(message).byteLength > HOSTED_MAX_FRAME_BYTES
+      ) {
+        socket.close(1008);
+        return;
+      }
+      try {
+        await this.#hosted.receiverMessage(socket, JSON.parse(message));
+      } catch {
+        socket.close(1008);
+        await this.#hosted.closed(socket);
+      }
+      await this.#armAlarm();
+      return;
+    }
+    if (this.#hosted && typeof message === "string" && message.includes(HOSTED_CHANNEL)) {
+      await this.#load();
+      try {
+        const parsed = parseHostedOwnerCommand(JSON.parse(message));
+        await this.#hosted.ownerMessage(socket, parsed);
+      } catch {
+        /* Untrusted private commands never reflect input. */
+      }
+      await this.#armAlarm();
+      return;
+    }
     const sessionId = this.#attachment(socket);
     if (sessionId === null || typeof message !== "string") return;
     let value: unknown;
@@ -1013,6 +1210,7 @@ export class PairingRoom {
         session.requests = [];
         session.notificationSubscriptions = [];
         session.notificationIntents = [];
+        await this.#hosted?.invalidate(session.connectionHandle);
         await this.#save();
         this.#broadcast(sessionId, this.#now());
         return;
@@ -1051,6 +1249,7 @@ export class PairingRoom {
         // decision is recorded as the owner's choice and nothing more.
         const changed = sweepRequests(session, now);
         const request = session.requests.find((candidate) => candidate.id === parsed.id);
+        if (request?.hosted) return;
         if (
           request &&
           request.state === "pending" &&
@@ -1073,6 +1272,7 @@ export class PairingRoom {
       }
       case "lock":
         this.#markUnlocked(socket, null);
+        await this.#hosted?.closed(socket);
         await this.#reconcileSources();
         return;
     }
@@ -1082,6 +1282,13 @@ export class PairingRoom {
    * A closed copy withdraws only its own source; passive copies cannot preserve access.
    */
   async webSocketClose(socket: PairingSocket): Promise<void> {
+    if (this.#hosted?.ownsSocket(socket)) {
+      await this.#load();
+      await this.#hosted.closed(socket);
+      await this.#armAlarm();
+      return;
+    }
+    await this.#hosted?.closed(socket);
     const sessionId = this.#attachment(socket);
     if (sessionId === null) return;
     await this.#load();
@@ -1106,6 +1313,7 @@ export class PairingRoom {
     await this.#expireDue();
     await this.#reconcileSources();
     if (cleanup) await this.#cleanup();
+    await this.#hosted?.sweep();
     return this.#state;
   }
 
@@ -1295,6 +1503,7 @@ export class PairingRoom {
     policy: unknown;
     mode: string;
     requests: Array<Record<string, unknown>>;
+    hostedRequestIds?: string[];
   } {
     const session = this.#state.sessions[sessionId];
     const state = session?.state ?? "opened";
@@ -1341,7 +1550,13 @@ export class PairingRoom {
           : null,
       policy: session?.policy ?? DEFAULT_APPROVAL_POLICY,
       mode: approvalModeOf(session?.policy ?? DEFAULT_APPROVAL_POLICY, now),
-      requests: session ? session.requests.map((record) => ({ ...record })) : [],
+      requests: session ? session.requests.map(({ hosted, ...record }) => record) : [],
+      ...(this.#hosted
+        ? {
+            hostedRequestIds:
+              session?.requests.filter((record) => record.hosted).map((record) => record.id) ?? [],
+          }
+        : {}),
     };
   }
 
@@ -1392,6 +1607,7 @@ export class PairingRoom {
     session.notificationSubscriptions = [];
     session.notificationIntents = [];
     this.#displayCodes.delete(sessionId);
+    await this.#hosted?.invalidate(session.connectionHandle);
     await this.#save();
 
     // The open copies learn the page is gone before their sockets close.
@@ -1691,6 +1907,7 @@ export class PairingRoom {
     connection: unknown,
     website: unknown,
     reason?: unknown,
+    hosted = false,
   ): Promise<
     | { request: LoginRequestView }
     | {
@@ -1726,12 +1943,13 @@ export class PairingRoom {
         !(
           session.state === "suspended" &&
           this.#bound(session) &&
-          this.#push &&
-          session.notificationSubscriptions.some(
-            (entry) =>
-              entry.accountRevision === (session.accountRevision ?? 0) &&
-              session.browserHashes.includes(entry.browserHash),
-          )
+          (hosted ||
+            (this.#push &&
+              session.notificationSubscriptions.some(
+                (entry) =>
+                  entry.accountRevision === (session.accountRevision ?? 0) &&
+                  session.browserHashes.includes(entry.browserHash),
+              )))
         ))
     ) {
       if (aged) await this.#save();
@@ -1752,7 +1970,11 @@ export class PairingRoom {
       id: `r.${token(this.#random)}`,
       website: origin,
       reason: cleanReason,
-      state: session.state === "suspended" || decision.promptOwner ? "pending" : "auto_approved",
+      state:
+        hosted || session.state === "suspended" || decision.promptOwner
+          ? "pending"
+          : "auto_approved",
+      ...(hosted ? { hosted: true as const } : {}),
       createdAt: now,
       expiresAt: now + REQUEST_TTL_MS,
     };
@@ -1963,7 +2185,8 @@ export class PairingRoom {
 
   async #armAlarm(): Promise<void> {
     const alarm = await this.#runtime.storage.getAlarm();
-    if (this.#isEmpty()) {
+    const hostedDeadline = await this.#hosted?.nextDeadline();
+    if (this.#isEmpty() && hostedDeadline == null) {
       if (alarm !== null) await this.#runtime.storage.deleteAlarm();
     } else {
       let next = this.#now() + IDLE_SESSION_TTL_MS;
@@ -1982,6 +2205,8 @@ export class PairingRoom {
         );
       for (const entry of Object.values(this.#state.windows))
         next = Math.min(next, entry.since + RATE_WINDOW_MS);
+      if (hostedDeadline !== undefined && hostedDeadline !== null)
+        next = Math.min(next, hostedDeadline);
       // Legacy deadlines may be zero; overdue alarms still need a positive epoch.
       next = Math.max(1, next);
       if (alarm !== next) await this.#runtime.storage.setAlarm(next);
@@ -2069,7 +2294,7 @@ declare const WebSocketPair: { new (): { 0: PairingSocket; 1: PairingSocket } };
 export class PairingSessionDurableObject {
   readonly #room: PairingRoom;
 
-  constructor(context: PairingObjectContext, env?: PushEnv) {
+  constructor(context: PairingObjectContext, env?: PushEnv & { readonly APP_ENV?: string }) {
     const push = createPushPort(env ?? {});
     this.#room = new PairingRoom(
       {
@@ -2080,7 +2305,11 @@ export class PairingSessionDurableObject {
           ? { waitUntil: (task: Promise<unknown>) => context.waitUntil!(task) }
           : {}),
       },
-      { webSocketPair: () => new WebSocketPair(), ...(push ? { push } : {}) },
+      {
+        hosted: env?.APP_ENV === "staging",
+        webSocketPair: () => new WebSocketPair(),
+        ...(push ? { push } : {}),
+      },
     );
   }
 

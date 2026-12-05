@@ -1,0 +1,271 @@
+import {
+  HOSTED_FIELD_MASKS,
+  type HostedDeliveryPort,
+  type HostedFillCommand,
+  isCanonicalUuid,
+  normalizeHttpsOrigin,
+  parseFieldDiscovery,
+  parseFieldSelection,
+  parseHostedFillOutcome,
+} from "@salir/gbb-common/browser";
+
+import type { McpToolCallResult, McpToolDefinition } from "./tools.ts";
+
+export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> & {
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+})[] = [
+  {
+    name: "bitwarden_browser_pair",
+    title: "Pair the Chrome receiver",
+    description:
+      "Creates a 120-second single-use invitation for our Chrome extension. Paste it into the receiver popup. Compare the full public fingerprint with the owner's phone page, then confirm in both places. No credentials or cryptographic session keys are returned.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connection"],
+      properties: {
+        connection: {
+          type: "string",
+          pattern: "^c\\.[0-9a-z]{22}$",
+          maxLength: 24,
+          description: "Paired connection handle from bitwarden_pairing_guide.",
+        },
+      },
+    },
+  },
+  {
+    name: "bitwarden_browser_fields",
+    title: "Discover browser field handles",
+    description:
+      "Reads safe field metadata from the paired receiver's active HTTPS page. Returns opaque discovery/frame/field handles, kinds and role hints only, never values, labels or selectors. Same-origin nested frames and open shadow roots are supported; unsupported targets refuse. Handles last 30 seconds. The owner trusts your browser runtime; this is not protected observation isolation.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connection", "website"],
+      properties: {
+        connection: {
+          type: "string",
+          pattern: "^c\\.[0-9a-z]{22}$",
+          maxLength: 24,
+          description: "Paired connection handle from bitwarden_pairing_guide.",
+        },
+        website: {
+          type: "string",
+          maxLength: 2048,
+          description:
+            "Exact HTTPS destination origin without path, credentials, query or fragment.",
+        },
+      },
+    },
+  },
+  {
+    name: "bitwarden_browser_fill",
+    title: "Request approved browser input",
+    description:
+      "First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. Poll with the SAME idempotency_key. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Each actual fill requires fresh local owner consent; legacy decision allowances are insufficient.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connection", "website", "mode", "idempotency_key"],
+      properties: {
+        connection: {
+          type: "string",
+          pattern: "^c\\.[0-9a-z]{22}$",
+          maxLength: 24,
+          description: "Paired connection handle from bitwarden_pairing_guide.",
+        },
+        website: {
+          type: "string",
+          maxLength: 2048,
+          description:
+            "Exact HTTPS destination origin without path, credentials, query or fragment.",
+        },
+        mode: {
+          type: "string",
+          enum: ["login", "username", "password", "totp"],
+        },
+        idempotency_key: {
+          type: "string",
+          maxLength: 36,
+        },
+        reason: {
+          type: "string",
+          maxLength: 200,
+        },
+        selection: {
+          type: "object",
+          additionalProperties: false,
+          required: ["discovery_id", "frame_handle", "fields"],
+          properties: {
+            discovery_id: {
+              type: "string",
+              maxLength: 36,
+            },
+            frame_handle: {
+              type: "string",
+              maxLength: 36,
+            },
+            fields: {
+              type: "array",
+              minItems: 1,
+              maxItems: 3,
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["field_handle", "role"],
+                properties: {
+                  field_handle: {
+                    type: "string",
+                    maxLength: 36,
+                  },
+                  role: {
+                    type: "string",
+                    enum: ["username", "password", "totp"],
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+];
+export function isHostedTool(name: string): boolean {
+  return HOSTED_MCP_TOOLS.some((tool) => tool.name === name);
+}
+function reply(data: unknown, isError = false): McpToolCallResult {
+  return {
+    ...(isError ? { isError: true } : {}),
+    structuredContent: data as Record<string, unknown>,
+    content: [{ type: "text", text: JSON.stringify(data) }],
+  };
+}
+function failure(code: string) {
+  return reply({ ok: false, error: { code, isSafeToRetry: false } }, true);
+}
+function exact(value: Record<string, unknown>, required: string[], optional: string[] = []) {
+  return (
+    required.every((key) => Object.hasOwn(value, key)) &&
+    Object.keys(value).every((key) => required.includes(key) || optional.includes(key))
+  );
+}
+export async function executeHostedTool(
+  name: string,
+  args: Readonly<Record<string, unknown>>,
+  port: HostedDeliveryPort | null | undefined,
+): Promise<McpToolCallResult> {
+  if (!isHostedTool(name)) return failure("HOSTED_UNAVAILABLE");
+  const fill = name === "bitwarden_browser_fill",
+    fields = name === "bitwarden_browser_fields";
+  const needed = fill
+    ? ["connection", "website", "mode", "idempotency_key"]
+    : fields
+      ? ["connection", "website"]
+      : ["connection"];
+  const site = typeof args.website === "string" ? normalizeHttpsOrigin(args.website) : null;
+  if (
+    !exact(args, needed, fill ? ["reason", "selection"] : []) ||
+    typeof args.connection !== "string" ||
+    !/^c\.[0-9a-z]{22}$/.test(args.connection) ||
+    ((fill || fields) && (!site?.ok || site.origin !== args.website))
+  )
+    return failure("INVALID_ARGUMENT");
+  let command: HostedFillCommand | undefined;
+  if (fill) {
+    if (
+      typeof args.mode !== "string" ||
+      !Object.hasOwn(HOSTED_FIELD_MASKS, args.mode) ||
+      !isCanonicalUuid(args.idempotency_key) ||
+      (args.reason !== undefined &&
+        (typeof args.reason !== "string" ||
+          args.reason.length > 200 ||
+          /[\u0000-\u001f]/.test(args.reason)))
+    )
+      return failure("INVALID_ARGUMENT");
+    try {
+      command = {
+        connection: args.connection,
+        website: site!.ok ? site!.origin : "",
+        mode: args.mode as HostedFillCommand["mode"],
+        idempotency_key: args.idempotency_key as string,
+        ...(typeof args.reason === "string" ? { reason: args.reason } : {}),
+        ...(args.selection !== undefined ? { selection: parseFieldSelection(args.selection) } : {}),
+      };
+    } catch {
+      return failure("INVALID_ARGUMENT");
+    }
+  }
+  if (!port) return failure("HOSTED_UNAVAILABLE");
+  try {
+    if (command) return reply(parseHostedFillOutcome(await port.fill(command)));
+    if (fields) {
+      const raw = (await port.fields(args.connection, args.website as string)) as unknown as Record<
+        string,
+        unknown
+      >;
+      if (raw?.state === "unavailable" && exact(raw, ["state"]))
+        return reply({ state: "unavailable" });
+      if (
+        !raw ||
+        raw.state !== "ready" ||
+        !exact(raw, ["state", "candidates"]) ||
+        !Array.isArray(raw.candidates) ||
+        raw.candidates.length > 32
+      )
+        throw Error();
+      const candidates = raw.candidates.map(parseFieldDiscovery);
+      if (
+        candidates.some((entry) => entry.top_origin !== args.website) ||
+        candidates.reduce((n, entry) => n + entry.frames[0]!.fields.length, 0) > 64
+      )
+        throw Error();
+      return reply({ state: "ready", candidates });
+    }
+    const raw = (await port.pair(args.connection)) as unknown as Record<string, unknown>;
+    if (raw?.state === "unavailable" && exact(raw, ["state"]))
+      return reply({ state: "unavailable" });
+    if (
+      raw?.state === "waiting_browser" &&
+      exact(raw, ["state", "invitation", "expires_at_ms"]) &&
+      typeof raw.invitation === "string" &&
+      new RegExp("^e\\." + args.connection.slice(2) + "\\.[0-9a-z]{22}$").test(raw.invitation) &&
+      Number.isSafeInteger(raw.expires_at_ms) &&
+      Number(raw.expires_at_ms) > 0
+    )
+      return reply({
+        state: raw.state,
+        invitation: raw.invitation,
+        expires_at_ms: raw.expires_at_ms,
+      });
+    if (
+      raw &&
+      (raw.state === "paired" || raw.state === "waiting_confirmation") &&
+      exact(raw, ["state", "fingerprint"]) &&
+      typeof raw.fingerprint === "string" &&
+      /^[a-f0-9]{64}$/.test(raw.fingerprint)
+    )
+      return reply({ state: raw.state, fingerprint: raw.fingerprint });
+    throw Error();
+  } catch {
+    return failure("HOSTED_RESPONSE_REFUSED");
+  }
+}

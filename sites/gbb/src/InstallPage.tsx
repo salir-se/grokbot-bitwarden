@@ -10,8 +10,15 @@ import {
   FAQ,
   GROK_CONNECTOR,
   MCP_URL,
+  RECEIVER_RECEIPT_PATH,
+  RECEIVER_ZIP_PATH,
   SITE_ORIGIN,
+  STAGING_FAQ,
+  STAGING_GROK_CONNECTOR,
 } from "./content.ts";
+
+declare const GBB_SITE_STAGING: boolean | undefined;
+const STAGING = typeof GBB_SITE_STAGING !== "undefined" && GBB_SITE_STAGING;
 
 function CopyBlock({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState(false);
@@ -39,7 +46,12 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
   );
 }
 
-export function InstallPage({ buildLabel = BUILD_LABEL }: { buildLabel?: string } = {}) {
+export function InstallPage({
+  buildLabel = BUILD_LABEL,
+  staging = STAGING,
+}: { buildLabel?: string; staging?: boolean } = {}) {
+  const prompt = staging ? STAGING_GROK_CONNECTOR : GROK_CONNECTOR;
+  const questions = staging ? STAGING_FAQ : FAQ;
   return (
     <>
       <a className="skip-link" href="#grok-bot">
@@ -141,7 +153,18 @@ export function InstallPage({ buildLabel = BUILD_LABEL }: { buildLabel?: string 
               chat.
             </p>
           </div>
-          <CopyBlock label="Copy setup prompt" text={GROK_CONNECTOR} />
+          {staging && (
+            <p className="small-note">
+              Staging receiver:{" "}
+              <a href={RECEIVER_ZIP_PATH} download>
+                Download the unpacked extension ZIP
+              </a>
+              {" · "}
+              <a href={RECEIVER_RECEIPT_PATH}>Source and SHA-256 receipt</a>. Extract it, then use
+              Chrome&apos;s Load unpacked control; downloading alone does not install it.
+            </p>
+          )}
+          <CopyBlock label="Copy setup prompt" text={prompt} />
         </section>
         <section id="cli" className="setup-section">
           <div className="section-intro">
@@ -180,7 +203,7 @@ export function InstallPage({ buildLabel = BUILD_LABEL }: { buildLabel?: string 
             unfinished before you connect a vault.
           </p>
           <dl>
-            {FAQ.map((item) => (
+            {questions.map((item) => (
               <div key={item.question}>
                 <dt>{item.question}</dt>
                 <dd>{item.answer}</dd>

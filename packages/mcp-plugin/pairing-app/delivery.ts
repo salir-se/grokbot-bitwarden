@@ -2,6 +2,7 @@ import {
   type ExtensionFillBinding,
   extensionReceiverFingerprint,
   type ExtensionReceiverOffer,
+  isCanonicalUuid,
   metadataBytes,
   normalizeHttpsOrigin,
   parseExtensionFillBinding,
@@ -22,6 +23,7 @@ interface ApprovedItem {
   readonly itemId: string;
   readonly fields: number;
   readonly expiresAt: number;
+  readonly operationId?: string;
 }
 
 /**
@@ -95,12 +97,17 @@ export class OwnerDeliverySession {
       item.fields < 1 ||
       item.fields > 7 ||
       !Number.isSafeInteger(item.expiresAt) ||
+      (item.operationId !== undefined && !isCanonicalUuid(item.operationId)) ||
       item.expiresAt <= this.now() ||
       item.expiresAt - this.now() > 180_000 ||
       !item.itemId
     )
       throw new Error("RELEASE_REFUSED");
     this.#approved.set(requestId, { ...item });
+  }
+
+  cancel(requestId: string): void {
+    if (this.#approved.delete(requestId)) this.#consumed.add(requestId);
   }
 
   revoke(): void {
@@ -135,7 +142,8 @@ export class OwnerDeliverySession {
         this.#consumed.has(binding.request_id) ||
         binding.receiver_epoch !== receiver.receiver_epoch ||
         binding.target.origin !== item.website ||
-        binding.fields !== item.fields
+        binding.fields !== item.fields ||
+        (item.operationId !== undefined && binding.operation_id !== item.operationId)
       )
         throw new Error("RELEASE_REFUSED");
       this.#approved.delete(binding.request_id);

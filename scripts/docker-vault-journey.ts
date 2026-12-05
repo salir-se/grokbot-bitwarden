@@ -97,6 +97,7 @@ function defaultRuntime(): DockerVaultJourneyRuntime {
 /** Dedicated local qualification only; never reads vault logs, mounts host vault state or pulls images. */
 export async function runDockerVaultJourney(
   runtime: DockerVaultJourneyRuntime = defaultRuntime(),
+  hosted = false,
 ): Promise<number> {
   const owner = crypto.randomUUID().replaceAll("-", "");
   const name = "gbb-vault-journey-" + owner;
@@ -225,13 +226,18 @@ export async function runDockerVaultJourney(
     ensureCurrent();
     chrome = await runtime.chrome();
     ensureCurrent();
-    child = runtime.test(DOCKER_VAULT_JOURNEY_TEST, {
-      ...testEnvironment(process.env),
-      ...chrome.env,
-      E2E_VAULTWARDEN_URL: origin,
-      GBB_DOCKER_VAULT_JOURNEY: "1",
-      WRANGLER_SEND_METRICS: "false",
-    });
+    child = runtime.test(
+      hosted
+        ? "packages/browser-receiver/test/hosted-journey.outcome.test.ts"
+        : DOCKER_VAULT_JOURNEY_TEST,
+      {
+        ...testEnvironment(process.env),
+        ...chrome.env,
+        E2E_VAULTWARDEN_URL: origin,
+        GBB_DOCKER_VAULT_JOURNEY: "1",
+        WRANGLER_SEND_METRICS: "false",
+      },
+    );
     result = await waiting(child.exited);
   } catch {
     failure = controller.signal.aborted ? stopped() : new Error("Docker vault journey unavailable");
@@ -253,8 +259,9 @@ export async function runDockerVaultJourney(
 
 if (import.meta.main) {
   try {
-    if (process.argv.length !== 2) throw new Error("Docker vault journey unavailable");
-    process.exitCode = await runDockerVaultJourney();
+    if (process.argv.length !== 2 && !(process.argv.length === 3 && process.argv[2] === "--hosted"))
+      throw new Error("Docker vault journey unavailable");
+    process.exitCode = await runDockerVaultJourney(undefined, process.argv[2] === "--hosted");
   } catch (error) {
     const messages = new Set([
       "Docker vault journey unavailable",

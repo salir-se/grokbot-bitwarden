@@ -18,3 +18,17 @@
 | **Canary Secret** | Synthetic per-run test password (`CNRY-<random>`) and TOTP seed used in `T-SEC-01` to prove zero leakage across tool results, logs, DB, metrics, and transcripts. | Production credential (never used in tests) | [`09-test-plan.md`](../spec/09-test-plan.md) |
 
 The default owner-side **vault source** is now our open access page; a local CLI is optional persistent availability. It decrypts its own vault and seals only one freshly approved item to the **destination receiver**. The source and receiver are separate roles. The existing grant/TTL/context/secret-output rules remain binding, and [the primary design](../architecture/browser-session-access.md) adds source-generation/live-lease expiry. Two-sided setup confirmation is not a Grant or a fresh per-release decision. A proposed browser UserClient/approval surface is not an implemented official Bitwarden app integration.
+
+## Hosted selected-item delivery
+
+| Term | Canonical meaning | Nearest confusing alternative |
+| --- | --- | --- |
+| **Hosted fill intent** | An opaque `request_id` and operation UUID with exact website, role mask and original deadline, lasting at most 180 seconds while the human decides. | A native Grant or an already approved credential release |
+| **Prepared delivery binding** | Final operation metadata binding source generation, receiver epoch, request, exact role mask and actual browser tab/frame/document/origin for at most five seconds. | Human-decision timeout or reusable field selector |
+| **Opaque field handle** | Short-lived reference to a locally discovered DOM object that the receiver can invalidate when its document/form/type/action changes. | CSS selector, input value, label, vault item ID or automatic field choice |
+| **Public receiver pin** | Full receiver-offer fingerprint remembered locally per connection and account revision. | Private recipient key, vault key or credential-release permission |
+| **Owner signing generation** | One transient `OwnerDeliverySession` key and consent state tied to the current unlocked page generation. | Persisted vault/session authority or another page's source |
+| **Hosted `filled` receipt** | Requested field input completed and only fixed outcome/role metadata returned. | Form submission or successful website authentication |
+| **Hosted `input_unknown`** | Input may have occurred but acknowledgement is not conclusive; check the browser before retrying. | Safe automatic replay or confirmed refusal before input |
+
+These terms are governed by [the staging hosted decision](../adr/0042-staging-hosted-owner-extension-transport.md) and [the typed protocol](../../packages/common/src/hosted-delivery.ts). A pairing invitation is short-lived receiver-enrollment metadata, not permission to release an item. Raw local item IDs and matching names stay in the owner browser; TOTP seeds cross only inside signed recipient ciphertext and become codes in the receiver.

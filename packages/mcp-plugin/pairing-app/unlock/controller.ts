@@ -113,7 +113,13 @@ export interface UnlockController {
   /** Wipes every key and item this page holds and forgets the account. */
   lock(): UnlockStatus;
   /** Matches the owner's vault items against a website; nothing is sent anywhere. */
-  findLogins(website: string): Promise<MatchedLogin[]>;
+  findLogins(
+    website: string,
+    options?: {
+      readonly exactOrigin?: boolean;
+      readonly fields?: readonly ("username" | "password" | "totp")[];
+    },
+  ): Promise<MatchedLogin[]>;
   /** Source-only release: the caller separately verifies owner approval and receiver enrollment. */
   sealLoginForReceiver(input: {
     readonly website: string;
@@ -682,7 +688,7 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
       });
     },
 
-    async findLogins(website: string): Promise<MatchedLogin[]> {
+    async findLogins(website, options): Promise<MatchedLogin[]> {
       const active = session;
       const expected = generation;
       if (!active || typeof website !== "string" || website.trim().length === 0) return [];
@@ -692,9 +698,16 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
           const fields = await decryptCipherFields(cipher, active.unlock.userKey);
           if (expected !== generation || session !== active) return [];
           const matched = fields.uris.some(
-            (uri) => isExactOriginMatch(website, uri) || isSameRegistrableDomain(website, uri),
+            (uri) =>
+              isExactOriginMatch(website, uri) ||
+              (!options?.exactOrigin && isSameRegistrableDomain(website, uri)),
           );
-          if (matched) {
+          const eligible =
+            !options?.fields ||
+            options.fields.every(
+              (role) => typeof fields[role] === "string" && fields[role]!.length > 0,
+            );
+          if (matched && eligible) {
             matches.push({
               id:
                 typeof (cipher as Record<string, unknown>).id === "string"

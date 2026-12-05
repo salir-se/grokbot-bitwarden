@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { COFFEE_BUTTON_STYLE } from "../../packages/mcp-plugin/src/coffee-button.ts";
@@ -8,6 +8,7 @@ import {
   pageFontCss,
 } from "../../packages/mcp-plugin/src/page-fonts.ts";
 import { buildLabel } from "../../packages/mcp-plugin/src/public-build.ts";
+import { packageReceiver } from "./package-receiver.ts";
 import {
   CLI_COMMANDS,
   CLI_REASONS,
@@ -17,7 +18,12 @@ import {
   MCP_URL,
   PAGE_DESCRIPTION,
   PAGE_TITLE,
+  RECEIVER_RECEIPT_PATH,
+  RECEIVER_ZIP_PATH,
   SITE_ORIGIN,
+  STAGING_FAQ,
+  STAGING_GROK_CONNECTOR,
+  STAGING_PAGE_DESCRIPTION,
 } from "./src/content.ts";
 import { renderPage } from "./src/render.tsx";
 
@@ -29,7 +35,8 @@ function jsonForHtml(value: unknown) {
   return JSON.stringify(value).replaceAll("<", "\\u003c");
 }
 
-function structuredData() {
+function structuredData(staging = false) {
+  const description = staging ? STAGING_PAGE_DESCRIPTION : PAGE_DESCRIPTION;
   return {
     "@context": "https://schema.org",
     "@graph": [
@@ -38,7 +45,7 @@ function structuredData() {
         "@id": `${SITE_ORIGIN}/#webpage`,
         url: `${SITE_ORIGIN}/`,
         name: PAGE_TITLE,
-        description: PAGE_DESCRIPTION,
+        description,
         inLanguage: "en",
         isPartOf: { "@type": "WebSite", name: "Grokbot Bitwarden", url: `${SITE_ORIGIN}/` },
       },
@@ -46,12 +53,12 @@ function structuredData() {
         "@type": "HowTo",
         "@id": `${SITE_ORIGIN}/#install`,
         name: "Install the Grokbot Bitwarden companion in Grok Bot",
-        description: PAGE_DESCRIPTION,
+        description,
         step: [
           {
             "@type": "HowToStep",
             name: "Paste the setup prompt into Grok Bot",
-            text: GROK_CONNECTOR,
+            text: staging ? STAGING_GROK_CONNECTOR : GROK_CONNECTOR,
           },
           {
             "@type": "HowToStep",
@@ -63,7 +70,7 @@ function structuredData() {
       {
         "@type": "FAQPage",
         "@id": `${SITE_ORIGIN}/#faq`,
-        mainEntity: FAQ.map((item) => ({
+        mainEntity: (staging ? STAGING_FAQ : FAQ).map((item) => ({
           "@type": "Question",
           name: item.question,
           acceptedAnswer: { "@type": "Answer", text: item.answer },
@@ -75,14 +82,14 @@ function structuredData() {
         applicationCategory: "DeveloperApplication",
         operatingSystem: "Cross-platform",
         url: `${SITE_ORIGIN}/`,
-        description: PAGE_DESCRIPTION,
+        description,
         offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       },
     ],
   };
 }
 
-export function llmsText() {
+export function llmsText(staging = false) {
   return `# Grokbot Bitwarden
 
 > Public install page: ${SITE_ORIGIN}/
@@ -90,7 +97,7 @@ export function llmsText() {
 
 ## Install in Grok Bot
 
-${GROK_CONNECTOR}
+${staging ? STAGING_GROK_CONNECTOR : GROK_CONNECTOR}
 
 Server URL: ${MCP_URL}
 
@@ -110,7 +117,7 @@ The command does not unlock Bitwarden. The persistent local CLI is not available
 
 ## Facts
 
-${FAQ.map((item) => `Q: ${item.question}\nA: ${item.answer}`).join("\n\n")}
+${(staging ? STAGING_FAQ : FAQ).map((item) => `Q: ${item.question}\nA: ${item.answer}`).join("\n\n")}
 `;
 }
 
@@ -135,7 +142,7 @@ export function sitemapText() {
 `;
 }
 
-export async function buildSite(sourceSha?: string) {
+export async function buildSite(sourceSha?: string, options: { staging?: boolean } = {}) {
   const revision =
     sourceSha ??
     Bun.spawnSync(["git", "rev-parse", "HEAD"], {
@@ -146,38 +153,42 @@ export async function buildSite(sourceSha?: string) {
     })
       .stdout.toString()
       .trim();
-  if (revision !== "" && !/^[0-9a-f]{40}$/.test(revision))
+  if ((revision !== "" || options.staging) && !/^[0-9a-f]{40}$/.test(revision))
     throw new Error("INVALID_BUILD_REVISION");
-  const rendered = renderPage(buildLabel(revision));
+  const rendered = renderPage(buildLabel(revision), options.staging);
   const built = await Bun.build({
     entrypoints: [join(rootDir, "src/main.tsx")],
     target: "browser",
     minify: true,
     format: "esm",
-    define: { GBB_BUILD_SHA: JSON.stringify(revision) },
+    define: {
+      GBB_BUILD_SHA: JSON.stringify(revision),
+      GBB_SITE_STAGING: JSON.stringify(options.staging === true),
+    },
   });
   if (!built.success) throw new Error("install site bundle failed");
   const script = await built.outputs[0]!.text();
+  const description = options.staging ? STAGING_PAGE_DESCRIPTION : PAGE_DESCRIPTION;
   const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${PAGE_TITLE}</title>
-  <meta name="description" content="${PAGE_DESCRIPTION}">
+  <meta name="description" content="${description}">
   <link rel="canonical" href="${SITE_ORIGIN}/">
   <meta name="robots" content="index,follow,max-image-preview:large">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Grokbot Bitwarden">
   <meta property="og:url" content="${SITE_ORIGIN}/">
   <meta property="og:title" content="${PAGE_TITLE}">
-  <meta property="og:description" content="${PAGE_DESCRIPTION}">
+  <meta property="og:description" content="${description}">
   <meta property="og:locale" content="en">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="${PAGE_TITLE}">
-  <meta name="twitter:description" content="${PAGE_DESCRIPTION}">
+  <meta name="twitter:description" content="${description}">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Facts for answer engines">
-  <script type="application/ld+json">${jsonForHtml(structuredData())}</script>
+  <script type="application/ld+json">${jsonForHtml(structuredData(options.staging))}</script>
   <style>${pageFontCss("/fonts")}
 ${css}
 ${COFFEE_BUTTON_STYLE}</style>
@@ -191,9 +202,10 @@ ${COFFEE_BUTTON_STYLE}</style>
   return {
     html,
     script,
-    llms: llmsText(),
+    llms: llmsText(options.staging),
     robots: robotsText(),
     sitemap: sitemapText(),
+    ...(options.staging ? { receiver: await packageReceiver(revision, SITE_ORIGIN) } : {}),
   };
 }
 
@@ -212,10 +224,20 @@ export async function writeSite(
   await writeFile(join(outDir, "llms.txt"), pages.llms);
   await writeFile(join(outDir, "robots.txt"), pages.robots);
   await writeFile(join(outDir, "sitemap.xml"), pages.sitemap);
+  if (pages.receiver) {
+    await mkdir(join(outDir, "downloads"), { recursive: true });
+    await writeFile(join(outDir, RECEIVER_ZIP_PATH.slice(1)), pages.receiver.zip);
+    await writeFile(join(outDir, RECEIVER_RECEIPT_PATH.slice(1)), pages.receiver.receipt);
+  } else {
+    await rm(join(outDir, RECEIVER_ZIP_PATH.slice(1)), { force: true });
+    await rm(join(outDir, RECEIVER_RECEIPT_PATH.slice(1)), { force: true });
+  }
   return outDir;
 }
 
 if (import.meta.main) {
-  const outDir = await writeSite();
+  const outDir = await writeSite(
+    await buildSite(undefined, { staging: process.env.APP_ENV === "staging" }),
+  );
   console.log(`install site built: ${outDir}`);
 }

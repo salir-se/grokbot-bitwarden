@@ -6,7 +6,9 @@ Add the Worker's HTTPS `/mcp` URL (or install the thin package in `plugins/grok-
 
 ## Responsibilities
 
-The separate, unactivated extension access-coordination capability adds `bitwarden_fill_request` only for authenticated callers with `companion:fill:request` and a privately provided `extensionFillPort`. Its owner/conversation/agent/browser context comes from authentication, never tool arguments. Input contains only connection/request handles, exact HTTPS origin, field mode and an idempotency UUID. Output is strictly bounded input state and field roles; provider extras are rejected. The default Worker has no host adapter and does not advertise this tool. `ExtensionFillCoordinator` requires enrolled source/receiver ports and an independently supplied atomic durable journal. `OwnerDeliverySession` supplies page-local fingerprint confirmation and single-use selected-item release but is not yet wired to the deployed UI/transport. The source controller now fences every asynchronous unlock generation and offers selected-field HPKE sealing without exposing plaintext. [Implementation status and remaining integration](../../docs/plan/extension-delivery-implementation.md).
+The independent protected extension port retains its authenticated `companion:fill:request` scope, trusted owner/conversation/agent/browser context and separately provided `extensionFillPort`. Its native broker and observation/cleanup qualification remain required; the hosted staging profile below does not fabricate that authority.
+
+The staging trusted-browser profile is active only when `APP_ENV=staging`. It adds `bitwarden_browser_pair`, `bitwarden_browser_fields` and `bitwarden_browser_fill`, backed by strict hosted contracts and the room-owned Hub. The live owner page verifies the public receiver fingerprint, retains only that public pin per connection/revision, matches an exact-origin login locally and requires a fresh Allow fill for every encrypted release. The transient source signing generation is accepted separately and is revoked on local lock, source/transport loss or reset. Only signed recipient ciphertext reaches the extension; MCP returns bounded pairing/discovery/outcome metadata. Existing approval records and allowances never authorize credentials. The hosted control plane and agent browser/runtime are trusted; this does not establish protected DOM isolation or production Grok identity. See [the staging decision](../../docs/adr/0042-staging-hosted-owner-extension-transport.md) and [implementation checkpoint](../../docs/plan/extension-delivery-implementation.md).
 
 1. **Strictly Non-Secret Companion Scope**: Provides Bitwarden onboarding guidance, binding confirmation, diagnostic log scrubbing, and optional OAuth-authenticated owner metadata projections. Never receives, stores, or returns plaintext passwords, TOTP seeds, notes, raw Bitwarden `credentialId` values, or `BW_SESSION` keys (`SEC-1`, `SEC-5`, `GCI-06`).
 2. **Track 1 / Track 2 Authority Boundary (`GCI-05`)**: Native zero-plaintext browser autofill belongs exclusively to Track 1 (`packages/fill-executor`). `RequestBitwardenLogins`, `FillCredential`, `RequestBitwardenSaveLogin`, `SearchBitwardenItems`, `RequestBitwardenConnect`, `SetBitwardenPreference`, and any native/CDP/Shell/pairing/PSK tool calls are explicitly refused with `NATIVE_OPERATION_FORBIDDEN` (`isError: true`, `isSafeToRetry: false`).
@@ -52,6 +54,10 @@ The separate, unactivated extension access-coordination capability adds `bitward
 8. **`bitwarden_owned_connection_status`** (authenticated, `companion:status:read`): Aggregate live/stale/unknown owner connection projection from `MetadataPort`.
 9. **`bitwarden_metadata_diagnostics`** (authenticated + server `trustedContext`, `companion:status:read`): Non-secret request delivery/approval/submission diagnostics with `idempotency_key` support.
 10. **`bitwarden_cancel_metadata_wait`** (authenticated + server `trustedContext`, `companion:wait:cancel`): Cancels only the companion's metadata wait/subscription without retracting native effects.
+
+### Staging browser tools
+
+When `APP_ENV=staging`, `bitwarden_browser_pair` requests the short-lived receiver invitation/dual confirmation, `bitwarden_browser_fields` returns opaque current field metadata, and `bitwarden_browser_fill` creates or advances an operation using explicit field selections. These are connection-scoped staging capabilities, not production Grok account-identity proof. Pairing invitations are not vault-unlock tokens or permission to release an item. Every actual release still needs the owner page's fresh Allow fill. Results contain bounded status/roles or discovery metadata only; bounded terminal history preserves `input_unknown` without replay.
 
 ## Architecture Overview (C4 Component View)
 
@@ -171,3 +177,20 @@ Token HTTP 400 is interpreted as the supported sign-in protocol, including authe
 Notification configuration is `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` and `WEB_PUSH_SUBJECT`. Keep the private operator key in SOPS/Cloudflare secrets and outside generated bundles/diagnostics; see [environment and secrets](../../docs/architecture/environment-and-secrets.md). Only validated Apple push subdomains and Google FCM endpoint paths are selected; Mozilla/Edge are not qualified. Provider acceptance is not device receipt or approval. iPhone requires Home Screen installation and user permission. Resume uses admitted cookies because Safari 17.2 copies cookies on installation but not other local storage ([WebKit](https://webkit.org/blog/14787/webkit-features-in-safari-17-2/)). There is no automatic permission request, background vault unlock or service-worker fetch/cache interception. Staging E2E is authorized, while actual provider and physical-phone evidence must still be recorded.
 
 Page source liveness is reconciled from current-revision unlocked socket attachments, distinct from passive admitted views. Passive lock/close cannot suspend another source; losing the last source suspends even with other views open. Hibernation retains legitimate live markers, missing/stale markers fail closed, and status is a snapshot rather than a reservation for later requests.
+
+## Staging hosted owner/receiver path
+
+```mermaid
+flowchart LR
+  A["MCP caller"] -->|"Opaque pair, field and fill requests"| H["Worker and room-owned HostedDeliveryHub"]
+  H -->|"Bounded metadata only"| A
+  H -->|"Public receiver identity and intent"| O["Owner page and local vault controller"]
+  O -->|"Fresh local consent; signed HPKE ciphertext"| H
+  H -->|"Signed HPKE ciphertext"| E["Trusted hosted Chrome receiver"]
+```
+
+The private owner `page.hosted` port is excluded from `__gbbPairingPage`. Fingerprint approval may happen while locked; source creation and Allow fill require current local unlock. Local item IDs/names never enter hosted commands or MCP output, and multiple eligible items require numeric local choice. The final binding commits the approved operation/request/origin/roles and current source/receiver. Notification focus uses announced hosted request IDs to avoid duplicate decision-only controls and never authorizes input.
+
+Run `bun test packages/mcp-plugin/test/hosted-owner.test.ts packages/mcp-plugin/test/owner-delivery.test.ts packages/mcp-plugin/test/hosted-delivery.test.ts packages/mcp-plugin/test/pairing-hosted-bridge.test.ts packages/mcp-plugin/test/hosted-tools.test.ts` for isolated owner/Hub/MCP seams. Run `bun run test:docker-hosted` for the opt-in composed network journey. The [test matrix](../../docs/architecture/testing-strategy.md#hosted-delivery-tests-run-the-smallest-relevant-slice-first) identifies real versus fixture components and the separate staging/physical-device acceptance steps. Neither component tests nor a local network run alone qualify deployed Grok, physical phone push, live public websites, passkeys, self-hosted product routing or USB key removal.
+
+To qualify the actual deployed transport, set `GBB_HOSTED_SERVICE_URL=https://gbb.salir.one` and the exact `GBB_VERIFY_SHA`, then run `bun run test:docker-hosted`. The runner checks deployed ZIP/receipt identity and uses a browser-local adapter to real disposable Vaultwarden. This is separate from Bitwarden Cloud, physical-phone push and actual Grok installation evidence.

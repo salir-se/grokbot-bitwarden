@@ -125,6 +125,25 @@ test("only an explicitly approved selected item is sealed for the independently 
   f.source.revoke();
 });
 
+test("a hosted approval cannot be moved to another operation", async () => {
+  // Given: the owner's selected item was approved for one operation only.
+  const f = await fixture();
+  f.source.approve(REQUEST, {
+    website: "https://example.com",
+    itemId: "source-only-id",
+    fields: 2,
+    expiresAt: NOW + 60_000,
+    operationId: f.binding.operation_id,
+  });
+  // When: another operation attempts to consume that choice.
+  await expect(
+    f.source.release({ ...f.binding, operation_id: crypto.randomUUID() }),
+  ).rejects.toThrow("RELEASE_REFUSED");
+  // Then: no vault release has run.
+  expect(f.effects()).toBe(0);
+  f.source.revoke();
+});
+
 test("approval is scoped to its exact connection, destination and field roles", async () => {
   // Given: one owner approval for one password field at one website.
   for (const change of [
@@ -191,4 +210,23 @@ test("concurrent requests, lost responses and source lock cannot reuse an approv
   });
   locked.before(() => locked.source.revoke());
   await expect(locked.source.release(locked.binding)).rejects.toThrow("RELEASE_REFUSED");
+});
+
+test("cancelled consent releases its slot while permanently refusing the same request", async () => {
+  // Given: one locally approved selected item.
+  const f = await fixture();
+  const item = {
+    website: "https://example.com",
+    itemId: "source-only-id",
+    fields: 2,
+    expiresAt: NOW + 1000,
+  };
+  f.source.approve(REQUEST, item);
+  // When: the owner denies or the transport finishes that unused approval.
+  f.source.cancel(REQUEST);
+  // Then: the old request cannot regain consent or cause vault encryption.
+  expect(() => f.source.approve(REQUEST, item)).toThrow("RELEASE_REFUSED");
+  await expect(f.source.release(f.binding)).rejects.toThrow("RELEASE_REFUSED");
+  expect(f.effects()).toBe(0);
+  f.source.revoke();
 });

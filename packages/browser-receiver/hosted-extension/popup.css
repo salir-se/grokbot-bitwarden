@@ -190,3 +190,20 @@ a {
     scroll-behavior: auto;
   }
 }
+input {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid #c9d5e8;
+  border-radius: 6px;
+  padding: 11px;
+  background: #f8faff;
+  color: #233d65;
+  font:
+    12px ui-monospace,
+    monospace;
+}
+#connect,
+#confirm {
+  background: #175ddc;
+  color: #fff;
+}

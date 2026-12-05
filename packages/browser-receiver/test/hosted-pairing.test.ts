@@ -128,7 +128,7 @@ test("only this extension's own popup can read or reset its public enrollment of
   expect(first).toEqual(second);
   expect(first.ok).toBe(true);
   expect(first.fingerprint).toMatch(/^[a-f0-9]{64}$/);
-  expect(first.fill).toEqual({ state: "unavailable", reason: "PROTECTED_BROWSER_UNAVAILABLE" });
+  expect(first.fill).toEqual({ state: "unavailable", reason: "BROWSER_NOT_PAIRED" });
   expect(refused).toEqual([null, null, null, null]);
   expect(JSON.stringify(first)).not.toContain("privateKey");
   expect(await send({ ...message, kind: "bind", source_signing_key: "caller-key" })).toEqual({

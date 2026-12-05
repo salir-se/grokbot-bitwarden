@@ -1,3 +1,4 @@
+import type { HostedDeliveryPort } from "@salir/gbb-common/browser";
 /**
  * @salir/gbb-mcp-plugin
  * Track 2 Public Streamable HTTP MCP Companion hosted on Cloudflare Workers (ADR-013, ADR-028).
@@ -261,7 +262,32 @@ function pairingSessionPort(env?: McpPluginEnv): PairingSessionPort | null {
     if (!response.ok) return null;
     return (await response.json().catch(() => null)) as Record<string, unknown> | null;
   };
+  const hosted: HostedDeliveryPort | undefined =
+    env?.APP_ENV === "staging"
+      ? {
+          async pair(connection) {
+            return (await command("/pair/internal/hosted", {
+              action: "pair",
+              connection,
+            })) as unknown as Awaited<ReturnType<HostedDeliveryPort["pair"]>>;
+          },
+          async fields(connection, website) {
+            return (await command("/pair/internal/hosted", {
+              action: "fields",
+              connection,
+              website,
+            })) as unknown as Awaited<ReturnType<HostedDeliveryPort["fields"]>>;
+          },
+          async fill(input) {
+            return (await command("/pair/internal/hosted", {
+              action: "fill",
+              ...input,
+            })) as unknown as Awaited<ReturnType<HostedDeliveryPort["fill"]>>;
+          },
+        }
+      : undefined;
   return {
+    ...(hosted ? { hosted } : {}),
     async confirm({ connection, code }) {
       const payload = await command("/pair/internal/confirm", { connection, code });
       return { bound: payload?.bound === true };

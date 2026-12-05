@@ -5,6 +5,8 @@ export const MCP_URL = "https://gbb.salir.one/mcp";
 export const PAGE_TITLE = "Install Grokbot Bitwarden in Grok Bot";
 export const PAGE_DESCRIPTION =
   "Copy a setup prompt into Grok Bot, connect the companion and control approvals on your own access page. Read how browser-local unlock works, what you must trust and why the planned local CLI may suit longer tasks. Website autofill and persistent CLI access are not available in this build.";
+export const STAGING_PAGE_DESCRIPTION =
+  "Install the staging Chrome receiver, confirm its fingerprint on both devices, and approve encrypted login, password or TOTP input from your own Bitwarden access page. The agent browser runtime is trusted; website passkeys and persistent CLI access remain unavailable.";
 
 export const GROK_CONNECTOR = `Set up Grokbot Bitwarden for me.
 
@@ -24,6 +26,26 @@ Then choose Add plugin. If you cannot change those settings yourself, explain th
 5. Check the actual available tools before offering to use a login. This build records Approve or Deny decisions only; it does not fill a login into a website. Do not claim that approval means I am signed in, and do not install a full-vault password-manager extension in your browser as a workaround.
 
 The companion has secretHandling none: it never receives your master password, a vault key, or a vault item, and does not read a Bitwarden vault.`;
+
+export const RECEIVER_ZIP_PATH = "/downloads/gbb-trusted-receiver.zip";
+export const RECEIVER_RECEIPT_PATH = "/downloads/gbb-trusted-receiver.receipt.json";
+export const STAGING_GROK_CONNECTOR = `Set up the staging Grokbot Bitwarden connector and its Chrome receiver for me.
+
+1. Configure the connector yourself using Connect apps → Add a custom connector: Name Grokbot Bitwarden; Type Remote HTTPS; Server URL ${MCP_URL}; Authentication leave empty; then Add plugin. Check the actual tool catalog for bitwarden_browser_pair, bitwarden_browser_fields and bitwarden_browser_fill before claiming this flow is available.
+
+2. Download ${SITE_ORIGIN}${RECEIVER_ZIP_PATH} and ${SITE_ORIGIN}${RECEIVER_RECEIPT_PATH}. Check the ZIP SHA-256 against zip_sha256 in the receipt and retain its source_sha. Extract the ZIP into a dedicated folder. In your Chrome browser, open chrome://extensions, enable Developer mode, choose Load unpacked and select the extracted folder containing manifest.json. This is our receiver, not the full-vault Bitwarden extension. A ZIP download alone does not install it. If Chrome blocks this step, report the exact installation step that needs help.
+
+3. Perform a Bitwarden check-in and show me its fresh QR code or access link. I open it on my phone outside your browser and unlock Bitwarden there. Never open my vault in your browser or ask me to paste a master password, vault key, API key, password or TOTP seed into chat. Confirm the connection with the six-digit code from my access page. Do not repeat the long-term access-page address in chat.
+
+4. Call bitwarden_browser_pair with that connection handle. Enter the returned browser invitation in the receiver popup. Compare the complete fingerprint displayed there with my phone. Ask me to press Approve browser on my access page; press Confirm browser in your extension only after we have compared all fingerprint groups. Both confirmations are required.
+
+5. Navigate to the actual HTTPS login page and call bitwarden_browser_fields. Select only the returned temporary opaque field handles and appropriate username, password or totp roles. This release supports unambiguous supported inputs, open shadow roots and visible same-origin frames; cross-origin frames and website passkeys are unavailable.
+
+6. To use a login, first call bitwarden_browser_fill WITHOUT selection, with the destination origin, appropriate mode and a fresh UUID idempotency_key. Ask me to choose and approve one Bitwarden login on my phone. Poll with the same idempotency_key. When ready, refresh bitwarden_browser_fields, choose the new handles and call bitwarden_browser_fill again with selection and the same idempotency_key. Use login for username+password together, or username, password or totp for an individual step. Each actual release needs fresh local approval; decision-only allowances do not authorize a secret release.
+
+7. Credentials are encrypted directly to the receiver and inserted by the extension. Never read, print, extract or repeat credential values into chat or tool arguments. Filled means input only: submit through ordinary browser controls and verify sign-in separately. Never automatically repeat input_unknown with a new key. For needs_fields, refresh field discovery; for a locked source, ask me to reopen/unlock my access page. Receiver restart, reset or lost connection requires a fresh browser invitation and fingerprint confirmation.
+
+I trust the agent browser runtime and destination website with filled values. Our MCP replies contain only status and field metadata; this profile does not hide DOM values from that trusted runtime. The master password and vault keys remain on my device.`;
 
 export const CLI_COMMANDS = "bunx @salir/grokbot-bitwarden-cli";
 export const CLI_STDOUT = "grokbot-bitwarden-cli 0.1.0";
@@ -110,3 +132,19 @@ export const FAQ = [
       "Not in this build. The five local-mode benefits above describe the intended design. The current command only prints its version. A future local source must still be online, unlocked and authorized; it cannot grant permanent or unrestricted vault access.",
   },
 ] as const;
+
+export const STAGING_FAQ = FAQ.map((item) => {
+  if (item.question === "Does this Grok Bot connector read a Bitwarden vault?")
+    return {
+      ...item,
+      answer:
+        "The MCP connector does not read your vault or return credentials. Your own access page decrypts the selected login and encrypts the approved fields to the paired Chrome receiver. Each actual release requires local owner approval. Legacy decision-only allowances do not release secrets.",
+    };
+  if (item.question === "Can Grok Bot sign me in to a website?")
+    return {
+      ...item,
+      answer:
+        "Staging supports approved username, password and TOTP input through our unpacked Chrome receiver after confirmation on both devices. Filled does not mean signed in; Grok Bot must submit and verify separately. The browser runtime and destination website can read filled fields, so you explicitly trust them. Cross-origin frames and website passkeys are unavailable.",
+    };
+  return item;
+});

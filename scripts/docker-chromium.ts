@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -120,13 +120,19 @@ export async function bridgeDockerChromium(
 
 /** One owner per test subprocess. Stop in finally, including failed test commands. */
 export async function createDockerChromiumRunner(
-  options: { docker?: string; command?: DockerCommand } = {},
+  options: { docker?: string; command?: DockerCommand; workspace?: string } = {},
 ) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "gbb-docker-chromium-")));
+  if (options.workspace) {
+    if (!isAbsolute(options.workspace)) throw unavailable();
+    await mkdir(options.workspace, { recursive: true, mode: 0o700 });
+  }
+  const root = await realpath(
+    options.workspace ?? (await mkdtemp(join(tmpdir(), "gbb-docker-chromium-"))),
+  );
   const docker = options.docker ?? Bun.which("docker");
   const owner = crypto.randomUUID().replaceAll("-", "");
   const command: DockerCommand = options.command ?? ((args) => runDockerCommand(docker!, args));
-  const wrapper = join(root, "chromium");
+  const wrapper = join(root, options.workspace ? `chromium-${owner}` : "chromium");
   let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> =>
     (stopping ??= (async () => {
@@ -156,7 +162,8 @@ export async function createDockerChromiumRunner(
       } catch {
         throw new Error("Docker Chrome cleanup failed");
       } finally {
-        await rm(root, { recursive: true, force: true });
+        if (options.workspace) await rm(wrapper, { force: true });
+        else await rm(root, { recursive: true, force: true });
       }
     })());
   try {
@@ -179,7 +186,8 @@ export async function createDockerChromiumRunner(
     return { root, env: { CHROMIUM_BIN: wrapper, TMPDIR: root }, stop };
   } catch {
     // Preparation has not launched any container; remove only its newly created scratch.
-    await rm(root, { recursive: true, force: true });
+    if (options.workspace) await rm(wrapper, { force: true });
+    else await rm(root, { recursive: true, force: true });
     throw unavailable();
   }
 }

@@ -125,7 +125,7 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
     // Then: the loaded receiver exports no private facade and does not claim fill authority.
     expect(first.ok).toBe(true);
     expect(first.fingerprint).toMatch(/^[a-f0-9]{64}$/);
-    expect(first.fill).toEqual({ state: "unavailable", reason: "PROTECTED_BROWSER_UNAVAILABLE" });
+    expect(first.fill).toEqual({ state: "unavailable", reason: "BROWSER_NOT_PAIRED" });
     expect(globals.result.value).toEqual({
       node: "undefined",
       buffer: "undefined",

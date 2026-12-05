@@ -7,7 +7,7 @@ import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
 
 import { buildHostedReceiver } from "../build-hosted.ts";
 
-test("the installable enrollment artifact has no secret-bearing public bridge or unqualified browser powers", async () => {
+test("the trusted hosted artifact exposes only its scoped browser and private transport capabilities", async () => {
   // Given: a clean destination for the hosted receiver's extension files.
   const scratch = await mkdtemp(join(tmpdir(), "gbb-hosted-artifact-"));
   try {
@@ -20,21 +20,25 @@ test("the installable enrollment artifact has no secret-bearing public bridge or
     expect(manifest.manifest_version).toBe(3);
     expect(manifest.background).toEqual({ service_worker: "background.js", type: "module" });
     expect(manifest.action.default_popup).toBe("popup.html");
-    expect(manifest.permissions).toBeUndefined();
-    expect(manifest.host_permissions).toBeUndefined();
-    expect(manifest.content_scripts).toBeUndefined();
+    expect(manifest.permissions).toEqual(["tabs", "webNavigation"]);
+    expect(manifest.host_permissions).toEqual(["https://*/*"]);
+    expect(manifest.minimum_chrome_version).toBe("116");
+    expect(manifest.content_scripts).toEqual([
+      { matches: ["https://*/*"], js: ["content.js"], all_frames: true, run_at: "document_idle" },
+    ]);
     expect(manifest.externally_connectable).toBeUndefined();
     expect(manifest.web_accessible_resources).toBeUndefined();
     expect(manifest.content_security_policy.extension_pages).toContain("script-src 'self'");
-    expect(manifest.content_security_policy.extension_pages).toContain("connect-src 'none'");
+    expect(manifest.content_security_policy.extension_pages).toContain("wss://gbb.salir.one");
 
     // And: the receipt covers every shipped byte and truthfully declares the unqualified fill boundary.
-    expect(receipt.profile).toBe("hosted-receiver-enrollment-v1");
-    expect(receipt.credential_fill_available).toBe(false);
+    expect(receipt.profile).toBe("trusted-hosted-receiver-v1");
+    expect(receipt.credential_fill_available).toBe(true);
     expect(Object.keys(receipt.resources).sort()).toEqual([
       "LICENSE",
       "THIRD_PARTY_NOTICES.txt",
       "background.js",
+      "content.js",
       "manifest.json",
       "popup.css",
       "popup.html",
@@ -54,7 +58,9 @@ test("the installable enrollment artifact has no secret-bearing public bridge or
     const popup = await Bun.file(join(directory, "popup.html")).text();
     expect(popup).toContain('id="enrollment-offer"');
     expect(popup).toContain('aria-live="polite"');
-    expect(popup).toContain("Protected fill unavailable");
+    expect(popup).toContain('id="invitation"');
+    expect(popup).toContain('id="confirm"');
+    expect(popup).toContain("browser and the website");
     const worker = await Bun.file(join(directory, "background.js")).text();
     expect(worker).not.toContain("__gbbReceiverProof");
     expect(worker).not.toMatch(/localStorage|sessionStorage|indexedDB|chrome\.storage/);

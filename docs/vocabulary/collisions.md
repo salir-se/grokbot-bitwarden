@@ -18,3 +18,14 @@ Quick lookup for overloaded or easily confused terms across `grokbot-bitwarden`.
 | **env** | (1) Runtime location (`local`, `ci`); (2) Target resource profile (`local`, `staging`, `production`) | **`APP_ENV`** vs. **`CONFIG_PROFILE`** | [infra-and-testing.md](./infra-and-testing.md) |
 
 **CDP control is not credential transport:** the host controller may use private CDP for trusted metadata/extension-worker operations; credential values and password typing stay in the restricted receiver. An opaque host Grant is not a host credential cache. See the [extension profile](../spec/13-extension-autofill-profile.md).
+
+## Hosted profile distinctions
+
+| Overloaded wording | Use instead | Boundary |
+| --- | --- | --- |
+| **approved** | **Decision record approved** or **fresh local Allow fill** | A stored/server decision or active allowance cannot authorize hosted credential encryption. |
+| **paired** | **Receiver fingerprint confirmed** or **current source accepted** | Remembering public receiver identity does not retain vault keys, signing authority or per-fill consent. |
+| **secure / protected fill** | **Trusted-browser hosted input** or **protected native receiver input** | The hosted profile trusts the agent runtime/destination DOM; the native profile retains independent observation controls. |
+| **E2E passed** | **Component**, **actor Docker**, **hosted Docker**, **deployed staging**, or **physical phone/Grok** evidence | Every report names what really ran and which backends/identities/gestures were fixtures. |
+
+The [staging hosted decision](../adr/0042-staging-hosted-owner-extension-transport.md) owns these refinements. They do not rename native wire handles or relax the protected profile.

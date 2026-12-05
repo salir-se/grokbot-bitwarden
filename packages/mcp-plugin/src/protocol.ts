@@ -6,6 +6,7 @@ import {
   EXTENSION_FILL_SCOPE,
   EXTENSION_FILL_TOOL,
 } from "./extension-fill.ts";
+import { executeHostedTool, HOSTED_MCP_TOOLS, isHostedTool } from "./hosted-tools.ts";
 import type { IdempotencyStore, McpPluginEnv } from "./metadata-port.ts";
 import type { PairingAttemptView, PairingSessionPort } from "./pairing-room.ts";
 import {
@@ -260,6 +261,14 @@ async function handleToolsCall(
 
   const connectCardActive = rawArgs.connectCardActive === true;
 
+  if (isHostedTool(params.name)) {
+    return buildResultResponse(
+      id,
+      await executeHostedTool(params.name, rawArgs, options.pairingSession?.hosted),
+      false,
+    );
+  }
+
   if (params.name === EXTENSION_FILL_TOOL.name) {
     return buildResultResponse(
       id,
@@ -385,7 +394,10 @@ async function handleToolsCall(
     params.name === "bitwarden_pairing_guide" && options.createPairingAttempt
       ? await options.createPairingAttempt()
       : null;
-  const outcome = executeToolCall(params.name, rawArgs, pairingAttempt ? { pairingAttempt } : {});
+  const outcome = executeToolCall(params.name, rawArgs, {
+    ...(pairingAttempt ? { pairingAttempt } : {}),
+    ...(options.pairingSession?.hosted ? { hostedFillAvailable: true } : {}),
+  });
 
   if (!outcome.ok) {
     const errorBody: JsonRpcErrorBody =
@@ -605,7 +617,9 @@ export async function handleMcpPostRequest(
             name: MCP_SERVER_NAME,
             version: MCP_SERVER_VERSION,
           },
-          instructions: MCP_INITIALIZE_INSTRUCTIONS,
+          instructions: options.pairingSession?.hosted
+            ? "Bitwarden companion with the trusted Chrome receiver. Use browser_pair, compare the receiver fingerprint with the owner, browser_fields, then browser_fill. Each actual fill requires the owner to choose and approve a login on their access page. Credential values travel encrypted to the extension and never return in these tools. The browser runtime and destination page are trusted. Filled does not mean signed in."
+            : MCP_INITIALIZE_INSTRUCTIONS,
         },
         false,
       );
@@ -618,15 +632,17 @@ export async function handleMcpPostRequest(
       return buildResultResponse(
         id,
         {
-          tools:
-            authContext !== null
+          tools: [
+            ...(authContext !== null
               ? [
                   ...MCP_TOOLS,
                   ...(env?.extensionFillPort && authContext.scopes.has(EXTENSION_FILL_SCOPE)
                     ? [EXTENSION_FILL_TOOL]
                     : []),
                 ]
-              : PUBLIC_MCP_TOOLS,
+              : PUBLIC_MCP_TOOLS),
+            ...(options.pairingSession?.hosted ? HOSTED_MCP_TOOLS : []),
+          ],
         },
         false,
       );

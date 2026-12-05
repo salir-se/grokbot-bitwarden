@@ -158,6 +158,17 @@ button:disabled { opacity: .6; cursor: wait; }
 #request-list button { min-height: 3rem; min-width: 7rem; font-size: 1rem; border-radius: .5rem; }
 #notification-button { min-height: 3rem; font-size: 1rem; border-radius: .5rem; }
 #notification-status:empty { display: none; }
+#receiver-fingerprint { display: block; padding: 1rem; border: 1px solid var(--line); border-radius: .5rem; color: #0c3276; background: var(--tint); font-family: ui-monospace, monospace; font-size: .9rem; line-height: 1.8; overflow-wrap: anywhere; user-select: text; }
+#receiver-pairing button, #hosted-fill-list button { min-height: 3rem; margin: .7rem .4rem 0 0; border-radius: .5rem; font-size: 1rem; }
+#hosted-fill-list { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 1rem; }
+#hosted-fill-list li { border-top: 1px solid var(--line); padding-top: 1rem; overflow-wrap: anywhere; }
+#hosted-fill-list h3 { margin: 0 0 .65rem; font-size: 1.2rem; }
+#hosted-fill-list p { margin-bottom: .65rem; }
+#hosted-fill-list label { display: grid; gap: .4rem; }
+#hosted-fill-list select { max-width: 100%; min-height: 3rem; padding: .5rem; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: .5rem; }
+#hosted-fill-list .secondary, #receiver-copy { border-color: var(--line); background: var(--surface); color: var(--ink); }
+#receiver-pairing { margin-top: 1rem; }
+#receiver-pairing summary { color: var(--ink); font-size: 1rem; font-weight: 600; }
 #approvals fieldset { display: grid; gap: .65rem; margin: 1.3rem 0 0; border: 0; padding: 0; }
 #approvals legend { margin-bottom: .7rem; color: var(--muted); font-size: .75rem; }
 #approvals label { display: flex; align-items: center; gap: .65rem; min-height: 3rem; border: 1px solid var(--line); border-radius: .5rem; padding: .7rem .85rem; font-size: .95rem; cursor: pointer; }
@@ -288,6 +299,7 @@ export function accessPage(): Response {
 <header class="access-heading"><div><p class="eyebrow">You decide what happens next</p><h1>Access page</h1><p class="intro-copy">Control Grok Bot's access to your vault.</p><p id="pairing-window" class="pairing-window" role="timer" aria-live="off" hidden>Finish pairing within <strong id="pairing-countdown"></strong></p></div><div class="page-status"><span>Page connection</span><p id="connection" role="status">Connecting</p></div><svg class="access-illustration" viewBox="0 0 160 110" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="47" height="87" rx="9"/><path d="M25 21h15M25 84h15"/><rect x="70" y="30" width="80" height="59" rx="7"/><path d="M70 46h80M100 89v11m-14 0h29M56 59h14"/><rect x="96" y="58" width="27" height="20" rx="3"/><path d="M102 58v-5a8 8 0 0 1 15 0v5"/></svg></header>
 <p id="page-ended" class="terminal-notice" role="alert" hidden></p>
 <div class="control-stack">
+<section id="hosted-owner" aria-labelledby="hosted-owner-heading" hidden><p class="section-step">Encrypted browser connection</p><h2 id="hosted-owner-heading" tabindex="-1">Browser fills</h2><p>Every credential fill needs a fresh Allow fill on this device. Access allowances only record decisions; they cannot release credentials.</p><p id="hosted-owner-status" role="status" aria-live="polite"></p><ul id="hosted-fill-list"></ul><details id="receiver-pairing" open><summary>Verify the browser extension</summary><p>Compare the entire fingerprint below with the one shown by your browser extension before approving it.</p><code id="receiver-fingerprint"></code><button id="receiver-copy" type="button">Copy fingerprint</button><button id="receiver-approve" type="button">Approve this browser</button></details></section>
 <section id="requests" aria-labelledby="requests-heading" hidden><p class="section-step">Grok Bot is waiting</p><h2 id="requests-heading" tabindex="-1">Needs your decision</h2><p>Review the website and reason before you decide.</p><p id="request-focus-status" role="status" aria-live="polite"></p><ul id="request-list"></ul><p class="empty-note">No requests waiting. New requests will appear here.</p></section>
 <section id="unlock">
 <section id="challenge" aria-labelledby="confirmation-heading" hidden><p class="section-step">One last step</p><h2 id="confirmation-heading">Finish connecting Grok Bot</h2><p>Copy this code and paste it into Grok Bot.</p><p><span id="challenge-code" aria-label="Confirmation code"></span></p><p class="confirmation-expiry">Code expires in <strong id="challenge-countdown"></strong></p><button id="copy-confirmation-code" type="button" aria-label="Copy confirmation code" disabled>Copy code</button><p id="confirmation-status" role="status" aria-live="polite"></p><button id="renew" type="button" hidden>Show a new code</button></section>

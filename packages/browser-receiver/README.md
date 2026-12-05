@@ -2,9 +2,9 @@
 
 ## Hosted enrollment artifact and protected input components
 
-Run `bun run build:hosted-extension` from the repository root to build the separate installable artifact under `.output/hosted-extension/`. Its action popup shows a transient public recipient offer and the full epoch-bound fingerprint, supports reset, and truthfully reports protected filling unavailable. It has no host/network/storage permissions or public bind/fill ingress. Only the exact same-extension action popup may request its public offer. Worker restart generates a fresh key and epoch. This is separate from the older public npm scaffold described below and does not change it.
+Run `bun run build:hosted-extension` from the repository root to build the separate `trusted-hosted-receiver-v1` artifact under `.output/hosted-extension/`. The staging install page explicitly opts into publishing its ZIP and resource-hash receipt; default site packaging stays separate. The MV3 artifact uses `tabs`, `webNavigation` and HTTPS content scripts for actual browser identity and field targeting, plus a fixed-origin hosted WebSocket. Its own popup and the owner page must confirm the same full epoch-bound fingerprint. It has no externally connectable or web-accessible command facade. Worker restart, reset or transport/revision fencing creates fresh recipient identity; source closure alone can preserve public pairing. Resource/ZIP hashes identify bytes and are not signed attestation or proof of marketplace/Grok installation.
 
-`ExtensionFillReceiver` consumes owner-signed sealed fields, generates TOTP locally with the existing RFC implementation, and requires a privately supplied `ProtectedFillBroker` before opening or inserting any item. The role-based DOM operation supports unambiguous username, password and `one-time-code` fields, checks actual HTTPS origin/ancestors/visibility/types/form destination, and rechecks authorization before every effect. It does not submit. A real Chromium regression demonstrates that ordinary page observers can copy inserted values; extension-world isolation is not model observation exclusion. The source/receiver live relay, actual Grok host adapter, independent durable journal and protected task continuation remain unimplemented/unqualified. See [the checkpoint](../../docs/plan/extension-delivery-implementation.md) and [website-passkey design](../../docs/architecture/website-passkeys.md).
+`ExtensionFillReceiver` remains the stronger protected component: it requires a privately supplied `ProtectedFillBroker` before opening or inserting any item. The separately named trusted hosted receiver uses ordinary browser input under the owner-selected trusted-runtime model. Both consume owner-signed sealed fields, generate TOTP receiver-side and enforce target/generation/deadline/replay checks; only the protected profile claims independent observation exclusion. A real Chromium regression shows that ordinary page observers can copy inserted values. Neither profile submits the form or reports successful sign-in from a fill receipt. See [the staging proposal](../../docs/adr/0042-staging-hosted-owner-extension-transport.md) and [website-passkey design](../../docs/architecture/website-passkeys.md).
 
 The focused checks are `bun test packages/browser-receiver/test/hosted-pairing.test.ts packages/browser-receiver/test/hosted-artifact.test.ts packages/browser-receiver/test/hosted-extension.browser.test.ts packages/browser-receiver/test/extension-fill.test.ts packages/browser-receiver/test/extension-fields.browser.test.ts packages/browser-receiver/test/passkey-capabilities.test.ts`.
 
@@ -104,7 +104,7 @@ DOM browser cases have independent names and fresh tabs, explicit completion wit
 
 ## Trusted-agent browser qualification
 
-`TrustedExtensionFillReceiver` is an explicit ordinary-browser profile: the owner trusts the agent's browser runtime and destination website. It verifies source signatures and recipient ciphertext, pins connection/source/receiver epochs, consumes operations once, computes TOTP locally and returns only fixed status/roles. It shares selected-input validation with the stricter protected-host receiver without supplying fake quarantine evidence. It is not yet activated by the hosted artifact.
+`TrustedExtensionFillReceiver` is an explicit ordinary-browser profile: the owner trusts the agent's browser runtime and destination website. It verifies source signatures and recipient ciphertext, pins connection/source/receiver epochs, consumes operations once, computes TOTP locally and returns only fixed status/roles. It shares selected-input validation with the stricter protected-host receiver without supplying fake quarantine evidence. The installable staging artifact now selects this named trusted profile; production and native protected activation retain their separate requirements.
 
 Opaque field handles bind the actual DOM objects and one-time operation. The initial local profile supports same-origin ancestor chains and open shadow roots; cross-origin and opaque frames refuse. Values stay in private extension messages, never discovery metadata or MCP replies. The destination page and privileged browser operator can observe inserted values.
 
@@ -118,3 +118,32 @@ flowchart LR
 ```
 
 Run `bun run test:docker-vault` for real Vaultwarden sync, two Docker Chrome profiles, actual input and independent website acceptance. The command needs the immutable images documented in [the qualification decision](../../docs/adr/0041-trusted-agent-browser-docker-qualification.md) already present locally. It uses private test facades and scripted owner approval, not deployed Grok/relay wiring. For existing component browser suites alone, run `bun scripts/docker-chromium.ts packages/browser-receiver/test/extension-fields.browser.test.ts packages/browser-receiver/test/hosted-extension.browser.test.ts`. Both runners honor `TMPDIR` and remove only owned containers/scratch.
+
+## Hosted staging transport and focused qualification
+
+```mermaid
+flowchart LR
+  P["Owner page: local item choice and fresh Allow fill"] -->|"Signed recipient ciphertext"| H["Staging hosted control plane"]
+  H -->|"Signed recipient ciphertext"| R["MV3 hosted receiver"]
+  G["Grok Bot"] -->|"Opaque discovery and selection handles"| H
+  R -->|"Local immutable field selection"| W["HTTPS destination"]
+  R -->|"Fixed outcome and roles"| H
+```
+
+The receiving browser's private key remains transient. Pairing is distinct from current source authority: the hosted control plane supplies the source identity, and source generation/receiver epoch fences prevent old deliveries from reviving access. The owner remembers only a public fingerprint. A fresh local Allow fill is required even if a legacy decision allowance is active. The browser discovers bounded metadata without values, selectors, labels, item names or vault IDs; the agent commits explicit handles instead of passing arbitrary selectors. Same-origin nested frames and open shadow roots are supported; unsupported cross-origin/opaque targets and changed document/form/element/type/action refuse.
+
+Run each seam independently:
+
+- `bun test packages/browser-receiver/test/hosted-artifact.test.ts packages/browser-receiver/test/hosted-extension.browser.test.ts` for build/load/popup identity.
+- `bun test packages/browser-receiver/test/hosted-browser.test.ts packages/browser-receiver/test/hosted-channel.test.ts` for controlled browser/channel contracts.
+- `bun test packages/browser-receiver/test/discovery.browser.outcome.test.ts packages/browser-receiver/test/extension-fields.browser.test.ts` for actual named layout/frame fixtures.
+- `bun test packages/browser-receiver/test/hosted-transport.browser.test.ts` for the actual artifact with a local WebSocket authority fixture.
+- `bun run test:docker-hosted` for the real disposable vault, two Docker Chrome profiles, actual owner page and local Worker/DO/MCP path.
+
+A green fixture layout/input test does not qualify its mocked backend, a real public website, production Grok identity or physical-phone push. The [full matrix](../../docs/architecture/testing-strategy.md#hosted-delivery-tests-run-the-smallest-relevant-slice-first) separates those evidence levels. The trusted profile permits destination scripts and privileged agent browser tools to observe inserted values; it must not be presented as protected DOM secrecy. Lost input acknowledgement is `input_unknown`, with no automatic replay.
+
+### Stable-mounted Docker development loop
+
+Run `bun run dev:receiver` for the opt-in development supervisor. It watches receiver/common sources, rebuilds the stable `.output/receiver-dev/extension` directory and reloads the same running Docker browser/target. Enter rebuilds manually; `q`, `stop`, EOF or a signal stops it. A reload obtains fresh worker identity and requires pairing its new fingerprint again. The extension mount remains for iteration; shutdown removes the owned browser/container and temporary Chrome profile. This is a debugging convenience, not a persistent vault source or a substitute for fresh owner consent.
+
+Use `bun test scripts/test/dev-hosted-extension.test.ts` for its controlled lifecycle contract, and `GBB_DOCKER_DEV_SESSION=1 bun test scripts/test/dev-hosted-extension.browser.integration.test.ts` for the provisioned Docker/browser reload case. The dedicated `test:docker-vault` and `test:docker-hosted` commands remain temporary, owned qualification journeys. Use only disposable accounts/pages in the hot loop.

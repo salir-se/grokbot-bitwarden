@@ -49,10 +49,26 @@ async function bundledNotices(): Promise<string> {
   return notices.join("\n\n---\n\n") + "\n";
 }
 
-/** Builds the installable enrollment artifact without granting unqualified fill powers. */
+/** Builds the trusted ordinary-browser receiver; runtime input still requires both pairing confirmations. */
 export async function buildHostedReceiver(
   outdir = resolve(import.meta.dir, "../../.output/hosted-extension"),
+  options: { serviceOrigin?: string } = {},
 ) {
+  const serviceOrigin = options.serviceOrigin ?? "https://gbb.salir.one";
+  const origin = new URL(serviceOrigin);
+  if (
+    origin.origin !== serviceOrigin ||
+    origin.username ||
+    origin.password ||
+    origin.search ||
+    origin.hash ||
+    !(
+      origin.protocol === "https:" ||
+      (origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))
+    )
+  )
+    throw new Error("Hosted receiver origin refused");
+  const socketOrigin = serviceOrigin.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
   await mkdir(outdir, { recursive: true });
   const built = await Bun.build({
     entrypoints: [join(import.meta.dir, "src/hosted-worker.ts")],
@@ -61,8 +77,18 @@ export async function buildHostedReceiver(
     outdir,
     naming: "background.js",
     minify: true,
+    define: { GBB_HOSTED_SERVICE_ORIGIN: JSON.stringify(serviceOrigin) },
   });
   if (!built.success) throw new Error("Hosted receiver build failed");
+  const content = await Bun.build({
+    entrypoints: [join(import.meta.dir, "src/hosted-content.ts")],
+    target: "browser",
+    format: "iife",
+    outdir,
+    naming: "content.js",
+    minify: true,
+  });
+  if (!content.success) throw new Error("Hosted receiver content build failed");
   for (const name of ["popup.html", "popup.css", "popup.js"]) {
     await writeFile(
       join(outdir, name),
@@ -74,12 +100,17 @@ export async function buildHostedReceiver(
     name: "Grokbot Bitwarden Receiver",
     version: "0.1.0",
     description:
-      "Public receiver enrollment. Protected browser integration is required before filling.",
+      "Fill approved Bitwarden credentials in a trusted agent browser. Both devices must confirm pairing.",
+    minimum_chrome_version: "116",
+    permissions: ["tabs", "webNavigation"],
+    host_permissions: ["https://*/*"],
+    content_scripts: [
+      { matches: ["https://*/*"], js: ["content.js"], all_frames: true, run_at: "document_idle" },
+    ],
     background: { service_worker: "background.js", type: "module" },
     action: { default_popup: "popup.html", default_title: "Bitwarden receiver" },
     content_security_policy: {
-      extension_pages:
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'",
+      extension_pages: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ${serviceOrigin} ${socketOrigin}; object-src 'none'; base-uri 'none'`,
     },
   };
   await writeFile(join(outdir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
@@ -93,6 +124,7 @@ export async function buildHostedReceiver(
     "LICENSE",
     "THIRD_PARTY_NOTICES.txt",
     "background.js",
+    "content.js",
     "manifest.json",
     "popup.css",
     "popup.html",
@@ -104,8 +136,8 @@ export async function buildHostedReceiver(
     join(outdir, "build-receipt.json"),
     JSON.stringify(
       {
-        profile: "hosted-receiver-enrollment-v1",
-        credential_fill_available: false,
+        profile: "trusted-hosted-receiver-v1",
+        credential_fill_available: true,
         artifact_sha256: hashBytes(metadataBytes(resources)),
         resources,
       },

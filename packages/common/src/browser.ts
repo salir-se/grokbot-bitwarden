@@ -16,3 +16,4 @@ export * from "./approval-policy.ts";
 export * from "./bitwarden/index.ts";
 export * from "./extension-delivery.ts";
 export * from "./totp.ts";
+export * from "./hosted-delivery.ts";

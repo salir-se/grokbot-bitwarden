@@ -704,6 +704,7 @@ function validateAndApplySchemaDefaults(
 function buildPairingGuide(
   clientType: PairingClientType,
   attempt: PairingAttemptView | null,
+  hostedFillAvailable = false,
 ): McpToolCallResult {
   const steps = attempt
     ? [
@@ -724,17 +725,23 @@ function buildPairingGuide(
         "Ask the user to request a new pairing link. Do not invent a page address.",
       ];
 
+  if (hostedFillAvailable)
+    steps.push(
+      "After confirming the six-digit connection code, use bitwarden_browser_pair to pair our unpacked Chrome receiver. Compare the full fingerprint with the owner's access page and confirm both sides. Use bitwarden_browser_fields for temporary field handles and bitwarden_browser_fill for fresh owner-approved encrypted login, password or TOTP input. Legacy approval decisions alone do not release credentials. Never read or repeat filled values into chat; filled does not mean signed in.",
+    );
   const payload = {
     track: MCP_PLUGIN_TRACK,
     secretHandling: "none",
     guidanceOnly: true,
+    ...(hostedFillAvailable ? { hostedFillAvailable: true } : {}),
     nativeAutofillAvailable: false,
     vaultUnlockAvailable: true,
     pairingLinkAvailable: attempt !== null,
     controlMode: "anonymous_session_secret",
     passkeyAvailable: false,
-    availabilityNotice:
-      "Native autofill is unavailable in this step. The owner unlocks Bitwarden on the access page itself; the link only opens that page, and opening it does not finish pairing.",
+    availabilityNotice: hostedFillAvailable
+      ? "Trusted Chrome receiver fill is available after owner and browser pairing. Use bitwarden_browser_pair, bitwarden_browser_fields and bitwarden_browser_fill. Each actual fill needs fresh local owner approval. Native protected-host autofill and passkeys remain unavailable."
+      : "Native autofill is unavailable in this step. The owner unlocks Bitwarden on the access page itself; the link only opens that page, and opening it does not finish pairing.",
     clientType,
     preferredDevice: "mobile browser outside Grok Bot",
     ...(attempt
@@ -909,6 +916,7 @@ export function executeToolCall(
   name: string,
   args: Readonly<Record<string, unknown>>,
   options: {
+    readonly hostedFillAvailable?: boolean;
     readonly pairingAttempt?: {
       readonly pageUrl: string;
       readonly qrSvgUrl: string;
@@ -1015,6 +1023,7 @@ export function executeToolCall(
       result: buildPairingGuide(
         validated.value.clientType as PairingClientType,
         options.pairingAttempt ?? null,
+        options.hostedFillAvailable === true,
       ),
     };
   }

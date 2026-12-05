@@ -105,6 +105,28 @@ test("runner scratch follows TMPDIR and cleanup removes only containers from its
   }
 });
 
+test("an explicitly mounted development workspace survives runner cleanup", async () => {
+  // Given: a dedicated development build folder with an owned extension file.
+  const workspace = await mkdtemp(join(tmpdir(), "gbb-receiver-dev-test-"));
+  await writeFile(join(workspace, "keep.txt"), "public build fixture");
+  const runner = await createDockerChromiumRunner({
+    workspace,
+    docker: "/usr/bin/docker",
+    command: async (args) => (args[0] === "image" ? imageId : ""),
+  });
+  try {
+    // When: this development session stops.
+    expect(runner.root).toBe(workspace);
+    await runner.stop();
+    // Then: only its wrapper/container lifecycle ends, leaving the mounted build intact.
+    expect(await Bun.file(join(workspace, "keep.txt")).text()).toBe("public build fixture");
+    expect(await Bun.file(runner.env.CHROMIUM_BIN).exists()).toBe(false);
+  } finally {
+    await runner.stop();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test("malformed cleanup results never become Docker removal targets", async () => {
   // Given: an unexpected daemon response cannot be trusted as an owned container ID.
   const commands: string[][] = [];

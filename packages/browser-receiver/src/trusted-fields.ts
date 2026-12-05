@@ -1,33 +1,23 @@
 /// <reference lib="dom" />
 import { isCanonicalUuid, normalizeHttpsOrigin, type SecretBytes } from "@salir/gbb-common/browser";
+import type {
+  DiscoveredField,
+  DiscoveredFrame,
+  FieldDiscovery,
+  FieldKind,
+  FieldRole,
+  FieldSelection,
+} from "@salir/gbb-common/browser";
 
 import { formControls } from "./dom-controls.ts";
-
-export type FieldRole = "username" | "password" | "totp";
-export type FieldKind = "text" | "email" | "password" | "tel" | "number";
-export interface DiscoveredField {
-  readonly field_handle: string;
-  readonly form_handle: string | null;
-  readonly ordinal: number;
-  readonly kind: FieldKind;
-  readonly role_hints: readonly FieldRole[];
-}
-export interface DiscoveredFrame {
-  readonly frame_handle: string;
-  readonly origin_chain: readonly string[];
-  readonly fields: readonly DiscoveredField[];
-}
-export interface FieldDiscovery {
-  readonly discovery_id: string;
-  readonly top_origin: string;
-  readonly expires_at_ms: number;
-  readonly frames: readonly DiscoveredFrame[];
-}
-export interface FieldSelection {
-  readonly discovery_id: string;
-  readonly frame_handle: string;
-  readonly fields: readonly { readonly field_handle: string; readonly role: FieldRole }[];
-}
+export type {
+  FieldRole,
+  FieldKind,
+  DiscoveredField,
+  DiscoveredFrame,
+  FieldDiscovery,
+  FieldSelection,
+} from "@salir/gbb-common/browser";
 export interface ApprovedFramePolicy {
   readonly top_origin: string;
   readonly origin_chain: readonly string[];
@@ -522,7 +512,7 @@ export class TrustedFields {
         setter.call(field.input, supplied[role] as string);
         entered.set(field, supplied[role] as string);
         check();
-        field.input.dispatchEvent(new view.Event("input", { bubbles: true }));
+        field.input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
         check();
         field.input.dispatchEvent(new view.Event("change", { bubbles: true }));
         check();

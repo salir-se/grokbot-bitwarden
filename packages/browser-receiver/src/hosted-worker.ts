@@ -1,11 +1,11 @@
-import { HostedPairing } from "./hosted-pairing.ts";
+import { HostedBrowser, type HostedChromeApi } from "./hosted-browser.ts";
+import { HostedChannel, type HostedChannelOptions } from "./hosted-channel.ts";
 
 interface HostedMessageSender {
   readonly id?: string;
   readonly url?: string;
   readonly tab?: unknown;
 }
-
 export interface HostedRuntime {
   readonly id: string;
   getURL(path: string): string;
@@ -20,10 +20,16 @@ export interface HostedRuntime {
   };
 }
 
-/** Only public enrollment metadata crosses runtime messaging; no public bind/fill ingress exists. */
-export function installHostedWorker(runtime: HostedRuntime): void {
-  const create = () => HostedPairing.create().catch(() => null);
-  let pairing = create();
+/** The own popup manages pairing only. Browser input is reachable solely through the authenticated channel. */
+export function installHostedWorker(
+  runtime: HostedRuntime,
+  options: Partial<HostedChannelOptions> = {},
+): void {
+  const channel = new HostedChannel({
+    ...options,
+    browser: options.browser ?? null,
+    serviceOrigin: options.serviceOrigin ?? "https://gbb.salir.one",
+  });
   runtime.onMessage.addListener((message, sender, reply) => {
     if (
       sender.id !== runtime.id ||
@@ -31,47 +37,48 @@ export function installHostedWorker(runtime: HostedRuntime): void {
       sender.url !== runtime.getURL("popup.html") ||
       !message ||
       typeof message !== "object" ||
-      Array.isArray(message) ||
-      (message as Record<string, unknown>).channel !== "gbb-hosted-receiver-v1"
+      Array.isArray(message)
     )
       return;
     const value = message as Record<string, unknown>;
-    if (
-      Object.keys(value).length !== 2 ||
-      !Object.hasOwn(value, "channel") ||
-      !Object.hasOwn(value, "kind") ||
-      (value.kind !== "offer" && value.kind !== "reset")
-    ) {
+    if (value.channel !== "gbb-hosted-receiver-v1") return;
+    const keys = Object.keys(value).sort().join();
+    let action: Promise<unknown>;
+    if (value.kind === "offer" && keys === "channel,kind") action = channel.status();
+    else if (value.kind === "reset" && keys === "channel,kind") action = channel.reset();
+    else if (
+      value.kind === "connect" &&
+      keys === "channel,invitation,kind" &&
+      typeof value.invitation === "string"
+    )
+      action = channel.connect(value.invitation);
+    else if (
+      value.kind === "confirm" &&
+      keys === "channel,fingerprint,kind" &&
+      typeof value.fingerprint === "string"
+    )
+      action = channel.confirm(value.fingerprint);
+    else {
       reply({ ok: false, error: "INVALID_REQUEST" });
       return;
     }
-    if (value.kind === "reset") {
-      void pairing.then((previous) => previous?.revoke());
-      pairing = create();
-    }
-    const selected = pairing;
-    void selected
-      .then(
-        (session) => {
-          if (!session || selected !== pairing) {
-            reply({ ok: false, error: "PAIRING_UNAVAILABLE" });
-            return;
-          }
-          reply({
-            ok: true,
-            offer: session.offer,
-            fingerprint: session.fingerprint,
-            fill: { state: "unavailable", reason: "PROTECTED_BROWSER_UNAVAILABLE" },
-          });
-        },
-        () => reply({ ok: false, error: "PAIRING_UNAVAILABLE" }),
-      )
+    void action
+      .then(reply, () => reply({ ok: false, error: "PAIRING_UNAVAILABLE" }))
       .catch(() => {
-        // The popup may close before Chrome accepts its reply.
+        /* The popup may close before Chrome accepts its reply. */
       });
     return true;
   });
 }
 
-const runtime = (globalThis as unknown as { chrome?: { runtime?: HostedRuntime } }).chrome?.runtime;
-if (runtime) installHostedWorker(runtime);
+declare const GBB_HOSTED_SERVICE_ORIGIN: string | undefined;
+const chrome = (globalThis as unknown as { chrome?: HostedChromeApi & { runtime: HostedRuntime } })
+  .chrome;
+if (chrome?.runtime)
+  installHostedWorker(chrome.runtime, {
+    browser: new HostedBrowser(chrome),
+    serviceOrigin:
+      typeof GBB_HOSTED_SERVICE_ORIGIN === "undefined"
+        ? "https://gbb.salir.one"
+        : GBB_HOSTED_SERVICE_ORIGIN,
+  });

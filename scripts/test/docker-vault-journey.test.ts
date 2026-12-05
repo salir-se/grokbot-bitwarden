@@ -265,3 +265,14 @@ test("Vaultwarden cleanup waits for exact owned-name absence when Docker removal
     ),
   ).toBe(true);
 });
+
+test("the hosted journey command selects the actual network test with the same disposable services", async () => {
+  // Given: the existing owned Docker service lifecycle.
+  const h = fixture();
+  // When: the operator selects hosted transport qualification.
+  expect(await runDockerVaultJourney(h.runtime, true)).toBe(0);
+  // Then: the actual Worker and owner-page journey runs, retaining deterministic cleanup.
+  expect(h.tests).toEqual(["packages/browser-receiver/test/hosted-journey.outcome.test.ts"]);
+  expect(h.chromeStops()).toBe(1);
+  expect(h.childStops()).toBe(1);
+});

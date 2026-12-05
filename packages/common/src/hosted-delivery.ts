@@ -1,0 +1,678 @@
+import {
+  type ExtensionFillBinding,
+  extensionReceiverFingerprint,
+  type ExtensionReceiverOffer,
+  parseExtensionFillBinding,
+  parseExtensionReceiverOffer,
+  parseSignedExtensionDelivery,
+  type SignedExtensionDelivery,
+} from "./extension-delivery.ts";
+import { type FillTarget, parseFillTarget } from "./fill.ts";
+import { isCanonicalUuid } from "./ids.ts";
+import { normalizeHttpsOrigin } from "./origin.ts";
+
+export const HOSTED_CHANNEL = "gbb-hosted-v1" as const;
+export const HOSTED_RECEIVER_PATH = "/pair/receiver";
+export const HOSTED_INVITATION_MS = 120_000;
+export const HOSTED_INTENT_MS = 180_000;
+export const HOSTED_DISCOVERY_MS = 30_000;
+export const HOSTED_MAX_FRAME_BYTES = 96_000;
+export const HOSTED_FIELD_MASKS = { login: 3, username: 1, password: 2, totp: 4 } as const;
+export type HostedFillMode = keyof typeof HOSTED_FIELD_MASKS;
+export type FieldRole = "username" | "password" | "totp";
+export type FieldKind = "text" | "email" | "password" | "tel" | "number";
+export interface DiscoveredField {
+  readonly field_handle: string;
+  readonly form_handle: string | null;
+  readonly ordinal: number;
+  readonly kind: FieldKind;
+  readonly role_hints: readonly FieldRole[];
+}
+export interface DiscoveredFrame {
+  readonly frame_handle: string;
+  readonly origin_chain: readonly string[];
+  readonly fields: readonly DiscoveredField[];
+}
+export interface FieldDiscovery {
+  readonly discovery_id: string;
+  readonly top_origin: string;
+  readonly expires_at_ms: number;
+  readonly frames: readonly DiscoveredFrame[];
+}
+export interface FieldSelection {
+  readonly discovery_id: string;
+  readonly frame_handle: string;
+  readonly fields: readonly { readonly field_handle: string; readonly role: FieldRole }[];
+}
+
+export type HostedFillState =
+  | "pending"
+  | "ready"
+  | "preparing"
+  | "releasing"
+  | "delivering"
+  | "filled"
+  | "refused"
+  | "input_unknown"
+  | "denied"
+  | "expired"
+  | "unavailable"
+  | "needs_fields"
+  | "conflict";
+export interface HostedFillOutcome {
+  readonly operation_id: string;
+  readonly request_id: string;
+  readonly state: HostedFillState;
+  readonly fields_filled: readonly FieldRole[];
+}
+export interface HostedFillIntent extends HostedFillOutcome {
+  readonly website: string;
+  readonly reason: string;
+  readonly mode: HostedFillMode;
+  readonly fields: number;
+  readonly expires_at_ms: number;
+}
+export interface HostedSource {
+  readonly generation: string;
+  readonly signing_key: string;
+}
+export interface HostedReceiverInfo {
+  readonly offer: ExtensionReceiverOffer;
+  readonly fingerprint: string;
+  readonly owner_confirmed: boolean;
+  readonly receiver_confirmed: boolean;
+}
+export interface HostedOwnerContext {
+  readonly channel: typeof HOSTED_CHANNEL;
+  readonly kind: "context";
+  readonly connection: string;
+  readonly accountRevision: number;
+  readonly receiver: HostedReceiverInfo | null;
+  readonly source: HostedSource | null;
+  readonly requests: readonly HostedFillIntent[];
+  readonly receipts?: readonly HostedFillOutcome[];
+}
+export type HostedOwnerFrame =
+  | HostedOwnerContext
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "release";
+      readonly accountRevision: number;
+      readonly binding: ExtensionFillBinding;
+    };
+export type HostedOwnerCommand =
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "context";
+      readonly accountRevision: number;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "receiver.approve";
+      readonly accountRevision: number;
+      readonly fingerprint: string;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "source.open";
+      readonly accountRevision: number;
+      readonly source: HostedSource;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "source.close";
+      readonly accountRevision: number;
+      readonly generation: string;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "fill.ready" | "fill.deny";
+      readonly accountRevision: number;
+      readonly operation_id: string;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "source.delivery";
+      readonly accountRevision: number;
+      readonly operation_id: string;
+      readonly delivery: SignedExtensionDelivery;
+    };
+
+/** Private Chrome identity accompanies discovery only on the receiver channel, never MCP. */
+export interface HostedDiscoveryCandidate {
+  readonly discovery: FieldDiscovery;
+  readonly target: FillTarget;
+}
+export type HostedReceiverResult =
+  | { readonly candidates: readonly HostedDiscoveryCandidate[] }
+  | { readonly prepared: true }
+  | {
+      readonly state: "filled" | "refused" | "input_unknown" | "unavailable";
+      readonly fields_filled: readonly FieldRole[];
+    };
+export type HostedReceiverCommand =
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "receiver.hello";
+      readonly invitation: string;
+      readonly offer: ExtensionReceiverOffer;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "receiver.confirm";
+      readonly accountRevision: number;
+      readonly fingerprint: string;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "receiver.reply";
+      readonly accountRevision: number;
+      readonly id: string;
+      readonly result: HostedReceiverResult;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "ping";
+      readonly accountRevision: number;
+    };
+export type HostedReceiverFrame =
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "receiver.context";
+      readonly connection: string;
+      readonly accountRevision: number;
+      readonly receiver: HostedReceiverInfo;
+      readonly source: HostedSource | null;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "discover";
+      readonly accountRevision: number;
+      readonly id: string;
+      readonly website: string;
+      readonly expires_at_ms: number;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "prepare";
+      readonly accountRevision: number;
+      readonly id: string;
+      readonly binding: ExtensionFillBinding;
+      readonly selection: FieldSelection;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "deliver";
+      readonly accountRevision: number;
+      readonly id: string;
+      readonly binding: ExtensionFillBinding;
+      readonly delivery: SignedExtensionDelivery;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "revoke";
+      readonly accountRevision: number;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "pong";
+      readonly accountRevision: number;
+    };
+
+/** Connection handles authorize bounded requests only; fresh local owner consent authorizes release. */
+export interface HostedFillCommand {
+  readonly connection: string;
+  readonly website: string;
+  readonly mode: HostedFillMode;
+  readonly idempotency_key: string;
+  readonly reason?: string;
+  readonly selection?: FieldSelection;
+}
+export type HostedPairResult =
+  | {
+      readonly state: "waiting_browser";
+      readonly invitation: string;
+      readonly expires_at_ms: number;
+    }
+  | { readonly state: "waiting_confirmation" | "paired"; readonly fingerprint: string }
+  | { readonly state: "unavailable" };
+export type HostedFieldsResult =
+  | { readonly state: "ready"; readonly candidates: readonly FieldDiscovery[] }
+  | { readonly state: "unavailable" };
+export interface HostedDeliveryPort {
+  pair(connection: string): Promise<HostedPairResult>;
+  fields(connection: string, website: string): Promise<HostedFieldsResult>;
+  fill(command: HostedFillCommand): Promise<HostedFillOutcome>;
+}
+
+function refused(): never {
+  throw new Error("HOSTED_MESSAGE_REFUSED");
+}
+function object(raw: unknown, keys: readonly string[]): Record<string, unknown> {
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    Array.isArray(raw) ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) ||
+    Object.keys(raw).length !== keys.length ||
+    keys.some((key) => !Object.hasOwn(raw, key))
+  )
+    refused();
+  return raw as Record<string, unknown>;
+}
+function count(raw: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number {
+  if (!Number.isSafeInteger(raw) || Number(raw) < min || Number(raw) > max) refused();
+  return Number(raw);
+}
+function uuid(raw: unknown): string {
+  if (!isCanonicalUuid(raw)) refused();
+  return raw as string;
+}
+function origin(raw: unknown): string {
+  const parsed = typeof raw === "string" ? normalizeHttpsOrigin(raw) : null;
+  if (!parsed?.ok || parsed.origin !== raw) refused();
+  return parsed.origin;
+}
+function role(raw: unknown): FieldRole {
+  if (raw !== "username" && raw !== "password" && raw !== "totp") refused();
+  return raw;
+}
+function roles(raw: unknown, max = 3): FieldRole[] {
+  if (!Array.isArray(raw) || raw.length > max) refused();
+  const result = raw.map(role);
+  if (new Set(result).size !== result.length) refused();
+  return result;
+}
+function handle(raw: unknown, kind: "c" | "r", empty = false): string {
+  if (empty && raw === "") return "";
+  if (
+    typeof raw !== "string" ||
+    !(kind === "c" ? /^c\.[0-9a-z]{22}$/ : /^r\.[A-Za-z0-9_-]{22}$/).test(raw)
+  )
+    refused();
+  return raw;
+}
+function fingerprint(raw: unknown): string {
+  if (typeof raw !== "string" || !/^[a-f0-9]{64}$/.test(raw)) refused();
+  return raw;
+}
+function bool(raw: unknown): boolean {
+  if (typeof raw !== "boolean") refused();
+  return raw;
+}
+function mode(raw: unknown): HostedFillMode {
+  if (typeof raw !== "string" || !Object.hasOwn(HOSTED_FIELD_MASKS, raw)) refused();
+  return raw as HostedFillMode;
+}
+function guarded<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch {
+    return refused();
+  }
+}
+
+export function parseFieldSelection(raw: unknown): FieldSelection {
+  return guarded(() => {
+    const value = object(raw, ["discovery_id", "frame_handle", "fields"]);
+    if (!Array.isArray(value.fields) || value.fields.length < 1 || value.fields.length > 3)
+      refused();
+    const fields = value.fields.map((raw) => {
+      const field = object(raw, ["field_handle", "role"]);
+      return { field_handle: uuid(field.field_handle), role: role(field.role) };
+    });
+    if (
+      new Set(fields.map((field) => field.field_handle)).size !== fields.length ||
+      new Set(fields.map((field) => field.role)).size !== fields.length
+    )
+      refused();
+    return {
+      discovery_id: uuid(value.discovery_id),
+      frame_handle: uuid(value.frame_handle),
+      fields,
+    };
+  });
+}
+
+export function parseFieldDiscovery(raw: unknown): FieldDiscovery {
+  return guarded(() => {
+    const value = object(raw, ["discovery_id", "top_origin", "expires_at_ms", "frames"]),
+      top = origin(value.top_origin);
+    if (!Array.isArray(value.frames) || value.frames.length !== 1) refused();
+    const frames = value.frames.map((raw) => {
+      const frame = object(raw, ["frame_handle", "origin_chain", "fields"]);
+      if (
+        !Array.isArray(frame.origin_chain) ||
+        frame.origin_chain.length < 1 ||
+        frame.origin_chain.length > 32 ||
+        frame.origin_chain.some((entry) => origin(entry) !== top) ||
+        !Array.isArray(frame.fields) ||
+        frame.fields.length > 64
+      )
+        refused();
+      const fields = frame.fields.map((raw) => {
+        const field = object(raw, ["field_handle", "form_handle", "ordinal", "kind", "role_hints"]);
+        if (
+          typeof field.kind !== "string" ||
+          !["text", "email", "password", "tel", "number"].includes(field.kind)
+        )
+          refused();
+        return {
+          field_handle: uuid(field.field_handle),
+          form_handle: field.form_handle === null ? null : uuid(field.form_handle),
+          ordinal: count(field.ordinal, 1, 64),
+          kind: field.kind as FieldKind,
+          role_hints: roles(field.role_hints),
+        };
+      });
+      if (
+        new Set(fields.map((field) => field.field_handle)).size !== fields.length ||
+        new Set(fields.map((field) => field.ordinal)).size !== fields.length
+      )
+        refused();
+      return {
+        frame_handle: uuid(frame.frame_handle),
+        origin_chain: frame.origin_chain as string[],
+        fields,
+      };
+    });
+    return {
+      discovery_id: uuid(value.discovery_id),
+      top_origin: top,
+      expires_at_ms: count(value.expires_at_ms, 1),
+      frames,
+    };
+  });
+}
+
+export function parseHostedSource(raw: unknown): HostedSource {
+  return guarded(() => {
+    const value = object(raw, ["generation", "signing_key"]);
+    if (typeof value.signing_key !== "string" || value.signing_key.length !== 44) refused();
+    const bytes = Uint8Array.from(atob(value.signing_key), (char) => char.charCodeAt(0));
+    if (bytes.length !== 32 || btoa(String.fromCharCode(...bytes)) !== value.signing_key) refused();
+    return { generation: uuid(value.generation), signing_key: value.signing_key };
+  });
+}
+function receiver(raw: unknown): HostedReceiverInfo {
+  const value = object(raw, ["offer", "fingerprint", "owner_confirmed", "receiver_confirmed"]);
+  if (extensionReceiverFingerprint(value.offer) !== value.fingerprint) refused();
+  return {
+    offer: parseExtensionReceiverOffer(value.offer),
+    fingerprint: fingerprint(value.fingerprint),
+    owner_confirmed: bool(value.owner_confirmed),
+    receiver_confirmed: bool(value.receiver_confirmed),
+  };
+}
+export function parseHostedFillOutcome(raw: unknown): HostedFillOutcome {
+  return guarded(() => {
+    const value = object(raw, ["operation_id", "request_id", "state", "fields_filled"]);
+    if (
+      typeof value.state !== "string" ||
+      ![
+        "pending",
+        "ready",
+        "preparing",
+        "releasing",
+        "delivering",
+        "filled",
+        "refused",
+        "input_unknown",
+        "denied",
+        "expired",
+        "unavailable",
+        "needs_fields",
+        "conflict",
+      ].includes(value.state)
+    )
+      refused();
+    const filled = roles(value.fields_filled);
+    if (
+      (value.state !== "filled" && filled.length !== 0) ||
+      (value.state === "filled" && filled.length === 0)
+    )
+      refused();
+    return {
+      operation_id: uuid(value.operation_id),
+      request_id: handle(value.request_id, "r", true),
+      state: value.state as HostedFillState,
+      fields_filled: filled,
+    };
+  });
+}
+function intent(raw: unknown): HostedFillIntent {
+  const value = object(raw, [
+    "operation_id",
+    "request_id",
+    "state",
+    "fields_filled",
+    "website",
+    "reason",
+    "mode",
+    "fields",
+    "expires_at_ms",
+  ]);
+  if (
+    typeof value.reason !== "string" ||
+    value.reason.length > 200 ||
+    /[\u0000-\u001f]/.test(value.reason)
+  )
+    refused();
+  const fillMode = mode(value.mode);
+  if (value.fields !== HOSTED_FIELD_MASKS[fillMode]) refused();
+  return {
+    ...parseHostedFillOutcome({
+      operation_id: value.operation_id,
+      request_id: value.request_id,
+      state: value.state,
+      fields_filled: value.fields_filled,
+    }),
+    website: origin(value.website),
+    reason: value.reason,
+    mode: fillMode,
+    fields: HOSTED_FIELD_MASKS[fillMode],
+    expires_at_ms: count(value.expires_at_ms, 1),
+  };
+}
+export function parseHostedReceiverResult(raw: unknown): HostedReceiverResult {
+  return guarded(() => {
+    if (raw && typeof raw === "object" && Object.hasOwn(raw, "candidates")) {
+      const value = object(raw, ["candidates"]);
+      if (!Array.isArray(value.candidates) || value.candidates.length > 32) refused();
+      let total = 0;
+      const discoveries = new Set<string>(),
+        documents = new Set<string>();
+      const candidates = value.candidates.map((raw) => {
+        const item = object(raw, ["discovery", "target"]),
+          discovery = parseFieldDiscovery(item.discovery),
+          target = parseFillTarget(item.target);
+        total += discovery.frames[0]!.fields.length;
+        if (
+          total > 64 ||
+          discovery.top_origin !== target.origin ||
+          discoveries.has(discovery.discovery_id) ||
+          documents.has(`${target.tab_id}:${target.frame_id}:${target.document_id}`)
+        )
+          refused();
+        discoveries.add(discovery.discovery_id);
+        documents.add(`${target.tab_id}:${target.frame_id}:${target.document_id}`);
+        return { discovery, target };
+      });
+      return { candidates };
+    }
+    if (raw && typeof raw === "object" && Object.hasOwn(raw, "prepared")) {
+      const value = object(raw, ["prepared"]);
+      if (value.prepared !== true) refused();
+      return { prepared: true };
+    }
+    const value = object(raw, ["state", "fields_filled"]);
+    if (
+      typeof value.state !== "string" ||
+      !["filled", "refused", "input_unknown", "unavailable"].includes(value.state)
+    )
+      refused();
+    const filled = roles(value.fields_filled);
+    if ((value.state !== "filled" && filled.length) || (value.state === "filled" && !filled.length))
+      refused();
+    return {
+      state: value.state as "filled" | "refused" | "input_unknown" | "unavailable",
+      fields_filled: filled,
+    };
+  });
+}
+function envelope(raw: unknown): Record<string, unknown> {
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    Array.isArray(raw) ||
+    new TextEncoder().encode(JSON.stringify(raw)).byteLength > HOSTED_MAX_FRAME_BYTES
+  )
+    refused();
+  const value = raw as Record<string, unknown>;
+  if (value.channel !== HOSTED_CHANNEL || typeof value.kind !== "string") refused();
+  return value;
+}
+function base(value: Record<string, unknown>, keys: string[]) {
+  object(value, ["channel", "kind", "accountRevision", ...keys]);
+  count(value.accountRevision);
+}
+export function parseHostedOwnerCommand(raw: unknown): HostedOwnerCommand {
+  return guarded(() => {
+    const value = envelope(raw);
+    switch (value.kind) {
+      case "context":
+        base(value, []);
+        break;
+      case "receiver.approve":
+        base(value, ["fingerprint"]);
+        fingerprint(value.fingerprint);
+        break;
+      case "source.open":
+        base(value, ["source"]);
+        parseHostedSource(value.source);
+        break;
+      case "source.close":
+        base(value, ["generation"]);
+        uuid(value.generation);
+        break;
+      case "fill.ready":
+      case "fill.deny":
+        base(value, ["operation_id"]);
+        uuid(value.operation_id);
+        break;
+      case "source.delivery":
+        base(value, ["operation_id", "delivery"]);
+        uuid(value.operation_id);
+        parseSignedExtensionDelivery(value.delivery);
+        break;
+      default:
+        refused();
+    }
+    return value as unknown as HostedOwnerCommand;
+  });
+}
+export function parseHostedOwnerFrame(raw: unknown): HostedOwnerFrame {
+  return guarded(() => {
+    const value = envelope(raw);
+    if (value.kind === "release") {
+      base(value, ["binding"]);
+      parseExtensionFillBinding(value.binding);
+      return value as unknown as HostedOwnerFrame;
+    }
+    if (value.kind !== "context") refused();
+    base(value, [
+      "connection",
+      "receiver",
+      "source",
+      "requests",
+      ...(Object.hasOwn(value, "receipts") ? ["receipts"] : []),
+    ]);
+    handle(value.connection, "c");
+    if (value.receiver !== null) receiver(value.receiver);
+    if (value.source !== null) parseHostedSource(value.source);
+    if (!Array.isArray(value.requests) || value.requests.length > 128) refused();
+    value.requests.forEach(intent);
+    if (Object.hasOwn(value, "receipts")) {
+      if (!Array.isArray(value.receipts) || value.receipts.length > 8) refused();
+      for (const raw of value.receipts) {
+        const receipt = parseHostedFillOutcome(raw);
+        if (
+          !["filled", "refused", "input_unknown", "denied", "expired", "unavailable"].includes(
+            receipt.state,
+          )
+        )
+          refused();
+      }
+    }
+    return value as unknown as HostedOwnerContext;
+  });
+}
+export function parseHostedReceiverCommand(raw: unknown): HostedReceiverCommand {
+  return guarded(() => {
+    const value = envelope(raw);
+    switch (value.kind) {
+      case "receiver.hello":
+        object(value, ["channel", "kind", "invitation", "offer"]);
+        if (
+          typeof value.invitation !== "string" ||
+          !/^e\.[0-9a-z]{22}\.[0-9a-z]{22}$/.test(value.invitation)
+        )
+          refused();
+        parseExtensionReceiverOffer(value.offer);
+        break;
+      case "receiver.confirm":
+        base(value, ["fingerprint"]);
+        fingerprint(value.fingerprint);
+        break;
+      case "receiver.reply":
+        base(value, ["id", "result"]);
+        uuid(value.id);
+        parseHostedReceiverResult(value.result);
+        break;
+      case "ping":
+        base(value, []);
+        break;
+      default:
+        refused();
+    }
+    return value as unknown as HostedReceiverCommand;
+  });
+}
+export function parseHostedReceiverFrame(raw: unknown): HostedReceiverFrame {
+  return guarded(() => {
+    const value = envelope(raw);
+    switch (value.kind) {
+      case "receiver.context":
+        base(value, ["connection", "receiver", "source"]);
+        handle(value.connection, "c");
+        receiver(value.receiver);
+        if (value.source !== null) parseHostedSource(value.source);
+        break;
+      case "discover":
+        base(value, ["id", "website", "expires_at_ms"]);
+        uuid(value.id);
+        origin(value.website);
+        count(value.expires_at_ms, 1);
+        break;
+      case "prepare":
+        base(value, ["id", "binding", "selection"]);
+        uuid(value.id);
+        parseExtensionFillBinding(value.binding);
+        parseFieldSelection(value.selection);
+        break;
+      case "deliver":
+        base(value, ["id", "binding", "delivery"]);
+        uuid(value.id);
+        parseExtensionFillBinding(value.binding);
+        parseSignedExtensionDelivery(value.delivery);
+        break;
+      case "revoke":
+      case "pong":
+        base(value, []);
+        break;
+      default:
+        refused();
+    }
+    return value as unknown as HostedReceiverFrame;
+  });
+}

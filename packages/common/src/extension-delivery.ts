@@ -74,6 +74,41 @@ export interface SignedExtensionDelivery {
   readonly signature: string;
 }
 
+/** Shape validation only; the enrolled receiver separately verifies the pinned source signature. */
+export function parseSignedExtensionDelivery(raw: unknown): SignedExtensionDelivery {
+  try {
+    const value = record(raw, ["body", "signature"]);
+    const body = record(value.body, ["binding", "recipient_public_key", "sealed"]);
+    const binding = parseExtensionFillBinding(body.binding);
+    parseExtensionReceiverOffer({
+      version: 1,
+      receiver_epoch: binding.receiver_epoch,
+      recipient_public_key: body.recipient_public_key,
+    });
+    const sealed = record(body.sealed, ["enc", "ciphertext"]);
+    if (
+      typeof sealed.enc !== "string" ||
+      sealed.enc.length > 128 ||
+      typeof sealed.ciphertext !== "string" ||
+      sealed.ciphertext.length > 22_000 ||
+      typeof value.signature !== "string" ||
+      value.signature.length !== 88 ||
+      atob(value.signature).length !== 64
+    )
+      refused();
+    return {
+      body: {
+        binding,
+        recipient_public_key: body.recipient_public_key as string,
+        sealed: sealed as unknown as SealedRecipient,
+      },
+      signature: value.signature,
+    };
+  } catch {
+    return refused();
+  }
+}
+
 function refused(): never {
   throw new Error("DELIVERY_REFUSED");
 }
