@@ -16,7 +16,9 @@ interface Settings {
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Permission belongs to the site; subscription registration and Disable belong to this room only. */
+const OPT_OUT = "gbb.notifications.off";
+
+/** Remembered consent belongs to this browser profile/installed app; room mappings remain revision-bound. */
 export function wireNotifications(page: NotificationPageHooks, browser: Window = window): void {
   const panel = browser.document.getElementById("notification-panel");
   const button = browser.document.getElementById("notification-button") as HTMLButtonElement | null;
@@ -40,6 +42,9 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
   let generation = 0;
   let busy = false;
   let loadFailed = false;
+  let deviceOff = false;
+  let deviceSubscribed = false;
+  let disableFailed = false;
   let settings: Settings | null = null;
   let registration: ServiceWorkerRegistration | null = null;
   let hasReceivedState = false;
@@ -51,6 +56,15 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
   };
   const current = (epoch: number, revision: number) =>
     epoch === generation && bound() && page.accountRevision() === revision;
+
+  function optOut(): string | null {
+    try {
+      return browser.localStorage.getItem(OPT_OUT);
+    } catch {
+      // Unreadable preferences must never restore a remembered subscription automatically.
+      return "unavailable";
+    }
+  }
 
   async function bounded<T>(work: Promise<T>): Promise<T> {
     let timer: number | undefined;
@@ -74,20 +88,22 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
         "On iPhone or iPad, add this site to your Home Screen, open it there, then enable notifications.";
     }
     if (button) {
+      const canDisable = disableFailed || (!deviceOff && (deviceSubscribed || settings?.enabled));
       button.disabled =
         !bound() ||
         !supported ||
         needsInstall ||
         busy ||
         (!loadFailed &&
-          (!settings ||
-            (!settings.available && !settings.enabled) ||
-            (notifications.permission === "denied" && !settings.enabled)));
+          !canDisable &&
+          (!settings || !settings.available || notifications.permission === "denied"));
       button.textContent = loadFailed
         ? "Retry notification setup"
-        : settings?.enabled
-          ? "Disable notifications"
-          : "Enable notifications";
+        : disableFailed
+          ? "Retry disabling notifications"
+          : canDisable
+            ? "Disable notifications"
+            : "Enable notifications";
     }
   }
 
@@ -118,11 +134,77 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
     focused.add(requestId);
   }
 
+  function subscriptionData(subscription: PushSubscription) {
+    const json = subscription.toJSON();
+    if (
+      typeof subscription.endpoint !== "string" ||
+      typeof json.keys?.p256dh !== "string" ||
+      typeof json.keys.auth !== "string"
+    )
+      throw new Error("UNAVAILABLE");
+    return {
+      endpoint: subscription.endpoint,
+      keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+    };
+  }
+
+  async function update(
+    method: "POST" | "DELETE",
+    revision: number,
+    subscription?: PushSubscription,
+  ): Promise<Settings> {
+    return responseSettings(
+      await browser.fetch(api, {
+        method,
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(8000),
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          subscription
+            ? { accountRevision: revision, subscription: subscriptionData(subscription) }
+            : { accountRevision: revision },
+        ),
+      }),
+      revision,
+    );
+  }
+
+  async function existingSubscription(
+    epoch: number,
+    revision: number,
+  ): Promise<PushSubscription | null> {
+    const saved = await bounded(platform.serviceWorker.getRegistration("/pair/"));
+    if (!current(epoch, revision)) return null;
+    if (
+      !saved ||
+      saved.scope !== browser.location.origin + "/pair/" ||
+      saved.active?.scriptURL !== browser.location.origin + "/pair/sw.js"
+    )
+      return null;
+    registration = saved;
+    return bounded(saved.pushManager.getSubscription());
+  }
+
+  function disabledStatus(): void {
+    say(
+      disableFailed
+        ? deviceSubscribed
+          ? "Browser unsubscribe is incomplete. Other access pages may still notify you. Retry disabling notifications."
+          : "Browser notifications are off, but access-page cleanup is incomplete. Retry disabling notifications."
+        : "Notifications are disabled for this browser or installed app.",
+    );
+  }
+
   async function load(): Promise<void> {
     const epoch = generation,
       revision = page.accountRevision();
     settings = null;
     loadFailed = false;
+    disableFailed = false;
+    deviceOff = optOut() !== null;
+    deviceSubscribed = false;
     render();
     if (needsInstall) {
       say("Open this site from your Home Screen to enable notifications.");
@@ -137,7 +219,7 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
     busy = true;
     render();
     try {
-      const value = await responseSettings(
+      let value = await responseSettings(
         await browser.fetch(api, {
           credentials: "same-origin",
           cache: "no-store",
@@ -147,16 +229,34 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
         revision,
       );
       if (!current(epoch, revision)) return;
+      const subscription =
+        notifications.permission === "granted" || deviceOff
+          ? await existingSubscription(epoch, revision)
+          : null;
+      if (!current(epoch, revision)) return;
+      deviceSubscribed = subscription !== null;
+      deviceOff = optOut() !== null;
+      if (deviceOff || notifications.permission !== "granted" || !subscription) {
+        if (value.enabled) value = await update("DELETE", revision);
+        if (!current(epoch, revision)) return;
+        disableFailed = deviceOff && deviceSubscribed;
+      } else if (value.available && !value.enabled) {
+        // Reuse only remembered browser consent. Never prompt, register a worker or subscribe here.
+        value = await update("POST", revision, subscription);
+        if (!current(epoch, revision) || optOut() !== null) return;
+      }
       settings = value;
-      say(
-        notifications.permission === "denied"
-          ? "Notifications are blocked in browser settings."
-          : !value.available
-            ? "Notifications are not configured on this server."
-            : value.enabled
-              ? "Notifications are enabled for this access page."
-              : "Enable notifications to hear when a request needs your decision.",
-      );
+      if (deviceOff) disabledStatus();
+      else
+        say(
+          notifications.permission === "denied"
+            ? "Notifications are blocked in browser settings."
+            : !value.available
+              ? "Notifications are not configured on this server."
+              : value.enabled
+                ? "Notifications are enabled for this access page."
+                : "Enable notifications to hear when a request needs your decision.",
+        );
     } catch {
       if (current(epoch, revision)) {
         loadFailed = true;
@@ -176,20 +276,53 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
       await load();
       return;
     }
-    if (!settings || (!settings.available && !settings.enabled)) return;
+    if (!settings) return;
     const epoch = generation,
-      revision = page.accountRevision(),
-      disabling = settings.enabled;
-    // Request permission in the click's own user activation, before any asynchronous work.
+      revision = page.accountRevision();
+    const disabling = disableFailed || (!deviceOff && (deviceSubscribed || settings.enabled));
+    if (!disabling && !settings.available) return;
     busy = true;
     render();
     try {
+      if (disabling) {
+        // Persist intent before asynchronous work: even failed unsubscribe cannot auto-enable later rooms.
+        browser.localStorage.setItem(OPT_OUT, crypto.randomUUID());
+        deviceOff = true;
+        let removed = false;
+        let deleted = false;
+        try {
+          const subscription = await existingSubscription(epoch, revision);
+          if (!current(epoch, revision)) return;
+          removed = !subscription || (await bounded(subscription.unsubscribe()));
+          if (!current(epoch, revision)) return;
+        } catch {
+          /* Still remove this room even if browser unsubscribe failed. */
+        }
+        if (!current(epoch, revision)) return;
+        deviceSubscribed = !removed;
+        try {
+          const value = await update("DELETE", revision);
+          if (!current(epoch, revision)) return;
+          settings = value;
+          deleted = true;
+        } catch {
+          /* Retry cleanup without recreating a browser subscription. */
+        }
+        if (!current(epoch, revision)) return;
+        disableFailed = !removed || !deleted;
+        disabledStatus();
+        return;
+      }
+      const preference = optOut();
+      if (preference === "unavailable") throw new Error("UNAVAILABLE");
+      const unchanged = () => current(epoch, revision) && optOut() === preference;
+      // Permission remains in the explicit Enable gesture, before asynchronous setup.
       const granted =
-        !disabling && notifications.permission === "default"
+        notifications.permission === "default"
           ? await notifications.requestPermission()
           : notifications.permission;
-      if (!current(epoch, revision)) return;
-      if (!disabling && granted !== "granted") {
+      if (!unchanged()) return;
+      if (granted !== "granted") {
         say(
           granted === "denied"
             ? "Notifications are blocked in browser settings."
@@ -197,65 +330,34 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
         );
         return;
       }
-      let body: Record<string, unknown> = { accountRevision: revision };
-      if (!disabling) {
-        const publicKey = settings.publicKey;
-        if (!/^[A-Za-z0-9_-]+={0,2}$/.test(publicKey)) throw new Error("UNAVAILABLE");
-        const encoded = publicKey.replaceAll("-", "+").replaceAll("_", "/");
-        const bytes = Uint8Array.from(
-          browser.atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "=")),
-          (char) => char.charCodeAt(0),
-        );
-        if (bytes.length !== 65 || bytes[0] !== 4) throw new Error("UNAVAILABLE");
-        registration = await bounded(
-          platform.serviceWorker.register("/pair/sw.js", { scope: "/pair/" }),
-        );
-        if (!current(epoch, revision)) return;
-        await bounded(platform.serviceWorker.ready);
-        if (!current(epoch, revision)) return;
-        let subscription = await bounded(registration.pushManager.getSubscription());
-        if (!current(epoch, revision)) return;
-        subscription ??= await bounded(
-          registration.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: bytes,
-          }),
-        );
-        if (!current(epoch, revision)) return;
-        const json = subscription.toJSON();
-        if (
-          typeof subscription.endpoint !== "string" ||
-          typeof json.keys?.p256dh !== "string" ||
-          typeof json.keys.auth !== "string"
-        )
-          throw new Error("UNAVAILABLE");
-        body = {
-          accountRevision: revision,
-          subscription: {
-            endpoint: subscription.endpoint,
-            keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
-          },
-        };
-      }
-      const value = await responseSettings(
-        await browser.fetch(api, {
-          method: disabling ? "DELETE" : "POST",
-          credentials: "same-origin",
-          cache: "no-store",
-          redirect: "error",
-          signal: AbortSignal.timeout(8000),
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-        revision,
+      const publicKey = settings.publicKey;
+      if (!/^[A-Za-z0-9_-]+={0,2}$/.test(publicKey)) throw new Error("UNAVAILABLE");
+      const encoded = publicKey.replaceAll("-", "+").replaceAll("_", "/");
+      const bytes = Uint8Array.from(
+        browser.atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "=")),
+        (char) => char.charCodeAt(0),
       );
-      if (!current(epoch, revision)) return;
+      if (bytes.length !== 65 || bytes[0] !== 4) throw new Error("UNAVAILABLE");
+      registration = await bounded(
+        platform.serviceWorker.register("/pair/sw.js", { scope: "/pair/" }),
+      );
+      if (!unchanged()) return;
+      await bounded(platform.serviceWorker.ready);
+      if (!unchanged()) return;
+      let subscription = await bounded(registration.pushManager.getSubscription());
+      if (!unchanged()) return;
+      subscription ??= await bounded(
+        registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes }),
+      );
+      if (!unchanged()) return;
+      const value = await update("POST", revision, subscription);
+      if (!unchanged()) return;
+      browser.localStorage.removeItem(OPT_OUT);
+      deviceOff = false;
+      deviceSubscribed = true;
+      disableFailed = false;
       settings = value;
-      say(
-        value.enabled
-          ? "Notifications are enabled for this access page."
-          : "Notifications are disabled for this access page.",
-      );
+      say("Notifications are enabled for this access page.");
     } catch {
       if (current(epoch, revision)) say("Notifications could not be updated. Try again.");
     } finally {
@@ -264,6 +366,18 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
         render();
       }
     }
+  });
+
+  function refresh(): void {
+    generation++;
+    busy = false;
+    if (bound()) void load();
+  }
+  browser.addEventListener("storage", (event) => {
+    if (event.key === OPT_OUT || event.key === null) refresh();
+  });
+  browser.addEventListener("focus", () => {
+    if (bound() && !busy) refresh();
   });
 
   if (supported)
@@ -291,6 +405,8 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
     busy = false;
     settings = null;
     loadFailed = false;
+    disableFailed = false;
+    deviceSubscribed = false;
     // The first revision synchronization precedes the first snapshot; it is not an account reset.
     if (hasReceivedState) pendingFocus = null;
     focused.clear();
@@ -305,6 +421,8 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
     busy = false;
     settings = null;
     loadFailed = false;
+    disableFailed = false;
+    deviceSubscribed = false;
     render();
     if (bound()) {
       if (pendingFocus !== null) {

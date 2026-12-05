@@ -924,6 +924,7 @@ export class PairingRoom {
     if (
       !session ||
       session.state === "revoked" ||
+      socket.readyState !== 1 ||
       !this.#socketAdmitted(socket, session) ||
       !this.#liveSession(sessionId, now)
     ) {
@@ -944,32 +945,32 @@ export class PairingRoom {
         await this.#save();
         socket.send(JSON.stringify(this.#stateMessage(sessionId, now)));
         return;
-      case "unlocked":
-        if (
-          session.state === "unlocked" ||
-          session.state === "suspended" ||
-          session.state === "opened"
-        ) {
-          const resumeConfirmation =
-            session.state === "opened" && this.#confirmationCurrent(session, now);
-          if (session.state === "opened" && !resumeConfirmation)
-            this.#voidConfirmation(sessionId, session);
-          session.accountLabel = parsed.label;
-          session.state =
-            session.state === "suspended"
-              ? "active"
-              : resumeConfirmation
-                ? "awaiting_confirmation"
-                : "unlocked";
-          await this.#save();
-          this.#broadcast(sessionId, this.#now());
-        }
+      case "unlocked": {
+        this.#markUnlocked(socket, revision);
+        if (session.state === "active" || session.state === "awaiting_confirmation") return;
+        const resumeConfirmation =
+          session.state === "opened" && this.#confirmationCurrent(session, now);
+        if (session.state === "opened" && !resumeConfirmation)
+          this.#voidConfirmation(sessionId, session);
+        session.accountLabel = parsed.label;
+        session.state =
+          session.state === "suspended"
+            ? "active"
+            : resumeConfirmation
+              ? "awaiting_confirmation"
+              : "unlocked";
+        await this.#save();
+        this.#broadcast(sessionId, this.#now());
         return;
+      }
       case "bind":
         // Approve on an unlocked page starts the ceremony; Show a new code on a waiting
         // page voids the current challenge - expired, exhausted or still valid - and
         // issues a fresh code with a fresh lifetime and a fresh attempt count.
-        if (session.state === "unlocked" || session.state === "awaiting_confirmation") {
+        if (
+          this.#socketUnlocked(socket, session) &&
+          (session.state === "unlocked" || session.state === "awaiting_confirmation")
+        ) {
           const code = confirmationCode(this.#random);
           const codeHash = await sha256Hex(code);
           await this.#expireDue();
@@ -980,6 +981,7 @@ export class PairingRoom {
           }
           if (
             revision !== (session.accountRevision ?? 0) ||
+            !this.#socketUnlocked(socket, session) ||
             !["unlocked", "awaiting_confirmation"].includes(session.state)
           )
             return;
@@ -1054,6 +1056,7 @@ export class PairingRoom {
           request.state === "pending" &&
           now < request.expiresAt &&
           session.boundAt !== null &&
+          (parsed.decision === "denied" || this.#socketUnlocked(socket, session)) &&
           (session.state === "active" ||
             (session.state === "suspended" && parsed.decision === "denied"))
         ) {
@@ -1069,29 +1072,14 @@ export class PairingRoom {
         return;
       }
       case "lock":
-        // The page reports that Bitwarden is locked again in its browser - the owner
-        // pressed Lock Bitwarden, or the page is going away. Keys lived only in that
-        // page's memory, so the room falls back exactly as it does when the last copy
-        // closes: pending verification returns to `opened` with its original nonce,
-        // code hash, expiry and attempt budget; a completed connection suspends.
-        if (session.state === "unlocked" || session.state === "awaiting_confirmation") {
-          session.state = "opened";
-          session.accountLabel = "";
-          await this.#save();
-          this.#broadcast(sessionId, this.#now());
-        } else if (session.state === "active") {
-          session.state = "suspended";
-          await this.#save();
-          this.#broadcast(sessionId, this.#now());
-        }
+        this.#markUnlocked(socket, null);
+        await this.#reconcileSources();
         return;
     }
   }
 
   /**
-   * The last open copy of a page went away. Keys live only in page memory, so an unlocked
-   * or awaiting session falls back to `opened` with its existing verification intact; an active session is
-   * suspended until a copy reports the unlock again.
+   * A closed copy withdraws only its own source; passive copies cannot preserve access.
    */
   async webSocketClose(socket: PairingSocket): Promise<void> {
     const sessionId = this.#attachment(socket);
@@ -1100,25 +1088,8 @@ export class PairingRoom {
     const session = this.#state.sessions[sessionId];
     if (!session || !this.#socketAdmitted(socket, session)) return;
 
-    const remaining = this.#runtime
-      .sockets()
-      .some(
-        (other) =>
-          other !== socket &&
-          other.readyState === 1 &&
-          this.#attachment(other) === sessionId &&
-          this.#socketAdmitted(other, session),
-      );
-    if (remaining) return;
-
-    if (session.state === "unlocked" || session.state === "awaiting_confirmation") {
-      session.state = "opened";
-      session.accountLabel = "";
-      await this.#save();
-    } else if (session.state === "active") {
-      session.state = "suspended";
-      await this.#save();
-    }
+    this.#markUnlocked(socket, null);
+    await this.#reconcileSources();
   }
 
   /** Removes what has expired and re-arms itself while anything is left to remove later. */
@@ -1133,6 +1104,7 @@ export class PairingRoom {
     })();
     await this.#loading;
     await this.#expireDue();
+    await this.#reconcileSources();
     if (cleanup) await this.#cleanup();
     return this.#state;
   }
@@ -1292,7 +1264,7 @@ export class PairingRoom {
     const client = pair[0];
     const server = pair[1];
     this.#runtime.accept(server);
-    server.serializeAttachment({ sessionId, browserHash });
+    server.serializeAttachment({ sessionId, browserHash, unlockedRevision: null });
 
     const session = this.#state.sessions[sessionId]!;
     session.lastSeenAt = now;
@@ -1471,7 +1443,7 @@ export class PairingRoom {
       }
       return false;
     }
-    session.state = session.state === "opened" ? "suspended" : "active";
+    session.state = this.#hasUnlockedSource(sessionId, session) ? "active" : "suspended";
     session.pairingDeadlineAt = null;
     session.boundAt = now;
     this.#voidConfirmation(sessionId, session);
@@ -1858,6 +1830,53 @@ export class PairingRoom {
     } catch {
       return false;
     }
+  }
+
+  #markUnlocked(socket: PairingSocket, revision: number | null): void {
+    const attachment: unknown = socket.deserializeAttachment();
+    if (isRecord(attachment))
+      socket.serializeAttachment({ ...attachment, unlockedRevision: revision });
+  }
+
+  #socketUnlocked(socket: PairingSocket, session: SessionRecord): boolean {
+    try {
+      const attachment: unknown = socket.deserializeAttachment();
+      return (
+        socket.readyState === 1 &&
+        this.#socketAdmitted(socket, session) &&
+        isRecord(attachment) &&
+        Number.isSafeInteger(attachment.unlockedRevision) &&
+        attachment.unlockedRevision === (session.accountRevision ?? 0)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  #hasUnlockedSource(sessionId: string, session: SessionRecord): boolean {
+    return this.#runtime
+      .sockets()
+      .some(
+        (socket) => this.#attachment(socket) === sessionId && this.#socketUnlocked(socket, session),
+      );
+  }
+
+  /** Source liveness, never a stored active flag, controls access after wake or withdrawal. */
+  async #reconcileSources(): Promise<void> {
+    const changed: string[] = [];
+    for (const [id, session] of Object.entries(this.#state.sessions)) {
+      if (
+        !["active", "unlocked", "awaiting_confirmation"].includes(session.state) ||
+        this.#hasUnlockedSource(id, session)
+      )
+        continue;
+      session.state = session.state === "active" ? "suspended" : "opened";
+      if (session.state === "opened") session.accountLabel = "";
+      changed.push(id);
+    }
+    if (changed.length === 0) return;
+    await this.#save();
+    for (const id of changed) this.#broadcast(id, this.#now());
   }
 
   async #expireDue(): Promise<void> {

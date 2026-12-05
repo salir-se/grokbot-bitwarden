@@ -272,6 +272,203 @@ function soleSession(h: Harness): Record<string, unknown> {
   return Object.values(h.stored().sessions)[0]!;
 }
 
+describe("access belongs to the copies that actually unlocked Bitwarden", () => {
+  test("a passive copy locking cannot suspend the owner's unlocked copy", async () => {
+    // Given: an unlocked owner and another admitted copy that never unlocked Bitwarden.
+    const h = harness();
+    const owner = await activePage(h);
+    const passive = await h.openSocket(owner.path);
+
+    // When: the passive copy leaves and reports its own vault locked.
+    await h.send(passive.server, { type: "lock" });
+
+    // Then: the owner's live source still provides access to this connection.
+    expect(soleSession(h).state).toBe("active");
+    expect((await requestLogin(h, owner.connection)).request?.state).toBe("pending");
+  });
+
+  test("closing the only unlocked source suspends access despite an open passive copy", async () => {
+    // Given: only one of two admitted copies holds an unlocked vault.
+    const h = harness();
+    const owner = await activePage(h);
+    const passive = await h.openSocket(owner.path);
+
+    // When: that source closes while the passive copy stays open.
+    await h.closeSocket(owner.pair.server);
+
+    // Then: both stored state and the remaining copy acknowledge lost access.
+    expect(soleSession(h).state).toBe("suspended");
+    expect(h.lastState(passive.server).state).toBe("suspended");
+    expect((await requestLogin(h, owner.connection)).error).toMatchObject({
+      code: "SESSION_NOT_ACTIVE",
+      state: "suspended",
+    });
+  });
+
+  test.each(["lock", "close"])(
+    "another unlocked source preserves access after its peer's %s",
+    async (withdrawal) => {
+      // Given: two copies have independently reported their local Bitwarden vault unlocked.
+      const h = harness();
+      const owner = await activePage(h);
+      const second = await h.openSocket(owner.path);
+      await h.send(second.server, { type: "unlocked", account: { label: "Owner example" } });
+
+      // When: one source withdraws while the second retains its keys.
+      if (withdrawal === "lock") await h.send(owner.pair.server, { type: "lock" });
+      else await h.closeSocket(owner.pair.server);
+
+      // Then: the remaining genuine source preserves access until it also locks.
+      expect(soleSession(h).state).toBe("active");
+      expect((await requestLogin(h, owner.connection)).request?.state).toBe("pending");
+      await h.send(second.server, { type: "lock" });
+      expect(soleSession(h).state).toBe("suspended");
+    },
+  );
+
+  test.each(["status", "request-login"])(
+    "%s reconciles source loss even when no close event arrived",
+    async (command) => {
+      // Given: the owner's socket disappeared without its close callback while a passive tab remains.
+      const h = harness();
+      const owner = await activePage(h);
+      const passive = await h.openSocket(owner.path);
+      owner.pair.server.close();
+
+      // When: Grok Bot reads the connection through either public-tool room command.
+      const response = await h.room.handle(
+        internalRequest(`/pair/internal/${command}`, {
+          connection: owner.connection,
+          ...(command === "request-login" ? { website: "https://example.com" } : {}),
+        }),
+      );
+      const result = await response.json();
+
+      // Then: recorded active metadata cannot outlive its actual source.
+      if (command === "status") expect(result).toEqual({ state: "suspended" });
+      else expect(result).toEqual({ error: { code: "SESSION_NOT_ACTIVE", state: "suspended" } });
+      expect(soleSession(h).state).toBe("suspended");
+      expect(h.lastState(passive.server).state).toBe("suspended");
+    },
+  );
+
+  test("hibernation retains current source ownership in the socket attachment", async () => {
+    // Given: a source attachment survives a real serialization boundary with no vault data.
+    const h = harness();
+    const owner = await activePage(h);
+    owner.pair.server.serializeAttachment(JSON.parse(JSON.stringify(owner.pair.server.attachment)));
+    expect(Object.keys(owner.pair.server.attachment as object).sort()).toEqual([
+      "browserHash",
+      "sessionId",
+      "unlockedRevision",
+    ]);
+
+    // When: a new room instance resumes the same hibernated sockets and persisted metadata.
+    const restored = new PairingRoom(h.runtime, { now: () => START });
+    const response = await restored.handle(
+      internalRequest("/pair/internal/status", {
+        connection: owner.connection,
+      }),
+    );
+
+    // Then: the genuine current source remains active without storing any unlock in room metadata.
+    expect(await response.json()).toEqual({ state: "active" });
+    expect(Object.hasOwn(soleSession(h), "unlockedRevision")).toBe(false);
+  });
+
+  test.each([undefined, null, -1, 0.5, "0", 1])(
+    "legacy or invalid source marker %j fails closed on reconstruction",
+    async (marker) => {
+      // Given: stored active metadata has no valid current-revision source attestation.
+      const h = harness();
+      const owner = await activePage(h);
+      const attachment = owner.pair.server.attachment as Record<string, unknown>;
+      if (marker === undefined) delete attachment.unlockedRevision;
+      else attachment.unlockedRevision = marker;
+
+      // When: the hibernated room is reconstructed and its state is requested.
+      const restored = new PairingRoom(h.runtime, { now: () => START });
+      const response = await restored.handle(
+        internalRequest("/pair/internal/status", {
+          connection: owner.connection,
+        }),
+      );
+
+      // Then: the old active record cannot stand in for an unlocked source.
+      expect(await response.json()).toEqual({ state: "suspended" });
+      expect(soleSession(h).state).toBe("suspended");
+    },
+  );
+
+  test("account reset invalidates all source markers until a copy reports its current unlock", async () => {
+    // Given: two genuine sources belonged to the previous account revision.
+    const h = harness();
+    const owner = await activePage(h);
+    const second = await h.openSocket(owner.path);
+    await h.send(second.server, { type: "unlocked", account: { label: "Owner example" } });
+
+    // When: disconnect resets the account and a stale source offers an old bind or unlock.
+    await h.send(owner.pair.server, { type: "account.disconnect" });
+    await h.send(second.server, { type: "unlocked", account: { label: "Old account" } });
+    await h.send(second.server, { type: "bind", accountRevision: 1 });
+    await h.send(second.server, { type: "poll", accountRevision: 1 });
+
+    // Then: old attachment markers cannot create a fresh ceremony or restore access.
+    expect(h.lastState(second.server).state).toBe("opened");
+    expect(h.lastState(second.server).challenge).toBeNull();
+
+    // And: only a new local unlock report for the current revision starts the new ceremony.
+    await h.send(second.server, {
+      type: "unlocked",
+      account: { label: "New account" },
+      accountRevision: 1,
+    });
+    await h.send(second.server, { type: "bind", accountRevision: 1 });
+    expect(h.lastState(second.server).state).toBe("awaiting_confirmation");
+  });
+
+  test("a closed source cannot reactivate access with a queued unlock report", async () => {
+    // Given: the only source has closed and the room has suspended access.
+    const h = harness();
+    const owner = await activePage(h);
+    owner.pair.server.close();
+    await h.closeSocket(owner.pair.server);
+
+    // When: an already queued report arrives from that retired transport.
+    await h.send(owner.pair.server, { type: "unlocked", account: { label: "Owner example" } });
+
+    // Then: a closed socket cannot become a fresh source.
+    expect(soleSession(h).state).toBe("suspended");
+  });
+
+  test("a passive copy can deny but only its locally unlocked peer can approve", async () => {
+    // Given: a pending decision and a passive copy sharing an otherwise active connection.
+    const h = harness();
+    const owner = await activePage(h);
+    const passive = await h.openSocket(owner.path);
+    const first = (await requestLogin(h, owner.connection)).request!;
+
+    // When: the locked copy sends an approval frame directly, bypassing its disabled UI.
+    await h.send(passive.server, { type: "request.decide", id: first.id, decision: "approve" });
+
+    // Then: another copy's source cannot authorize this copy's approval.
+    expect((await requestResult(h, owner.connection, first.id as string)).request?.state).toBe(
+      "pending",
+    );
+
+    // And: Deny remains available while locked, while the actual source may approve a new decision.
+    await h.send(passive.server, { type: "request.decide", id: first.id, decision: "denied" });
+    expect((await requestResult(h, owner.connection, first.id as string)).request?.state).toBe(
+      "denied",
+    );
+    const second = (await requestLogin(h, owner.connection)).request!;
+    await h.send(owner.pair.server, { type: "request.decide", id: second.id, decision: "approve" });
+    expect((await requestResult(h, owner.connection, second.id as string)).request?.state).toBe(
+      "approved",
+    );
+  });
+});
+
 describe("the owner's approval mode on the session", () => {
   test("the state message carries the policy and the mode it means right now", async () => {
     // Given: an open access page in the default state

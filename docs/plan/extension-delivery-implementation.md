@@ -9,7 +9,7 @@ The owner approved the roadmap before implementation. This checkpoint distinguis
 | Encrypted binding and receiver replay protection | `common/src/extension-delivery.ts` | Real HPKE/signature tests; exact target/role/source/epoch, expiry, replay and revocation refusals |
 | Source cancellation and selected-item sealing | `mcp-plugin/pairing-app/unlock/controller.ts` | Generation fences around asynchronous work; selected-field HPKE API; regression tests |
 | Owner-only enrollment and release authority | `mcp-plugin/pairing-app/delivery.ts` | Full receiver-offer fingerprint; consumed local item approval; not wired into deployed page UI/transport |
-| Receiver/TOTP and bounded input result | `browser-receiver/src/extension-fill.ts` | Local RFC TOTP generation; trusted broker required; no ordinary-browser fallback |
+| Receiver/TOTP and bounded input result | `browser-receiver/src/extension-fill.ts` | Receiver-local TOTP from validated seeds/URIs; counter-expiry, recipient/origin and replay refusals; real Vaultwarden signed actor/MCP proof with explicit local broker/journal fixtures. Live hosted transport remains unqualified |
 | Actual field targeting | `browser-receiver/src/dom-engine.ts` | Real HTTPS Chromium username/password/TOTP input and unsafe-target tests; page-observer test demonstrates remaining confidentiality boundary |
 | Installable receiver | `browser-receiver/build-hosted.ts` and hosted sources | Real Chrome action-popup/restart tests; public offer/reset only; no public bind/fill/network ingress |
 | MCP and private actor coordinator | `mcp-plugin/src/extension-fill.ts`, `extension-coordinator.ts` | Scoped authenticated context, private port, journal contract and encrypted actor-composition integration tests; no deployed host adapter |

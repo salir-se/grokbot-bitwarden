@@ -144,6 +144,8 @@ test("field widening, unknown payload keys and malformed TOTP never reach an inp
     ['{"username":"extra","password":"sample-password"}', 2],
     ['{"password":"sample-password","notes":"must not ship"}', 2],
     ['{"totp":"not a seed"}', 4],
+    ['{"totp":"123456"}', 4],
+    ['{"totp":"12345678"}', 4],
     ['{"password":""}', 2],
   ] as const) {
     const f = await fixture(payload, fields);
@@ -187,4 +189,50 @@ test("navigation and revocation during broker admission refuse before input", as
   // Then: no late asynchronous continuation can insert a credential.
   expect(result).toEqual({ state: "refused", fields_filled: [] });
   expect(effects).toBe(0);
+});
+
+test("TOTP delivery is confined to its original recipient, origin and single consumption", async () => {
+  // Given: an owner-signed TOTP seed and one protected destination.
+  const f = await fixture('{"totp":"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"}', 4);
+  let inputs = 0;
+  const broker: ProtectedFillBroker = {
+    async enter(binding) {
+      return {
+        target: binding.target,
+        async recheck() {
+          return true;
+        },
+        async fill(_values, authorize) {
+          if (!authorize()) return { effect: "none", fields: 0, cleanup: "quarantined" };
+          inputs += 1;
+          return { effect: "input", fields: 4, cleanup: "quarantined" };
+        },
+        async quarantine() {},
+      };
+    },
+  };
+  const otherRecipient = new ExtensionFillReceiver(
+    await createRecipientKey(),
+    f.sourcePublicKey,
+    broker,
+    () => NOW,
+  );
+  const receiver = new ExtensionFillReceiver(f.recipient, f.sourcePublicKey, broker, () => NOW);
+
+  // When: another recipient or a changed website attempts to consume the seed.
+  expect((await otherRecipient.fill(f.delivery, f.binding)).state).toBe("refused");
+  expect(
+    (
+      await receiver.fill(f.delivery, {
+        ...f.binding,
+        target: { ...f.binding.target, origin: "https://different.example" },
+      })
+    ).state,
+  ).toBe("refused");
+  expect(inputs).toBe(0);
+
+  // Then: the original bound delivery fills once and cannot be consumed again.
+  expect((await receiver.fill(f.delivery, f.binding)).state).toBe("filled");
+  expect((await receiver.fill(f.delivery, f.binding)).state).toBe("refused");
+  expect(inputs).toBe(1);
 });

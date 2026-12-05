@@ -11,11 +11,22 @@ async function settle() {
   for (let index = 0; index < 30; index++) await Promise.resolve();
 }
 
+function notificationDevice(permission: NotificationPermission = "default", subscribed = false) {
+  return {
+    permission,
+    subscribed,
+    unsubscribeFails: false,
+    preferences: new Map<string, string>(),
+    listeners: new Set<(key: string) => void>(),
+  };
+}
+
 function clientHarness(
   options: {
     unsupported?: boolean;
     apple?: boolean;
     permission?: NotificationPermission;
+    device?: ReturnType<typeof notificationDevice>;
     stalledSetup?: "registration" | "subscription lookup" | "subscription";
   } = {},
 ) {
@@ -40,6 +51,15 @@ function clientHarness(
   let resetListener = () => {};
   let revision = 0;
   let enabled = false;
+  const device = options.device ?? notificationDevice(options.permission);
+  let unsubscribes = 0;
+  let registrations = 0;
+  const windowListeners = new Map<string, (event: unknown) => void>();
+  const storageChanged = (key: string) => windowListeners.get("storage")?.({ key });
+  device.listeners.add(storageChanged);
+  const announcePreference = (key: string) => {
+    for (const listener of device.listeners) if (listener !== storageChanged) listener(key);
+  };
   let prompts = 0;
   let subscriptions = 0;
   let permission: Promise<NotificationPermission> = Promise.resolve("granted");
@@ -47,6 +67,12 @@ function clientHarness(
   const publicKey = btoa(String.fromCharCode(4, ...new Uint8Array(64).fill(1)));
   const subscription = {
     endpoint: "https://push.example.invalid/synthetic",
+    unsubscribe: async () => {
+      unsubscribes++;
+      if (device.unsubscribeFails) return false;
+      device.subscribed = false;
+      return true;
+    },
     toJSON: () => ({
       endpoint: "https://push.example.invalid/synthetic",
       expirationTime: null,
@@ -60,14 +86,16 @@ function clientHarness(
   });
   const registration = {
     active,
+    scope: "https://gbb.salir.one/pair/",
     pushManager: {
       getSubscription: async () => {
         if (options.stalledSetup === "subscription lookup") await setupPause;
-        return null;
+        return device.subscribed ? subscription : null;
       },
       subscribe: async () => {
         subscriptions++;
         if (options.stalledSetup === "subscription") await setupPause;
+        device.subscribed = true;
         return subscription;
       },
     },
@@ -88,7 +116,9 @@ function clientHarness(
       serviceWorker: {
         controller: active,
         ready: Promise.resolve(registration),
+        getRegistration: async () => registration,
         register: async () => {
+          registrations++;
           if (options.stalledSetup === "registration") await setupPause;
           return registration;
         },
@@ -98,12 +128,28 @@ function clientHarness(
       },
     },
     Notification: {
-      permission: options.permission ?? "default",
-      requestPermission: () => {
+      get permission() {
+        return device.permission;
+      },
+      requestPermission: async () => {
         prompts++;
-        return permission;
+        device.permission = await permission;
+        return device.permission;
       },
     },
+    localStorage: {
+      getItem: (key: string) => device.preferences.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        const changed = device.preferences.get(key) !== value;
+        device.preferences.set(key, value);
+        if (changed) announcePreference(key);
+      },
+      removeItem: (key: string) => {
+        if (device.preferences.delete(key)) announcePreference(key);
+      },
+    },
+    addEventListener: (type: string, callback: (event: unknown) => void) =>
+      windowListeners.set(type, callback),
     ...(options.unsupported ? {} : { PushManager: class {} }),
     atob,
     setTimeout: (callback: () => void, delay: number) => {
@@ -143,6 +189,10 @@ function clientHarness(
     focus,
     active,
     browser,
+    device,
+    unsubscribes: () => unsubscribes,
+    registrations: () => registrations,
+    foreground: () => windowListeners.get("focus")?.({}),
     prompts: () => prompts,
     subscriptions: () => subscriptions,
     releaseSetup,
@@ -192,6 +242,249 @@ test("notifications require a bound page and an explicit opt-in, sending only su
   expect(h.elements.get("notification-status")!.textContent).toBe(
     "Notifications are enabled for this access page.",
   );
+});
+
+test("a verified later connection reuses this browser's granted subscription without another prompt", async () => {
+  // Given: this browser profile already granted permission and saved a push subscription.
+  const device = notificationDevice("granted", true);
+  const h = clientHarness({ device });
+
+  // When: a fresh verified connection becomes suspended, then resumes active access.
+  h.state("suspended");
+  await settle();
+  h.state("active");
+  await settle();
+
+  // Then: its room mapping is registered once, without prompting, subscribing or installing a worker.
+  expect(h.requests.filter((request) => request.method === "POST")).toHaveLength(1);
+  expect(h.prompts()).toBe(0);
+  expect(h.subscriptions()).toBe(0);
+  expect(h.registrations()).toBe(0);
+  expect(h.elements.get("notification-button")!.textContent).toBe("Disable notifications");
+});
+
+test.each(["default", "denied", "missing subscription"] as const)(
+  "remembered notifications never create consent when permission or subscription is %s",
+  async (missing) => {
+    // Given: this profile lacks a currently usable grant or saved subscription.
+    const device = notificationDevice(
+      missing === "missing subscription" ? "granted" : missing,
+      missing !== "missing subscription",
+    );
+    const h = clientHarness({ device });
+
+    // When: a new verified room becomes bound.
+    h.state("active");
+    await settle();
+
+    // Then: no room registration, permission prompt or new browser subscription is automatic.
+    expect(h.requests.some((request) => request.method === "POST")).toBe(false);
+    expect(h.prompts()).toBe(0);
+    expect(h.subscriptions()).toBe(0);
+  },
+);
+
+test("device opt-out survives failed unsubscribe and later rooms until explicit retry succeeds", async () => {
+  // Given: the profile has a working subscription but the browser cannot yet remove it.
+  const device = notificationDevice("granted", true);
+  device.unsubscribeFails = true;
+  const h = clientHarness({ device });
+  h.state("active");
+  await settle();
+
+  // When: Disable is selected, then another verified room opens in that same profile.
+  await h.click();
+  const later = clientHarness({ device });
+  later.state("suspended");
+  await settle();
+
+  // Then: durable opt-out prevents registration and honestly asks to retry global removal.
+  expect(device.preferences.size).toBe(1);
+  expect(later.requests.some((request) => request.method === "POST")).toBe(false);
+  expect(later.elements.get("notification-button")!.textContent).toBe(
+    "Retry disabling notifications",
+  );
+  expect(later.elements.get("notification-status")!.textContent).toBe(
+    "Browser unsubscribe is incomplete. Other access pages may still notify you. Retry disabling notifications.",
+  );
+
+  // And: explicit retry removes the old subscription without another permission prompt.
+  device.unsubscribeFails = false;
+  await later.click();
+  expect(device.subscribed).toBe(false);
+  expect(later.prompts()).toBe(0);
+  expect(later.subscriptions()).toBe(0);
+  expect(later.elements.get("notification-status")!.textContent).toBe(
+    "Notifications are disabled for this browser or installed app.",
+  );
+});
+
+test("device Disable retries a failed room deletion without recreating the browser subscription", async () => {
+  // Given: remembered browser notifications are registered for this verified room.
+  const h = clientHarness({ device: notificationDevice("granted", true) });
+  h.state("active");
+  await settle();
+  const healthyFetch = h.browser.fetch;
+  let deletions = 0;
+  h.browser.fetch = async (...args) => {
+    if (args[1]?.method === "DELETE" && ++deletions === 1) throw new Error("Unavailable");
+    return healthyFetch(...args);
+  };
+
+  // When: unsubscribe succeeds but room cleanup fails, then the owner retries Disable.
+  await h.click();
+  expect(h.device.subscribed).toBe(false);
+  expect(h.elements.get("notification-button")!.textContent).toBe("Retry disabling notifications");
+  await h.click();
+
+  // Then: the room deletion recovers without prompting, subscribing or claiming a partial cleanup succeeded.
+  expect(deletions).toBe(2);
+  expect(h.prompts()).toBe(0);
+  expect(h.subscriptions()).toBe(0);
+  expect(h.elements.get("notification-status")!.textContent).toBe(
+    "Notifications are disabled for this browser or installed app.",
+  );
+});
+
+test("failed automatic room registration offers Retry without requesting new browser consent", async () => {
+  // Given: an existing granted subscription cannot initially register with the new room.
+  const h = clientHarness({ device: notificationDevice("granted", true) });
+  const healthyFetch = h.browser.fetch;
+  let posts = 0;
+  h.browser.fetch = async (...args) => {
+    if (args[1]?.method === "POST" && ++posts === 1) throw new Error("Unavailable");
+    return healthyFetch(...args);
+  };
+  h.state("active");
+  await settle();
+  expect(h.elements.get("notification-button")!.textContent).toBe("Retry notification setup");
+
+  // When: the owner retries only setup.
+  await h.click();
+
+  // Then: the same subscription registers without another prompt or subscription creation.
+  expect(posts).toBe(2);
+  expect(h.prompts()).toBe(0);
+  expect(h.subscriptions()).toBe(0);
+  expect(h.elements.get("notification-button")!.textContent).toBe("Disable notifications");
+});
+
+test("cross-tab opt-out fences an in-flight automatic registration and stale enabled UI", async () => {
+  // Given: one verified tab is still registering a remembered subscription.
+  const device = notificationDevice("granted", true);
+  const first = clientHarness({ device });
+  const healthyFetch = first.browser.fetch;
+  let finish!: (response: Response) => void;
+  let posts = 0;
+  first.browser.fetch = async (...args) => {
+    if (args[1]?.method === "POST") {
+      posts++;
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    }
+    return healthyFetch(...args);
+  };
+  first.state("active");
+  await settle();
+  expect(posts).toBe(1);
+  const second = clientHarness({ device });
+  second.state("suspended");
+  await settle();
+
+  // When: the second tab disables browser notifications before the first registration completes.
+  await second.click();
+  finish(
+    Response.json({ available: true, enabled: true, publicKey: "old-key", accountRevision: 0 }),
+  );
+  await settle();
+  first.foreground();
+  await settle();
+
+  // Then: stale completion cannot restore enabled UI or clear the profile's remembered opt-out.
+  expect(device.preferences.size).toBe(1);
+  expect(device.subscribed).toBe(false);
+  expect(posts).toBe(1);
+  expect(first.elements.get("notification-button")!.textContent).toBe("Enable notifications");
+  expect(first.prompts()).toBe(0);
+  expect(first.subscriptions()).toBe(0);
+});
+
+test.each(["reset", "revocation"])(
+  "remembered registration completion is fenced after account %s",
+  async (ending) => {
+    // Given: a verified room is registering this profile's existing granted subscription.
+    const h = clientHarness({ device: notificationDevice("granted", true) });
+    const healthyFetch = h.browser.fetch;
+    let finish!: (response: Response) => void;
+    h.browser.fetch = async (...args) =>
+      args[1]?.method === "POST"
+        ? new Promise<Response>((resolve) => {
+            finish = resolve;
+          })
+        : healthyFetch(...args);
+    h.state("active");
+    await settle();
+    expect(typeof finish).toBe("function");
+
+    // When: this room resets or revokes before its old registration completes.
+    if (ending === "reset") h.reset();
+    else h.state("revoked");
+    finish(
+      Response.json({ available: true, enabled: true, publicKey: "old-key", accountRevision: 0 }),
+    );
+    await settle();
+
+    // Then: the late reply cannot restore room controls, while browser consent remains separate.
+    expect(h.elements.get("notification-panel")!.hidden).toBe(true);
+    expect(h.elements.get("notification-button")!.disabled).toBe(true);
+    expect(h.device.subscribed).toBe(true);
+    expect(h.prompts()).toBe(0);
+    expect(h.subscriptions()).toBe(0);
+  },
+);
+
+test("explicit re-enable propagates remembered consent to another bound tab without a new prompt", async () => {
+  // Given: device Disable has ended the shared subscription, and another bound tab observes opt-out.
+  const device = notificationDevice("granted", true);
+  const first = clientHarness({ device });
+  first.state("active");
+  await settle();
+  await first.click();
+  const second = clientHarness({ device });
+  second.state("suspended");
+  await settle();
+  expect(second.requests.some((request) => request.method === "POST")).toBe(false);
+
+  // When: the owner explicitly enables this profile again in the first tab.
+  await first.click();
+  await settle();
+
+  // Then: the saved opt-out clears only after success, and the other room reuses that subscription.
+  expect(device.preferences.size).toBe(0);
+  expect(device.subscribed).toBe(true);
+  expect(second.requests.filter((request) => request.method === "POST")).toHaveLength(1);
+  expect(second.elements.get("notification-button")!.textContent).toBe("Disable notifications");
+  expect(first.prompts()).toBe(0);
+  expect(second.prompts()).toBe(0);
+  expect(second.subscriptions()).toBe(0);
+});
+
+test("unreadable preferences prevent automatic notification registration", async () => {
+  // Given: this profile has a granted subscription but cannot read its opt-out preference.
+  const h = clientHarness({ device: notificationDevice("granted", true) });
+  h.browser.localStorage.getItem = () => {
+    throw new Error("Unavailable");
+  };
+
+  // When: a fresh verified room is loaded.
+  h.state("active");
+  await settle();
+
+  // Then: lack of preference evidence cannot restore registration or request more consent.
+  expect(h.requests.some((request) => request.method === "POST")).toBe(false);
+  expect(h.prompts()).toBe(0);
+  expect(h.subscriptions()).toBe(0);
 });
 
 test.each(["registration", "subscription lookup", "subscription"] as const)(
@@ -358,22 +651,24 @@ test("an account reset fences an in-flight permission grant and untrusted worker
   expect(h.focus).toHaveLength(0);
 });
 
-test("room Disable does not unsubscribe a shared browser subscription", async () => {
+test("device Disable unsubscribes browser push and removes this room mapping", async () => {
   // Given: notifications have been enabled for this room.
   const h = clientHarness();
   h.state("active");
   await settle();
   await h.click();
-  // When: the owner disables this room, then a trusted worker requests focus.
+  // When: the owner disables browser notifications, then a trusted worker requests focus.
   await h.click();
   h.message(h.active, { channel: "gbb.notifications", requestId: `r.${token}` });
   h.message(h.active, { channel: "gbb.notifications", requestId: `r.${token}` });
-  // Then: only the room registration is removed, and duplicate focus hints are consumed once.
+  // Then: the global browser subscription and room mapping end, and focus hints remain metadata only.
   expect(h.requests.filter((request) => request.method === "DELETE")).toHaveLength(1);
   expect(h.subscriptions()).toBe(1);
+  expect(h.unsubscribes()).toBe(1);
+  expect(h.device.subscribed).toBe(false);
   expect(h.focus).toHaveLength(1);
   expect(h.elements.get("notification-status")!.textContent).toBe(
-    "Notifications are disabled for this access page.",
+    "Notifications are disabled for this browser or installed app.",
   );
 });
 

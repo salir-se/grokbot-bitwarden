@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import mcpWorker, { type McpPluginEnv } from "../src/index.ts";
 import {
@@ -441,6 +441,58 @@ describe("the owner approves a confirmation code", () => {
     expect(await fresh.json()).toEqual({ bound: true });
   });
 
+  test("a passive copy cannot renew another source's confirmation", async () => {
+    // Given: a live ceremony shared with an admitted copy that never unlocked Bitwarden.
+    const h = harness();
+    const { path, code } = await codeCeremony(h);
+    const passive = await h.openSocket(path);
+    const original = soleSession(h);
+
+    // When: the passive copy attempts to replace the confirmation directly.
+    await h.send(passive.server, { type: "bind" });
+    await h.send(passive.server, { type: "poll" });
+
+    // Then: the original challenge and its lifetime remain authoritative.
+    expect(h.lastState(passive.server).challenge!.code).toBe(code);
+    expect(soleSession(h).confirmationId).toBe(original.confirmationId);
+    expect(soleSession(h).confirmationExpiresAt).toBe(original.confirmationExpiresAt);
+  });
+
+  test("a source locking during confirmation hashing cannot renew through another unlocked copy", async () => {
+    // Given: two genuine sources retain one pending ceremony and the next hash is delayed.
+    const h = harness();
+    const { path, pair, code } = await codeCeremony(h);
+    const second = await h.openSocket(path);
+    await h.send(second.server, { type: "unlocked", account: { label: "Owner example" } });
+    const originalId = soleSession(h).confirmationId;
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const delayed = spyOn(crypto.subtle, "digest").mockImplementation(async (algorithm, data) => {
+      entered.resolve();
+      await gate.promise;
+      return digest(algorithm, data);
+    });
+    let renewal: Promise<void> | undefined;
+    try {
+      // When: the requesting source locks before its pending renewal hash completes.
+      renewal = h.send(pair.server, { type: "bind" });
+      await entered.promise;
+      await h.send(pair.server, { type: "lock" });
+      gate.resolve();
+      await renewal;
+
+      // Then: the other source preserves the old ceremony without authorizing the withdrawn renewal.
+      expect(soleSession(h).state).toBe("awaiting_confirmation");
+      expect(soleSession(h).confirmationId).toBe(originalId);
+      expect(h.lastState(second.server).challenge!.code).toBe(code);
+    } finally {
+      gate.resolve();
+      await renewal;
+      delayed.mockRestore();
+    }
+  });
+
   test("a fresh code clears the attempt count and works after expiry without a reload", async () => {
     // Given: a waiting page whose code expired and that also collected a wrong attempt
     const h = harness();
@@ -775,11 +827,12 @@ describe("closing the last copy of the page", () => {
     expect(h.lastState(reopened.server).state).toBe("active");
   });
 
-  test("other open copies keep the session in its state", async () => {
-    // Given: a ceremony with two open copies
+  test("another genuinely unlocked copy keeps the ceremony awaiting confirmation", async () => {
+    // Given: a ceremony with two copies that each unlocked Bitwarden.
     const h = harness();
     const { path, pair } = await codeCeremony(h);
     const second = await h.openSocket(path);
+    await h.send(second.server, { type: "unlocked", account: { label: "Owner example" } });
 
     // When: one copy closes
     await h.closeSocket(pair.server);

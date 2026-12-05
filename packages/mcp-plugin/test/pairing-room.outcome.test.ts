@@ -129,6 +129,81 @@ function openPage(path: string, cookie: string): Promise<WebSocket> {
 }
 
 describe("access page sessions in the Cloudflare runtime", () => {
+  test("a passive tab cannot withdraw or preserve another tab's unlocked source", async () => {
+    // Given: a real bound connection with one unlocked source and one passive admitted tab.
+    let id = 0;
+    const callTool = (name: string, args: Record<string, unknown>) =>
+      fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: ++id,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      }).then((response) => response.json());
+    const guide = await callTool("bitwarden_pairing_guide", {});
+    const { pageUrl, connection } = guide.result.structuredContent as {
+      pageUrl: string;
+      connection: string;
+    };
+    const claimed = await fetch(`${origin}${new URL(pageUrl).pathname}`, { redirect: "manual" });
+    const path = new URL(claimed.headers.get("location")!).pathname;
+    const cookie = claimCookie(claimed);
+    const source = await openPage(path, cookie);
+    await nextState(source);
+    const passive = await openPage(path, cookie);
+    await nextState(passive);
+    try {
+      const unlocked = [nextState(source), nextState(passive)];
+      source.send(JSON.stringify({ type: "unlocked", account: { label: "Owner example" } }));
+      await Promise.all(unlocked);
+      const waiting = [nextState(source), nextState(passive)];
+      source.send(JSON.stringify({ type: "bind" }));
+      const ceremony = await Promise.all(waiting);
+      const code = (ceremony[0]!.challenge as { code: string }).code;
+      const active = [nextState(source), nextState(passive)];
+      const confirmed = await callTool("bitwarden_pairing_confirm", { connection, code });
+      expect(confirmed.result.structuredContent).toEqual({ status: "bound" });
+      expect((await Promise.all(active)).map((message) => message.state)).toEqual([
+        "active",
+        "active",
+      ]);
+
+      // When: the passive tab reports lock, followed by a poll on its ordered live transport.
+      const afterPassiveLock = nextState(passive);
+      passive.send(JSON.stringify({ type: "lock" }));
+      passive.send(JSON.stringify({ type: "poll" }));
+
+      // Then: its unrelated lock leaves the real source active.
+      expect(await afterPassiveLock).toMatchObject({ state: "active" });
+
+      // When: the actual source closes, workerd delivers its close callback while the passive tab remains.
+      const withdrawn = nextState(passive);
+      source.close(1000);
+
+      // Then: the callback broadcasts suspended access before any tool read can reconcile it.
+      expect(await withdrawn).toMatchObject({ state: "suspended" });
+      expect(
+        (await callTool("bitwarden_pairing_status", { connection })).result.structuredContent,
+      ).toEqual({ state: "suspended" });
+      const refused = await callTool("bitwarden_request_login", {
+        connection,
+        website: "https://example.com",
+      });
+      expect(refused.result.isError).toBe(true);
+      expect(refused.result.structuredContent.error).toMatchObject({
+        code: "SESSION_NOT_ACTIVE",
+        nextAction: "ask_user",
+      });
+      expect(refused.result.structuredContent.error.message).toContain("suspended");
+    } finally {
+      source.close(1000);
+      passive.close(1000);
+    }
+  }, 45_000);
+
   test("a claimed link opens a page whose sockets hibernate, count each other and hand off", async () => {
     // Given: a pairing link issued by the Worker, and an owner who opens it
     const attempt = (await (

@@ -119,3 +119,7 @@ The owner additionally requested distinctive typography: bundled Apache-2.0 Robo
 ---
 
 *Encrypted selected-item delivery is implemented as separately gated components; ordinary extension installation is not proof of confidential browser input.*
+
+## Owner-requested TOTP qualification refinement, 2026-12-05
+
+The owner-signed extension-fill profile generates TOTP inside the receiver only from an approved validated Base32 seed or otpauth://totp URI. It refuses bare precomputed digits because this profile has no trustworthy code-expiry metadata; legacy credential profiles retain their independent format contract. Receiver counter/operation deadlines, origin, recipient and single-consumption fences apply. Disposable PBKDF2 and Argon2id Vaultwarden actor tests cover encrypted seed sync, real source unlock and owner signing/HPKE through receiver-local generation and bounded MCP metadata, including idempotency and source lock. These fixture broker/journal tests do not qualify the actual Grok host or public transport.

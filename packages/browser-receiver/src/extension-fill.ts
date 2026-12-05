@@ -66,9 +66,10 @@ async function inputValues(
     const value = record[role];
     if (typeof value !== "string" || !value.length || value.length > 4_096)
       throw new Error("FILL_REFUSED");
-    if (role !== "totp" || /^(?:[0-9]{6}|[0-9]{8})$/.test(value)) {
+    if (role !== "totp") {
       values[role] = value;
     } else {
+      // Owner-signed releases carry seeds; bare codes have no verifiable counter lifetime.
       const parsed = parseTotpInput(value);
       try {
         values.totp = await generateTotpCode(parsed.secret, { ...parsed, timestampMs: now });
