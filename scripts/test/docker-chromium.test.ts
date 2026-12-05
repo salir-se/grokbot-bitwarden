@@ -55,6 +55,19 @@ test("Docker Chrome uses only one owned mount, caller identity and private pipe 
   );
 });
 
+test("Docker Chrome gives callers without an image account a writable home in owned scratch", () => {
+  // Given: the host caller has no matching user account inside the pinned browser image.
+  const caller = { ...config, uid: 1001, gid: 1001 };
+
+  // When: Chrome is launched with the caller's numeric identity.
+  const args = dockerChromiumArguments(caller, chromeArguments(caller.root), "b".repeat(32));
+
+  // Then: its home stays inside the caller-owned mount rather than an inaccessible image home.
+  const environment = args.indexOf("--env");
+  expect(args.slice(environment, environment + 2)).toEqual(["--env", `HOME=${caller.root}`]);
+  expect(args).toContain("1001:1001");
+});
+
 test.each([
   "profile outside",
   "extension outside",

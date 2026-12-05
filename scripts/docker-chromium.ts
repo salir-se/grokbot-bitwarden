@@ -86,6 +86,8 @@ export function dockerChromiumArguments(
     `${LABEL}=${config.owner}`,
     "--user",
     `${config.uid}:${config.gid}`,
+    "--env",
+    `HOME=${config.root}`,
     "--network=host",
     "--stop-timeout=2",
     "--volume",
