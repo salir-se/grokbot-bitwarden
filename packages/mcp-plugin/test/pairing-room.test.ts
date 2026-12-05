@@ -81,6 +81,7 @@ class MemoryRuntime implements PairingRuntime {
     },
     getAlarm: async () => this.alarm,
     setAlarm: async (time: number) => {
+      if (time <= 0) throw new TypeError("setAlarm() cannot be called with an alarm time <= 0");
       this.alarm = time;
     },
     deleteAlarm: async () => {
@@ -793,6 +794,48 @@ describe("anonymous access page sessions", () => {
     expect(first.status).toBe(410);
     expect(await first.text()).toContain("has expired");
     expect(second.status).toBe(404);
+  });
+
+  test("multiple legacy pages expire during migration without blocking fresh pairing", async () => {
+    // Given: persisted pages have no browser admission or recoverable first-open deadline.
+    const runtime = new MemoryRuntime();
+    const legacyIds = [`s.${"a".repeat(22)}`, `s.${"b".repeat(22)}`];
+    runtime.records.set("room", {
+      bootstraps: {
+        "b.expired": { expiresAt: START - 1, claimedAt: null, sessionId: null },
+      },
+      sessions: Object.fromEntries(
+        legacyIds.map((id) => [
+          id,
+          { handoffExpiresAt: START - 1, lastSeenAt: START, state: "opened" },
+        ]),
+      ),
+      windows: {},
+    });
+    const h = harness(runtime);
+
+    // When: Grok Bot requests a fresh pairing link and the room migrates both old pages.
+    const attempt = await createLink(h.room);
+
+    // Then: both legacy pages are terminal and the expired bootstrap has been removed.
+    expect(Object.keys(h.stored().sessions)).toEqual(legacyIds);
+    for (const id of legacyIds) {
+      expect(h.stored().sessions[id]).toMatchObject({
+        state: "revoked",
+        terminalReason: "pairing_expired",
+        pairingDeadlineAt: null,
+        browserHashes: [],
+      });
+      expect((await h.room.handle(get(`/pair/${id}`))).status).toBe(410);
+    }
+    expect(h.stored().bootstraps["b.expired"]).toBeUndefined();
+    expect(runtime.alarm! > 0).toBe(true);
+
+    // And: the owner can still open and confirm the newly issued pairing link.
+    const path = await claimLink(h, attempt);
+    const pair = await h.openSocket(path);
+    await confirmPage(h, path, pair);
+    expect((await h.room.handle(get(path, h.ownerHeaders()))).status).toBe(200);
   });
 
   test("a new object restores the stored room, and a corrupt store starts empty", async () => {

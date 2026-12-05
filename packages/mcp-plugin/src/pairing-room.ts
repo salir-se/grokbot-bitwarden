@@ -1552,6 +1552,8 @@ export class PairingRoom {
         );
       for (const entry of Object.values(this.#state.windows))
         next = Math.min(next, entry.since + RATE_WINDOW_MS);
+      // Legacy deadlines may be zero; overdue alarms still need a positive epoch.
+      next = Math.max(1, next);
       if (alarm !== next) await this.#runtime.storage.setAlarm(next);
     }
   }
