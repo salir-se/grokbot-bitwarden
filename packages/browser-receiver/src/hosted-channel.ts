@@ -53,6 +53,10 @@ export interface HostedPopupStatus {
     | { readonly state: "ready" };
 }
 const unavailable: HostedReceiverResult = { state: "unavailable", fields_filled: [] };
+/** Frame ids remembered for duplicate suppression; the oldest is forgotten first. */
+const MAX_SEEN_FRAMES = 256;
+/** The hub pongs every 20 s ping; this much silence means the socket is half-open. */
+const HEARTBEAT_SILENCE_MS = 60_000;
 function refused(): never {
   throw new Error("PAIRING_UNAVAILABLE");
 }
@@ -71,6 +75,7 @@ export class HostedChannel {
   #sourceKey = "";
   #heartbeat: unknown;
   #pending = 0;
+  #lastHeard = 0;
   readonly #seen = new Set<string>();
   readonly #now: () => number;
   readonly #url: string;
@@ -182,7 +187,7 @@ export class HostedChannel {
           ? this.#context.receiver.enrollment
             ? "waiting_confirmation"
             : "confirmation_required"
-          : !this.#receiver
+          : !this.#receiver || this.#receiver.revoked
             ? "source_locked"
             : "ready";
     return {
@@ -232,13 +237,20 @@ export class HostedChannel {
       });
       token = "";
       if (!live()) return;
+      this.#lastHeard = this.#now();
       const callback = () => {
-        if (live())
-          this.#send({
-            channel: HOSTED_CHANNEL,
-            kind: "ping",
-            accountRevision: this.#context?.accountRevision ?? 0,
-          });
+        if (!live()) return;
+        // The hub answers every ping. Three silent intervals mean a half-open socket: renew so
+        // status reports the loss instead of staying "ready" on a dead connection.
+        if (this.#now() - this.#lastHeard > HEARTBEAT_SILENCE_MS) {
+          this.#renew();
+          return;
+        }
+        this.#send({
+          channel: HOSTED_CHANNEL,
+          kind: "ping",
+          accountRevision: this.#context?.accountRevision ?? 0,
+        });
       };
       this.#heartbeat = this.options.every
         ? this.options.every(callback, 20_000)
@@ -248,7 +260,9 @@ export class HostedChannel {
       if (live()) this.#renew();
     };
     socket.onmessage = (event) => {
-      if (live()) void this.#receive(event.data, generation, socket);
+      if (!live()) return;
+      this.#lastHeard = this.#now();
+      void this.#receive(event.data, generation, socket);
     };
     return this.status();
   }
@@ -339,10 +353,9 @@ export class HostedChannel {
       return;
     }
     if (this.#seen.has(frame.id)) return;
-    if (this.#seen.size >= 256) {
-      this.#renew();
-      return;
-    }
+    // Keep a window of recent frame ids. Older replays are still refused by their binding's
+    // five-second deadline and one-use operation, so a long session never has to re-pair.
+    if (this.#seen.size >= MAX_SEEN_FRAMES) this.#seen.delete(this.#seen.values().next().value!);
     this.#seen.add(frame.id);
     const revision = frame.accountRevision;
     const receiver = this.#receiver;

@@ -39,7 +39,7 @@ async function settle() {
   for (let index = 0; index < 12; index++) await Promise.resolve();
 }
 
-function harness() {
+function harness(now?: () => number) {
   const sockets: Socket[] = [];
   const urls: string[] = [];
   const timers: Array<{ callback: () => void; milliseconds: number }> = [];
@@ -77,6 +77,7 @@ function harness() {
       return callback;
     },
     cancelEvery: () => {},
+    ...(now ? { now } : {}),
   });
   return {
     channel,
@@ -362,6 +363,133 @@ test("source withdrawal during input retains uncertainty instead of reporting re
   } finally {
     gate.resolve(["password"]);
     seed.zeroize();
+    await h.channel.reset();
+  }
+});
+
+async function sealedDelivery(
+  context: Extract<HostedReceiverFrame, { kind: "receiver.context" }>,
+  epoch: string,
+  issuedAt: number,
+) {
+  const binding = {
+    version: 1 as const,
+    purpose: "extension_fill" as const,
+    connection,
+    source_generation: context.source!.generation,
+    receiver_epoch: epoch,
+    operation_id: crypto.randomUUID(),
+    request_id: `r.${"a".repeat(22)}`,
+    target: {
+      tab_id: 7,
+      frame_id: 0,
+      document_id: "actual-document",
+      origin: "https://example.test",
+    },
+    fields: 2,
+    issued_at_ms: issuedAt,
+    expires_at_ms: issuedAt + 5000,
+  };
+  const seed = SecretBytes.fromBytes(new Uint8Array(32).fill(17));
+  const item = SecretBytes.fromUtf8('{"password":"synthetic-value"}');
+  try {
+    const delivery = await sealExtensionDelivery(seed, epochKey.get(epoch)!, binding, item);
+    return {
+      channel: HOSTED_CHANNEL,
+      kind: "deliver",
+      accountRevision: 0,
+      id: crypto.randomUUID(),
+      binding,
+      delivery,
+    };
+  } finally {
+    item.zeroize();
+    seed.zeroize();
+  }
+}
+const epochKey = new Map<string, string>();
+
+test("a long session keeps its pairing after hundreds of hosted frames", async () => {
+  // Given: a ready receiver.
+  const h = harness();
+  try {
+    const { socket, status } = await connected(h, true);
+    expect((await h.channel.status()).state).toBe("ready");
+
+    // When: the hub sends more distinct frames than the duplicate window holds.
+    for (let index = 0; index < 300; index++) {
+      socket.receive({
+        channel: HOSTED_CHANNEL,
+        kind: "discover",
+        accountRevision: 0,
+        id: crypto.randomUUID(),
+        website: "https://example.test",
+        expires_at_ms: Date.now() + 5000,
+      });
+      await settle();
+    }
+
+    // Then: the receiver keeps its key, epoch and ready state instead of forcing a new code.
+    const after = await h.channel.status();
+    expect(after.state).toBe("ready");
+    expect(after.offer.receiver_epoch).toBe(status.offer.receiver_epoch);
+    expect(h.discoveries()).toBe(300);
+  } finally {
+    await h.channel.reset();
+  }
+});
+
+test("a silent half-open socket is reported as disconnected, a talking one stays ready", async () => {
+  // Given: a ready receiver whose clock the test controls.
+  let clock = Date.now();
+  const h = harness(() => clock);
+  try {
+    const { socket } = await connected(h, true);
+    const heartbeat = h.timers.at(-1)!.callback;
+
+    // When: the hub keeps answering within each interval.
+    clock += 40_000;
+    socket.receive({ channel: HOSTED_CHANNEL, kind: "pong", accountRevision: 0 });
+    clock += 40_000;
+    heartbeat();
+
+    // Then: the receiver stays ready.
+    expect((await h.channel.status()).state).toBe("ready");
+
+    // When: nothing arrives for more than three intervals.
+    clock += 61_000;
+    heartbeat();
+
+    // Then: status tells the truth instead of claiming ready.
+    expect((await h.channel.status()).state).toBe("disconnected");
+  } finally {
+    await h.channel.reset();
+  }
+});
+
+test("a backwards clock step that revokes fill authority is visible in status", async () => {
+  // Given: a ready receiver that already handled one delivery at a later clock reading.
+  let clock = Date.now();
+  const start = clock;
+  const h = harness(() => clock);
+  try {
+    const { socket, context, status } = await connected(h, true);
+    epochKey.set(status.offer.receiver_epoch, status.offer.recipient_public_key);
+    clock = start + 1000;
+    socket.receive(await sealedDelivery(context, status.offer.receiver_epoch, start));
+    await settle();
+    expect((await h.channel.status()).state).toBe("ready");
+
+    // When: the system clock steps backwards before the next delivery.
+    clock = start;
+    const second = await sealedDelivery(context, status.offer.receiver_epoch, start);
+    socket.receive(second);
+    await settle();
+
+    // Then: the delivery is refused and status no longer claims the receiver can fill.
+    expect(socket.sent.find((frame) => frame.id === second.id)?.result.state).toBe("refused");
+    expect((await h.channel.status()).state).toBe("source_locked");
+  } finally {
     await h.channel.reset();
   }
 });

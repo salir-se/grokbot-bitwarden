@@ -29,7 +29,7 @@ const refused: ExtensionFillResult = { state: "refused", fields_filled: [] };
 /**
  * Explicit ordinary-browser profile: trusts the agent's browser runtime and website.
  * It excludes values from our tool replies, without claiming DOM observation isolation.
- * Not activated by the hosted artifact; the Docker qualification loads it explicitly.
+ * The hosted artifact's channel creates one per current source generation.
  */
 export class TrustedExtensionFillReceiver {
   readonly #inbox: DeliveryInbox;
@@ -49,6 +49,11 @@ export class TrustedExtensionFillReceiver {
   ) {
     this.#inbox = new DeliveryInbox(recipient, sourceSigningKey, now);
     this.#enrollment = { ...enrollment };
+  }
+
+  /** True once revoked, including by a backwards clock step; a new source key is required. */
+  get revoked(): boolean {
+    return this.#revoked;
   }
 
   revoke(): void {

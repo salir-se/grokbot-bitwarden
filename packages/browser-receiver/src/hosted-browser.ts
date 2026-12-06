@@ -70,7 +70,8 @@ export class HostedBrowser implements HostedBrowserPort {
   #generation = 0;
   readonly #candidates = new Map<string, HostedDiscoveryCandidate>();
   readonly #operations = new Map<string, Operation>();
-  readonly #consumed = new Set<string>();
+  /** One-use operation ids with their binding deadline; expired ids are pruned. */
+  readonly #consumed = new Map<string, number>();
   constructor(
     private readonly api: HostedChromeApi,
     private readonly now = Date.now,
@@ -213,6 +214,9 @@ export class HostedBrowser implements HostedBrowserPort {
     const binding = parseExtensionFillBinding(rawBinding);
     const selection = parseFieldSelection(rawSelection);
     const candidate = this.#candidates.get(selection.discovery_id);
+    // An id whose binding expired can never be prepared again, so it needs no tombstone.
+    for (const [id, expiresAt] of this.#consumed)
+      if (!this.#live(expiresAt)) this.#consumed.delete(id);
     if (
       !candidate ||
       !same(candidate.target, binding.target) ||
@@ -239,7 +243,7 @@ export class HostedBrowser implements HostedBrowserPort {
     )
       refused();
     const generation = this.#generation;
-    this.#consumed.add(binding.operation_id);
+    this.#consumed.set(binding.operation_id, binding.expires_at_ms);
     const operation: Operation = { binding: structuredClone(binding), generation, prepared: false };
     this.#operations.set(binding.operation_id, operation);
     try {

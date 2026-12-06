@@ -7,7 +7,7 @@ import { HostedBrowser, type HostedChromeApi } from "../src/hosted-browser.ts";
 const NOW = 1_700_000_000_000;
 const ORIGIN = "https://example.test";
 
-function harness() {
+function harness(now: () => number = () => NOW) {
   const discovery = {
     discovery_id: crypto.randomUUID(),
     top_origin: ORIGIN,
@@ -52,7 +52,7 @@ function harness() {
     windows: { get: async () => ({ focused }) },
     webNavigation: { getAllFrames: async () => frames },
   };
-  const browser = new HostedBrowser(api, () => NOW);
+  const browser = new HostedBrowser(api, now);
   const binding: ExtensionFillBinding = {
     version: 1,
     purpose: "extension_fill",
@@ -158,4 +158,33 @@ test("source reset fences a discovery response already in flight", async () => {
   // Then: stale handles cannot reenter the new source generation.
   await expect(h.browser.discover(ORIGIN, NOW + 5000)).rejects.toThrow("HOSTED_BROWSER_REFUSED");
   await expect(h.browser.prepare(h.binding, h.selection)).rejects.toThrow("HOSTED_BROWSER_REFUSED");
+});
+
+test("expired one-use operation ids stop counting once their binding can no longer be used", async () => {
+  // Given: 512 operations prepared and reset within one service-worker lifetime.
+  let clock = NOW;
+  const h = harness(() => clock);
+  const prepare = async (issuedAt: number) => {
+    h.browser.reset();
+    await h.browser.discover(ORIGIN, clock + 5000);
+    return h.browser.prepare(
+      {
+        ...h.binding,
+        operation_id: crypto.randomUUID(),
+        issued_at_ms: issuedAt,
+        expires_at_ms: issuedAt + 5000,
+      },
+      h.selection,
+    );
+  };
+  for (let index = 0; index < 512; index++) await prepare(NOW);
+
+  // When: one more arrives while those bindings are live, and another after they expired.
+  const crowded = prepare(NOW);
+  await expect(crowded).rejects.toThrow("HOSTED_BROWSER_REFUSED");
+  clock = NOW + 5001;
+  const later = await prepare(clock);
+
+  // Then: live tombstones still bound the work, expired ones no longer block new fills.
+  expect(later).toEqual({ prepared: true });
 });
