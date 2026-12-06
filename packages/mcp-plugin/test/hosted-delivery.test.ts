@@ -1419,3 +1419,80 @@ test("explicitly enabling an allowance advances an eligible existing request wit
   });
   expect((await f.hub.fill(p.command)).state).toBe("ready");
 });
+
+test("closing an owner page keeps a pending invitation that no receiver has used yet", async () => {
+  // Given: a code-authorized invitation that the agent already handed to the browser.
+  const f = await fixture();
+  const first = await f.hub.pair(C);
+  expect(first.state).toBe("waiting_browser");
+
+  // When: the owner page closes before any receiver or source exists.
+  await f.hub.closed(f.owner);
+
+  // Then: the agent's retry still returns the same one-use invitation and deadline.
+  expect(await f.hub.pair(C)).toEqual(first);
+});
+
+test("a long session keeps filling after many finished operations", async () => {
+  // Given: a paired receiver, a live source and 128 finished (denied) operations.
+  const f = await fixture();
+  await f.paired();
+  await f.ownerCommand({ kind: "source.open", source: f.source });
+  await f.discover();
+  const first = f.command();
+  for (let i = 0; i < 128; i++) {
+    const command = i === 0 ? first : f.command();
+    expect((await f.hub.fill(command)).state).toBe("pending");
+    await f.ownerCommand({ kind: "fill.deny", operation_id: command.idempotency_key });
+  }
+
+  // When: another intent arrives while that history is recent, and again after it has aged out.
+  const recent = await f.hub.fill(f.command());
+  f.advance(180_000 + 10 * 60_000);
+  await f.discover();
+  const later = await f.hub.fill(f.command());
+
+  // Then: recent history still bounds admission, aged history no longer blocks new work.
+  expect(recent.state).toBe("refused");
+  expect(later.state).toBe("pending");
+
+  // And: a same-key poll inside the retention window still reports the finished outcome.
+  const g = await fixture();
+  await g.paired();
+  await g.ownerCommand({ kind: "source.open", source: g.source });
+  await g.discover();
+  const polled = g.command();
+  await g.hub.fill(polled);
+  await g.ownerCommand({ kind: "fill.deny", operation_id: polled.idempotency_key });
+  g.advance(180_000 + 9 * 60_000);
+  expect((await g.hub.fill(polled)).state).not.toBe("pending");
+});
+
+test("many lock and unlock cycles never stop the page from opening a fresh source", async () => {
+  // Given: a paired receiver whose owner page locks and unlocks 130 times.
+  const f = await fixture();
+  await f.paired();
+  const retired: string[] = [];
+  for (let i = 0; i < 130; i++) {
+    const generation = crypto.randomUUID();
+    await f.ownerCommand({ kind: "source.open", source: { ...f.source, generation } });
+    await f.hub.closed(f.owner);
+    retired.push(generation);
+  }
+
+  // When: the page unlocks once more with a new generation, or tries a recently retired one.
+  const fresh = crypto.randomUUID();
+  await f.ownerCommand({
+    kind: "source.open",
+    source: { ...f.source, generation: retired.at(-1)! },
+  });
+  const replayed = f.records.get(`hosted-delivery:${C}`).source;
+  await f.ownerCommand({ kind: "source.open", source: { ...f.source, generation: fresh } });
+  const stored = f.records.get(`hosted-delivery:${C}`);
+
+  // Then: the fresh generation becomes current, the recent one stays fenced, and history is bounded.
+  expect(replayed).toBeNull();
+  expect(stored.source.value.generation).toBe(fresh);
+  expect(stored.retiredSources).toHaveLength(128);
+  expect(stored.retiredSources.at(-1)).toBe(retired.at(-1));
+});
