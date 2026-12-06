@@ -48,9 +48,24 @@ function stretchOracle(masterKey: Uint8Array): Uint8Array {
   return Buffer.concat([Buffer.from(half("enc")), Buffer.from(half("mac"))]);
 }
 
+/** PBKDF2 is deterministic, so each distinct input is derived once; callers receive a fresh copy. */
+const pbkdf2Cache = new Map<string, Uint8Array>();
 function pbkdf2Oracle(password: string, salt: string, iterations: number): Uint8Array {
-  return pbkdf2Sync(password, salt, iterations, 32, "sha256");
+  const cacheKey = JSON.stringify([password, salt, iterations]);
+  let derived = pbkdf2Cache.get(cacheKey);
+  if (!derived) {
+    derived = new Uint8Array(pbkdf2Sync(password, salt, iterations, 32, "sha256"));
+    pbkdf2Cache.set(cacheKey, derived);
+  }
+  return derived.slice();
 }
+
+/** RSA-2048 generation dominates runtime; one test-only key pair serves every case that needs a valid key. */
+const rsaKeyPair = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+  publicKeyEncoding: { type: "spki", format: "der" },
+  privateKeyEncoding: { type: "pkcs8", format: "der" },
+});
 
 /** Independent type-2 encryption oracle: AES-256-CBC with the first half, HMAC-SHA256 over iv||ct with the second. */
 async function encryptType2(key64: Uint8Array, plaintext: Uint8Array): Promise<string> {
@@ -104,11 +119,7 @@ function fullUserKey(unlock: BitwardenUnlock): Uint8Array {
 }
 
 describe("unlock from a token response", () => {
-  const { privateKey, publicKey } = generateKeyPairSync("rsa", {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: "spki", format: "der" },
-    privateKeyEncoding: { type: "pkcs8", format: "der" },
-  });
+  const { privateKey, publicKey } = rsaKeyPair;
   const publicCryptoKey = createPublicKey({ key: publicKey, format: "der", type: "spki" });
 
   test("unwraps the user key and RSA private key exactly like the independent oracle", async () => {
@@ -234,12 +245,11 @@ describe("cipher field decryption", () => {
   async function makeUnlock(): Promise<BitwardenUnlock> {
     const masterKey = pbkdf2Oracle(CANARY_PASSWORD, CANARY_EMAIL.toLowerCase(), 10_000);
     const userKey = new Uint8Array(randomBytes(64));
-    const { privateKey } = generateKeyPairSync("rsa", {
-      modulusLength: 2048,
-      publicKeyEncoding: { type: "spki", format: "der" },
-      privateKeyEncoding: { type: "pkcs8", format: "der" },
-    });
-    const tokenResponse = await buildTokenResponse(masterKey, userKey, new Uint8Array(privateKey));
+    const tokenResponse = await buildTokenResponse(
+      masterKey,
+      userKey,
+      new Uint8Array(rsaKeyPair.privateKey),
+    );
     return unlockFromTokenResponse(tokenResponse, masterKey);
   }
 

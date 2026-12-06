@@ -18,6 +18,7 @@ import {
   isValidGuardCheckInput,
   isValidGuardOutcomeInput,
   isValidGuardPolicyInput,
+  MAX_REQUEST_HISTORY,
   type RequestIntent,
 } from "../src/core/request-guard.ts";
 import worker from "../src/worker.ts";
@@ -292,7 +293,7 @@ describe("request guard: deduplication, idempotency, and bounded history", () =>
   });
 
   test("caps req history at 1,024 entries without pruning active killSwitch, quietHours, or backoff", async () => {
-    // Given: quietHours (disabled yet configured), active backoff on one origin, and >1,024 requests
+    // Given: quietHours (disabled yet configured), active backoff on one origin, and a first request
     const f = relayFixture();
     await guardPolicy(f, {
       user_id: "tenantA:owner",
@@ -303,16 +304,35 @@ describe("request guard: deduplication, idempotency, and bounded history", () =>
       outcome: "denied",
       scope: "https://denied.example.test",
     });
+    const first = await guardCheck(f, {
+      request_id: "req-0",
+      intent: makeIntent({ target_origin: "https://origin-0.example.test" }),
+    });
+    expect(first.body.allowed).toBe(true);
 
-    for (let i = 0; i < 1030; i++) {
-      if (i % 8 === 0) f.advance(61_000);
-      const originScope = `https://origin-${i % 3}.example.test`;
+    // And: the history is filled to its cap behind the earliest entries, without sending a thousand requests
+    const storage = f.bindingContexts.get(connectionId)!.values;
+    const history = storage.get("reqIndex") as string[];
+    expect(history).toContain("req-0");
+    expect(history.length).toBeLessThanOrEqual(2);
+    const fillers = Array.from(
+      { length: MAX_REQUEST_HISTORY - history.length },
+      (_, i) => `req-filler-${i}`,
+    );
+    for (const id of fillers) storage.set(`req:${id}`, storage.get("req:req-0"));
+    storage.set("reqIndex", [...history, ...fillers]);
+
+    // And: two more real requests push the history past its cap
+    for (const i of [1028, 1029]) {
+      f.advance(61_000);
       const res = await guardCheck(f, {
         request_id: `req-${i}`,
-        intent: makeIntent({ target_origin: originScope }),
+        intent: makeIntent({ target_origin: `https://origin-${i % 3}.example.test` }),
       });
       expect(res.body.allowed).toBe(true);
     }
+    expect(storage.get("reqIndex")).toHaveLength(MAX_REQUEST_HISTORY);
+    expect(storage.get("req:req-0")).toBeUndefined();
 
     // When: the oldest request_id is replayed and diagnostics are inspected
     const evictedReplay = await guardCheck(f, {

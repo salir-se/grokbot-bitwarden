@@ -5,28 +5,14 @@ import { join } from "node:path";
 /** Starts the approved CLI tool, buffers its logs, and keeps local test state out of the checkout. */
 export async function startLocalWrangler(config: string) {
   const state = await mkdtemp(join(tmpdir(), "gbb-local-worker-"));
-  const child = Bun.spawn(
-    [
-      "wrangler",
-      "dev",
-      "--local",
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      "0",
-      "--inspector-port",
-      "0",
-      "--config",
-      config,
-      "--persist-to",
-      state,
-    ],
-    {
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" },
-    },
-  );
+  let child: ReturnType<typeof spawnWrangler>;
+  try {
+    child = spawnWrangler(config, state);
+  } catch (error) {
+    // A missing or unstartable tool must not leave its state directory behind.
+    await rm(state, { recursive: true, force: true });
+    throw error;
+  }
   let output = "";
   let ready: (url: string) => void = () => {};
   const started = new Promise<string>((resolve) => {
@@ -70,4 +56,29 @@ export async function startLocalWrangler(config: string) {
     await stop();
     throw error;
   }
+}
+
+function spawnWrangler(config: string, state: string) {
+  return Bun.spawn(
+    [
+      "wrangler",
+      "dev",
+      "--local",
+      "--ip",
+      "127.0.0.1",
+      "--port",
+      "0",
+      "--inspector-port",
+      "0",
+      "--config",
+      config,
+      "--persist-to",
+      state,
+    ],
+    {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, CI: "true", WRANGLER_SEND_METRICS: "false" },
+    },
+  );
 }
