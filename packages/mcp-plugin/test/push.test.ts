@@ -197,7 +197,7 @@ test("the actual library encrypts only an opaque intent and signs a verifiable V
   const headers = new Headers(sent!.headers);
   expect(headers.get("ttl")).toBe("180");
   expect(headers.get("content-encoding")).toBe("aes128gcm");
-  expect(sent!.redirect).toBe("error");
+  expect(sent!.redirect).toBe("manual");
   expect(sent!.credentials).toBe("omit");
   expect(sent!.signal).toBeInstanceOf(AbortSignal);
   expect(port.publicKey).toBe(env.WEB_PUSH_PUBLIC_KEY);

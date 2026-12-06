@@ -355,3 +355,7 @@ The terminal owner history remains bounded and may contain only validated fixed 
 - Source and server boundaries: `bun test packages/mcp-plugin/test/hosted-owner.test.ts packages/mcp-plugin/test/hosted-delivery.test.ts packages/mcp-plugin/test/hosted-tools.test.ts`.
 - Versioned distribution: `bun test sites/gbb/package-receiver.integration.test.ts packages/browser-receiver/test/hosted-artifact.test.ts`.
 - Composed real Docker Chrome/Vaultwarden: `bun run test:docker-hosted` verifies two eligible accounts, selected-item TOTP, manual and one-hour automatic consent, read-only activity, independent form acceptance and Stop restoring a prompt. Set `GBB_HOSTED_SERVICE_URL=https://gbb.salir.one` and `GBB_VERIFY_SHA` for exact deployed-source verification. Fixture results do not prove physical phone push presentation or actual Grok update behavior.
+
+### Native Web Push transport options
+
+`packages/mcp-plugin/test/push.outcome.test.ts` runs the actual encrypted sender under the local Workers runtime with the deployment compatibility settings. An owned loopback provider adapts only the network destination; native request-option parsing, success/rejection/expiry statuses and a redirect destination trap remain real. It rejects every redirect without forwarding the signed request. This closes the mock-only request-options gap; public-provider acceptance and device presentation still require their separate staging checks.

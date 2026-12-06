@@ -198,13 +198,17 @@ export function createPushPort(
             method: "POST",
             headers,
             body: new Uint8Array(payload.body),
-            redirect: "error",
+            // Manual mode is supported by our deployed Worker compatibility date.
+            // Return redirects to this boundary so no encrypted request can follow Location.
+            redirect: "manual",
             credentials: "omit",
             cache: "no-store",
             signal: controller.signal,
           });
           void response.body?.cancel().catch(() => {});
           if (response.redirected) return { outcome: "failed", failure: "redirect" };
+          if (response.status >= 300 && response.status < 400)
+            return { outcome: "failed", status: response.status };
           return {
             outcome:
               response.status === 404 || response.status === 410
