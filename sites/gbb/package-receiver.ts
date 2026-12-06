@@ -3,21 +3,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { buildHostedReceiver } from "../../packages/browser-receiver/build-hosted.ts";
+import receiverManifest from "../../packages/browser-receiver/package.json";
 import { hashBytes, metadataBytes } from "../../packages/common/src/browser.ts";
 import { createDeterministicZip, type ZipEntryInput } from "../../scripts/assemble-release.ts";
+import { receiverDownloadPaths } from "./src/content.ts";
 
 /** Staging distribution only: package the actual trusted runtime, never the older npm scaffold. */
 export async function packageReceiver(
   sourceSha: string,
   serviceOrigin: string,
-): Promise<{ zip: Uint8Array; receipt: string }> {
+): Promise<{ zip: Uint8Array; receipt: string; zipPath: string; receiptPath: string }> {
   if (!/^[a-f0-9]{40}$/.test(sourceSha)) throw new Error("INVALID_RECEIVER_SOURCE");
+  const paths = receiverDownloadPaths(sourceSha);
   const scratch = await mkdtemp(join(tmpdir(), "gbb-hosted-package-"));
   try {
-    const directory = await buildHostedReceiver(join(scratch, "extension"), { serviceOrigin });
+    const directory = await buildHostedReceiver(join(scratch, "extension"), {
+      serviceOrigin,
+      sourceSha,
+    });
     const built = await Bun.file(join(directory, "build-receipt.json")).json();
     if (
       built.profile !== "trusted-hosted-receiver-v1" ||
+      built.version !== receiverManifest.version ||
+      built.source_sha !== sourceSha ||
       built.credential_fill_available !== true ||
       !built.resources ||
       typeof built.resources !== "object" ||
@@ -49,7 +57,9 @@ export async function packageReceiver(
           profile: "trusted-hosted-distribution-v1",
           source_sha: sourceSha,
           service_origin: serviceOrigin,
-          zip_filename: "gbb-trusted-receiver.zip",
+          version: built.version,
+          zip_filename: paths.zipFilename,
+          receipt_filename: paths.receiptFilename,
           zip_sha256: hashBytes(zip),
           receipt_sha256: hashBytes(embedded),
           artifact_sha256: built.artifact_sha256,
@@ -58,7 +68,7 @@ export async function packageReceiver(
         null,
         2,
       ) + "\n";
-    return { zip, receipt };
+    return { zip, receipt, zipPath: paths.zipPath, receiptPath: paths.receiptPath };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

@@ -4,17 +4,23 @@ import {
   createRecipientKey,
   extensionReceiverFingerprint,
   type HostedEnrollmentReceipt,
-  type HostedOwnerCommand,
+  type HostedFillAllowance,
+  type HostedFillIntent,
   type HostedOwnerFrame,
   type HostedReceiverInfo,
   sealRecipient,
   SecretBytes,
 } from "@salir/gbb-common/browser";
 
-import { createHostedOwner, type HostedOwnerViewState } from "../pairing-app/hosted-owner.ts";
+import {
+  createHostedOwner,
+  type HostedOwnerInput,
+  type HostedOwnerViewState,
+  wireHostedOwner,
+} from "../pairing-app/hosted-owner.ts";
 import type { UnlockController } from "../pairing-app/unlock/controller.ts";
 
-async function fixture(count = 1) {
+async function fixture(count = 1, browser?: Window) {
   const recipient = await createRecipientKey();
   const offer = {
     version: 1 as const,
@@ -27,18 +33,21 @@ async function fixture(count = 1) {
     owner_confirmed: true,
     receiver_confirmed: true,
   };
-  const commands: Array<Omit<HostedOwnerCommand, "channel" | "accountRevision">> = [];
+  const commands: HostedOwnerInput[] = [];
   const messages: Array<(frame: HostedOwnerFrame) => void> = [];
   const connections: Array<(online: boolean) => void> = [];
   const statusListeners: Array<(status: any) => void> = [];
   const stateListeners: Array<(state: any) => void> = [];
   const stored = new Map<string, string>();
   const pendingSeals: Promise<unknown>[] = [];
+  const sealedItems: string[] = [];
   let phase = "unlocked",
     releases = 0;
   let state: HostedOwnerViewState;
-  const now = 1_800_000_000_000;
-  const intent = {
+  let now = browser ? Date.now() : 1_800_000_000_000;
+  const timers = new Map<number, { at: number; run: () => void }>();
+  let timerId = 0;
+  const intent: HostedFillIntent = {
     operation_id: crypto.randomUUID(),
     request_id: "r.abcdefghijklmnopqrstuv",
     website: "https://example.com",
@@ -57,6 +66,7 @@ async function fixture(count = 1) {
     receiver,
     source: null as any,
     requests: [intent],
+    fill_allowance: null as HostedFillAllowance | null,
   };
   const vault = {
     get status() {
@@ -71,12 +81,14 @@ async function fixture(count = 1) {
         id: `local-item-${i}`,
         name: count > 1 ? "Docker account" : `Local login ${i}`,
         ...(count > 1 ? { username: `local-account-${i}` } : {}),
+        hasUsername: true,
         hasPassword: true,
         hasTotp: false,
       }));
     },
     async sealLoginForReceiver(input: any) {
       releases++;
+      sealedItems.push(input.itemId);
       const secret = SecretBytes.fromUtf8('{"password":"synthetic-value"}');
       try {
         const seal = sealRecipient(input.recipientPublicKey, secret, input.binding);
@@ -87,7 +99,7 @@ async function fixture(count = 1) {
       }
     },
   } as unknown as UnlockController;
-  const flow = createHostedOwner({
+  const flowOptions: Parameters<typeof createHostedOwner>[0] = {
     vault,
     page: {
       accountRevision: () => 0,
@@ -125,9 +137,18 @@ async function fixture(count = 1) {
       },
     } as Storage,
     now: () => now,
-    setTimeout: () => 1,
-    clearTimeout() {},
-  });
+    setTimeout: (run, ms) => {
+      const id = ++timerId;
+      timers.set(id, { at: now + ms, run });
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+  };
+  const flow = browser
+    ? wireHostedOwner(flowOptions.page, vault, browser)
+    : createHostedOwner(flowOptions);
   const frame = (value = context) => {
     for (const fn of messages) fn(value);
   };
@@ -155,6 +176,23 @@ async function fixture(count = 1) {
   frame();
   return {
     flow,
+    grant(revision: number, expires: number | null) {
+      context.fill_allowance = { revision, expires_at_ms: expires };
+      context.requests = context.requests.map((intent) => ({
+        ...intent,
+        allowance_revision: revision,
+        expires_at_ms: Math.min(intent.expires_at_ms, expires ?? intent.expires_at_ms),
+      }));
+    },
+    now: () => now,
+    advance(ms: number) {
+      now += ms;
+      for (const [id, timer] of [...timers])
+        if (timer.at <= now) {
+          timers.delete(id);
+          timer.run();
+        }
+    },
     receiver,
     commands,
     context,
@@ -164,6 +202,7 @@ async function fixture(count = 1) {
     settle,
     view: () => state!,
     releases: () => releases,
+    sealedItems,
     stored,
     vault,
     lock() {
@@ -458,5 +497,494 @@ test("pre-release terminal receipts free approval capacity without permitting re
   // Then: stale local approvals neither exhaust capacity nor require a new source generation.
   expect(f.commands.filter((command) => command.kind === "fill.ready")).toHaveLength(4);
   expect(f.commands.some((command) => command.kind === "source.close")).toBe(false);
+  f.flow.stop();
+});
+
+test("account discovery exports only stable ephemeral handles, safe labels and nonempty field roles", async () => {
+  // Given: two local accounts with private names and usernames on the current source.
+  const f = await fixture(2);
+  const source = await f.enrolled();
+  const query = () => {
+    f.frame({
+      channel: "gbb-hosted-v1",
+      kind: "accounts.query",
+      accountRevision: 0,
+      id: crypto.randomUUID(),
+      website: f.intent.website,
+      source_generation: source.generation,
+      expires_at_ms: f.now() + 180_000,
+    } as any);
+  };
+  // When: Grok queries, then the owner adds an explicit non-secret label and Grok queries again.
+  query();
+  await f.settle();
+  const first = (f.commands.filter((c) => c.kind === "accounts.result").at(-1) as any)?.result;
+  expect(first?.state).toBe("ready");
+  expect(first?.count).toBe(2);
+  expect(first.accounts.map((a: any) => ({ label: a.label, fields: a.fields_available }))).toEqual([
+    { label: "Account 1", fields: ["username", "password"] },
+    { label: "Account 2", fields: ["username", "password"] },
+  ]);
+  expect(f.flow.setAccountAlias(first.accounts[1].account_handle, "local-account-1")).toBe(false);
+  expect(f.flow.setAccountAlias(first.accounts[1].account_handle, "x".repeat(65))).toBe(false);
+  expect(f.flow.setAccountAlias(first.accounts[1].account_handle, "Work")).toBe(true);
+  query();
+  await f.settle();
+  const next = (f.commands.filter((c) => c.kind === "accounts.result").at(-1) as any).result;
+  // Then: handles are reused only inside their TTL and no local item metadata reaches the wire.
+  expect(next.accounts.map((a: any) => a.account_handle)).toEqual(
+    first.accounts.map((a: any) => a.account_handle),
+  );
+  expect(next.accounts[1].label).toBe("Work");
+  expect(/local-item|Docker account|local-account/.test(JSON.stringify(f.commands))).toBe(false);
+  f.lock();
+  query();
+  await f.settle();
+  expect((f.commands.filter((c) => c.kind === "accounts.result").at(-1) as any).result.state).toBe(
+    "unavailable",
+  );
+  expect(f.view().accounts).toEqual([]);
+  f.flow.stop();
+});
+
+test("an active fill allowance automatically approves one eligible account and is read-only", async () => {
+  // Given: one eligible account and an owner-set allowance with a bounded revision.
+  const f = await fixture();
+  f.grant(1, f.now() + 2000);
+  await f.enrolled();
+  // When: matching completes and the same pending context is repeated.
+  f.frame();
+  await f.settle();
+  // Then: readiness carries the grant revision once, without an Allow/Deny question.
+  expect(f.commands.filter((c) => c.kind === "fill.ready")).toEqual([
+    { kind: "fill.ready", operation_id: f.intent.operation_id, allowance_revision: 1 },
+  ]);
+  expect(f.view().requests[0]?.readOnly).toBe(true);
+  expect(f.view().requests[0]?.canAllow).toBe(false);
+  expect(f.view().requests[0]?.account).toBeTruthy();
+  f.flow.stop();
+});
+
+test("automatic fills require a specific live handle when several accounts qualify", async () => {
+  // Given: multiple eligible accounts under an active owner allowance.
+  const f = await fixture(2);
+  f.grant(2, f.now() + 60_000);
+  await f.enrolled();
+  // When: no account handle was selected.
+  await f.settle();
+  // Then: the source reports account selection required and never chooses the first entry.
+  expect(f.commands.filter((c) => c.kind === "fill.account_required")).toHaveLength(1);
+  expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+  expect(f.view().requests[0]?.readOnly).toBe(true);
+  f.flow.stop();
+});
+
+test("a selected account handle is bound to the exact website, source and original expiry", async () => {
+  // Given: an opaque account handle discovered from the current source.
+  const f = await fixture(2);
+  const source = await f.enrolled();
+  f.frame({
+    channel: "gbb-hosted-v1",
+    kind: "accounts.query",
+    accountRevision: 0,
+    id: crypto.randomUUID(),
+    website: f.intent.website,
+    source_generation: source.generation,
+    expires_at_ms: f.now() + 5000,
+  } as any);
+  await f.settle();
+  const result = (f.commands.filter((c) => c.kind === "accounts.result").at(-1) as any).result;
+  const handle = result.accounts[1].account_handle;
+  f.context.requests = [{ ...f.intent, operation_id: crypto.randomUUID(), account_handle: handle }];
+  f.grant(3, f.now() + 60_000);
+  // When: the exact second account is requested, then a later request reuses an expired handle.
+  f.frame();
+  await f.settle();
+  expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
+  f.advance(180001);
+  f.grant(3, f.now() + 60_000);
+  f.context.requests = [
+    {
+      ...f.intent,
+      expires_at_ms: f.now() + 60_000,
+      operation_id: crypto.randomUUID(),
+      account_handle: handle,
+      allowance_revision: 3,
+    },
+  ];
+  f.frame();
+  await f.settle();
+  // Then: expiry fails closed without falling back to another eligible entry.
+  expect(f.commands.filter((c) => c.kind === "fill.account_required")).toHaveLength(1);
+  expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
+  f.flow.stop();
+});
+
+test.each(["expiry", "stop"] as const)(
+  "allowance %s during encryption suppresses ciphertext",
+  async (mode) => {
+    // Given: automatic local approval has started asynchronous vault encryption.
+    const f = await fixture();
+    f.grant(4, f.now() + 1000);
+    const source = await f.enrolled();
+    expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const seal = f.vault.sealLoginForReceiver.bind(f.vault);
+    f.vault.sealLoginForReceiver = async (input) => {
+      await gate;
+      return seal(input);
+    };
+    f.release(f.binding(source));
+    await Promise.resolve();
+    // When: the original allowance expires or the owner stops it before sealing completes.
+    if (mode === "expiry") f.advance(1001);
+    else {
+      f.context.fill_allowance = null;
+      f.frame();
+    }
+    resume();
+    await f.settle();
+    // Then: no late encrypted delivery escapes and no new source is required solely for Stop.
+    expect(f.commands.some((c) => c.kind === "source.delivery")).toBe(false);
+    expect(f.commands.some((c) => c.kind === "source.close")).toBe(false);
+    f.flow.stop();
+  },
+);
+
+test("stopping a fill allowance preserves a separate manual consent", async () => {
+  // Given: one manual selected-item consent was granted before a later fill allowance.
+  const f = await fixture();
+  const source = await f.enrolled();
+  await f.flow.allow(f.intent.operation_id, 0);
+  f.context.fill_allowance = { revision: 6, expires_at_ms: f.now() + 1000 };
+  f.frame();
+  // When: that later grant is stopped and the original manual release arrives.
+  f.context.fill_allowance = null;
+  f.frame();
+  f.release(f.binding(source));
+  await f.settle();
+  // Then: manual consent retains its original independent lifetime.
+  expect(f.commands.filter((c) => c.kind === "source.delivery")).toHaveLength(1);
+  f.flow.stop();
+});
+
+class OwnerElement {
+  children: OwnerElement[] = [];
+  textContent = "";
+  id = "";
+  className = "";
+  value = "";
+  hidden = false;
+  disabled = false;
+  tagName: string;
+  listeners = new Map<string, () => void>();
+  classList = { toggle: (_name: string, _enabled: boolean) => {} };
+  constructor(tag = "div") {
+    this.tagName = tag;
+  }
+  appendChild(child: OwnerElement) {
+    this.children.push(child);
+    return child;
+  }
+  append(...children: OwnerElement[]) {
+    this.children.push(...children);
+  }
+  replaceChildren(...children: OwnerElement[]) {
+    this.children = children;
+  }
+  addEventListener(event: string, listener: () => void) {
+    this.listeners.set(event, listener);
+  }
+  querySelector(_selector: string): OwnerElement | null {
+    return null;
+  }
+}
+
+test("automatic activity renders progress and the chosen account without a question or decision controls", async () => {
+  // Given: actual owner DOM wiring receives an active allowance and one eligible account.
+  const elements = new Map(
+    [
+      "hosted-owner",
+      "hosted-owner-heading",
+      "hosted-owner-status",
+      "hosted-fill-list",
+      "receiver-pairing",
+      "receiver-copy",
+      "receiver-fingerprint",
+      "hosted-fill-consent",
+      "hosted-account-labels",
+      "hosted-account-list",
+      "hosted-account-status",
+    ].map((id) => [id, new OwnerElement()]),
+  );
+  const browser = {
+    document: {
+      getElementById: (id: string) => elements.get(id) ?? null,
+      createElement: (tag: string) => new OwnerElement(tag),
+    },
+    setTimeout: () => 1,
+    clearTimeout() {},
+  } as unknown as Window;
+  const f = await fixture(1, browser);
+  f.grant(8, null);
+  await f.enrolled();
+  // When: the real wireHostedOwner renderer projects the automatic request.
+  const row = elements.get("hosted-fill-list")!.children[0]!;
+  const descendants = (node: OwnerElement): OwnerElement[] => [
+    node,
+    ...node.children.flatMap(descendants),
+  ];
+  const content = descendants(row);
+  // Then: it shows progress and the selected local account, with no Allow/Deny button or selector.
+  expect(elements.get("hosted-owner-heading")!.textContent).toBe("Automatic fill activity");
+  expect(content.some((node) => node.tagName === "button" || node.tagName === "select")).toBe(
+    false,
+  );
+  expect(content.some((node) => node.textContent.startsWith("Account: "))).toBe(true);
+  expect(content.some((node) => node.textContent.includes("allow this fill"))).toBe(false);
+  expect(f.commands.filter((command) => command.kind === "fill.ready")).toHaveLength(1);
+  f.flow.stop();
+});
+
+test("a foreign-origin account handle never falls back to a unique eligible account", async () => {
+  // Given: one discovered handle belongs to another exact website.
+  const f = await fixture();
+  const source = await f.enrolled();
+  f.frame({
+    channel: "gbb-hosted-v1",
+    kind: "accounts.query",
+    accountRevision: 0,
+    id: crypto.randomUUID(),
+    website: "https://other.invalid",
+    source_generation: source.generation,
+    expires_at_ms: f.now() + 5000,
+  } as any);
+  await f.settle();
+  const response = (f.commands.filter((c) => c.kind === "accounts.result").at(-1) as any).result;
+  // When: an automatic request at this website tries to use that handle.
+  f.context.requests = [
+    {
+      ...f.intent,
+      operation_id: crypto.randomUUID(),
+      account_handle: response.accounts[0].account_handle,
+    },
+  ];
+  f.grant(9, f.now() + 60_000);
+  f.frame();
+  await f.settle();
+  // Then: even one otherwise eligible item cannot substitute for the mismatched handle.
+  expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+  expect(f.commands.filter((c) => c.kind === "fill.account_required")).toHaveLength(1);
+  f.flow.stop();
+});
+
+test("a repeated account query cannot extend its handles' original lifetime", async () => {
+  // Given: account discovery has established a source-local lifetime independent of its response deadline.
+  const f = await fixture();
+  const source = await f.enrolled();
+  const query = () =>
+    f.frame({
+      channel: "gbb-hosted-v1",
+      kind: "accounts.query",
+      accountRevision: 0,
+      id: crypto.randomUUID(),
+      website: f.intent.website,
+      source_generation: source.generation,
+      expires_at_ms: f.now() + 5000,
+    } as any);
+  query();
+  await f.settle();
+  const first = (f.commands.filter((c) => c.kind === "accounts.result").at(-1) as any).result;
+  expect(first.expires_at_ms - f.now()).toBe(180_000);
+  // When: the agent retries just before that original expiry.
+  f.advance(179000);
+  query();
+  await f.settle();
+  const retry = (f.commands.filter((c) => c.kind === "accounts.result").at(-1) as any).result;
+  // Then: both handle and expiry remain unchanged rather than refreshing the authority.
+  expect(retry.expires_at_ms).toBe(first.expires_at_ms);
+  expect(retry.accounts[0].account_handle === first.accounts[0].account_handle).toBe(true);
+  f.flow.stop();
+});
+
+test("one automatic consent can deliver once and a repeated stale pending frame cannot reapprove it", async () => {
+  // Given: the owner's active allowance selects the only eligible account.
+  const f = await fixture();
+  f.grant(10, f.now() + 60_000);
+  const source = await f.enrolled();
+  // When: encryption completes and a delayed pending snapshot repeats the same operation.
+  f.release(f.binding(source));
+  await f.settle();
+  f.frame();
+  await f.settle();
+  // Then: one ready and one ciphertext are sent without reopening or replacing the source.
+  expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
+  expect(f.commands.filter((c) => c.kind === "source.delivery")).toHaveLength(1);
+  expect(f.commands.some((c) => c.kind === "source.close")).toBe(false);
+  f.flow.stop();
+});
+
+test("manual consent is bound to the exact live account handle chosen by Grok", async () => {
+  // Given: Grok selected the second discovered account for a fresh manual request.
+  const f = await fixture(2);
+  const source = await f.enrolled();
+  f.frame({
+    channel: "gbb-hosted-v1",
+    kind: "accounts.query",
+    accountRevision: 0,
+    id: crypto.randomUUID(),
+    website: f.intent.website,
+    source_generation: source.generation,
+    expires_at_ms: f.now() + 5000,
+  } as any);
+  await f.settle();
+  const response = (f.commands.filter((c) => c.kind === "accounts.result").at(-1) as any).result;
+  const intent = {
+    ...f.intent,
+    operation_id: crypto.randomUUID(),
+    account_handle: response.accounts[1].account_handle,
+  };
+  f.context.requests = [intent];
+  f.frame();
+  await f.settle();
+  // When: an attempted approval substitutes the first local match, then the intended account is approved.
+  await f.flow.allow(intent.operation_id, 0);
+  expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+  await f.flow.allow(intent.operation_id, 1);
+  f.release({ ...f.binding(source), operation_id: intent.operation_id });
+  await f.settle();
+  // Then: only the intended second account is sealed; stale/foreign handles never become chooser fallback.
+  expect(f.sealedItems.length === 1 && f.sealedItems[0] === "local-item-1").toBe(true);
+  f.flow.stop();
+});
+
+test("a stale manual account handle cannot approve even one otherwise eligible item", async () => {
+  // Given: a manual request includes a handle this source never discovered.
+  const f = await fixture();
+  await f.enrolled();
+  f.context.requests = [
+    { ...f.intent, operation_id: crypto.randomUUID(), account_handle: crypto.randomUUID() },
+  ];
+  f.frame();
+  await f.settle();
+  // When: the owner tries to allow the only otherwise eligible account.
+  await f.flow.allow(f.context.requests[0]!.operation_id, 0);
+  // Then: no substitute consent is created and the request cannot enable Allow.
+  expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+  expect(f.view().requests[0]?.canAllow).toBe(false);
+  f.flow.stop();
+});
+
+test("an intermediate active grant cannot automatically approve an unstamped manual intent", async () => {
+  // Given: a source is showing a manual request when allowance activation first arrives.
+  const f = await fixture();
+  await f.enrolled();
+  f.context.fill_allowance = { revision: 11, expires_at_ms: f.now() + 60_000 };
+  // When: the intermediate context still lacks the server's converted intent revision.
+  f.frame();
+  await f.settle();
+  // Then: it remains a manual request until the authoritative converted frame arrives.
+  expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+  expect(f.view().requests[0]?.readOnly).toBe(false);
+  f.grant(11, f.now() + 60_000);
+  f.frame();
+  await f.settle();
+  expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
+  expect(f.view().requests[0]?.readOnly).toBe(true);
+  f.flow.stop();
+});
+
+test("manual matching in flight adopts only the authoritative converted intent without stalling", async () => {
+  // Given: account matching began while this request still required a manual decision.
+  const f = await fixture();
+  let resolve!: (items: any[]) => void;
+  f.vault.findLogins = () =>
+    new Promise((done) => {
+      resolve = done;
+    });
+  await f.enrolled();
+  // When: the server converts that same request to a bounded allowance before the read completes.
+  f.grant(12, f.now() + 1000);
+  f.frame();
+  resolve([
+    {
+      id: "local-item-0",
+      name: "Local only",
+      hasUsername: true,
+      hasPassword: true,
+      hasTotp: false,
+    },
+  ]);
+  await f.settle();
+  // Then: the completed metadata read resolves the fresh intent once instead of remaining stuck matching.
+  expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
+  expect((f.commands.find((c) => c.kind === "fill.ready") as any).allowance_revision).toBe(12);
+  expect(f.view().requests[0]?.readOnly).toBe(true);
+  f.flow.stop();
+});
+
+test("the manual DOM shows Grok's fixed account with an enabled approval instead of a blank chooser", async () => {
+  // Given: the real owner DOM wiring has two matching accounts and Grok selected the second handle.
+  const elements = new Map(
+    [
+      "hosted-owner",
+      "hosted-owner-heading",
+      "hosted-owner-status",
+      "hosted-fill-list",
+      "receiver-pairing",
+      "receiver-copy",
+      "receiver-fingerprint",
+      "hosted-fill-consent",
+      "hosted-account-labels",
+      "hosted-account-list",
+      "hosted-account-status",
+    ].map((id) => [id, new OwnerElement()]),
+  );
+  const browser = {
+    document: {
+      getElementById: (id: string) => elements.get(id) ?? null,
+      createElement: (tag: string) => new OwnerElement(tag),
+    },
+    setTimeout: () => 1,
+    clearTimeout() {},
+  } as unknown as Window;
+  const f = await fixture(2, browser);
+  const source = await f.enrolled();
+  f.frame({
+    channel: "gbb-hosted-v1",
+    kind: "accounts.query",
+    accountRevision: 0,
+    id: crypto.randomUUID(),
+    website: f.intent.website,
+    source_generation: source.generation,
+    expires_at_ms: f.now() + 5000,
+  } as any);
+  await f.settle();
+  const response = (f.commands.filter((c) => c.kind === "accounts.result").at(-1) as any).result;
+  const intent = {
+    ...f.intent,
+    operation_id: crypto.randomUUID(),
+    account_handle: response.accounts[1].account_handle,
+  };
+  f.context.requests = [intent];
+  f.frame();
+  await f.settle();
+  // When: the owner reviews and clicks Allow fill without having to select the account again.
+  const row = elements.get("hosted-fill-list")!.children[0]!;
+  const allow = row.children.find(
+    (child) => child.tagName === "button" && child.textContent === "Allow fill",
+  )!;
+  expect(allow.disabled).toBe(false);
+  expect(
+    row.children.some((child) => child.tagName === "select" || child.tagName === "label"),
+  ).toBe(false);
+  expect(row.children.some((child) => child.textContent.includes("local-account-1"))).toBe(true);
+  allow.listeners.get("click")!();
+  await f.settle();
+  // Then: only the requested account's consent becomes ready.
+  expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
   f.flow.stop();
 });

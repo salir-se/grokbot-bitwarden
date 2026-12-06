@@ -16,6 +16,8 @@ export const HOSTED_RECEIVER_PATH = "/pair/receiver";
 export const HOSTED_INVITATION_MS = 120_000;
 export const HOSTED_INTENT_MS = 180_000;
 export const HOSTED_DISCOVERY_MS = 30_000;
+export const HOSTED_ACCOUNT_MS = HOSTED_INTENT_MS;
+export const HOSTED_MAX_ACCOUNTS = 20;
 export const HOSTED_MAX_FRAME_BYTES = 96_000;
 export const HOSTED_FIELD_MASKS = { login: 3, username: 1, password: 2, totp: 4 } as const;
 export type HostedFillMode = keyof typeof HOSTED_FIELD_MASKS;
@@ -58,6 +60,7 @@ export type HostedFillState =
   | "expired"
   | "unavailable"
   | "needs_fields"
+  | "needs_account"
   | "conflict";
 export interface HostedFillOutcome {
   readonly operation_id: string;
@@ -66,6 +69,8 @@ export interface HostedFillOutcome {
   readonly fields_filled: readonly FieldRole[];
 }
 export interface HostedFillIntent extends HostedFillOutcome {
+  readonly account_handle?: string;
+  readonly allowance_revision?: number;
   readonly website: string;
   readonly reason: string;
   readonly mode: HostedFillMode;
@@ -96,6 +101,7 @@ export interface HostedReceiverInfo {
   readonly enrollment?: HostedEnrollmentReceipt;
 }
 export interface HostedOwnerContext {
+  readonly fill_allowance?: HostedFillAllowance | null;
   readonly channel: typeof HOSTED_CHANNEL;
   readonly kind: "context";
   readonly connection: string;
@@ -107,6 +113,15 @@ export interface HostedOwnerContext {
 }
 export type HostedOwnerFrame =
   | HostedOwnerContext
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "accounts.query";
+      readonly accountRevision: number;
+      readonly id: string;
+      readonly website: string;
+      readonly source_generation: string;
+      readonly expires_at_ms: number;
+    }
   | {
       readonly channel: typeof HOSTED_CHANNEL;
       readonly kind: "release";
@@ -139,9 +154,23 @@ export type HostedOwnerCommand =
     }
   | {
       readonly channel: typeof HOSTED_CHANNEL;
-      readonly kind: "fill.ready" | "fill.deny";
+      readonly kind: "fill.ready";
       readonly accountRevision: number;
       readonly operation_id: string;
+      readonly allowance_revision?: number;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "fill.deny" | "fill.account_required";
+      readonly accountRevision: number;
+      readonly operation_id: string;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "accounts.result";
+      readonly accountRevision: number;
+      readonly id: string;
+      readonly result: HostedAccountsResult;
     }
   | {
       readonly channel: typeof HOSTED_CHANNEL;
@@ -234,6 +263,7 @@ export type HostedReceiverFrame =
 
 /** Connection handles authorize bounded requests only; fresh local owner consent authorizes release. */
 export interface HostedFillCommand {
+  readonly account_handle?: string;
   readonly connection: string;
   readonly website: string;
   readonly mode: HostedFillMode;
@@ -253,9 +283,81 @@ export type HostedFieldsResult =
   | { readonly state: "ready"; readonly candidates: readonly FieldDiscovery[] }
   | { readonly state: "unavailable" };
 export interface HostedDeliveryPort {
+  accounts?(connection: string, website: string): Promise<HostedAccountsResult>;
   pair(connection: string): Promise<HostedPairResult>;
   fields(connection: string, website: string): Promise<HostedFieldsResult>;
   fill(command: HostedFillCommand): Promise<HostedFillOutcome>;
+}
+
+export interface HostedFillAllowance {
+  readonly revision: number;
+  readonly expires_at_ms: number | null;
+}
+export interface HostedAccount {
+  readonly account_handle: string;
+  readonly label: string;
+  readonly fields_available: readonly FieldRole[];
+}
+export type HostedAccountsResult =
+  | {
+      readonly state: "ready";
+      readonly count: number;
+      readonly accounts: readonly HostedAccount[];
+      readonly expires_at_ms: number;
+    }
+  | { readonly state: "unavailable" };
+
+export function parseHostedFillAllowance(raw: unknown): HostedFillAllowance {
+  return guarded(() => {
+    const value = object(raw, ["revision", "expires_at_ms"]);
+    return {
+      revision: count(value.revision),
+      expires_at_ms: value.expires_at_ms === null ? null : count(value.expires_at_ms, 1),
+    };
+  });
+}
+export function parseHostedAccountsResult(raw: unknown): HostedAccountsResult {
+  return guarded(() => {
+    if (
+      raw &&
+      typeof raw === "object" &&
+      (raw as Record<string, unknown>).state === "unavailable"
+    ) {
+      object(raw, ["state"]);
+      return { state: "unavailable" };
+    }
+    const value = object(raw, ["state", "count", "accounts", "expires_at_ms"]);
+    if (
+      value.state !== "ready" ||
+      !Array.isArray(value.accounts) ||
+      value.accounts.length > HOSTED_MAX_ACCOUNTS ||
+      value.count !== value.accounts.length
+    )
+      refused();
+    const accounts = value.accounts.map((raw) => {
+      const account = object(raw, ["account_handle", "label", "fields_available"]);
+      if (
+        typeof account.label !== "string" ||
+        !account.label.trim() ||
+        account.label.length > 64 ||
+        /[\u0000-\u001f\u007f]/.test(account.label)
+      )
+        refused();
+      return {
+        account_handle: uuid(account.account_handle),
+        label: account.label,
+        fields_available: roles(account.fields_available),
+      };
+    });
+    if (new Set(accounts.map((account) => account.account_handle)).size !== accounts.length)
+      refused();
+    return {
+      state: "ready",
+      count: accounts.length,
+      accounts,
+      expires_at_ms: count(value.expires_at_ms, 1),
+    };
+  });
 }
 
 function refused(): never {
@@ -509,6 +611,7 @@ export function parseHostedFillOutcome(raw: unknown): HostedFillOutcome {
         "expired",
         "unavailable",
         "needs_fields",
+        "needs_account",
         "conflict",
       ].includes(value.state)
     )
@@ -528,6 +631,10 @@ export function parseHostedFillOutcome(raw: unknown): HostedFillOutcome {
   });
 }
 function intent(raw: unknown): HostedFillIntent {
+  const optional =
+    raw && typeof raw === "object"
+      ? ["account_handle", "allowance_revision"].filter((key) => Object.hasOwn(raw, key))
+      : [];
   const value = object(raw, [
     "operation_id",
     "request_id",
@@ -538,6 +645,7 @@ function intent(raw: unknown): HostedFillIntent {
     "mode",
     "fields",
     "expires_at_ms",
+    ...optional,
   ]);
   if (
     typeof value.reason !== "string" ||
@@ -548,6 +656,12 @@ function intent(raw: unknown): HostedFillIntent {
   const fillMode = mode(value.mode);
   if (value.fields !== HOSTED_FIELD_MASKS[fillMode]) refused();
   return {
+    ...(Object.hasOwn(value, "account_handle")
+      ? { account_handle: uuid(value.account_handle) }
+      : {}),
+    ...(Object.hasOwn(value, "allowance_revision")
+      ? { allowance_revision: count(value.allowance_revision) }
+      : {}),
     ...parseHostedFillOutcome({
       operation_id: value.operation_id,
       request_id: value.request_id,
@@ -643,9 +757,22 @@ export function parseHostedOwnerCommand(raw: unknown): HostedOwnerCommand {
         uuid(value.generation);
         break;
       case "fill.ready":
+        base(value, [
+          "operation_id",
+          ...(Object.hasOwn(value, "allowance_revision") ? ["allowance_revision"] : []),
+        ]);
+        uuid(value.operation_id);
+        if (Object.hasOwn(value, "allowance_revision")) count(value.allowance_revision);
+        break;
       case "fill.deny":
+      case "fill.account_required":
         base(value, ["operation_id"]);
         uuid(value.operation_id);
+        break;
+      case "accounts.result":
+        base(value, ["id", "result"]);
+        uuid(value.id);
+        parseHostedAccountsResult(value.result);
         break;
       case "source.delivery":
         base(value, ["operation_id", "delivery"]);
@@ -661,6 +788,14 @@ export function parseHostedOwnerCommand(raw: unknown): HostedOwnerCommand {
 export function parseHostedOwnerFrame(raw: unknown): HostedOwnerFrame {
   return guarded(() => {
     const value = envelope(raw);
+    if (value.kind === "accounts.query") {
+      base(value, ["id", "website", "source_generation", "expires_at_ms"]);
+      uuid(value.id);
+      origin(value.website);
+      uuid(value.source_generation);
+      count(value.expires_at_ms, 1);
+      return value as unknown as HostedOwnerFrame;
+    }
     if (value.kind === "release") {
       base(value, ["binding"]);
       parseExtensionFillBinding(value.binding);
@@ -673,10 +808,13 @@ export function parseHostedOwnerFrame(raw: unknown): HostedOwnerFrame {
       "source",
       "requests",
       ...(Object.hasOwn(value, "receipts") ? ["receipts"] : []),
+      ...(Object.hasOwn(value, "fill_allowance") ? ["fill_allowance"] : []),
     ]);
     handle(value.connection, "c");
     if (value.receiver !== null) receiver(value.receiver);
     if (value.source !== null) parseHostedSource(value.source);
+    if (Object.hasOwn(value, "fill_allowance") && value.fill_allowance !== null)
+      parseHostedFillAllowance(value.fill_allowance);
     if (!Array.isArray(value.requests) || value.requests.length > 128) refused();
     value.requests.forEach(intent);
     if (Object.hasOwn(value, "receipts")) {
@@ -684,9 +822,15 @@ export function parseHostedOwnerFrame(raw: unknown): HostedOwnerFrame {
       for (const raw of value.receipts) {
         const receipt = parseHostedFillOutcome(raw);
         if (
-          !["filled", "refused", "input_unknown", "denied", "expired", "unavailable"].includes(
-            receipt.state,
-          )
+          ![
+            "filled",
+            "refused",
+            "input_unknown",
+            "denied",
+            "expired",
+            "unavailable",
+            "needs_account",
+          ].includes(receipt.state)
         )
           refused();
       }

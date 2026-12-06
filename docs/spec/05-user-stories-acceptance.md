@@ -557,7 +557,7 @@ As a Vault Owner, I can verify the agent browser and approve one selected login 
 - AC-45.2 Given a successfully accepted six-digit code, When the agent requests browser pairing, Then one enrollment grant allows exactly one receiver within 120 seconds of acceptance. Automatic owner receipt/pin validation and extension own-key acknowledgement finish binding without manual fingerprint comparison or Approve browser. Retries reuse the same invitation/deadline; use, expiry and reset clear the raw invitation. A replacement needs a fresh code.
 - AC-45.3 Given local unlock, a valid code-derived enrollment receipt and automatic exact-key acknowledgements, When a source opens, Then one transient signing generation becomes current only after server acceptance. Another page's source is not silently replaced. A reconnect or new unlock cannot revive old private authority.
 - AC-45.4 Given a fill intent, When the page matches items, Then only logins matching their supported saved URI policy and containing every requested nonempty role qualify. Final delivery remains bound to the exact HTTPS destination origin. Multiple items require an explicit local choice. Names render only through owner-local text, and option values are numeric indexes; raw item IDs never enter DOM values, hosted commands, MCP output or diagnostics.
-- AC-45.5 Given a legacy approved record, restored allowance or notification click, When an actual hosted fill is requested, Then no encryption occurs without a fresh local Allow fill gesture. The gesture authorizes only the selected item, origin, roles, request, operation and original intent deadline. Deny remains possible without unlocking.
+- AC-45.5 Given a legacy approved record, restored allowance or notification click, When an actual hosted fill is requested, Then no encryption occurs without a fresh local Allow fill gesture or an explicitly enabled current hosted fill allowance under AC-50.1. The gesture authorizes only the selected item, origin, roles, request, operation and original intent deadline. Deny remains possible without unlocking.
 - AC-45.6 Given a ready intent within its original 180-second lifetime, When Grok Bot refreshes discovery and commits immutable field handles, Then the final binding lasts at most five seconds and must match local consent, current source and receiver, exact origin and actual browser target. Only signed HPKE recipient ciphertext is sent; TOTP conversion happens receiver-side.
 - AC-45.7 Given in-flight matching or encryption, When lock, pagehide, reset, disconnect, suspension, transport loss or generation change occurs, Then late completions cannot send ciphertext or repopulate stale choices. Consumed operations cannot be replayed. Public receiver identity alone never restores vault access.
 - AC-45.8 Given a hosted notification target announced before its private context, When the page resumes, Then it hides the duplicate decision-only row and queues explicit focus until current hosted metadata is available. It focuses once without allowing input; terminal/expired targets receive fixed feedback.
@@ -584,7 +584,7 @@ As a Vault Owner, I provide one six-digit code to finish human binding. My other
 - AC-47.4 Given an expired/consumed grant or lost/replaced/reset receiver, When pairing is attempted, Then the bounded `confirmation_required` result directs a fresh code via Disconnect and reconnecting Bitwarden. An already unlocked vault, late offer or new epoch cannot silently enroll another recipient.
 - AC-47.5 Given two admitted copies of one connection and one local unlock, When the room broadcasts `unlocked`, `awaiting_confirmation` or `active`, Then both show Connected/Disconnect. The passive copy remains locally locked and performs no vault token/sync call, key derivation or unlock report. An unrelated connection remains independent.
 - AC-47.6 Given one source and one passive copy, When the passive copy backgrounds/locks, Then the source remains active. When either copy selects Account Disconnect, Then both return to login, source work is fenced, and an in-flight old active frame cannot restore Connected before/after the new revision.
-- AC-47.7 Given a passive Connected copy, a remembered receipt or an active legacy allowance, When a hosted fill arrives, Then none enables encryption without actual local unlock and a fresh Allow fill. Keys are never copied between pages or persisted for continuity.
+- AC-47.7 Given a passive Connected copy, a remembered receipt or an active legacy allowance, When a hosted fill arrives, Then none enables encryption without actual local unlock and a fresh Allow fill or an explicitly enabled current hosted fill allowance under AC-50.1. Keys are never copied between pages or persisted for continuity.
 
 ## US-48 Select a login according to its saved URI rules [M]
 
@@ -605,3 +605,27 @@ As a Vault Owner, I can recognize Grok Bot's browser and my own vault device in 
 - AC-49.2 Given a pending fill at phone width, When the access page renders, Then its decision card precedes vault controls and device invitations, with visible, labeled Allow fill and Deny actions. Connected account text and Disconnect remain centered; no visual state grants local keys to a passive copy.
 - AC-49.3 Given desktop and mobile layouts, When regression checks run in pinned Chrome, Then reviewed screenshots, overflow and geometry checks detect displaced content. Setup previews remain bounded and keyboard scrollable, and their Copy button copies the complete prompt.
 - AC-49.4 Given the new visual treatment, When login, confirmation, approval or Disconnect runs, Then existing binding, expiry, consent and source-local key rules remain enforced. The illustration and a Connected label are not evidence of website sign-in.
+
+## US-50: Allow repeated hosted fills while retaining control
+
+As the Vault Owner, I can enable an allowance and observe requests without repeated approval prompts.
+
+- **AC-50.1**: Given an unlocked source and explicitly enabled one-hour allowance, when login/password/TOTP requests arrive, then eligible fills complete without another Allow fill press.
+- **AC-50.2**: Given unused automatic authority, when expiry, Stop, lock, suspension or disconnect occurs, then readiness/sealing/delivery cannot use that authority, including work awaiting asynchronous completion.
+- **AC-50.3**: Given a previously stored decision-only grant, when upgraded or synchronized, then Ask is restored until the owner explicitly re-enables it.
+- **AC-50.4**: Given automatic requests, when displayed or notified, then the page shows read-only status and push is informative; clicking only focuses the page.
+- **AC-50.5**: Given several eligible accounts and no chosen handle, when an automatic fill arrives, then needs_account asks the agent to resolve choice rather than selecting the first item.
+
+## US-51: Choose among website accounts without revealing credentials
+
+As Grok Bot, I can ask which eligible accounts exist for one website and request a chosen opaque handle.
+
+- **AC-51.1**: Given two eligible items, when discovered, then count, generic or explicitly shared aliases and individual field capabilities distinguish them within a three-minute lifetime.
+- **AC-51.2**: Given a stale or wrong-site/source handle, when used, then it is refused; public metadata contains no credentials, raw vault IDs, titles or usernames.
+- **AC-51.3**: Given one item without TOTP, when that handle requests TOTP, then another item's seed is never used.
+
+## US-52: Identify and update the installed extension
+
+As the owner and agent, we can compare the installed build with the intended staging download.
+
+- **AC-52.1**: Given a published build, when downloading and opening the popup, then archive filename, receipt, setup prompt and installed version identify the same numeric version and source commit; stable aliases contain identical bytes and an unpacked update requires explicit reload.

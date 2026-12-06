@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 
 import { createDockerChromiumRunner } from "../../../scripts/docker-chromium.ts";
 import { buildSite, writeSite } from "../../../sites/gbb/build.ts";
-import { GROK_CONNECTOR, STAGING_GROK_CONNECTOR } from "../../../sites/gbb/src/content.ts";
+import { GROK_CONNECTOR, stagingGrokConnector } from "../../../sites/gbb/src/content.ts";
 import { launchChromium } from "../../fill-executor/src/chromium-pipe.ts";
 import { accessPage, pairingAsset } from "../../mcp-plugin/src/pairing-page.ts";
 
@@ -327,7 +327,9 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
         sessionId,
         "Object.defineProperty(navigator,'clipboard',{value:{writeText:async(text)=>{window.__copiedSetup=text}}});document.querySelector('#grok-bot .copy button').click();true",
       );
-      const expected = scenario.staging ? STAGING_GROK_CONNECTOR : GROK_CONNECTOR;
+      const expected = scenario.staging
+        ? stagingGrokConnector(deployed ? sourceSha : "a".repeat(40))
+        : GROK_CONNECTOR;
       expect(
         await evaluate(sessionId, `window.__copiedSetup === ${JSON.stringify(expected)}`),
       ).toBe(true);

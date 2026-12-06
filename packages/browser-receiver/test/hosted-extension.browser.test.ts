@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { buildHostedReceiver } from "../build-hosted.ts";
+import receiverManifest from "../package.json";
 import { launchChromium } from "./chromium.ts";
 
 test("Chrome loads the hosted artifact and recreates its public identity after worker loss", async () => {
@@ -11,7 +12,9 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
   const scratch = await mkdtemp(join(tmpdir(), "gbb-hosted-chrome-"));
   let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
   try {
-    const extension = await buildHostedReceiver(join(scratch, "extension"));
+    const extension = await buildHostedReceiver(join(scratch, "extension"), {
+      sourceSha: "a".repeat(40),
+    });
     await mkdir(join(scratch, "profile"));
     browser = await launchChromium(extension, join(scratch, "profile"));
     const call = async (method: string, params: object = {}, sessionId?: string) => {
@@ -96,6 +99,17 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
       await Bun.sleep(10);
     }
     expect(ready).toBe(true);
+
+    // And: the popup exposes the installed build so the agent can compare it with the published receipt.
+    const installed = await call(
+      "Runtime.evaluate",
+      {
+        expression: "document.getElementById('installed-build')?.textContent",
+        returnByValue: true,
+      },
+      popupSession.sessionId,
+    );
+    expect(installed.result.value).toBe(`${receiverManifest.version} (aaaaaaaa)`);
 
     // When: the popup asks the real worker for its public offer.
     const readOffer = async () => {

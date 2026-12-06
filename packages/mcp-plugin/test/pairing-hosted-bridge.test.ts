@@ -616,7 +616,7 @@ test("only accepted six-digit confirmation creates one durable enrollment grant"
   expect(grant.confirmation_id).toHaveLength(22);
   expect(await (await confirm(owner.code)).json()).toEqual({ bound: false });
   // Then: unlock and replay cannot rotate or extend the successful code's grant.
-  await h.send(owner.socket, { type: "locked" });
+  await h.send(owner.socket, { type: "lock" });
   await h.send(owner.socket, { type: "unlocked", account: { label: "Owner" } });
   expect(stored().enrollmentGrant).toEqual(grant);
   await h.send(owner.socket, { type: "account.disconnect" });
@@ -821,3 +821,129 @@ for (const olderWrite of ["complete", "fail"] as const)
       expect(final.accountRevision).toBe(1);
       expect(final.enrollmentGrant.account_revision).toBe(1);
     });
+
+test("hosted allowances require a fresh unlocked choice and legacy policy storage migrates visibly to Ask", async () => {
+  // Given: an explicitly activated hosted allowance on an unlocked owner source.
+  const h = harness();
+  const owner = await h.owner();
+  await h.send(owner.socket, {
+    type: "policy.set",
+    mode: "allow_all_timed",
+    duration: "10_minutes",
+  });
+  const stored = () => Object.values(h.runtime.records.get("room").sessions)[0] as any;
+  expect(stored().fillPolicyRevision).toBe((stored().policy as any).revision);
+  const original = structuredClone(stored().policy);
+  // When: an old deployment's policy has no hosted semantics marker and its browser syncs the old allowance.
+  delete stored().fillPolicyVersion;
+  delete stored().fillPolicyRevision;
+  const restored = new PairingRoom(h.runtime, { hosted: true, now: h.now });
+  await restored.webSocketMessage(owner.socket, JSON.stringify({ type: "poll" }));
+  expect(stored().policy.allowance).toBeNull();
+  await restored.webSocketMessage(
+    owner.socket,
+    JSON.stringify({ type: "policy.sync", policy: original }),
+  );
+  // Then: migration remains Ask and a locked page cannot reactivate automatic release.
+  expect(stored().policy.allowance).toBeNull();
+  await restored.webSocketMessage(owner.socket, JSON.stringify({ type: "lock" }));
+  await restored.webSocketMessage(
+    owner.socket,
+    JSON.stringify({ type: "policy.set", mode: "allow_all_until_disconnect" }),
+  );
+  expect(stored().policy.allowance).toBeNull();
+});
+
+test("hosted allowance becomes usable only after its own explicit policy write commits", async () => {
+  // Given: a live receiver/source while the owner's new timed allowance waits on storage.
+  const h = harness();
+  const owner = await h.owner();
+  await h.receiver(owner.connection, owner.socket);
+  await h.source(owner.socket);
+  let release!: () => void, reached!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const resume = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const put = h.runtime.storage.put;
+  let paused = false;
+  h.runtime.storage.put = async (key, value: any) => {
+    if (
+      !paused &&
+      key === "room" &&
+      Object.values(value.sessions).some(
+        (session: any) => typeof session.fillPolicyRevision === "number",
+      )
+    ) {
+      paused = true;
+      reached();
+      await resume;
+    }
+    await put(key, value);
+  };
+  const setting = h.send(owner.socket, {
+    type: "policy.set",
+    mode: "allow_all_timed",
+    duration: "10_minutes",
+  });
+  await waiting;
+  // When: another context read occurs before that write commits.
+  await h.send(owner.socket, { channel: HOSTED_CHANNEL, kind: "context", accountRevision: 0 });
+  const pending = owner.socket.last("context").fill_allowance;
+  release();
+  await setting;
+  // Then: no uncommitted policy authorizes fills, the original expiry survives lock/unlock, and Stop removes it.
+  expect(pending).toBeNull();
+  const live = owner.socket.last("context").fill_allowance;
+  expect(live.expires_at_ms).toBe(h.now() + 600_000);
+  await h.send(owner.socket, { type: "lock" });
+  await h.send(owner.socket, { type: "unlocked", account: { label: "Owner" } });
+  await h.send(owner.socket, { channel: HOSTED_CHANNEL, kind: "context", accountRevision: 0 });
+  expect(owner.socket.last("context").fill_allowance).toEqual(live);
+  await h.send(owner.socket, { type: "policy.stop" });
+  expect(owner.socket.last("context").fill_allowance).toBeNull();
+});
+
+test("enabling hosted allowance turns an existing manual request into read-only automatic activity", async () => {
+  // Given: a live source and an already pending manual browser request.
+  const h = harness();
+  const owner = await h.owner();
+  const receiver = await h.receiver(owner.connection, owner.socket);
+  await h.source(owner.socket);
+  await h.discover(owner.connection, receiver.socket);
+  const id = crypto.randomUUID();
+  await h.internal("fill", {
+    connection: owner.connection,
+    website: WEBSITE,
+    mode: "password",
+    idempotency_key: id,
+  });
+  // When: the owner explicitly enables automatic hosted filling.
+  await h.send(owner.socket, { type: "policy.set", mode: "allow_all_until_disconnect" });
+  const context = owner.socket.last("context");
+  const stored = Object.values(h.runtime.records.get("room").sessions)[0] as any;
+  // Then: both operation and activity carry the same committed grant, with no remaining decision row.
+  expect(context.requests[0].allowance_revision).toBe(context.fill_allowance.revision);
+  expect(stored.requests[0].state).toBe("auto_approved");
+  await h.send(owner.socket, {
+    channel: HOSTED_CHANNEL,
+    kind: "fill.ready",
+    accountRevision: 0,
+    operation_id: id,
+    allowance_revision: context.fill_allowance.revision,
+  });
+  expect(
+    (
+      (await (
+        await h.internal("fill", {
+          connection: owner.connection,
+          website: WEBSITE,
+          mode: "password",
+          idempotency_key: id,
+        })
+      ).json()) as any
+    ).state,
+  ).toBe("ready");
+});

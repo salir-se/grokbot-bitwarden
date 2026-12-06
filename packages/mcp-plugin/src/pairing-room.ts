@@ -16,6 +16,7 @@ import {
   HOSTED_RECEIVER_PATH,
   type HostedDeliveryPort,
   type HostedEnrollmentGrant,
+  type HostedFillAllowance,
   type HostedFillCommand,
   isCanonicalUuid,
   parseFieldSelection,
@@ -183,6 +184,8 @@ interface SessionRecord {
   boundAt: number | null;
   /** The owner's approval policy as plain JSON; corrupt values fail closed to ask every time. */
   policy: unknown;
+  fillPolicyVersion?: 1;
+  fillPolicyRevision?: number | null;
   /** The newest requests first, at most the hourly limit, each exactly the record shape. */
   requests: LoginRequestRecord[];
   notificationSubscriptions: NotificationSubscription[];
@@ -573,6 +576,15 @@ function readState(value: unknown): RoomState {
       notificationIntents: [],
     };
     const restored = state.sessions[sessionId]!;
+    if (raw.fillPolicyVersion === 1) {
+      restored.fillPolicyVersion = 1;
+      restored.fillPolicyRevision =
+        typeof raw.fillPolicyRevision === "number" &&
+        Number.isSafeInteger(raw.fillPolicyRevision) &&
+        raw.fillPolicyRevision >= 0
+          ? raw.fillPolicyRevision
+          : null;
+    }
     restored.enrollmentGrant = null;
     try {
       const grant = parseHostedEnrollmentGrant(raw.enrollmentGrant);
@@ -812,6 +824,7 @@ export class PairingRoom {
   readonly #webSocketPair: () => { 0: PairingSocket; 1: PairingSocket };
   readonly #push: PairingPushPort | null;
   readonly #hosted: HostedDeliveryHub | null;
+  readonly #pendingFillPolicies = new Map<SessionRecord, number>();
   readonly #pendingEnrollment = new Map<SessionRecord, HostedEnrollmentGrant>();
   /**
    * The code a page currently displays, kept only while this object is warm so the state
@@ -874,13 +887,45 @@ export class PairingRoom {
                     this.#socketAdmitted(socket, session),
                 );
             },
-            createRequest: async (connection, website, reason) => {
-              const result = await this.#requestLogin(connection, website, reason, true);
+            allowance: (connection) => {
+              const session = this.#sessionOf(connection);
+              return session ? this.#fillAllowance(session) : null;
+            },
+            createRequest: async (connection, website, reason, allowanceRevision) => {
+              const result = await this.#requestLogin(
+                connection,
+                website,
+                reason,
+                true,
+                allowanceRevision,
+              );
               if (!("request" in result)) return null;
               const record = this.#sessionOf(connection)?.requests.find(
                 (record) => record.id === result.request.id,
               );
               return record ? { id: record.id, expires_at_ms: record.expiresAt } : null;
+            },
+            automateRequest: async (connection, id, allowanceRevision) => {
+              const session = this.#sessionOf(connection);
+              const record = session?.requests.find((record) => record.id === id);
+              if (
+                !session ||
+                !record?.hosted ||
+                record.state !== "pending" ||
+                this.#fillAllowance(session)?.revision !== allowanceRevision ||
+                this.#now() >= record.expiresAt ||
+                session.state !== "active"
+              )
+                return;
+              record.state = "auto_approved";
+              await this.#save();
+              const sessionId = Object.keys(this.#state.sessions).find(
+                (id) => this.#state.sessions[id] === session,
+              );
+              if (sessionId) {
+                this.#broadcast(sessionId, this.#now());
+                await this.#notify(sessionId, session, record, session.accountRevision ?? 0);
+              }
             },
             decideRequest: async (connection, id, decision) => {
               const session = this.#sessionOf(connection),
@@ -978,6 +1023,13 @@ export class PairingRoom {
         await this.#armAlarm();
         return privateJson(result);
       }
+      if (
+        body.action === "accounts" &&
+        exactFields(body, ["action", "connection", "website"]) &&
+        parseWebsite(body.website) === body.website
+      ) {
+        return privateJson(await this.#hosted.accounts(body.connection, body.website as string));
+      }
       if (body.action === "fill") {
         const { action, ...command } = body;
         try {
@@ -985,14 +1037,15 @@ export class PairingRoom {
           if (
             !required.every((key) => Object.hasOwn(command, key)) ||
             !Object.keys(command).every((key) =>
-              [...required, "reason", "selection"].includes(key),
+              [...required, "reason", "selection", "account_handle"].includes(key),
             ) ||
             parseWebsite(command.website) !== command.website ||
             typeof command.mode !== "string" ||
             !["login", "username", "password", "totp"].includes(command.mode) ||
             typeof command.idempotency_key !== "string" ||
             !isCanonicalUuid(command.idempotency_key) ||
-            (command.reason !== undefined && parseReason(command.reason) === null)
+            (command.reason !== undefined && parseReason(command.reason) === null) ||
+            (command.account_handle !== undefined && !isCanonicalUuid(command.account_handle))
           )
             throw Error();
           if (command.selection !== undefined) parseFieldSelection(command.selection);
@@ -1231,6 +1284,7 @@ export class PairingRoom {
         session.accountLabel = "";
         session.boundAt = null;
         this.#voidConfirmation(sessionId, session);
+        if (this.#hosted) session.fillPolicyRevision = null;
         session.policy = endAllOnDisconnect(session.policy);
         session.requests = [];
         session.notificationSubscriptions = [];
@@ -1243,28 +1297,60 @@ export class PairingRoom {
         await this.#revoke(sessionId, now);
         return;
       case "policy.set": {
+        if (this.#hosted && !this.#socketUnlocked(socket, session)) return;
         // The owner's mode lives on the session and may change in any state; it never
         // moves the session state, and only a page socket can send this message.
         session.policy =
           parsed.mode === "allow_all_timed"
             ? grantTimedAllowance(session.policy, { nowMs: now, duration: parsed.duration })
             : grantUntilDisconnect(session.policy, now);
-        await this.#save();
+        if (this.#hosted) {
+          session.fillPolicyVersion = 1;
+          const revision = (session.policy as { revision: number }).revision;
+          session.fillPolicyRevision = revision;
+          this.#pendingFillPolicies.set(session, revision);
+          try {
+            await this.#save(undefined, { session, revision });
+          } catch (error) {
+            if (
+              this.#pendingFillPolicies.get(session) === revision &&
+              session.fillPolicyRevision === revision
+            )
+              session.fillPolicyRevision = null;
+            if (session.fillPolicyRevision !== revision) await this.#save();
+            throw error;
+          } finally {
+            if (this.#pendingFillPolicies.get(session) === revision)
+              this.#pendingFillPolicies.delete(session);
+          }
+          if (session.fillPolicyRevision !== revision) await this.#save();
+          await this.#hosted.policyChanged(session.connectionHandle);
+        } else await this.#save();
         this.#broadcast(sessionId, this.#now());
         return;
       }
       case "policy.stop":
         session.policy = stopAllowance(session.policy);
+        session.fillPolicyRevision = null;
         await this.#save();
+        await this.#hosted?.policyChanged(session.connectionHandle);
         this.#broadcast(sessionId, this.#now());
         return;
       case "policy.sync": {
         // A copy offers what its browser kept: merging converges the copies and can never
         // widen approval, so a corrupt or stale offer changes nothing when it should not.
         const merged = mergeApprovalPolicies(session.policy, parsed.policy, now);
+        if (
+          this.#hosted &&
+          JSON.stringify(merged) !== JSON.stringify(session.policy) &&
+          !decideApproval(merged, { nowMs: now }).promptOwner
+        )
+          return;
         if (JSON.stringify(merged) !== JSON.stringify(session.policy)) {
           session.policy = merged;
+          session.fillPolicyRevision = null;
           await this.#save();
+          await this.#hosted?.policyChanged(session.connectionHandle);
           this.#broadcast(sessionId, this.#now());
         }
         return;
@@ -1333,6 +1419,20 @@ export class PairingRoom {
   async #load(cleanup = false): Promise<RoomState> {
     this.#loading ??= (async () => {
       this.#state = readState(await this.#runtime.storage.get(STORAGE_KEY));
+      let migrated = false;
+      if (this.#hosted)
+        for (const session of Object.values(this.#state.sessions))
+          if (
+            session.fillPolicyVersion !== 1 ||
+            (!decideApproval(session.policy, { nowMs: this.#now() }).promptOwner &&
+              session.fillPolicyRevision !== (session.policy as { revision: number }).revision)
+          ) {
+            session.policy = stopAllowance(session.policy);
+            session.fillPolicyVersion = 1;
+            session.fillPolicyRevision = null;
+            migrated = true;
+          }
+      if (migrated) await this.#runtime.storage.put(STORAGE_KEY, this.#snapshot());
     })();
     await this.#loading;
     await this.#expireDue();
@@ -1628,6 +1728,7 @@ export class PairingRoom {
     session.boundAt = null;
     // Disconnect ends everything the owner set: the allowance goes under a revision no
     // stale copy can beat, and no request of this page is kept.
+    if (this.#hosted) session.fillPolicyRevision = null;
     session.policy = endAllOnDisconnect(session.policy);
     session.requests = [];
     session.notificationSubscriptions = [];
@@ -1837,6 +1938,17 @@ export class PairingRoom {
       : plainText(409, "The connection changed.");
   }
 
+  #fillAllowance(session: SessionRecord): HostedFillAllowance | null {
+    if (this.#pendingFillPolicies.has(session) || session.fillPolicyVersion !== 1) return null;
+    const decision = decideApproval(session.policy, { nowMs: this.#now() });
+    const revision = (session.policy as { revision?: unknown })?.revision;
+    return !decision.promptOwner &&
+      session.fillPolicyRevision === revision &&
+      typeof revision === "number"
+      ? { revision, expires_at_ms: decision.allowance.expiresAtMs }
+      : null;
+  }
+
   async #resolveNotification(request: Request, value: string): Promise<Response> {
     if (request.method !== "GET") return plainText(405, "Use GET.", { allow: "GET" });
     const hash = await sha256Hex(value);
@@ -1858,7 +1970,6 @@ export class PairingRoom {
       !this.#bound(session) ||
       !this.#liveSession(id, this.#now()) ||
       !record ||
-      record.state !== "pending" ||
       this.#now() >= record.expiresAt
     )
       return plainText(410, "This decision is no longer pending.");
@@ -1886,10 +1997,11 @@ export class PairingRoom {
     request: LoginRequestRecord,
     revision: number,
     entry: NotificationSubscription,
+    informational = false,
   ): boolean {
     return (
       this.#requestOwned(id, session, request, revision) &&
-      request.state === "pending" &&
+      (informational ? request.state === "auto_approved" : request.state === "pending") &&
       this.#now() < request.expiresAt &&
       session.notificationSubscriptions.includes(entry) &&
       entry.accountRevision === revision &&
@@ -1903,9 +2015,10 @@ export class PairingRoom {
     request: LoginRequestRecord,
     revision: number,
   ): Promise<void> {
+    const informational = request.state === "auto_approved";
     if (
       !this.#push ||
-      request.state !== "pending" ||
+      (!informational && request.state !== "pending") ||
       session.notificationSubscriptions.length === 0
     )
       return;
@@ -1913,7 +2026,7 @@ export class PairingRoom {
     const hash = await sha256Hex(value);
     if (
       !this.#requestOwned(id, session, request, revision) ||
-      request.state !== "pending" ||
+      (informational ? request.state !== "auto_approved" : request.state !== "pending") ||
       this.#now() >= request.expiresAt
     )
       return;
@@ -1923,7 +2036,8 @@ export class PairingRoom {
     const push = this.#push;
     const delivery = Promise.all(
       session.notificationSubscriptions.map(async (entry) => {
-        const current = () => this.#pushCurrent(id, session, request, revision, entry);
+        const current = () =>
+          this.#pushCurrent(id, session, request, revision, entry, informational);
         if (!current()) return;
         try {
           const outcome = await push.send(
@@ -1931,6 +2045,7 @@ export class PairingRoom {
             value,
             Math.min(180, Math.ceil((request.expiresAt - this.#now()) / 1000)),
             current,
+            ...(informational ? [{ informational: true as const }] : []),
           );
           if (
             outcome === "gone" &&
@@ -1962,6 +2077,7 @@ export class PairingRoom {
     website: unknown,
     reason?: unknown,
     hosted = false,
+    allowanceRevision?: number,
   ): Promise<
     | { request: LoginRequestView }
     | {
@@ -2020,12 +2136,19 @@ export class PairingRoom {
     }
 
     const decision = decideApproval(session.policy, { nowMs: now });
+    const automatic = hosted && allowanceRevision !== undefined;
+    if (
+      automatic &&
+      (session.state !== "active" || this.#fillAllowance(session)?.revision !== allowanceRevision)
+    )
+      return { error: { code: "SESSION_NOT_ACTIVE", state: session.state } };
     const record: LoginRequestRecord = {
       id: `r.${token(this.#random)}`,
       website: origin,
       reason: cleanReason,
-      state:
-        hosted || session.state === "suspended" || decision.promptOwner
+      state: automatic
+        ? "auto_approved"
+        : hosted || session.state === "suspended" || decision.promptOwner
           ? "pending"
           : "auto_approved",
       ...(hosted ? { hosted: true as const } : {}),
@@ -2232,11 +2355,20 @@ export class PairingRoom {
     if (removed) await this.#save();
   }
 
-  async #save(confirmation?: {
-    session: SessionRecord;
-    grant: HostedEnrollmentGrant;
-  }): Promise<void> {
-    await this.#runtime.storage.put(STORAGE_KEY, this.#snapshot(confirmation));
+  async #save(
+    confirmation?: {
+      session: SessionRecord;
+      grant: HostedEnrollmentGrant;
+    },
+    fillPolicy?: { session: SessionRecord; revision: number },
+  ): Promise<void> {
+    await this.#runtime.storage.put(STORAGE_KEY, this.#snapshot(confirmation, fillPolicy));
+    if (
+      fillPolicy &&
+      this.#pendingFillPolicies.get(fillPolicy.session) === fillPolicy.revision &&
+      fillPolicy.session.fillPolicyRevision === fillPolicy.revision
+    )
+      this.#pendingFillPolicies.delete(fillPolicy.session);
     // Only the ceremony whose grant was included in this committed write may open its live gate.
     if (
       confirmation &&
@@ -2277,11 +2409,22 @@ export class PairingRoom {
     }
   }
 
-  #snapshot(confirmation?: { session: SessionRecord; grant: HostedEnrollmentGrant }): RoomState {
+  #snapshot(
+    confirmation?: { session: SessionRecord; grant: HostedEnrollmentGrant },
+    fillPolicy?: { session: SessionRecord; revision: number },
+  ): RoomState {
     const copy = <T extends object>(records: Record<string, T>) =>
       Object.fromEntries(Object.entries(records).map(([key, value]) => [key, { ...value }]));
     const sessions = copy(this.#state.sessions);
     for (const [id, session] of Object.entries(this.#state.sessions)) {
+      const policyPending = this.#pendingFillPolicies.get(session);
+      if (
+        policyPending !== undefined &&
+        (fillPolicy?.session !== session ||
+          fillPolicy.revision !== policyPending ||
+          session.fillPolicyRevision !== policyPending)
+      )
+        sessions[id]!.fillPolicyRevision = null;
       const pending = this.#pendingEnrollment.get(session);
       if (
         pending &&

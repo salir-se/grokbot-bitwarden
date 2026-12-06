@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { COFFEE_BUTTON_STYLE } from "../../packages/mcp-plugin/src/coffee-button.ts";
@@ -25,6 +25,7 @@ import {
   STAGING_FAQ,
   STAGING_GROK_CONNECTOR,
   STAGING_PAGE_DESCRIPTION,
+  stagingGrokConnector,
 } from "./src/content.ts";
 import { renderPage } from "./src/render.tsx";
 
@@ -36,7 +37,7 @@ function jsonForHtml(value: unknown) {
   return JSON.stringify(value).replaceAll("<", "\\u003c");
 }
 
-function structuredData(staging = false) {
+function structuredData(staging = false, setupPrompt = STAGING_GROK_CONNECTOR) {
   const description = staging ? STAGING_PAGE_DESCRIPTION : PAGE_DESCRIPTION;
   return {
     "@context": "https://schema.org",
@@ -59,7 +60,7 @@ function structuredData(staging = false) {
           {
             "@type": "HowToStep",
             name: "Paste the setup prompt into Grok Bot",
-            text: staging ? STAGING_GROK_CONNECTOR : GROK_CONNECTOR,
+            text: staging ? setupPrompt : GROK_CONNECTOR,
           },
           {
             "@type": "HowToStep",
@@ -90,7 +91,7 @@ function structuredData(staging = false) {
   };
 }
 
-export function llmsText(staging = false) {
+export function llmsText(staging = false, setupPrompt = STAGING_GROK_CONNECTOR) {
   return `# Grok Bot Bitwarden
 
 > Public install page: ${SITE_ORIGIN}/
@@ -98,7 +99,7 @@ export function llmsText(staging = false) {
 
 ## Install in Grok Bot
 
-${staging ? STAGING_GROK_CONNECTOR : GROK_CONNECTOR}
+${staging ? setupPrompt : GROK_CONNECTOR}
 
 Server URL: ${MCP_URL}
 
@@ -156,7 +157,8 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
       .trim();
   if ((revision !== "" || options.staging) && !/^[0-9a-f]{40}$/.test(revision))
     throw new Error("INVALID_BUILD_REVISION");
-  const rendered = renderPage(buildLabel(revision), options.staging);
+  const setupPrompt = options.staging ? stagingGrokConnector(revision) : GROK_CONNECTOR;
+  const rendered = renderPage(buildLabel(revision), options.staging, revision);
   const built = await Bun.build({
     entrypoints: [join(rootDir, "src/main.tsx")],
     target: "browser",
@@ -189,7 +191,7 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   <meta name="twitter:title" content="${PAGE_TITLE}">
   <meta name="twitter:description" content="${description}">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Facts for answer engines">
-  <script type="application/ld+json">${jsonForHtml(structuredData(options.staging))}</script>
+  <script type="application/ld+json">${jsonForHtml(structuredData(options.staging, setupPrompt))}</script>
   <style>${pageFontCss("/fonts")}
 ${css}
 ${COFFEE_BUTTON_STYLE}</style>
@@ -203,7 +205,7 @@ ${COFFEE_BUTTON_STYLE}</style>
   return {
     html,
     script,
-    llms: llmsText(options.staging),
+    llms: llmsText(options.staging, setupPrompt),
     robots: robotsText(),
     sitemap: sitemapText(),
     ...(options.staging ? { receiver: await packageReceiver(revision, SITE_ORIGIN) } : {}),
@@ -228,11 +230,21 @@ export async function writeSite(
   await writeFile(join(outDir, "sitemap.xml"), pages.sitemap);
   if (pages.receiver) {
     await mkdir(join(outDir, "downloads"), { recursive: true });
+    await writeFile(join(outDir, pages.receiver.zipPath.slice(1)), pages.receiver.zip);
+    await writeFile(join(outDir, pages.receiver.receiptPath.slice(1)), pages.receiver.receipt);
     await writeFile(join(outDir, RECEIVER_ZIP_PATH.slice(1)), pages.receiver.zip);
     await writeFile(join(outDir, RECEIVER_RECEIPT_PATH.slice(1)), pages.receiver.receipt);
   } else {
     await rm(join(outDir, RECEIVER_ZIP_PATH.slice(1)), { force: true });
     await rm(join(outDir, RECEIVER_RECEIPT_PATH.slice(1)), { force: true });
+    const downloads = join(outDir, "downloads");
+    for (const name of await readdir(downloads).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    })) {
+      if (/^gbb-trusted-receiver-v[0-9A-Za-z.+-]+-[a-f0-9]{8}\.(?:zip|receipt\.json)$/.test(name))
+        await rm(join(downloads, name), { force: true });
+    }
   }
   return outDir;
 }

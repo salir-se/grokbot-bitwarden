@@ -64,21 +64,25 @@ describe("anonymous access page", () => {
     );
   });
 
-  test("keeps hosted fill consent distinct from decision-only allowances", async () => {
+  test("explains manual fill consent and the source-bound automatic allowance", async () => {
     // Given: the owner can pair a browser and review actual credential fills on this page.
     const body = await accessPage().text();
     // When: the task order and consent explanation are inspected.
     const tasks = body.indexOf('id="hosted-fill-list"');
-    // Then: fills precede secondary fingerprint details, and broad allowances never promise credential release.
+    // Then: fills precede secondary details, with manual consent and source-bound allowances explained.
     expect(tasks).toBeGreaterThan(0);
     expect(tasks).toBeLessThan(body.indexOf('id="receiver-pairing"'));
     expect(body).toContain('id="receiver-copy"');
     expect(body).not.toContain('id="receiver-approve"');
     expect(body).not.toContain("Compare the entire fingerprint");
-    expect(body).toContain("Every credential fill needs a fresh Allow fill on this device.");
     expect(body).toContain(
-      "Access allowances only record decisions; they cannot release credentials.",
+      "With Ask every time, each credential fill needs your Allow fill on this device.",
     );
+    expect(body).toContain(
+      "A fill allowance can approve matching requests while this source stays unlocked.",
+    );
+    expect(body).toContain('id="hosted-account-labels" hidden');
+    expect(body).toContain("Never enter usernames, passwords or codes");
   });
   test("keeps confirmation available independently of local vault controls", async () => {
     // Given: a phone owner needs to copy the pairing code after returning to the page.

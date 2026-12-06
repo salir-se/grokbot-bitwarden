@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import manifest from "../../package.json";
+import receiverManifest from "../../packages/browser-receiver/package.json";
 import { buildSite, writeSite } from "./build.ts";
 import {
   CLI_COMMANDS,
@@ -27,8 +28,12 @@ test("staging setup offers the actual unpacked receiver while the default site s
   expect(production.receiver).toBeUndefined();
   expect(production.html).not.toContain("gbb-trusted-receiver.zip");
   expect(staging.receiver?.zip.byteLength).toBeGreaterThan(0);
-  expect(staging.html).toContain("/downloads/gbb-trusted-receiver.zip");
-  expect(staging.html).toContain("/downloads/gbb-trusted-receiver.receipt.json");
+  expect(staging.html).toContain(
+    `/downloads/gbb-trusted-receiver-v${receiverManifest.version}-cccccccc.zip`,
+  );
+  expect(staging.html).toContain(
+    `/downloads/gbb-trusted-receiver-v${receiverManifest.version}-cccccccc.receipt.json`,
+  );
   for (const text of [
     "chrome://extensions",
     "Load unpacked",
@@ -252,4 +257,59 @@ test("approved connection branding identifies both sides without overstating the
   expect(production.html).toContain("Connection + decisions");
   expect(production.html).toContain("Requests + decisions");
   expect(production.html).not.toContain("Encrypted, approved fields");
+});
+
+test("staging publishes versioned receiver files and copies their exact build URLs with update guidance", async () => {
+  // Given: a staging source revision that differs from the module's development defaults.
+  const site = await buildSite("b".repeat(40), { staging: true });
+  const archive = `gbb-trusted-receiver-v${receiverManifest.version}-bbbbbbbb`;
+  const directory = await mkdtemp(join(tmpdir(), "gbb-versioned-receiver-"));
+  try {
+    // When: the built setup prompt and the shipped download files are read.
+    await writeSite(site, directory);
+    const receipt = JSON.parse(site.receiver!.receipt);
+
+    // Then: all public representations point at the same exact version and source.
+    for (const text of [site.html, site.llms]) {
+      expect(text).toContain(`${archive}.zip`);
+      expect(text).toContain(`${archive}.receipt.json`);
+      expect(text).toContain("installed build");
+      expect(text).toContain("Reload");
+      expect(text).toContain("Unpacked extensions do not update automatically");
+      expect(text).toContain("bitwarden_browser_accounts");
+      expect(text).toContain("account_handle");
+      expect(text).toContain("active owner-granted allowance");
+    }
+    expect(site.script).toContain("b".repeat(40));
+    expect(site.script).toContain("bitwarden_browser_accounts");
+    expect(site.html).toContain(`href="/downloads/${archive}.zip"`);
+    expect(site.html).toContain(`href="/downloads/${archive}.receipt.json"`);
+    expect(site.html).not.toContain("v0.1.0-development.zip");
+    expect(receipt.zip_filename).toBe(`${archive}.zip`);
+    expect(receipt.source_sha).toBe("b".repeat(40));
+    // And: stable URLs remain exact-byte aliases for older setup links.
+    expect(
+      new Uint8Array(await Bun.file(join(directory, "downloads", `${archive}.zip`)).arrayBuffer()),
+    ).toEqual(new Uint8Array(site.receiver!.zip));
+    expect(await Bun.file(join(directory, "downloads", `${archive}.receipt.json`)).text()).toBe(
+      site.receiver!.receipt,
+    );
+    expect(
+      new Uint8Array(
+        await Bun.file(join(directory, "downloads/gbb-trusted-receiver.zip")).arrayBuffer(),
+      ),
+    ).toEqual(new Uint8Array(site.receiver!.zip));
+    expect(
+      await Bun.file(join(directory, "downloads/gbb-trusted-receiver.receipt.json")).text(),
+    ).toBe(site.receiver!.receipt);
+
+    // And: a default build removes all previous staging receiver downloads from reused output.
+    await writeSite(await buildSite("b".repeat(40)), directory);
+    expect(await Bun.file(join(directory, "downloads", `${archive}.zip`)).exists()).toBe(false);
+    expect(await Bun.file(join(directory, "downloads", `${archive}.receipt.json`)).exists()).toBe(
+      false,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

@@ -13,12 +13,15 @@ import {
   MCP_URL,
   RECEIVER_RECEIPT_PATH,
   RECEIVER_ZIP_PATH,
+  receiverDownloadPaths,
   SITE_ORIGIN,
   STAGING_FAQ,
   STAGING_GROK_CONNECTOR,
+  stagingGrokConnector,
 } from "./content.ts";
 
 declare const GBB_SITE_STAGING: boolean | undefined;
+declare const GBB_BUILD_SHA: string | undefined;
 const STAGING = typeof GBB_SITE_STAGING !== "undefined" && GBB_SITE_STAGING;
 
 function CopyBlock({ label, text }: { label: string; text: string }) {
@@ -79,8 +82,16 @@ function VaultMark() {
 export function InstallPage({
   buildLabel = BUILD_LABEL,
   staging = STAGING,
-}: { buildLabel?: string; staging?: boolean } = {}) {
-  const prompt = staging ? STAGING_GROK_CONNECTOR : GROK_CONNECTOR;
+  sourceSha = typeof GBB_BUILD_SHA === "string" ? GBB_BUILD_SHA : "",
+}: { buildLabel?: string; staging?: boolean; sourceSha?: string } = {}) {
+  const prompt = staging
+    ? sourceSha
+      ? stagingGrokConnector(sourceSha)
+      : STAGING_GROK_CONNECTOR
+    : GROK_CONNECTOR;
+  const receiverPaths = sourceSha
+    ? receiverDownloadPaths(sourceSha)
+    : { zipPath: RECEIVER_ZIP_PATH, receiptPath: RECEIVER_RECEIPT_PATH };
   const questions = staging ? STAGING_FAQ : FAQ;
   return (
     <>
@@ -116,7 +127,7 @@ export function InstallPage({
           </h1>
           <p className="hero-copy">
             {staging
-              ? "Let Grok Bot fill logins, passwords and TOTP codes. You approve each fill from your own device."
+              ? "Let Grok Bot fill logins, passwords and TOTP codes. You control approvals and allowances from your own device."
               : "Paste one setup prompt into Grok Bot. Unlock Bitwarden on your own device and control approval decisions."}
           </p>
           <figure className="connection-route" aria-label="Your access page connects to Grok Bot">
@@ -192,12 +203,12 @@ export function InstallPage({
             {staging && (
               <p className="small-note">
                 Staging receiver:{" "}
-                <a href={RECEIVER_ZIP_PATH} download>
+                <a href={receiverPaths.zipPath} download>
                   Download the unpacked extension ZIP
                 </a>
                 {" · "}
-                <a href={RECEIVER_RECEIPT_PATH}>Source and SHA-256 receipt</a>. Extract it, then use
-                Chrome&apos;s Load unpacked control; downloading alone does not install it.
+                <a href={receiverPaths.receiptPath}>Source and SHA-256 receipt</a>. Extract it, then
+                use Chrome&apos;s Load unpacked control; downloading alone does not install it.
               </p>
             )}
             <CopyBlock label="Copy setup prompt" text={prompt} />

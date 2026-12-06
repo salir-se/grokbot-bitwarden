@@ -940,6 +940,32 @@ describe("the page unlock controller", () => {
     expect(again.phase).toBe("locked");
   });
 
+  test("account metadata reports empty encrypted fields as unavailable", async () => {
+    // Given: a matching personal login stores empty encrypted values for every field.
+    const cipher = await loginCipher("Empty", "https://example.com");
+    const empty = await encryptWithType2(new Uint8Array(64).fill(0x42), new Uint8Array());
+    Object.assign(cipher.login as Record<string, unknown>, {
+      username: empty,
+      password: empty,
+      totp: empty,
+    });
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [cipher] } } });
+    await unlocked(h.controller);
+    // When: the owner source discovers the account's non-secret field availability.
+    const matches = await h.controller.findLogins("https://example.com");
+    // Then: no empty string advertises a usable username, password or TOTP seed.
+    expect(
+      matches.map((item) => ({
+        username: item.hasUsername,
+        password: item.hasPassword,
+        totp: item.hasTotp,
+      })),
+    ).toEqual([{ username: false, password: false, totp: false }]);
+    expect(await h.controller.findLogins("https://example.com", { fields: ["password"] })).toEqual(
+      [],
+    );
+  });
+
   test("finds logins whose URI matches the website exactly or by registrable domain", async () => {
     // Given: a vault with an exact match, a subdomain match, and unrelated items
     const h = await harness({
@@ -963,7 +989,9 @@ describe("the page unlock controller", () => {
     // Then: the two same-site items are found with presence flags, nothing else
     const names = matches.map((match) => match.name).sort();
     expect(names).toEqual(["Exact", "Subdomain"]);
-    expect(matches.every((match) => match.hasPassword && !match.hasTotp)).toBe(true);
+    expect(
+      matches.every((match) => match.hasPassword && !match.hasUsername && !match.hasTotp),
+    ).toBe(true);
     expect(matches.every((match) => typeof match.id === "string")).toBe(true);
 
     // And: actual delivery can narrow eligibility to exact origin and the requested roles.

@@ -74,6 +74,7 @@ export interface MatchedLogin {
   readonly name: string | null;
   /** Local owner-page account label only; never serialize to MCP, relay messages or diagnostics. */
   readonly username?: string | null;
+  readonly hasUsername?: boolean;
   readonly hasPassword: boolean;
   readonly hasTotp: boolean;
 }
@@ -721,8 +722,9 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
                   : "",
               name: fields.name,
               username: fields.username,
-              hasPassword: fields.password !== null,
-              hasTotp: fields.totp !== null,
+              hasUsername: typeof fields.username === "string" && fields.username.length > 0,
+              hasPassword: typeof fields.password === "string" && fields.password.length > 0,
+              hasTotp: typeof fields.totp === "string" && fields.totp.length > 0,
             });
           }
         } catch {

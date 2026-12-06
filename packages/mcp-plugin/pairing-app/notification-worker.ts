@@ -46,14 +46,19 @@ export function wireNotificationWorker(host: NotificationWorkerHost): void {
         }
         if (
           !record(payload) ||
-          Object.keys(payload).length !== 2 ||
+          Object.keys(payload).length !== (payload.informational === true ? 3 : 2) ||
+          Object.keys(payload).some((key) => !["v", "intent", "informational"].includes(key)) ||
+          (Object.hasOwn(payload, "informational") && payload.informational !== true) ||
           payload.v !== 1 ||
           typeof payload.intent !== "string" ||
           !TOKEN.test(payload.intent)
         )
           return;
         await host.registration.showNotification("Grokbot Bitwarden", {
-          body: "A request needs your decision. Open your access page to review it.",
+          body:
+            payload.informational === true
+              ? "A browser request was allowed by your access setting. Open your access page to view its activity."
+              : "A request needs your decision. Open your access page to review it.",
           icon: "/pair/icon-192.png",
           tag: "gbb-intent-" + payload.intent,
           data: { intent: payload.intent },

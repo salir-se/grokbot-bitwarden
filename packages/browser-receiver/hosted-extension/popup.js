@@ -1,3 +1,6 @@
+const installedManifest = chrome.runtime.getManifest();
+document.getElementById("installed-build").textContent =
+  installedManifest.version_name ?? installedManifest.version;
 const fingerprint = document.getElementById("fingerprint");
 const offer = document.getElementById("enrollment-offer");
 const feedback = document.getElementById("status");

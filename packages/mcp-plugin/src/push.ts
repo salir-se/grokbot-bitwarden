@@ -20,6 +20,7 @@ export interface PairingPushPort {
     intent: string,
     ttlSeconds: number,
     isCurrent?: () => boolean,
+    metadata?: { readonly informational: true },
   ): Promise<PushOutcome>;
 }
 
@@ -140,7 +141,7 @@ export function createPushPort(
 
   return {
     publicKey: publicKey!,
-    async send(value, intent, ttlSeconds, isCurrent = () => true) {
+    async send(value, intent, ttlSeconds, isCurrent = () => true, metadata) {
       const subscription = parsePushSubscription(value);
       if (
         !subscription ||
@@ -162,7 +163,14 @@ export function createPushPort(
       const delivery = (async (): Promise<PushOutcome> => {
         try {
           const payload = await buildPushPayload(
-            { data: { v: 1, intent }, options: { ttl: ttlSeconds } },
+            {
+              data: {
+                v: 1,
+                intent,
+                ...(metadata?.informational === true ? { informational: true } : {}),
+              },
+              options: { ttl: ttlSeconds },
+            },
             { ...subscription, expirationTime: null },
             vapid,
           );

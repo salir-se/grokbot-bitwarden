@@ -3,6 +3,8 @@ import { dirname, join, resolve } from "node:path";
 
 import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
 
+import packageManifest from "./package.json";
+
 /** Preserve the complete permissive notices for the bundled cryptography and suffix dependencies. */
 async function bundledNotices(): Promise<string> {
   const pending = ["@hpke/core", "@noble/ciphers", "@noble/curves", "@noble/hashes", "tldts"].map(
@@ -49,11 +51,28 @@ async function bundledNotices(): Promise<string> {
   return notices.join("\n\n---\n\n") + "\n";
 }
 
-/** Builds the trusted ordinary-browser receiver; runtime input still requires both pairing confirmations. */
+/** Builds the trusted ordinary-browser receiver with public, source-bound installation identity. */
 export async function buildHostedReceiver(
   outdir = resolve(import.meta.dir, "../../.output/hosted-extension"),
-  options: { serviceOrigin?: string } = {},
+  options: { serviceOrigin?: string; sourceSha?: string } = {},
 ) {
+  const sourceSha =
+    options.sourceSha ??
+    Bun.spawnSync(["git", "rev-parse", "HEAD"], {
+      cwd: import.meta.dir,
+      stdout: "pipe",
+      stderr: "ignore",
+    })
+      .stdout.toString()
+      .trim();
+  if (!/^[a-f0-9]{40}$/.test(sourceSha)) throw new Error("INVALID_RECEIVER_SOURCE");
+  const version = packageManifest.version.split(/[+-]/)[0]!;
+  if (
+    !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version) ||
+    version.split(".").some((part) => Number(part) > 65535)
+  )
+    throw new Error("INVALID_RECEIVER_VERSION");
+  const versionName = `${packageManifest.version} (${sourceSha.slice(0, 8)})`;
   const serviceOrigin = options.serviceOrigin ?? "https://gbb.salir.one";
   const origin = new URL(serviceOrigin);
   if (
@@ -98,9 +117,10 @@ export async function buildHostedReceiver(
   const manifest = {
     manifest_version: 3,
     name: "Grokbot Bitwarden Receiver",
-    version: "0.1.0",
+    version,
+    version_name: versionName,
     description:
-      "Fill approved Bitwarden credentials in a trusted agent browser. Both devices must confirm pairing.",
+      "Fill authorized Bitwarden fields in a trusted agent browser. Your access page controls access.",
     minimum_chrome_version: "116",
     permissions: ["tabs", "webNavigation"],
     host_permissions: ["https://*/*"],
@@ -137,6 +157,8 @@ export async function buildHostedReceiver(
     JSON.stringify(
       {
         profile: "trusted-hosted-receiver-v1",
+        version: packageManifest.version,
+        source_sha: sourceSha,
         credential_fill_available: true,
         artifact_sha256: hashBytes(metadataBytes(resources)),
         resources,

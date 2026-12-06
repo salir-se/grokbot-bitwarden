@@ -2,6 +2,10 @@ import {
   codeAuthorizedReceiver,
   extensionReceiverFingerprint,
   type FieldRole,
+  HOSTED_ACCOUNT_MS,
+  HOSTED_MAX_ACCOUNTS,
+  type HostedAccountsResult,
+  type HostedFillAllowance,
   type HostedFillIntent,
   type HostedFillOutcome,
   type HostedOwnerCommand,
@@ -32,11 +36,16 @@ interface OwnerPage {
 }
 export interface HostedOwnerViewState {
   readonly receipts: readonly HostedFillOutcome[];
+  readonly fillAllowance: boolean;
   readonly fingerprint: string | null;
   readonly locallyApproved: boolean;
   readonly paired: boolean;
   readonly status: string;
+  readonly accounts: readonly { handle: string; website: string; name: string; label: string }[];
   readonly requests: readonly {
+    readonly readOnly: boolean;
+    readonly account: string | null;
+    readonly selectedIndex: number | null;
     readonly intent: HostedFillIntent;
     readonly names: readonly string[];
     readonly canAllow: boolean;
@@ -75,6 +84,7 @@ const outcome: Record<string, string> = {
   refused: "This fill was refused. Ask Grok Bot for a new request.",
   unavailable: "Browser input is unavailable.",
   needs_fields: "Ask Grok Bot to refresh the fields and continue.",
+  needs_account: "Ask Grok Bot to choose an account and send a new request.",
   conflict: "The request changed. Ask Grok Bot for a new request.",
 };
 
@@ -98,7 +108,261 @@ export function createHostedOwner(options: OwnerOptions) {
   let message = "Connect the browser extension from Grok Bot to enable encrypted fills.";
   const selected = new Map<string, MatchedLogin[]>();
   const matching = new Set<string>();
-  const approved = new Map<string, { intent: HostedFillIntent; source: OwnerDeliverySession }>();
+  type Consent = {
+    intent: HostedFillIntent;
+    source: OwnerDeliverySession;
+    grant?: HostedFillAllowance;
+    expiresAt: number;
+  };
+  type AccountGroup = {
+    source: OwnerDeliverySession;
+    revision: number;
+    expiresAt: number;
+    items: Array<{ handle: string; item: MatchedLogin; label: string }>;
+  };
+  const approved = new Map<string, Consent>();
+  const accounts = new Map<string, AccountGroup>();
+  const accountQueries = new Map<string, Promise<AccountGroup | null>>();
+  const automatic = new Set<string>();
+  const autoDecided = new Set<string>();
+  const chosen = new Map<string, string>();
+  let allowanceTimer: number | null = null;
+  function allowance(): HostedFillAllowance | null {
+    const grant = context?.fill_allowance;
+    return grant && (grant.expires_at_ms === null || now() < grant.expires_at_ms) ? grant : null;
+  }
+  function grantCurrent(grant: HostedFillAllowance, authority = context?.fill_allowance): boolean {
+    const active =
+      authority && (authority.expires_at_ms === null || now() < authority.expires_at_ms)
+        ? authority
+        : null;
+    return (
+      !!active && active.revision === grant.revision && active.expires_at_ms === grant.expires_at_ms
+    );
+  }
+  function cancelAllowanceConsents(authority = context?.fill_allowance): void {
+    for (const [operation, consent] of approved)
+      if (consent.grant && !grantCurrent(consent.grant, authority)) {
+        consent.source.cancel(consent.intent.request_id);
+        approved.delete(operation);
+        autoDecided.add(operation);
+        details.set(
+          operation,
+          "Automatic access stopped or expired. Ask Grok Bot for a new request.",
+        );
+      }
+  }
+  function scheduleAllowance(): void {
+    if (allowanceTimer !== null) cancel(allowanceTimer);
+    allowanceTimer = null;
+    const deadline = context?.fill_allowance?.expires_at_ms;
+    if (typeof deadline === "number" && deadline > now())
+      allowanceTimer = later(() => {
+        allowanceTimer = null;
+        cancelAllowanceConsents();
+        reconcile();
+      }, deadline - now());
+  }
+  const localName = (item: MatchedLogin, index: number) =>
+    `${item.name ?? `Login ${index + 1}`}${item.username ? ` (${item.username})` : ""}`;
+  function groupCurrent(group: AccountGroup): boolean {
+    return (
+      current() &&
+      group.source === session &&
+      group.revision === page.accountRevision() &&
+      now() < group.expiresAt
+    );
+  }
+  function available(item: MatchedLogin): FieldRole[] {
+    return (["username", "password", "totp"] as const).filter((role) =>
+      role === "username"
+        ? item.hasUsername === true
+        : role === "password"
+          ? item.hasPassword
+          : item.hasTotp,
+    );
+  }
+  async function discover(
+    frame: Extract<HostedOwnerFrame, { kind: "accounts.query" }>,
+  ): Promise<void> {
+    const source = session,
+      token = serial;
+    const live = () =>
+      current() &&
+      session === source &&
+      serial === token &&
+      frame.source_generation === source?.generation &&
+      now() < frame.expires_at_ms;
+    if (!live()) {
+      page.hosted.send({ kind: "accounts.result", id: frame.id, result: { state: "unavailable" } });
+      return;
+    }
+    try {
+      let group = accounts.get(frame.website);
+      if (!group || !groupCurrent(group)) {
+        let pending = accountQueries.get(frame.website);
+        if (!pending) {
+          pending = (async () => {
+            const matches = await vault.findLogins(frame.website);
+            if (!live() || !source) return null;
+            const value: AccountGroup = {
+              source,
+              revision: page.accountRevision(),
+              expiresAt: now() + HOSTED_ACCOUNT_MS,
+              items: matches.slice(0, HOSTED_MAX_ACCOUNTS).map((item, index) => ({
+                handle: crypto.randomUUID(),
+                item,
+                label: `Account ${index + 1}`,
+              })),
+            };
+            if (accounts.size >= HOSTED_MAX_ACCOUNTS)
+              accounts.delete(accounts.keys().next().value!);
+            accounts.set(frame.website, value);
+            return value;
+          })();
+          accountQueries.set(frame.website, pending);
+          void pending
+            .finally(() => {
+              if (accountQueries.get(frame.website) === pending)
+                accountQueries.delete(frame.website);
+            })
+            .catch(() => {});
+        }
+        group = (await pending) ?? undefined;
+      }
+      if (!live()) return;
+      const result: HostedAccountsResult =
+        group && groupCurrent(group)
+          ? {
+              state: "ready",
+              count: group.items.length,
+              accounts: group.items.map((entry) => ({
+                account_handle: entry.handle,
+                label: entry.label,
+                fields_available: available(entry.item),
+              })),
+              expires_at_ms: group.expiresAt,
+            }
+          : { state: "unavailable" };
+      page.hosted.send({ kind: "accounts.result", id: frame.id, result });
+      render();
+    } catch {
+      if (live())
+        page.hosted.send({
+          kind: "accounts.result",
+          id: frame.id,
+          result: { state: "unavailable" },
+        });
+    }
+  }
+  function accountChoice(intent: HostedFillIntent): { index: number; expiresAt: number } | null {
+    if (!intent.account_handle) return null;
+    const group = accounts.get(intent.website);
+    if (!group || !groupCurrent(group)) return null;
+    const entry = group.items.find((item) => item.handle === intent.account_handle);
+    if (!entry) return null;
+    const index =
+      selected.get(intent.operation_id)?.findIndex((item) => item.id === entry.item.id) ?? -1;
+    return index >= 0 ? { index, expiresAt: group.expiresAt } : null;
+  }
+  function approve(
+    intent: HostedFillIntent,
+    index: number,
+    grant?: HostedFillAllowance,
+    accountDeadline?: number,
+  ): void {
+    const item = selected.get(intent.operation_id)?.[index];
+    const fixed = accountChoice(intent);
+    if (
+      !current() ||
+      !session ||
+      !item ||
+      (intent.account_handle !== undefined && (!fixed || fixed.index !== index)) ||
+      approved.has(intent.operation_id) ||
+      intent.state !== "pending" ||
+      now() >= intent.expires_at_ms ||
+      (grant &&
+        (!grantCurrent(grant) ||
+          (intent.allowance_revision !== undefined &&
+            intent.allowance_revision !== grant.revision)))
+    )
+      return;
+    try {
+      const expiresAt = Math.min(
+        intent.expires_at_ms,
+        grant?.expires_at_ms ?? intent.expires_at_ms,
+        accountDeadline ?? intent.expires_at_ms,
+        fixed?.expiresAt ?? intent.expires_at_ms,
+      );
+      session.approve(intent.request_id, {
+        website: intent.website,
+        itemId: item.id,
+        fields: intent.fields,
+        expiresAt,
+        operationId: intent.operation_id,
+      });
+      approved.set(intent.operation_id, {
+        intent: { ...intent },
+        source: session,
+        expiresAt,
+        ...(grant ? { grant: { ...grant } } : {}),
+      });
+      chosen.set(intent.operation_id, localName(item, index));
+      if (grant) autoDecided.add(intent.operation_id);
+      if (
+        !page.hosted.send({
+          kind: "fill.ready",
+          operation_id: intent.operation_id,
+          ...(grant ? { allowance_revision: grant.revision } : {}),
+        })
+      )
+        throw new Error("REFUSED");
+      details.set(
+        intent.operation_id,
+        grant
+          ? "Allowed by your fill allowance. Grok Bot can continue with this account."
+          : outcome.ready!,
+      );
+    } catch {
+      revoke();
+      message = "This fill could not be approved. Unlock Bitwarden again to retry.";
+    }
+  }
+  function autoApprove(intent: HostedFillIntent): void {
+    const grant = allowance(),
+      matches = selected.get(intent.operation_id);
+    if (
+      !grant ||
+      intent.allowance_revision === undefined ||
+      !matches ||
+      !current() ||
+      intent.state !== "pending" ||
+      approved.has(intent.operation_id) ||
+      autoDecided.has(intent.operation_id) ||
+      intent.expires_at_ms <= now()
+    )
+      return;
+    automatic.add(intent.operation_id);
+    let index: number | null = null;
+    let accountDeadline: number | undefined;
+    if (intent.account_handle) {
+      const fixed = accountChoice(intent);
+      if (fixed) {
+        index = fixed.index;
+        accountDeadline = fixed.expiresAt;
+      }
+    } else if (matches.length === 1) index = 0;
+    if (
+      index === null ||
+      (intent.allowance_revision !== undefined && intent.allowance_revision !== grant.revision)
+    ) {
+      autoDecided.add(intent.operation_id);
+      details.set(intent.operation_id, outcome.needs_account!);
+      page.hosted.send({ kind: "fill.account_required", operation_id: intent.operation_id });
+      return;
+    }
+    approve(intent, index, grant, accountDeadline);
+  }
   const details = new Map<string, string>();
   const pinKey = () =>
     context ? `gbb-receiver:${context.connection}:${context.accountRevision}` : "";
@@ -135,6 +399,13 @@ export function createHostedOwner(options: OwnerOptions) {
     serial++;
     if (ackTimer !== null) cancel(ackTimer);
     ackTimer = null;
+    if (allowanceTimer !== null) cancel(allowanceTimer);
+    allowanceTimer = null;
+    accounts.clear();
+    accountQueries.clear();
+    automatic.clear();
+    autoDecided.clear();
+    chosen.clear();
     const previous = session;
     session = null;
     opening = false;
@@ -150,33 +421,61 @@ export function createHostedOwner(options: OwnerOptions) {
     const ready = current();
     options.view.render({
       receipts: context?.receipts ?? [],
+      fillAllowance: allowance() !== null,
+      accounts: [...accounts].flatMap(([website, group]) =>
+        groupCurrent(group)
+          ? group.items.map((entry, index) => ({
+              handle: entry.handle,
+              website,
+              name: localName(entry.item, index),
+              label: entry.label,
+            }))
+          : [],
+      ),
       fingerprint: context?.receiver?.fingerprint ?? null,
       locallyApproved: pinned(),
       paired: paired(),
       status: message,
-      requests: (context?.requests ?? []).map((intent) => ({
-        intent,
-        names: (selected.get(intent.operation_id) ?? []).map((item, index, matches) => {
-          const name = item.name ?? `Login ${index + 1}`;
-          return matches.length > 1 && item.username ? `${name} (${item.username})` : name;
-        }),
-        canAllow:
-          ready &&
-          intent.state === "pending" &&
-          now() < intent.expires_at_ms &&
-          (selected.get(intent.operation_id)?.length ?? 0) > 0 &&
-          !approved.has(intent.operation_id),
-        message:
-          details.get(intent.operation_id) ??
-          outcome[intent.state] ??
-          (!ready
-            ? roomState === "active" && vault.status.phase !== "unlocked"
-              ? "Review this fill on the access page where Bitwarden is unlocked."
-              : "Unlock Bitwarden and finish connecting Grok Bot to review this fill."
-            : matching.has(intent.operation_id)
-              ? "Finding matching logins on this device…"
-              : "Choose a login, then allow this fill."),
-      })),
+      requests: (context?.requests ?? []).map((intent) => {
+        const fixed = accountChoice(intent);
+        const items = selected.get(intent.operation_id) ?? [];
+        return {
+          intent,
+          readOnly: automatic.has(intent.operation_id) || intent.allowance_revision !== undefined,
+          account:
+            chosen.get(intent.operation_id) ??
+            (fixed ? localName(items[fixed.index]!, fixed.index) : null),
+          selectedIndex: fixed?.index ?? null,
+          names: (intent.account_handle && !fixed ? [] : items).map((item, index, matches) => {
+            const name = item.name ?? `Login ${index + 1}`;
+            return matches.length > 1 && item.username ? `${name} (${item.username})` : name;
+          }),
+          canAllow:
+            ready &&
+            !automatic.has(intent.operation_id) &&
+            intent.allowance_revision === undefined &&
+            (!intent.account_handle || fixed !== null) &&
+            intent.state === "pending" &&
+            now() < intent.expires_at_ms &&
+            (selected.get(intent.operation_id)?.length ?? 0) > 0 &&
+            !approved.has(intent.operation_id),
+          message:
+            details.get(intent.operation_id) ??
+            outcome[intent.state] ??
+            (intent.account_handle && selected.has(intent.operation_id) && !fixed
+              ? "This account is no longer available here. Ask Grok Bot to refresh the account list and send a new request."
+              : null) ??
+            (!ready
+              ? roomState === "active" && vault.status.phase !== "unlocked"
+                ? "Review this fill on the access page where Bitwarden is unlocked."
+                : "Unlock Bitwarden and finish connecting Grok Bot to review this fill."
+              : matching.has(intent.operation_id)
+                ? "Finding matching logins on this device…"
+                : automatic.has(intent.operation_id) || intent.allowance_revision !== undefined
+                  ? "Automatic fill progress. No decision is needed here."
+                  : "Choose a login, then allow this fill."),
+        };
+      }),
     });
   }
   function reconcile(): void {
@@ -235,8 +534,13 @@ export function createHostedOwner(options: OwnerOptions) {
       opening = false;
       if (ackTimer !== null) cancel(ackTimer);
       ackTimer = null;
-      message = "Browser verified. Every fill needs your approval on this device.";
+      cancelAllowanceConsents();
+      message = allowance()
+        ? "Your fill allowance is active. Requests here show progress only; Stop allowing ends automatic access."
+        : "Browser verified. Every fill needs your approval on this device.";
       for (const intent of context!.requests) {
+        if (intent.allowance_revision !== undefined) automatic.add(intent.operation_id);
+        if (selected.has(intent.operation_id)) autoApprove(intent);
         if (
           intent.state !== "pending" ||
           intent.expires_at_ms <= now() ||
@@ -252,12 +556,31 @@ export function createHostedOwner(options: OwnerOptions) {
           .then((matches) => {
             if (stopped || serial !== token || session !== source || !current()) return;
             matching.delete(intent.operation_id);
+            const fresh = context?.requests.find(
+              (request) => request.operation_id === intent.operation_id,
+            );
+            if (!fresh || fresh.state !== "pending") {
+              render();
+              return;
+            }
+            // Matching is only about website and requested roles. A server-authorized
+            // policy promotion may change its revision/deadline while this read runs.
+            if (
+              fresh.request_id !== intent.request_id ||
+              fresh.website !== intent.website ||
+              fresh.fields !== intent.fields ||
+              fresh.mode !== intent.mode
+            ) {
+              reconcile();
+              return;
+            }
             selected.set(intent.operation_id, matches);
             if (matches.length === 0)
               details.set(
                 intent.operation_id,
                 "No matching login contains these fields. In Bitwarden, add this site under Website URLs and fill the requested fields; the item name alone does not count. Reconnect Bitwarden here after saving, then ask Grok Bot for a new request.",
               );
+            autoApprove(fresh);
             render();
           })
           .catch(() => {
@@ -293,7 +616,8 @@ export function createHostedOwner(options: OwnerOptions) {
         binding.operation_id !== intent.operation_id ||
         binding.fields !== intent.fields ||
         binding.target.origin !== intent.website ||
-        now() >= intent.expires_at_ms
+        now() >= consent.expiresAt ||
+        (consent.grant && !grantCurrent(consent.grant))
       )
         throw new Error("REFUSED");
       approved.delete(intent.operation_id);
@@ -305,7 +629,9 @@ export function createHostedOwner(options: OwnerOptions) {
         serial !== token ||
         source !== session ||
         !current() ||
-        now() >= binding.expires_at_ms
+        now() >= binding.expires_at_ms ||
+        now() >= consent.expiresAt ||
+        (consent.grant && !grantCurrent(consent.grant))
       )
         return;
       if (
@@ -326,6 +652,10 @@ export function createHostedOwner(options: OwnerOptions) {
   }
   page.hosted.onMessage((frame) => {
     if (stopped || !online || frame.accountRevision !== page.accountRevision()) return;
+    if (frame.kind === "accounts.query") {
+      void discover(frame);
+      return;
+    }
     if (frame.kind === "release") {
       void release(frame);
       return;
@@ -363,6 +693,7 @@ export function createHostedOwner(options: OwnerOptions) {
         frame.source.signing_key !== session.publicSigningKey
       )
         throw new Error("REFUSED");
+      cancelAllowanceConsents(frame.fill_allowance);
       for (const [operationId, consent] of approved) {
         const fresh = frame.requests.find((request) => request.operation_id === operationId);
         if (!fresh && frame.receipts?.some((receipt) => receipt.operation_id === operationId)) {
@@ -378,7 +709,9 @@ export function createHostedOwner(options: OwnerOptions) {
           fresh.website !== consent.intent.website ||
           fresh.fields !== consent.intent.fields ||
           fresh.mode !== consent.intent.mode ||
-          fresh.expires_at_ms !== consent.intent.expires_at_ms
+          fresh.expires_at_ms !== consent.intent.expires_at_ms ||
+          fresh.account_handle !== consent.intent.account_handle ||
+          fresh.allowance_revision !== consent.intent.allowance_revision
         ) {
           revoke();
           message = "The fill request changed. Ask Grok Bot for a new request.";
@@ -386,6 +719,16 @@ export function createHostedOwner(options: OwnerOptions) {
         }
       }
       context = frame;
+      const liveOperations = new Set(
+        [...frame.requests, ...(frame.receipts ?? [])].map((item) => item.operation_id),
+      );
+      for (const map of [selected, details, chosen])
+        for (const id of map.keys())
+          if (!liveOperations.has(id) && !approved.has(id)) map.delete(id);
+      for (const set of [automatic, autoDecided, matching])
+        for (const id of set) if (!liveOperations.has(id) && !approved.has(id)) set.delete(id);
+      cancelAllowanceConsents();
+      scheduleAllowance();
       if (codeAuthorizedReceiver(frame.receiver, frame.connection, frame.accountRevision)) {
         let remembered = volatilePin;
         try {
@@ -453,6 +796,30 @@ export function createHostedOwner(options: OwnerOptions) {
   });
   render();
   return {
+    setAccountAlias(handle: string, raw: string): boolean {
+      const label = raw.trim();
+      if (!label || label.length > 64 || /[\u0000-\u001f\u007f]/.test(label)) return false;
+      for (const group of accounts.values())
+        if (groupCurrent(group)) {
+          const entry = group.items.find((item) => item.handle === handle);
+          if (entry) {
+            if (
+              [...accounts.values()].some((other) =>
+                other.items.some(
+                  (item) =>
+                    item.item.username &&
+                    item.item.username.trim().toLowerCase() === label.toLowerCase(),
+                ),
+              )
+            )
+              return false;
+            entry.label = label;
+            render();
+            return true;
+          }
+        }
+      return false;
+    },
     async copyFingerprint(): Promise<void> {
       if (!context?.receiver) return;
       try {
@@ -486,34 +853,18 @@ export function createHostedOwner(options: OwnerOptions) {
         approved.has(operationId)
       )
         return;
-      try {
-        session.approve(intent.request_id, {
-          website: intent.website,
-          itemId: matches[choice]!.id,
-          fields: intent.fields,
-          expiresAt: intent.expires_at_ms,
-          operationId: intent.operation_id,
-        });
-        approved.set(operationId, { intent: { ...intent }, source: session });
-        if (!page.hosted.send({ kind: "fill.ready", operation_id: operationId }))
-          throw new Error("REFUSED");
-        details.set(
-          operationId,
-          "Approved locally. Ask Grok Bot to refresh the fields and continue.",
-        );
-        render();
-      } catch {
-        revoke();
-        message = "This fill could not be approved. Unlock Bitwarden again to retry.";
-        render();
-      }
+      if (automatic.has(operationId) || intent.allowance_revision !== undefined) return;
+      approve(intent, choice);
+      render();
     },
     deny(operationId: string): void {
       if (
         !online ||
+        automatic.has(operationId) ||
         !context?.requests.some(
           (request) =>
             request.operation_id === operationId &&
+            request.allowance_revision === undefined &&
             pendingStates.has(request.state) &&
             now() < request.expires_at_ms,
         ) ||
@@ -550,6 +901,13 @@ export function wireHostedOwner(
   const status = document.getElementById("hosted-owner-status");
   const list = document.getElementById("hosted-fill-list");
   const pairing = document.getElementById("receiver-pairing") as HTMLDetailsElement | null;
+  const heading = document.getElementById("hosted-owner-heading");
+  const badge = panel?.querySelector(".request-badge strong");
+  const step = panel?.querySelector(".request-heading .section-step");
+  const consentNote = document.getElementById("hosted-fill-consent");
+  const labels = document.getElementById("hosted-account-labels");
+  const accountList = document.getElementById("hosted-account-list");
+  const aliasStatus = document.getElementById("hosted-account-status");
   let wasPaired = false;
   const choices = new Map<string, string>();
   let requestedFocus: string | null = null;
@@ -580,11 +938,54 @@ export function wireHostedOwner(
           fingerprint.textContent = state.fingerprint?.match(/.{1,8}/g)?.join(" ") ?? "";
         if (copy) copy.hidden = state.fingerprint === null;
         if (status) status.textContent = state.status;
+        const readonly =
+          state.requests.length > 0
+            ? state.requests.every((request) => request.readOnly)
+            : state.fillAllowance;
+        if (panel) panel.classList.toggle("readonly-fills", readonly);
+        if (heading)
+          heading.textContent = readonly ? "Automatic fill activity" : "Allow this fill?";
+        if (badge)
+          badge.textContent = readonly ? "Grok Bot is using your allowance" : "Grok Bot is asking";
+        if (step) step.textContent = readonly ? "Read-only progress" : "One-time permission";
+        if (consentNote)
+          consentNote.textContent = readonly
+            ? "Your allowance permits automatic fills. Stop allowing in Access settings to end automatic access."
+            : "With Ask every time, each credential fill needs your Allow fill on this device. A fill allowance can approve matching requests while this source stays unlocked.";
+        if (labels) labels.hidden = state.accounts.length === 0;
+        accountList?.replaceChildren(
+          ...state.accounts.map((account) => {
+            const box = document.createElement("div");
+            const identity = document.createElement("p");
+            identity.textContent = `${account.name} — ${account.website}`;
+            const label = document.createElement("label");
+            label.textContent = "Shared label (non-secret)";
+            const input = document.createElement("input");
+            input.type = "text";
+            input.maxLength = 64;
+            input.autocomplete = "off";
+            input.value = account.label;
+            label.appendChild(input);
+            const save = document.createElement("button");
+            save.type = "button";
+            save.textContent = "Save label";
+            save.addEventListener("click", () => {
+              const saved = flow.setAccountAlias(account.handle, input.value);
+              if (aliasStatus)
+                aliasStatus.textContent = saved
+                  ? "Label saved. Ask Grok Bot to refresh the account list."
+                  : "Use a non-secret label up to 64 characters, not an account username.";
+            });
+            box.append(identity, label, save);
+            return box;
+          }),
+        );
         const rows = state.requests.map((request) => {
           const { intent } = request;
           const row = document.createElement("li");
           row.id = `hosted-request-${intent.request_id}`;
           row.tabIndex = -1;
+          if (request.readOnly) row.className = "automatic-fill";
           const heading = document.createElement("h3");
           heading.textContent = intent.website;
           row.appendChild(heading);
@@ -603,7 +1004,17 @@ export function wireHostedOwner(
           row.appendChild(feedback);
           if (request.names.length === 0) choices.delete(intent.operation_id);
           const chooser = document.createElement("select");
-          if (request.names.length > 1) {
+          if (request.readOnly) {
+            if (request.account) {
+              const name = document.createElement("p");
+              name.textContent = `Account: ${request.account}`;
+              row.appendChild(name);
+            }
+          } else if (intent.account_handle && request.selectedIndex !== null && request.account) {
+            const name = document.createElement("p");
+            name.textContent = `Account: ${request.account}`;
+            row.appendChild(name);
+          } else if (request.names.length > 1) {
             const label = document.createElement("label");
             label.textContent = "Choose the login on this device";
             const blank = document.createElement("option");
@@ -627,12 +1038,13 @@ export function wireHostedOwner(
             name.textContent = `Login: ${request.names[0]}`;
             row.appendChild(name);
           }
-          if (pendingStates.has(intent.state)) {
+          if (!request.readOnly && pendingStates.has(intent.state)) {
             const allow = document.createElement("button");
             allow.type = "button";
             allow.textContent = "Allow fill";
             allow.disabled =
-              !request.canAllow || (request.names.length > 1 && chooser.value === "");
+              !request.canAllow ||
+              (request.selectedIndex === null && request.names.length > 1 && chooser.value === "");
             chooser.addEventListener("change", () => {
               allow.disabled = !request.canAllow || chooser.value === "";
             });
@@ -641,11 +1053,12 @@ export function wireHostedOwner(
               () =>
                 void flow.allow(
                   intent.operation_id,
-                  request.names.length === 1
-                    ? 0
-                    : chooser.value === ""
-                      ? null
-                      : Number(chooser.value),
+                  request.selectedIndex ??
+                    (request.names.length === 1
+                      ? 0
+                      : chooser.value === ""
+                        ? null
+                        : Number(chooser.value)),
                 ),
             );
             const deny = document.createElement("button");
@@ -660,6 +1073,9 @@ export function wireHostedOwner(
         });
         const receipts = state.receipts.map((receipt) => {
           const row = document.createElement("li");
+          row.id = `hosted-request-${receipt.request_id}`;
+          row.tabIndex = -1;
+          row.className = "automatic-fill";
           const feedback = document.createElement("p");
           feedback.textContent = outcome[receipt.state] ?? "Fill finished.";
           feedback.setAttribute("role", receipt.state === "input_unknown" ? "alert" : "status");
@@ -683,7 +1099,10 @@ export function wireHostedOwner(
     const target =
       document.getElementById(`hosted-request-${id}`) ??
       document.getElementById("hosted-owner-heading");
-    if (!request || !pendingStates.has(request.state)) {
+    const receipt = frame.receipts?.find((item) => item.request_id === id);
+    if (receipt) {
+      if (status) status.textContent = "Fill activity shown. No decision is needed.";
+    } else if (!request || !pendingStates.has(request.state)) {
       if (status) status.textContent = "This request was already handled or has expired.";
     }
     try {

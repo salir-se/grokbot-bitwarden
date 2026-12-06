@@ -1032,3 +1032,37 @@ test.each(["focus", "message"])(
     expect(messages).toHaveLength(0);
   },
 );
+
+test("automatic push is informational and exposes no approval actions", async () => {
+  // Given: a metadata-only service worker host.
+  const listeners = new Map<string, (event: any) => void>();
+  const shown: Record<string, unknown>[] = [];
+  wireNotificationWorker({
+    location: { origin: "https://gbb.salir.one" },
+    registration: {
+      showNotification: async (_title, options) => {
+        shown.push(options);
+      },
+    },
+    clients: { claim: async () => {}, matchAll: async () => [], openWindow: async () => {} },
+    skipWaiting: async () => {},
+    fetch: async () => new Response(null, { status: 404 }),
+    addEventListener: (type, callback) => {
+      listeners.set(type, callback);
+    },
+  });
+  let work = Promise.resolve<unknown>(undefined);
+  // When: a bounded automatic request notice arrives.
+  listeners.get("push")!({
+    data: { json: () => ({ v: 1, intent: token, informational: true }) },
+    waitUntil: (value: Promise<unknown>) => {
+      work = value;
+    },
+  });
+  await work;
+  // Then: the body states activity, asks no question, and contains no Allow/Deny buttons.
+  expect(shown).toHaveLength(1);
+  expect(shown[0]!.body).toContain("was allowed");
+  expect(shown[0]!.body).not.toContain("needs your decision");
+  expect(shown[0]!.actions).toBeUndefined();
+});

@@ -421,3 +421,22 @@ test("timeout aborts a pending provider request without waiting for its response
   expect(await pending).toBe("failed");
   expect(signal!.aborted).toBe(true);
 });
+
+test("informational automatic-request push encrypts only its factual metadata flag", async () => {
+  // Given: a real RFC 8291 subscriber and the existing synthetic VAPID test configuration.
+  let sent: RequestInit | undefined;
+  const port = createPushPort(env, async (_endpoint, init) => {
+    sent = init;
+    return new Response(null, { status: 201 });
+  })!;
+  // When: an automatic request sends its read-only activity notice.
+  expect(await port.send(subscription(), INTENT, 120, () => true, { informational: true })).toBe(
+    "accepted",
+  );
+  // Then: only intent/version/informational metadata is encrypted, with no login outcome claim.
+  expect(await decrypt(new Uint8Array(sent!.body as Uint8Array))).toEqual({
+    v: 1,
+    intent: INTENT,
+    informational: true,
+  });
+});

@@ -6,18 +6,27 @@ import { join } from "node:path";
 import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
 
 import { buildHostedReceiver } from "../build-hosted.ts";
+import receiverManifest from "../package.json";
 
 test("the trusted hosted artifact exposes only its scoped browser and private transport capabilities", async () => {
   // Given: a clean destination for the hosted receiver's extension files.
   const scratch = await mkdtemp(join(tmpdir(), "gbb-hosted-artifact-"));
   try {
     // When: its real bundled worker and popup are built.
-    const directory = await buildHostedReceiver(join(scratch, "extension"));
+    const sourceSha = "a".repeat(40);
+    const directory = await buildHostedReceiver(join(scratch, "extension"), { sourceSha });
     const manifest = await Bun.file(join(directory, "manifest.json")).json();
     const receipt = await Bun.file(join(directory, "build-receipt.json")).json();
 
     // Then: Chrome can load it with only self-hosted code and its own popup.
     expect(manifest.manifest_version).toBe(3);
+    expect(manifest.version).toBe(receiverManifest.version);
+    expect(manifest.version_name).toBe(`${receiverManifest.version} (aaaaaaaa)`);
+    expect(receipt.source_sha).toBe(sourceSha);
+    expect(receipt.version).toBe(receiverManifest.version);
+    await expect(
+      buildHostedReceiver(join(scratch, "invalid"), { sourceSha: "main" }),
+    ).rejects.toThrow("INVALID_RECEIVER_SOURCE");
     expect(manifest.background).toEqual({ service_worker: "background.js", type: "module" });
     expect(manifest.action.default_popup).toBe("popup.html");
     expect(manifest.permissions).toEqual(["tabs", "webNavigation"]);
@@ -60,6 +69,8 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     expect(receipt.artifact_sha256).toBe(hashBytes(metadataBytes(receipt.resources)));
     const popup = await Bun.file(join(directory, "popup.html")).text();
     expect(popup).toContain('id="enrollment-offer"');
+    expect(popup).toContain('id="installed-build"');
+    expect(popup).toContain("Installed build");
     expect(popup).toContain('aria-live="polite"');
     expect(popup).toContain('id="invitation"');
     expect(popup).not.toContain('id="confirm"');

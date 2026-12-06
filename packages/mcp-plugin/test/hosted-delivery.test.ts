@@ -44,6 +44,7 @@ async function fixture() {
   let now = 1_800_000_000_000;
   let revision = 0;
   let bound = true;
+  let allowance: any = null;
   let enrollment: any = {
     id: crypto.randomUUID(),
     confirmation_id: "a".repeat(22),
@@ -92,6 +93,7 @@ async function fixture() {
         : null,
     connection: (c) => (c === C ? { accountRevision: revision, bound } : null),
     enrollment: () => enrollment,
+    allowance: () => allowance,
     owners: (c) => (c === C && owner.readyState === 1 ? [owner] : []),
     async createRequest() {
       requests++;
@@ -233,6 +235,9 @@ async function fixture() {
     enrollment: () => enrollment,
     removeEnrollment: () => {
       enrollment = null;
+    },
+    setAllowance: (value: any) => {
+      allowance = value;
     },
     requestCount: () => requests,
     lock: () => {
@@ -1233,4 +1238,184 @@ test("legacy live pins resume without granting authority to enroll another key",
   f.receiver.close();
   await f.hub.closed(f.receiver);
   expect(await f.hub.pair(C)).toEqual({ state: "confirmation_required" });
+});
+
+test("account discovery trusts only the current source and retains no account list", async () => {
+  // Given: a live receiver/source and one pending account query.
+  const f = await fixture();
+  await f.paired();
+  await f.ownerCommand({ kind: "source.open", source: f.source });
+  const handle = crypto.randomUUID();
+  const wrong = new Socket();
+  f.runtime.accept(wrong);
+  let responded: Promise<void> | undefined;
+  f.owner.onSend = (frame) => {
+    if (frame.kind !== "accounts.query") return;
+    responded = (async () => {
+      const result = {
+        state: "ready" as const,
+        count: 1,
+        accounts: [
+          {
+            account_handle: handle,
+            label: "Work",
+            fields_available: ["username", "password", "totp"] as const,
+          },
+        ],
+        expires_at_ms: f.now() + 180_000,
+      };
+      await f.hub.ownerMessage(wrong, {
+        channel: HOSTED_CHANNEL,
+        kind: "accounts.result",
+        accountRevision: 0,
+        id: frame.id,
+        result: { ...result, accounts: [{ ...result.accounts[0]!, label: "Wrong source" }] },
+      });
+      await f.ownerCommand({ kind: "accounts.result", id: frame.id, result });
+    })();
+  };
+  // When: Grok asks only for safe account choices for this exact origin.
+  const result = await f.hub.accounts(C, website);
+  await responded;
+  // Then: the unlocked source's bounded metadata is returned and never persisted.
+  expect(result).toMatchObject({
+    state: "ready",
+    count: 1,
+    accounts: [{ account_handle: handle, label: "Work" }],
+    expires_at_ms: f.now() + 180_000,
+  });
+  expect(JSON.stringify([...f.records.values()]).includes(handle)).toBe(false);
+});
+
+test("automatic requests require live matching allowance and cannot be manually decided", async () => {
+  // Given: an explicitly activated hosted allowance and one automatic request.
+  const f = await fixture();
+  f.setAllowance({ revision: 7, expires_at_ms: f.now() + 60_000 });
+  const p = await f.pending();
+  const intent = f.owner.frames.findLast((frame) => frame.kind === "context").requests[0];
+  expect(intent.allowance_revision).toBe(7);
+  // When: manual denial and readiness omit the allowance authority.
+  await f.ownerCommand({ kind: "fill.deny", operation_id: p.command.idempotency_key });
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+  expect((await f.hub.fill(p.command)).state).toBe("pending");
+  // Then: only the current source acknowledging the same allowance can ready it, and Stop revokes it.
+  await f.ownerCommand({
+    kind: "fill.ready",
+    operation_id: p.command.idempotency_key,
+    allowance_revision: 7,
+  });
+  expect((await f.hub.fill(p.command)).state).toBe("ready");
+  f.setAllowance(null);
+  await f.hub.policyChanged(C);
+  expect((await f.hub.fill(p.command)).state).toBe("refused");
+});
+
+test("an account selection is immutable across retries and ambiguity terminates an automatic request", async () => {
+  // Given: an automatic request explicitly selecting one opaque account.
+  const f = await fixture();
+  f.setAllowance({ revision: 2, expires_at_ms: null });
+  await f.paired();
+  await f.ownerCommand({ kind: "source.open", source: f.source });
+  await f.discover();
+  const command = { ...f.command(), account_handle: crypto.randomUUID() };
+  await f.hub.fill(command);
+  // When: a retry changes the account and the source reports ambiguity for the original operation.
+  expect((await f.hub.fill({ ...command, account_handle: crypto.randomUUID() })).state).toBe(
+    "conflict",
+  );
+  await f.ownerCommand({ kind: "fill.account_required", operation_id: command.idempotency_key });
+  // Then: a new explicit request is needed; no Allow/Deny can convert it to another account.
+  expect((await f.hub.fill(command)).state).toBe("needs_account");
+});
+
+for (const boundary of ["ready", "prepare", "delivery"])
+  test(`allowance expiry during ${boundary} storage withdraws every later fill effect`, async () => {
+    // Given: an automatic operation bound to a short live allowance.
+    const f = await fixture();
+    f.setAllowance({ revision: 3, expires_at_ms: f.now() + 1000 });
+    const p = await f.pending();
+    if (boundary !== "ready")
+      await f.ownerCommand({
+        kind: "fill.ready",
+        operation_id: p.command.idempotency_key,
+        allowance_revision: 3,
+      });
+    if (boundary === "delivery") {
+      await f.hub.fill({ ...p.command, selection: f.selection() });
+      const prepare = f.last("prepare");
+      expect(prepare.binding.expires_at_ms).toBe(f.now() + 1000);
+      await f.reply(prepare.id, { prepared: true });
+      const body = {
+        binding: prepare.binding,
+        recipient_public_key: f.offer.recipient_public_key,
+        sealed: { enc: "synthetic", ciphertext: "synthetic-ciphertext" },
+      };
+      // When: expiry overtakes the last durable delivery reservation.
+      f.beforePut(async () => {
+        f.advance(1000);
+      });
+      await f.ownerCommand({
+        kind: "source.delivery",
+        operation_id: p.command.idempotency_key,
+        delivery: { body, signature: signMetadata(f.signing, body) },
+      });
+    } else {
+      // When: expiry overtakes readiness or preparation.
+      f.beforePut(async () => {
+        f.advance(1000);
+      });
+      if (boundary === "ready")
+        await f.ownerCommand({
+          kind: "fill.ready",
+          operation_id: p.command.idempotency_key,
+          allowance_revision: 3,
+        });
+      else await f.hub.fill({ ...p.command, selection: f.selection() });
+    }
+    // Then: no late ciphertext dispatch is possible, and uncertainty is retained only after possible delivery.
+    expect(f.receiver.frames.some((frame) => frame.kind === "deliver")).toBe(false);
+    expect((await f.hub.fill(p.command)).state).toBe(
+      boundary === "delivery" ? "input_unknown" : "refused",
+    );
+  });
+
+test("account query refuses source loss and expires independently from account handle lifetime", async () => {
+  // Given: a source with account discovery pending.
+  const f = await fixture();
+  await f.paired();
+  await f.ownerCommand({ kind: "source.open", source: f.source });
+  let query: any;
+  f.owner.onSend = (frame) => {
+    if (frame.kind === "accounts.query") query = frame;
+  };
+  const pending = f.hub.accounts(C, website);
+  while (!query) await Bun.sleep(0);
+  // When: source access is locked before the account response arrives.
+  f.lock();
+  await f.hub.policyChanged(C);
+  // Then: discovery resolves unavailable immediately and no list is persisted.
+  expect(await pending).toEqual({ state: "unavailable" });
+  expect(query.expires_at_ms).toBe(f.now() + 5000);
+});
+
+test("explicitly enabling an allowance advances an eligible existing request without extending its deadline", async () => {
+  // Given: a pending manual request with an already running three-minute deadline.
+  const f = await fixture();
+  const p = await f.pending();
+  const original = f.owner.frames.findLast((frame) => frame.kind === "context").requests[0]
+    .expires_at_ms;
+  f.advance(1000);
+  // When: the unlocked owner explicitly enables a longer hosted allowance.
+  f.setAllowance({ revision: 12, expires_at_ms: f.now() + 600_000 });
+  await f.hub.policyChanged(C);
+  const converted = f.owner.frames.findLast((frame) => frame.kind === "context").requests[0];
+  // Then: the request becomes automatic with its original deadline and can advance using that grant.
+  expect(converted.allowance_revision).toBe(12);
+  expect(converted.expires_at_ms).toBe(original);
+  await f.ownerCommand({
+    kind: "fill.ready",
+    operation_id: p.command.idempotency_key,
+    allowance_revision: 12,
+  });
+  expect((await f.hub.fill(p.command)).state).toBe("ready");
 });

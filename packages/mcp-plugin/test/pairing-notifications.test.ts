@@ -285,7 +285,9 @@ test("intent resolution is private, expires without renewal and stores no raw in
   expect(JSON.stringify(f.records.get("room")).includes(intent)).toBe(false);
   await f.send({ type: "request.decide", id: request.request.id, decision: "denied" });
 
-  // Then: a decided request cannot be revived by the old notification.
+  // Then: the completed request opens its read-only activity while the original intent is current.
+  expect((await f.resolve(intent)).status).toBe(200);
+  f.advance(180_000);
   expect((await f.resolve(intent)).status).toBe(410);
 });
 
@@ -354,7 +356,7 @@ test("a stale gone result cannot delete a replacement subscription", async () =>
   expect(((await (await f.request("GET")).json()) as { enabled: boolean }).enabled).toBe(true);
 });
 
-test("allowances do not dispatch notifications and concurrent requests retain their quota", async () => {
+test("allowances dispatch informational activity and concurrent requests retain their quota", async () => {
   // Given: an active owner enabled notifications and an allowance.
   const f = await fixture();
   await f.subscribe();
@@ -362,7 +364,7 @@ test("allowances do not dispatch notifications and concurrent requests retain th
 
   // When: an allowed request is created, then the allowance is stopped and requests race.
   expect((await f.login()).request.state).toBe("auto_approved");
-  expect(f.delivered).toHaveLength(0);
+  expect(f.delivered).toHaveLength(1);
   await f.send({ type: "policy.stop" });
   const outcomes = await Promise.all(Array.from({ length: 5 }, () => f.login()));
 
@@ -371,7 +373,7 @@ test("allowances do not dispatch notifications and concurrent requests retain th
   expect(
     outcomes.filter((outcome) => outcome.error?.code === "LOGIN_REQUEST_LIMITED"),
   ).toHaveLength(2);
-  expect(f.delivered).toHaveLength(3);
+  expect(f.delivered).toHaveLength(4);
 });
 
 test("reconstruction restores valid subscriptions but drops corrupt or stale registrations", async () => {
@@ -597,4 +599,31 @@ test("corrupt persisted subscription data cannot survive reconstruction", async 
   expect(((await (await f.request("GET")).json()) as { enabled: boolean }).enabled).toBe(false);
   await f.login();
   expect(f.delivered).toHaveLength(0);
+});
+
+test("automatic requests dispatch factual metadata and resolve read-only activity until their original expiry", async () => {
+  // Given: an opted-in owner who explicitly enabled an allowance.
+  const notices: unknown[] = [];
+  const intents: string[] = [];
+  const f = await fixture({
+    send: async (_subscription, intent, _ttl, current, metadata) => {
+      if (!current!()) return "failed";
+      intents.push(intent);
+      notices.push(metadata);
+      return "accepted";
+    },
+  });
+  await f.subscribe();
+  await f.send({ type: "policy.set", mode: "allow_all_until_disconnect" });
+  // When: an allowed request is created and its notification is opened.
+  const result = await f.login();
+  // Then: no question is asked and resolution retains the same bounded activity route.
+  expect(result.request.state).toBe("auto_approved");
+  expect(notices).toEqual([{ informational: true }]);
+  expect(await (await f.resolve(intents[0]!)).json()).toEqual({
+    path: f.page.path,
+    requestId: result.request.id,
+  });
+  f.advance(180_000);
+  expect((await f.resolve(intents[0]!)).status).toBe(410);
 });

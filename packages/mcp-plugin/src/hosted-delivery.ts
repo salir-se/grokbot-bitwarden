@@ -14,15 +14,18 @@ import {
 import {
   type FieldRole,
   type FieldSelection,
+  HOSTED_ACCOUNT_MS,
   HOSTED_CHANNEL,
   HOSTED_DISCOVERY_MS,
   HOSTED_FIELD_MASKS,
   HOSTED_INTENT_MS,
   HOSTED_MAX_FRAME_BYTES,
+  type HostedAccountsResult,
   type HostedDeliveryPort,
   type HostedDiscoveryCandidate,
   type HostedEnrollmentGrant,
   type HostedFieldsResult,
+  type HostedFillAllowance,
   type HostedFillCommand,
   type HostedFillIntent,
   type HostedFillMode,
@@ -34,8 +37,10 @@ import {
   type HostedReceiverResult,
   type HostedSource,
   parseFieldSelection,
+  parseHostedAccountsResult,
   parseHostedEnrollmentGrant,
   parseHostedEnrollmentReceipt,
+  parseHostedFillAllowance,
   parseHostedOwnerCommand,
   parseHostedReceiverCommand,
   parseHostedReceiverResult,
@@ -47,6 +52,7 @@ export interface HostedDeliveryHooks {
   owner(
     socket: PairingSocket,
   ): { connection: string; accountRevision: number; bound: boolean; unlocked: boolean } | null;
+  allowance?(connection: string): HostedFillAllowance | null;
   enrollment?(connection: string): HostedEnrollmentGrant | null;
   connection(connection: string): { accountRevision: number; bound: boolean } | null;
   owners(connection: string): PairingSocket[];
@@ -54,7 +60,9 @@ export interface HostedDeliveryHooks {
     connection: string,
     website: string,
     reason: string,
+    allowanceRevision?: number,
   ): Promise<{ id: string; expires_at_ms: number } | null>;
+  automateRequest?(connection: string, id: string, allowanceRevision: number): Promise<void>;
   decideRequest(connection: string, id: string, decision: "approve" | "denied"): Promise<void>;
 }
 interface Receiver extends HostedReceiverInfo {
@@ -81,6 +89,8 @@ interface Operation {
   selectionHash: string | null;
   binding: ExtensionFillBinding | null;
   rpcId: string | null;
+  accountHandle: string | null;
+  allowanceRevision: number | null;
 }
 interface RecordState {
   version: 1;
@@ -146,6 +156,116 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
   #index: Promise<string[] | null> | undefined;
   readonly #records = new Map<string, Promise<RecordState | null>>();
   readonly #discovery = new Map<string, PendingDiscovery>();
+  readonly #accounts = new Map<
+    string,
+    {
+      connection: string;
+      revision: number;
+      source: Source;
+      socket: PairingSocket;
+      deadline: number;
+      finish(result: HostedAccountsResult): void;
+    }
+  >();
+
+  #allowance(record: RecordState): HostedFillAllowance | null {
+    try {
+      const value = parseHostedFillAllowance(this.hooks.allowance?.(record.connection));
+      return value.expires_at_ms === null || this.now() < value.expires_at_ms ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  #allowed(record: RecordState, operation: Operation): boolean {
+    return (
+      operation.allowanceRevision === null ||
+      this.#allowance(record)?.revision === operation.allowanceRevision
+    );
+  }
+  async policyChanged(connection: string): Promise<void> {
+    const record = await this.#record(connection, false);
+    if (record) {
+      await this.#sync(record);
+      const allowance = this.#allowance(record);
+      if (allowance && this.#valid(record) && this.#sourceSocket(record)) {
+        const promoted = record.operations.filter(
+          (operation) =>
+            operation.state === "pending" &&
+            !operation.creating &&
+            operation.allowanceRevision === null &&
+            this.now() < operation.expiresAt,
+        );
+        for (const operation of promoted) {
+          operation.allowanceRevision = allowance.revision;
+          operation.expiresAt = Math.min(operation.expiresAt, allowance.expires_at_ms ?? Infinity);
+        }
+        if (promoted.length) {
+          await this.#save(record);
+          await this.#sync(record);
+          for (const operation of promoted)
+            if (
+              operation.state === "pending" &&
+              this.#allowed(record, operation) &&
+              this.#sourceSocket(record)
+            )
+              await this.hooks.automateRequest?.(
+                connection,
+                operation.requestId,
+                allowance.revision,
+              );
+          await this.#sync(record);
+        }
+      }
+      this.#contexts(record);
+    }
+  }
+  async accounts(connection: string, website: string): Promise<HostedAccountsResult> {
+    try {
+      if (!validOrigin(website) || this.#accounts.size >= 32) return { state: "unavailable" };
+      const record = await this.#record(connection, false);
+      if (!record || !this.#valid(record)) return { state: "unavailable" };
+      const socket = this.#sourceSocket(record),
+        source = record.source;
+      if (!socket || !source || this.#accounts.size >= 32) return { state: "unavailable" };
+      const id = crypto.randomUUID(),
+        revision = record.revision,
+        deadline = this.now() + 5000;
+      const result = await new Promise<HostedAccountsResult>((resolve) => {
+        const timer = setTimeout(() => finish({ state: "unavailable" }), 5000);
+        const finish = (result: HostedAccountsResult) => {
+          clearTimeout(timer);
+          this.#accounts.delete(id);
+          resolve(result);
+        };
+        this.#accounts.set(id, { connection, revision, source, socket, deadline, finish });
+        this.#send(socket, {
+          channel: HOSTED_CHANNEL,
+          kind: "accounts.query",
+          accountRevision: revision,
+          id,
+          website,
+          source_generation: source.value.generation,
+          expires_at_ms: deadline,
+        });
+      });
+      if (
+        !this.#valid(record) ||
+        record.revision !== revision ||
+        record.source !== source ||
+        this.#sourceSocket(record) !== socket ||
+        this.now() >= deadline ||
+        result.state !== "ready" ||
+        result.expires_at_ms <= this.now()
+      )
+        return { state: "unavailable" };
+      return {
+        ...result,
+        expires_at_ms: Math.min(this.now() + HOSTED_ACCOUNT_MS, result.expires_at_ms),
+      };
+    } catch {
+      return { state: "unavailable" };
+    }
+  }
   readonly #retiredRecords = new WeakSet<RecordState>();
   readonly #retiring = new Set<string>();
   readonly #enrollmentQueue = new Map<string, Promise<unknown>>();
@@ -267,6 +387,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
   #current(record: RecordState, operation: Operation, state: HostedFillState): boolean {
     return (
       operation.state === state &&
+      this.#allowed(record, operation) &&
       this.#valid(record) &&
       this.#paired(record) &&
       this.#sourceSocket(record) !== null &&
@@ -477,6 +598,12 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         !/^[a-f0-9]{64}$/.test(value.fingerprint) ||
         !integer(value.revision) ||
         !(value.requestId === "" || requestId(value.requestId)) ||
+        (value.accountHandle !== undefined &&
+          value.accountHandle !== null &&
+          !isCanonicalUuid(value.accountHandle)) ||
+        (value.allowanceRevision !== undefined &&
+          value.allowanceRevision !== null &&
+          !integer(value.allowanceRevision)) ||
         !Object.hasOwn(HOSTED_FIELD_MASKS, value.mode) ||
         ![
           "pending",
@@ -490,6 +617,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           "denied",
           "expired",
           "unavailable",
+          "needs_account",
         ].includes(value.state) ||
         !integer(value.expiresAt) ||
         typeof value.creating !== "boolean" ||
@@ -520,6 +648,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         selectionHash: value.selectionHash,
         binding: value.binding === null ? null : parseExtensionFillBinding(value.binding),
         rpcId: value.rpcId,
+        accountHandle: value.accountHandle ?? null,
+        allowanceRevision: value.allowanceRevision ?? null,
       });
     }
     if (
@@ -549,6 +679,10 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       .filter((operation) => !terminal(operation.state) && !operation.creating)
       .map((operation) => ({
         ...this.#outcome(operation),
+        ...(operation.accountHandle ? { account_handle: operation.accountHandle } : {}),
+        ...(operation.allowanceRevision !== null
+          ? { allowance_revision: operation.allowanceRevision }
+          : {}),
         website: operation.website,
         reason: operation.reason,
         mode: operation.mode,
@@ -563,6 +697,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         accountRevision: record.revision,
         receiver,
         source,
+        fill_allowance: this.#allowance(record),
         requests,
         receipts: record.operations
           .filter(
@@ -622,11 +757,28 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       this.#retireSource(record);
       changed = true;
       for (const operation of record.operations)
-        if (!terminal(operation.state) && operation.state !== "pending")
+        if (
+          !terminal(operation.state) &&
+          (operation.state !== "pending" || operation.allowanceRevision !== null)
+        )
           this.#finish(operation, operation.state === "delivering" ? "input_unknown" : "refused");
       // Withdraw receiver authority before waiting for storage; retain the recipient pairing.
       this.#contexts(record);
     }
+    for (const pending of [...this.#accounts.values()])
+      if (
+        pending.connection === record.connection &&
+        (!this.#valid(record) ||
+          record.source !== pending.source ||
+          this.#sourceSocket(record) !== pending.socket ||
+          this.now() >= pending.deadline)
+      )
+        pending.finish({ state: "unavailable" });
+    for (const operation of record.operations)
+      if (!terminal(operation.state) && !this.#allowed(record, operation)) {
+        this.#finish(operation, operation.state === "delivering" ? "input_unknown" : "refused");
+        changed = true;
+      }
     const now = this.now();
     if (record.invitation && now >= record.invitation.expiresAt) {
       record.invitation = null;
@@ -973,6 +1125,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         website: command.website,
         mode: command.mode,
         reason: command.reason ?? "",
+        ...(command.account_handle ? { account_handle: command.account_handle } : {}),
         revision,
       }),
     );
@@ -1023,6 +1176,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         !connectionId(command.connection) ||
         !validOrigin(command.website) ||
         !Object.hasOwn(HOSTED_FIELD_MASKS, command.mode) ||
+        (command.account_handle !== undefined && !isCanonicalUuid(command.account_handle)) ||
         (command.reason !== undefined &&
           (typeof command.reason !== "string" ||
             command.reason.length > 200 ||
@@ -1062,7 +1216,13 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           target: selected.target,
           fields: HOSTED_FIELD_MASKS[operation.mode],
           issued_at_ms: now,
-          expires_at_ms: Math.min(now + 5_000, operation.expiresAt),
+          expires_at_ms: Math.min(
+            now + 5_000,
+            operation.expiresAt,
+            operation.allowanceRevision === null
+              ? Infinity
+              : (this.#allowance(record)?.expires_at_ms ?? Infinity),
+          ),
         });
         operation.selection = selected.selection;
         operation.selectionHash = selectionHash(selected.selection);
@@ -1098,6 +1258,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         record.operations.filter((value) => !terminal(value.state)).length >= 3
       )
         return this.#failure(id, "refused");
+      const allowance = this.#allowance(record);
+      if (allowance && !this.#sourceSocket(record)) return this.#failure(id, "unavailable");
       operation = {
         id,
         fingerprint: this.#fingerprint(command, record.revision),
@@ -1107,7 +1269,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         reason: command.reason ?? "",
         mode: command.mode,
         state: "pending",
-        expiresAt: this.now() + HOSTED_INTENT_MS,
+        expiresAt: Math.min(this.now() + HOSTED_INTENT_MS, allowance?.expires_at_ms ?? Infinity),
         creating: true,
         sourceGeneration: null,
         receiverEpoch: null,
@@ -1115,10 +1277,12 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         selectionHash: null,
         binding: null,
         rpcId: null,
+        accountHandle: command.account_handle ?? null,
+        allowanceRevision: allowance?.revision ?? null,
       };
       record.operations.push(operation);
       await this.#save(record);
-      if (!this.#valid(record) || !this.#paired(record)) {
+      if (!this.#valid(record) || !this.#paired(record) || !this.#allowed(record, operation)) {
         await this.#sync(record);
         return this.#outcome(operation);
       }
@@ -1126,8 +1290,14 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         record.connection,
         operation.website,
         operation.reason,
+        operation.allowanceRevision ?? undefined,
       );
-      if (!this.#valid(record) || !this.#paired(record) || terminal(operation.state)) {
+      if (
+        !this.#valid(record) ||
+        !this.#paired(record) ||
+        !this.#allowed(record, operation) ||
+        terminal(operation.state)
+      ) {
         await this.#sync(record);
         return this.#outcome(operation);
       }
@@ -1144,6 +1314,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         operation.creating = false;
       }
       await this.#save(record);
+      await this.#sync(record);
       this.#contexts(record);
       return this.#outcome(operation);
     } catch {
@@ -1176,6 +1347,20 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           });
         return;
       }
+      if (command.kind === "accounts.result") {
+        const pending = this.#accounts.get(command.id);
+        if (
+          pending &&
+          pending.connection === record.connection &&
+          pending.revision === record.revision &&
+          pending.socket === socket &&
+          pending.source === record.source &&
+          this.#sourceSocket(record) === socket &&
+          this.now() < pending.deadline
+        )
+          pending.finish(parseHostedAccountsResult(command.result));
+        return;
+      }
       if (command.kind === "context") {
         this.#contexts(record);
         return;
@@ -1205,7 +1390,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           return;
         record.source = { value: source, socketId };
         await this.#save(record);
-        if (this.#valid(record) && this.#sourceSocket(record) === socket) this.#contexts(record);
+        if (this.#valid(record) && this.#sourceSocket(record) === socket)
+          await this.policyChanged(record.connection);
         else await this.#sync(record);
         return;
       }
@@ -1217,7 +1403,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           return;
         this.#retireSource(record);
         for (const op of record.operations)
-          if (!terminal(op.state) && op.state !== "pending")
+          if (!terminal(op.state) && (op.state !== "pending" || op.allowanceRevision !== null))
             this.#finish(op, op.state === "delivering" ? "input_unknown" : "refused");
         this.#contexts(record);
         await this.#save(record);
@@ -1225,7 +1411,21 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       }
       const operation = record.operations.find((value) => value.id === command.operation_id);
       if (!operation || terminal(operation.state) || operation.creating) return;
+      if (command.kind === "fill.account_required") {
+        if (
+          this.#sourceSocket(record) !== socket ||
+          !current.unlocked ||
+          !this.#allowed(record, operation) ||
+          operation.state !== "pending"
+        )
+          return;
+        this.#finish(operation, "needs_account");
+        await this.#save(record);
+        this.#contexts(record);
+        return;
+      }
       if (command.kind === "fill.deny") {
+        if (operation.allowanceRevision !== null) return;
         this.#finish(operation, operation.state === "delivering" ? "input_unknown" : "denied");
         await this.#save(record);
         await this.hooks.decideRequest(record.connection, operation.requestId, "denied");
@@ -1234,7 +1434,15 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       }
       if (this.#sourceSocket(record) !== socket || !current.unlocked) return;
       if (command.kind === "fill.ready") {
-        if (operation.state !== "pending" || this.now() >= operation.expiresAt) return;
+        if (
+          operation.state !== "pending" ||
+          this.now() >= operation.expiresAt ||
+          !this.#allowed(record, operation) ||
+          (operation.allowanceRevision === null
+            ? command.allowance_revision !== undefined
+            : command.allowance_revision !== operation.allowanceRevision)
+        )
+          return;
         operation.state = "ready";
         operation.sourceGeneration = record.source!.value.generation;
         operation.receiverEpoch = record.receiver!.offer.receiver_epoch;
@@ -1284,6 +1492,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
   }
   async closed(socket: PairingSocket): Promise<void> {
     const attachment = this.#attachment(socket);
+    for (const pending of [...this.#accounts.values()])
+      if (pending.socket === socket) pending.finish({ state: "unavailable" });
     const index = await this.#indexValues();
     if (!index) return;
     for (const connection of index) {
@@ -1302,7 +1512,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       } else if (record.source?.socketId === attachment?.hostedSourceSocketId) {
         this.#retireSource(record);
         for (const op of record.operations)
-          if (!terminal(op.state) && op.state !== "pending")
+          if (!terminal(op.state) && (op.state !== "pending" || op.allowanceRevision !== null))
             this.#finish(op, op.state === "delivering" ? "input_unknown" : "refused");
         this.#contexts(record);
         await this.#save(record);
@@ -1312,6 +1522,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       if (pending.socketId === attachment?.socketId) pending.finish(null);
   }
   async invalidate(connection: string): Promise<void> {
+    for (const pending of [...this.#accounts.values()])
+      if (pending.connection === connection) pending.finish({ state: "unavailable" });
     const record = await this.#record(connection, false);
     if (!record) return;
     const socket = this.#receiver(record);
@@ -1339,6 +1551,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     if (this.#retiring.has(connection)) return;
     this.#retiring.add(connection);
     try {
+      for (const pending of [...this.#accounts.values()])
+        if (pending.connection === connection) pending.finish({ state: "unavailable" });
       for (const pending of [...this.#discovery.values()])
         if (pending.connection === connection) pending.finish(null);
       for (const socket of this.runtime.sockets()) {
@@ -1371,6 +1585,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
   }
   async sweep(): Promise<void> {
     const now = this.now();
+    for (const pending of [...this.#accounts.values()])
+      if (now >= pending.deadline) pending.finish({ state: "unavailable" });
     for (const socket of this.runtime.sockets()) {
       const attachment = this.#attachment(socket);
       if (
@@ -1390,7 +1606,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       if (now >= pending.deadline) pending.finish(null);
   }
   async nextDeadline(): Promise<number | null> {
-    const times: number[] = [];
+    const times: number[] = [...this.#accounts.values()].map((value) => value.deadline);
     for (const socket of this.runtime.sockets()) {
       const attachment = this.#attachment(socket);
       if (
@@ -1406,6 +1622,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         const record = await this.#record(connection, false);
         if (!record) continue;
         if (record.invitation) times.push(record.invitation.expiresAt);
+        const allowance = this.#allowance(record);
+        if (allowance?.expires_at_ms) times.push(allowance.expires_at_ms);
         for (const candidate of record.discoveries) times.push(candidate.discovery.expires_at_ms);
         for (const op of record.operations)
           if (!terminal(op.state)) times.push(op.binding?.expires_at_ms ?? op.expiresAt);

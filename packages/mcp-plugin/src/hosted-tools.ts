@@ -6,6 +6,7 @@ import {
   normalizeHttpsOrigin,
   parseFieldDiscovery,
   parseFieldSelection,
+  parseHostedAccountsResult,
   parseHostedFillOutcome,
 } from "@salir/gbb-common/browser";
 
@@ -71,10 +72,31 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     },
   },
   {
+    name: "bitwarden_browser_accounts",
+    title: "List matching Bitwarden accounts",
+    description:
+      "Lists at most twenty safe account labels, available field roles and temporary opaque account handles for an exact HTTPS origin. Requires the currently unlocked owner source. Never returns usernames, passwords, TOTP seeds or vault item IDs. Choose an account_handle when multiple accounts match; handles expire after at most three minutes and are bound to that source and website.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connection", "website"],
+      properties: {
+        connection: { type: "string", pattern: "^c\\.[0-9a-z]{22}$", maxLength: 24 },
+        website: { type: "string", maxLength: 2048 },
+      },
+    },
+  },
+  {
     name: "bitwarden_browser_fill",
     title: "Request approved browser input",
     description:
-      "First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. Poll with the SAME idempotency_key. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Each actual fill requires fresh local owner consent; legacy decision allowances are insufficient.",
+      "First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. Poll with the SAME idempotency_key. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Manual mode requires fresh owner consent. An allowance explicitly enabled for hosted fills can advance matching requests automatically while the owner source remains unlocked. Automatic requests are read-only activity; ambiguity returns needs_account. Use browser_accounts to choose a temporary account_handle and keep it unchanged on retries.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -109,6 +131,12 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
         reason: {
           type: "string",
           maxLength: 200,
+        },
+        account_handle: {
+          type: "string",
+          maxLength: 36,
+          description:
+            "Temporary account handle returned by browser_accounts; keep unchanged on retry.",
         },
         selection: {
           type: "object",
@@ -175,18 +203,19 @@ export async function executeHostedTool(
 ): Promise<McpToolCallResult> {
   if (!isHostedTool(name)) return failure("HOSTED_UNAVAILABLE");
   const fill = name === "bitwarden_browser_fill",
-    fields = name === "bitwarden_browser_fields";
+    fields = name === "bitwarden_browser_fields",
+    accounts = name === "bitwarden_browser_accounts";
   const needed = fill
     ? ["connection", "website", "mode", "idempotency_key"]
-    : fields
+    : fields || accounts
       ? ["connection", "website"]
       : ["connection"];
   const site = typeof args.website === "string" ? normalizeHttpsOrigin(args.website) : null;
   if (
-    !exact(args, needed, fill ? ["reason", "selection"] : []) ||
+    !exact(args, needed, fill ? ["reason", "selection", "account_handle"] : []) ||
     typeof args.connection !== "string" ||
     !/^c\.[0-9a-z]{22}$/.test(args.connection) ||
-    ((fill || fields) && (!site?.ok || site.origin !== args.website))
+    ((fill || fields || accounts) && (!site?.ok || site.origin !== args.website))
   )
     return failure("INVALID_ARGUMENT");
   let command: HostedFillCommand | undefined;
@@ -195,6 +224,7 @@ export async function executeHostedTool(
       typeof args.mode !== "string" ||
       !Object.hasOwn(HOSTED_FIELD_MASKS, args.mode) ||
       !isCanonicalUuid(args.idempotency_key) ||
+      (args.account_handle !== undefined && !isCanonicalUuid(args.account_handle)) ||
       (args.reason !== undefined &&
         (typeof args.reason !== "string" ||
           args.reason.length > 200 ||
@@ -207,6 +237,7 @@ export async function executeHostedTool(
         website: site!.ok ? site!.origin : "",
         mode: args.mode as HostedFillCommand["mode"],
         idempotency_key: args.idempotency_key as string,
+        ...(typeof args.account_handle === "string" ? { account_handle: args.account_handle } : {}),
         ...(typeof args.reason === "string" ? { reason: args.reason } : {}),
         ...(args.selection !== undefined ? { selection: parseFieldSelection(args.selection) } : {}),
       };
@@ -217,6 +248,14 @@ export async function executeHostedTool(
   if (!port) return failure("HOSTED_UNAVAILABLE");
   try {
     if (command) return reply(parseHostedFillOutcome(await port.fill(command)));
+    if (accounts)
+      return reply(
+        parseHostedAccountsResult(
+          port.accounts
+            ? await port.accounts(args.connection, args.website as string)
+            : { state: "unavailable" },
+        ),
+      );
     if (fields) {
       const raw = (await port.fields(args.connection, args.website as string)) as unknown as Record<
         string,

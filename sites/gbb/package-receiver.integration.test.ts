@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { inflateRawSync } from "node:zlib";
 
+import receiverManifest from "../../packages/browser-receiver/package.json";
 import { hashBytes } from "../../packages/common/src/browser.ts";
 import { packageReceiver } from "./package-receiver.ts";
 
@@ -35,6 +36,16 @@ test("the staging unpacked ZIP is deterministic and binds every included resourc
   expect(hashBytes(first.zip)).toBe(hashBytes(second.zip));
   expect(first.receipt).toBe(second.receipt);
   expect(receipt.source_sha).toBe(sourceSha);
+  const archive = `gbb-trusted-receiver-v${receiverManifest.version}-aaaaaaaa`;
+  expect(first.zipPath).toBe(`/downloads/${archive}.zip`);
+  expect(first.receiptPath).toBe(`/downloads/${archive}.receipt.json`);
+  expect(receipt.version).toBe(receiverManifest.version);
+  expect(receipt.zip_filename).toBe(`${archive}.zip`);
+  expect(receipt.receipt_filename).toBe(`${archive}.receipt.json`);
+  expect(embedded.version).toBe(receiverManifest.version);
+  const manifest = JSON.parse(new TextDecoder().decode(archived.get("manifest.json")));
+  expect(manifest.version_name).toBe(`${receiverManifest.version} (aaaaaaaa)`);
+  expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
   expect(embedded.source_sha).toBe(sourceSha);
   expect(receipt.zip_sha256).toBe(hashBytes(first.zip));
   expect(receipt.receipt_sha256).toBe(hashBytes(archived.get("build-receipt.json")!));
@@ -48,6 +59,7 @@ test("the staging unpacked ZIP is deterministic and binds every included resourc
   // And: an explicitly different source revision changes the distributable's identity.
   const next = await packageReceiver("b".repeat(40), "https://gbb.salir.one");
   expect(hashBytes(next.zip) === hashBytes(first.zip)).toBe(false);
+  expect(next.zipPath).not.toBe(first.zipPath);
   await expect(packageReceiver("main", "https://gbb.salir.one")).rejects.toThrow(
     "INVALID_RECEIVER_SOURCE",
   );

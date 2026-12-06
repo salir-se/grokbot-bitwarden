@@ -87,3 +87,63 @@ test("invalid inputs, missing deployment support and tainted replies fail withou
   expect(replies.every((reply) => reply.isError === true)).toBe(true);
   expect(JSON.stringify(replies).includes("private-canary")).toBe(false);
 });
+
+test("account tool exposes only bounded choices and fill accepts an immutable opaque account", async () => {
+  // Given: a source returning one safe account and a fill port that records only opaque metadata.
+  const account = crypto.randomUUID();
+  let selected: string | undefined;
+  const accounts: HostedDeliveryPort = {
+    ...port,
+    async accounts() {
+      return {
+        state: "ready",
+        count: 1,
+        accounts: [{ account_handle: account, label: "Work", fields_available: ["password"] }],
+        expires_at_ms: 180_000,
+      };
+    },
+    async fill(command) {
+      selected = command.account_handle;
+      return port.fill(command);
+    },
+  };
+  // When: Grok lists account choices and selects one for an operation.
+  const result = await executeHostedTool(
+    "bitwarden_browser_accounts",
+    { connection, website: "https://example.com" },
+    accounts,
+  );
+  expect(result.structuredContent).toMatchObject({ state: "ready", count: 1 });
+  await executeHostedTool(
+    "bitwarden_browser_fill",
+    {
+      connection,
+      website: "https://example.com",
+      mode: "password",
+      idempotency_key: crypto.randomUUID(),
+      account_handle: account,
+    },
+    accounts,
+  );
+  // Then: only the opaque handle enters fill, and extra fields in account replies fail without reflection.
+  expect(selected).toBe(account);
+  const tainted: HostedDeliveryPort = {
+    ...accounts,
+    async accounts() {
+      return {
+        state: "ready",
+        count: 0,
+        accounts: [],
+        expires_at_ms: 1,
+        password: "PRIVATE_CANARY",
+      } as any;
+    },
+  };
+  const refused = await executeHostedTool(
+    "bitwarden_browser_accounts",
+    { connection, website: "https://example.com" },
+    tainted,
+  );
+  expect(refused.isError).toBe(true);
+  expect(JSON.stringify(refused)).not.toContain("PRIVATE_CANARY");
+});

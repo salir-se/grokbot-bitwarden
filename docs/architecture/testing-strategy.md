@@ -348,3 +348,10 @@ The supervisor contract can be tested independently with `bun test scripts/test/
 8. Record each pass, refusal, blocked step and unexecuted case with its environment/revision. Successful input, form submission and authenticated website state are separate observations. Keep screenshots/transcripts free of credentials, private session URLs and pairing material; retain bounded sanitized failure phases rather than raw provider or browser diagnostics.
 
 The terminal owner history remains bounded and may contain only validated fixed outcomes and role metadata. Keep `input_unknown` distinct from a before-input refusal: the browser may already have acted, so a lost receipt never licenses automatic replay. Retaining a terminal status does not retain local item choice, signing keys or vault material.
+
+### Hosted allowance and account regression slices
+
+- Strict metadata: `bun test packages/common/test/hosted-accounts.test.ts`.
+- Source and server boundaries: `bun test packages/mcp-plugin/test/hosted-owner.test.ts packages/mcp-plugin/test/hosted-delivery.test.ts packages/mcp-plugin/test/hosted-tools.test.ts`.
+- Versioned distribution: `bun test sites/gbb/package-receiver.integration.test.ts packages/browser-receiver/test/hosted-artifact.test.ts`.
+- Composed real Docker Chrome/Vaultwarden: `bun run test:docker-hosted` verifies two eligible accounts, selected-item TOTP, manual and one-hour automatic consent, read-only activity, independent form acceptance and Stop restoring a prompt. Set `GBB_HOSTED_SERVICE_URL=https://gbb.salir.one` and `GBB_VERIFY_SHA` for exact deployed-source verification. Fixture results do not prove physical phone push presentation or actual Grok update behavior.

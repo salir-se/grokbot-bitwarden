@@ -265,6 +265,13 @@ function pairingSessionPort(env?: McpPluginEnv): PairingSessionPort | null {
   const hosted: HostedDeliveryPort | undefined =
     env?.APP_ENV === "staging"
       ? {
+          async accounts(connection, website) {
+            return (await command("/pair/internal/hosted", {
+              action: "accounts",
+              connection,
+              website,
+            })) as unknown as Awaited<ReturnType<NonNullable<HostedDeliveryPort["accounts"]>>>;
+          },
           async pair(connection) {
             return (await command("/pair/internal/hosted", {
               action: "pair",
