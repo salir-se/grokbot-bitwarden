@@ -29,7 +29,7 @@ The site is a root workspace member, so one root install provides its React depe
 
 The smoke test renders the page with Bun and React, bundles the browser script with `Bun.build`, and checks the Grok Bot block, the CLI block, the canonical URL, and the answer-engine files.
 
-The shared `packages/mcp-plugin/src/page-brand.ts` module pins the owner-supplied square PNG identity and its full viewport. Source bytes remain unchanged and are shipped at same-origin `/brand.png`; the companion serves identical bytes at `/pair/brand.png`. The icon's light/dark artwork does not change the approved blue/light page palette. No raster edits, external image requests or relaxed CSP are needed. This visual pairing does not claim endorsement by either product.
+The shared `packages/mcp-plugin/src/page-brand.ts` module pins the owner-supplied square PNG identity and its full viewport. Source bytes remain unchanged and are shipped at same-origin `/brand.png`; the companion serves identical bytes at `/pair/brand.png`. The icon's light/dark artwork does not change the approved blue/light page palette. The landing uses a derived display asset while retaining the original bytes; external image requests or relaxed CSP are not needed. This visual pairing does not claim endorsement by either product.
 
 The install build vendors the shared page fonts under `/fonts/` with their full Apache-2.0 notices. Roboto Slab headings and Roboto Condensed text load from this origin, with system fallbacks; no runtime Google Fonts request is made. The companion serves identical bytes for its access page.
 
@@ -83,7 +83,7 @@ Implementation and local tests do not establish deployment. The new one-code/sha
 
 ### Versioned unpacked-extension downloads
 
-A staging build publishes the receiver as `/downloads/gbb-trusted-receiver-v<package-version>-<eight-character-source>.zip` with its matching `.receipt.json`. The copied setup prompt, server-rendered page, structured HowTo and `/llms.txt` all receive that exact build revision. Client hydration receives the same compiled source revision and derives its prompt and manual download links from the same helper rather than development aliases. The existing `/downloads/gbb-trusted-receiver.zip` and `.receipt.json` URLs remain identical-byte aliases for older setup links. A default build removes stable and versioned staging downloads from reused output.
+A staging build publishes the receiver as `/downloads/gbb-trusted-receiver-v<package-version>-<eight-character-source>.zip` with its matching `.receipt.json`. The copied setup prompt, server-rendered page, structured HowTo and `/llms.txt` all receive that exact build revision. The server-rendered HTML derives its prompt and manual download links from the same build revision; the browser copies that exact text without a second source/profile configuration. The existing `/downloads/gbb-trusted-receiver.zip` and `.receipt.json` URLs remain identical-byte aliases for older setup links. A default build removes stable and versioned staging downloads from reused output.
 
 The receipt includes `version`, full `source_sha`, `zip_filename`, `receipt_filename`, ZIP/resource hashes and the embedded-receipt hash. The installed popup and `manifest.version_name` show the version plus short source; numeric `manifest.version` stays Chrome-compatible. The prompt tells Grok Bot to compare the installed build with the published receipt, extract a missing extension or replace an outdated unpacked folder, press Chrome's Reload control, verify the build again and restart connection setup. Unpacked extensions do not update automatically; download alone is not installation or reload.
 
@@ -93,7 +93,7 @@ Focused distribution checks: `bun test sites/gbb/package-receiver.integration.te
 
 ### Landing quality checks
 
-The landing bundle explicitly selects production React while APP_ENV continues to select product capabilities independently. Small hero text meets at least 4.5:1 contrast, the wordmark's accessible name matches its visible text, and /favicon.ico wraps the existing project icon as a real PNG-backed ICO. Build smoke tests check the favicon and development-code/byte-budget regressions; real Chrome visual tests check the accessible name, computed contrast and working copy buttons at desktop and mobile widths.
+React renders the landing at build time; its browser bundle is only a small copy-control enhancement. APP_ENV continues to select product capabilities independently. Small hero text meets at least 4.5:1 contrast, the wordmark's accessible name matches its visible text, and /favicon.ico wraps the existing project icon as a real PNG-backed ICO. Build smoke tests check the favicon and development-code/byte-budget regressions; real Chrome visual tests check the accessible name, computed contrast and working copy buttons at desktop and mobile widths.
 
 For a clean public-page audit, use Lighthouse 13.5.0 with a newly launched Chrome profile, no extensions and no --port connection to your personal browser. Keep desktop and mobile reports separate; mobile uses Lighthouse's default mobile throttling, while desktop uses --preset=desktop. For example, with Chrome installed:
 
@@ -104,3 +104,11 @@ bunx lighthouse@13.5.0 https://gbb.salir.one/ --chrome-flags="--headless --disab
 ```
 
 These reports are synthetic public-landing evidence. They do not open an access page, read a vault, establish physical-phone usability or replace the credential security tests. Avoid production changes based on extension-injected JavaScript warnings from a personal-profile audit.
+
+### Measured 100-score landing profile
+
+The [owner-approved rendering choice](../../docs/adr/0046-static-landing-with-small-browser-enhancements.md) removes React hydration from the browser while retaining React's build-time renderer. src/main.tsx copies the complete rendered preview, provides success feedback, and focuses the preview with a fixed message on clipboard refusal. Build-specific text lives only in the HTML, structured data and answer-engine content.
+
+The page preloads the existing three WOFF2 assets without changing their bytes or font-display policy. assets/brand-256.webp is a 256px full-square lossless WebP display derivative; /brand.png remains the unchanged original. It was generated with cwebp 1.6.0 using -lossless -z 9 -resize 256 256 against PAGE_BRAND_PNG. No encoder or image-processing runtime is shipped. Real Chrome pixels qualify the displayed result.
+
+Release acceptance requires three consecutive clean runs of both desktop and mobile scoring 100 in performance, accessibility, best practices and SEO, using Lighthouse 13.5.0, the desktop preset/default mobile settings, fresh profiles, no extensions and no pre-existing storage. Keep every JSON/HTML report and the exact source stamp. Do not reduce throttling, skip categories or report only the best run. Physical-device or production-network guarantees remain separate from this synthetic acceptance test.

@@ -198,3 +198,5 @@ The [independent enrollment and live-lease decision](0020-independent-receiver-e
 The first-candidate automation refinement is recorded in [ADR-021: proposal-only candidate policy](./0021-proposal-only-release-candidate-policy.md) (**Proposed**). It prepares draft RC proposals without approving publication or changing GitHub permissions.
 
 - [ADR-045: Owner-authorized hosted fill allowances and private account discovery](0045-hosted-fill-allowances-and-account-discovery.md) — Proposed; owner-approved staging refinement.
+
+- [ADR-046: Static landing HTML with small browser enhancements](0046-static-landing-with-small-browser-enhancements.md) — Proposed; owner-approved measured performance refinement.

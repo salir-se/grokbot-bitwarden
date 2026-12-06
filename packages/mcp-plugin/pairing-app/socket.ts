@@ -1005,6 +1005,9 @@ export function startPairingPage(browser?: Window): {
     notifyBitwardenUnlocked(label: string): void {
       if (stopped) return;
       startBinding = true;
+      const settings = host.element("access-settings");
+      if (!localUnlocked && settings && "open" in settings)
+        (settings as HTMLDetailsElement).open = true;
       localUnlocked = true;
       pendingUnlock = label;
       if (send({ type: "unlocked", account: { label } })) pendingUnlock = null;

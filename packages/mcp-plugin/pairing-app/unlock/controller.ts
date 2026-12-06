@@ -178,15 +178,16 @@ export class UnlockError extends Error {
 const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 const LABEL_MAX = 80;
 
-/** The masked account label the page shows and the room stores, e.g. jo***@example.com. */
+/** The masked account label the page shows and the room stores, e.g. jo***ph@example.com. */
 export function maskEmail(email: string): string {
   const at = email.indexOf("@");
   if (at <= 0 || at === email.length - 1) return "Bitwarden account";
-  const head = email.slice(0, Math.min(at, 2));
+  const head = email.slice(0, at > 4 ? 2 : 1);
+  const tail = at > 4 ? email.slice(at - 2, at) : at > 2 ? email.slice(at - 1, at) : "";
   const domain = email.slice(at + 1);
-  const masked = `${head}***@${domain}`;
+  const masked = `${head}***${tail}@${domain}`;
   // The room's display label is bounded; truncation keeps the mask honest.
-  return masked.length <= LABEL_MAX ? masked : `${masked.slice(0, LABEL_MAX)}…`;
+  return masked.length <= LABEL_MAX ? masked : `${masked.slice(0, LABEL_MAX - 1)}…`;
 }
 
 /** What stays in memory between the prelogin and the completed token grant. */

@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import manifest from "../../package.json";
 import receiverManifest from "../../packages/browser-receiver/package.json";
+import { PAGE_FONTS } from "../../packages/mcp-plugin/src/page-fonts.ts";
 import { buildSite, writeSite } from "./build.ts";
 import {
   CLI_COMMANDS,
@@ -52,7 +53,7 @@ test("staging setup offers the actual unpacked receiver while the default site s
   expect(staging.html).not.toContain(
     "Website autofill and persistent CLI access are not available in this build.",
   );
-  expect(staging.script).toContain("bitwarden_browser_pair");
+  expect(staging.html).toContain("bitwarden_browser_pair");
   // And: writing a production build over staging output cannot leave a hidden staging download.
   const directory = await mkdtemp(join(tmpdir(), "gbb-staging-install-"));
   try {
@@ -103,7 +104,7 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   expect(html).toContain('name="twitter:card"');
   expect(html).toContain("application/ld+json");
   expect(html).toContain(`v${manifest.version} · aaaaaaaa`);
-  expect(site.script.includes(sourceSha)).toBe(true);
+  expect(html.includes(sourceSha.slice(0, 8))).toBe(true);
   expect(html).toContain('"@type":"HowTo"');
   expect(html).toContain('"@type":"FAQPage"');
 
@@ -235,7 +236,7 @@ test("approved connection branding identifies both sides without overstating the
   for (const site of [production, staging]) {
     // Then: the supplied mark replaces the placeholder and both devices have readable labels.
     expect(site.html).toContain('aria-label="Grok Bot / Bitwarden"');
-    expect(site.html).toContain('href="/brand.png"');
+    expect(site.html).toContain('href="/brand-256.webp"');
     expect(site.html).not.toContain("data:image/png;base64,");
     expect(site.html).toContain('class="connection-route"');
     expect(site.html).toContain("Your access page");
@@ -280,8 +281,8 @@ test("staging publishes versioned receiver files and copies their exact build UR
       expect(text).toContain("account_handle");
       expect(text).toContain("active owner-granted allowance");
     }
-    expect(site.script).toContain("b".repeat(40));
-    expect(site.script).toContain("bitwarden_browser_accounts");
+    expect(site.html).toContain("b".repeat(8));
+    expect(site.html).toContain("bitwarden_browser_accounts");
     expect(site.html).toContain(`href="/downloads/${archive}.zip"`);
     expect(site.html).toContain(`href="/downloads/${archive}.receipt.json"`);
     expect(site.html).not.toContain("v0.1.0-development.zip");
@@ -314,7 +315,7 @@ test("staging publishes versioned receiver files and copies their exact build UR
   }
 });
 
-test("landing ships a usable favicon and a production client without development diagnostics", async () => {
+test("landing ships a usable favicon and a small client without development diagnostics", async () => {
   // Given: the default landing build and a fresh static output directory.
   const site = await buildSite("e".repeat(40));
   const directory = await mkdtemp(join(tmpdir(), "gbb-landing-quality-"));
@@ -335,10 +336,38 @@ test("landing ships a usable favicon and a production client without development
     expect(icon[6]).toBe(icon.readUInt32BE(38));
     expect(icon[7]).toBe(icon.readUInt32BE(42));
 
-    // And: minification also selects React's production implementation and keeps its byte budget.
+    // And: minification also selects no UI framework and keeps its byte budget.
     expect(site.script).not.toContain("Download the React DevTools");
     expect(site.script).not.toContain("react_stack_bottom_frame");
-    expect(Buffer.byteLength(site.script)).toBeLessThan(250000);
+    expect(Buffer.byteLength(site.script)).toBeLessThan(5000);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("critical fonts are discovered before styles and the displayed logo stays small", async () => {
+  // Given: the approved font families and original artwork remain part of the build.
+  const site = await buildSite("f".repeat(40));
+  const directory = await mkdtemp(join(tmpdir(), "gbb-landing-critical-"));
+  try {
+    // When: a fresh browser reads the head and the generated asset directory.
+    await writeSite(site, directory);
+    // Then: each critical font is preloaded with the same cross-origin mode as CSS font requests.
+    for (const font of PAGE_FONTS) {
+      const preload = `<link rel="preload" href="/fonts/${font.file}" as="font" type="font/woff2" crossorigin>`;
+      expect(site.html.includes(preload)).toBe(true);
+      expect(site.html.indexOf(preload)).toBeLessThan(site.html.indexOf("<style>"));
+    }
+    // And: the display variant keeps the full square while the original PNG remains unchanged.
+    expect(site.html.includes('href="/brand-256.webp"')).toBe(true);
+    const logo = await Bun.file(join(directory, "brand-256.webp")).arrayBuffer();
+    expect(logo.byteLength).toBeLessThan(30000);
+    expect(Buffer.from(logo).subarray(8, 12).toString()).toBe("WEBP");
+    expect(
+      new Bun.CryptoHasher("sha256")
+        .update(await Bun.file(join(directory, "brand.png")).arrayBuffer())
+        .digest("hex"),
+    ).toBe("54439f0ca38e052aab3e8e85280e1bdfe6c820e8a625897400d4d347bf39d017");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

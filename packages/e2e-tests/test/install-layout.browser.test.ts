@@ -59,6 +59,7 @@ beforeAll(async () => {
             if (path === "/") return new Response(Bun.file(join(directory, "index.html")));
             if (
               path === "/brand.png" ||
+              path === "/brand-256.webp" ||
               path === "/favicon.ico" ||
               path === "/install.js" ||
               /^\/fonts\/[a-z0-9.-]+\.woff2$/.test(path)
@@ -257,7 +258,7 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
       // When: Chrome lays out the full staging or default content at desktop or phone width.
       const hero = await evaluate(
         sessionId,
-        `(()=>{const hero=document.querySelector('.hero'),r=hero.getBoundingClientRect();return {bottom:r.bottom,brand:!!document.querySelector('.masthead image[href="/brand.png"]'),diagram:hero.querySelectorAll('image[href="/brand.png"]').length};})()`,
+        `(()=>{const hero=document.querySelector('.hero'),r=hero.getBoundingClientRect();return {bottom:r.bottom,brand:!!document.querySelector('.masthead image[href="/brand-256.webp"]'),diagram:hero.querySelectorAll('image[href="/brand-256.webp"]').length};})()`,
       );
       const heroShot = await snapshot(sessionId, `${scenario.name}-hero`, {
         format: "png",
@@ -362,6 +363,20 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
       expect(
         await evaluate(sessionId, `window.__copiedSetup === ${JSON.stringify(expected)}`),
       ).toBe(true);
+      // And: clipboard refusal has visible feedback and returns focus to the copyable text.
+      await evaluate(
+        sessionId,
+        "Object.assign(navigator.clipboard,{writeText:async()=>{throw new Error('denied')}});document.querySelector('#cli .copy button').click();true",
+      );
+      expect(
+        await evaluate(
+          sessionId,
+          "document.querySelector('#cli .copy button').textContent.includes('Copy failed')",
+        ),
+      ).toBe(true);
+      expect(
+        await evaluate(sessionId, "document.activeElement === document.querySelector('#cli pre')"),
+      ).toBe(true);
       await evaluate(sessionId, "document.querySelector('#grok-bot pre').focus();true");
       await browser!.call(
         "Input.dispatchKeyEvent",
@@ -438,7 +453,8 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
         q('#unlock-status').textContent='';q('#disconnect').hidden=false;q('#session').hidden=false;
         q('#binding').textContent='Bitwarden connected on this device';
         if(q('#vault-custody'))q('#vault-custody').hidden=true;
-        q('#requests').hidden=true;q('#approvals').hidden=true;
+        q('#requests').hidden=true;q('#approvals').hidden=false;
+        q('#notification-panel').hidden=false;q('#notification-button').textContent='Retry notification setup';q('#notification-status').textContent='Notification settings could not be reached. Try again.';
         const row=document.createElement('li');row.id='hosted-request-r.'+'v'.repeat(22);row.tabIndex=-1;
         const add=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;row.appendChild(node);return node;};
         add('h3','https://login.example.com');add('p','Requested fields: username, password, TOTP code');
@@ -457,7 +473,7 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
         sessionId,
         `(()=>{
         const q=s=>document.querySelector(s),rect=s=>{const r=q(s).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
-        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead image[href="/pair/brand.png"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),allow:rect('#hosted-fill-list button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list select'),formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
+        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead image[href="/pair/brand.png"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),notifications:rect('#notification-panel'),allow:rect('#hosted-fill-list button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list select'),accessSettingsOpen:q('#access-settings').open,formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
       })()`,
       );
       const name = `access-${scenario.width > 640 ? "desktop" : "mobile"}`;
@@ -471,11 +487,14 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
       expect(layout.brand).toBe(true);
       expect(layout.width).toBeLessThanOrEqual(scenario.width);
       expect(layout.formHidden && layout.disconnectVisible).toBe(true);
+      expect(layout.accessSettingsOpen).toBe(true);
       expect(layout.request.bottom).toBeLessThanOrEqual(layout.account.y);
       expect(layout.allow.height).toBeGreaterThanOrEqual(44);
       expect(layout.deny.height).toBeGreaterThanOrEqual(44);
       expect(layout.chooser.width).toBeLessThanOrEqual(layout.request.width);
+      expect(layout.notifications.y).toBeGreaterThanOrEqual(layout.invitation.bottom);
       if (scenario.width > 640) {
+        expect(Math.abs(layout.notifications.x - layout.invitation.x)).toBeLessThan(1);
         expect(layout.invitation.x).toBeGreaterThanOrEqual(layout.request.right);
         expect(Math.abs(layout.invitation.y - layout.request.y)).toBeLessThan(1);
       } else {

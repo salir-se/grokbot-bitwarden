@@ -278,6 +278,12 @@ On 2026-12-06 the owner reported successful real Docker Hub authentication throu
 
 ## Landing accessibility and production assets
 
-The approved landing design keeps small hero labels at a contrast ratio of at least 4.5:1 and gives the wordmark link an accessible name matching its visible Grok Bot / Bitwarden label. A same-origin favicon is explicitly declared and also served at /favicon.ico, including implicit browser requests. The minified client selects production React; development diagnostics must not ship.
+The approved landing design keeps small hero labels at a contrast ratio of at least 4.5:1 and gives the wordmark link an accessible name matching its visible Grok Bot / Bitwarden label. A same-origin favicon is explicitly declared and also served at /favicon.ico, including implicit browser requests. The browser receives only a small copy-control enhancement; React renders HTML at build time and no hydration runtime or development diagnostics ship.
 
 Release evidence includes clean-profile desktop and mobile Lighthouse runs against the public landing page, separate from credential-flow and physical-phone qualification. Browser extensions and retained user storage must not contaminate these reports. Scores and throttling conditions are recorded rather than inferred from a desktop viewport or one user's extension-enabled run.
+
+## Landing performance and access-page refinements
+
+The owner-selected target is 100 in all four Lighthouse categories across three consecutive fresh-profile runs for each desktop and mobile, preserving the existing Lighthouse 13.5.0 settings and mobile throttling. Fonts are preloaded with matching CORS mode; the landing displays a small full-square WebP derivative while retaining the original artwork and font bytes. Build-time HTML is the only prompt/source authority; browser copy controls read it directly, with visible clipboard-refusal feedback. [Measured rendering choice](../adr/0046-static-landing-with-small-browser-enhancements.md).
+
+The access page groups device controls in the right column: QR invitation first, Stay informed directly below. On phones the same secondary group follows the primary controls. Access settings open when a new local Bitwarden connection is established, while a later manual collapse survives repeated status updates. Masked account names retain two starting and two ending characters for names longer than four characters; shorter names use nonoverlapping, more restrictive fragments. Masked labels stay within the existing 80-character room limit and never restore hidden characters from previously masked labels.

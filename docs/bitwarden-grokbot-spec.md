@@ -620,9 +620,15 @@ On 2026-12-06 the owner reported successful real Docker Hub authentication throu
 
 ## Landing accessibility and production assets
 
-The approved landing design keeps small hero labels at a contrast ratio of at least 4.5:1 and gives the wordmark link an accessible name matching its visible Grok Bot / Bitwarden label. A same-origin favicon is explicitly declared and also served at /favicon.ico, including implicit browser requests. The minified client selects production React; development diagnostics must not ship.
+The approved landing design keeps small hero labels at a contrast ratio of at least 4.5:1 and gives the wordmark link an accessible name matching its visible Grok Bot / Bitwarden label. A same-origin favicon is explicitly declared and also served at /favicon.ico, including implicit browser requests. The browser receives only a small copy-control enhancement; React renders HTML at build time and no hydration runtime or development diagnostics ship.
 
 Release evidence includes clean-profile desktop and mobile Lighthouse runs against the public landing page, separate from credential-flow and physical-phone qualification. Browser extensions and retained user storage must not contaminate these reports. Scores and throttling conditions are recorded rather than inferred from a desktop viewport or one user's extension-enabled run.
+
+## Landing performance and access-page refinements
+
+The owner-selected target is 100 in all four Lighthouse categories across three consecutive fresh-profile runs for each desktop and mobile, preserving the existing Lighthouse 13.5.0 settings and mobile throttling. Fonts are preloaded with matching CORS mode; the landing displays a small full-square WebP derivative while retaining the original artwork and font bytes. Build-time HTML is the only prompt/source authority; browser copy controls read it directly, with visible clipboard-refusal feedback. [Measured rendering choice](adr/0046-static-landing-with-small-browser-enhancements.md).
+
+The access page groups device controls in the right column: QR invitation first, Stay informed directly below. On phones the same secondary group follows the primary controls. Access settings open when a new local Bitwarden connection is established, while a later manual collapse survives repeated status updates. Masked account names retain two starting and two ending characters for names longer than four characters; shorter names use nonoverlapping, more restrictive fragments. Masked labels stay within the existing 80-character room limit and never restore hidden characters from previously masked labels.
 
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
@@ -1674,8 +1680,20 @@ As a visitor, I can read the connection labels, address the brand link through s
 - **AC-53.1**: Given desktop and mobile widths, when the small hero labels render, then their foreground/background contrast is at least 4.5:1.
 - **AC-53.2**: Given the visible Grok Bot / Bitwarden wordmark, when Chrome exposes the link to assistive technology, then its accessible name matches that visible text.
 - **AC-53.3**: Given a fresh browser, when it follows the declared icon or requests /favicon.ico, then it receives a complete image rather than a 404 HTML fallback.
-- **AC-53.4**: Given the shipped minified client, when inspected and hydrated, then it uses production React without development diagnostics and retains functional copy controls.
+- **AC-53.4**: Given the shipped minified client, when inspected and hydrated, then it contains only the small copy enhancement without development diagnostics and retains functional copy controls.
 - **AC-53.5**: Given fresh profiles without extensions or retained page storage, when desktop and mobile Lighthouse audits run, then these four regressions are absent and the actual scores, configuration and source build are retained.
+
+## US-54: Load the landing page without avoidable browser work
+
+- **AC-54.1**: Given a fresh profile and unchanged desktop/mobile Lighthouse settings, when three consecutive audits of each profile run, then every category scores 100 and every report is retained.
+- **AC-54.2**: Given the approved typography/artwork, when the landing loads, then its three fonts are discovered before styles and a small full-square display logo is served while the original PNG/font bytes remain unchanged.
+- **AC-54.3**: Given build-specific setup text, when Copy is pressed, then the entire displayed prompt is copied exactly; clipboard refusal shows fixed feedback and focuses the preview, without shipping React hydration.
+
+## US-55: Keep connection preferences visible and device controls together
+
+- **AC-55.1**: Given desktop width, when Stay informed is visible, then it shares the QR card's column and follows it vertically; at phone width both follow primary approval/vault controls without overflow.
+- **AC-55.2**: Given a new local Bitwarden connection, when unlock succeeds, then When Grok Bot should ask opens; a subsequent manual collapse remains until another connection begins.
+- **AC-55.3**: Given kuro.name.alex@example.com, when its display label is generated, then it is ku***ex@example.com; short names remain more heavily masked without overlapping fragments, and every label stays within 80 characters.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 

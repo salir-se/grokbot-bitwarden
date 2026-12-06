@@ -165,11 +165,6 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
     target: "browser",
     minify: true,
     format: "esm",
-    define: {
-      "process.env.NODE_ENV": JSON.stringify("production"),
-      GBB_BUILD_SHA: JSON.stringify(revision),
-      GBB_SITE_STAGING: JSON.stringify(options.staging === true),
-    },
   });
   if (!built.success) throw new Error("install site bundle failed");
   const script = await built.outputs[0]!.text();
@@ -195,6 +190,7 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   <meta name="twitter:description" content="${description}">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Facts for answer engines">
   <script type="application/ld+json">${jsonForHtml(structuredData(options.staging, setupPrompt))}</script>
+  ${PAGE_FONTS.map((font) => `<link rel="preload" href="/fonts/${font.file}" as="font" type="font/woff2" crossorigin>`).join("\n  ")}
   <style>${pageFontCss("/fonts")}
 ${css}
 ${COFFEE_BUTTON_STYLE}</style>
@@ -225,6 +221,10 @@ export async function writeSite(
   for (const font of PAGE_FONTS) await writeFile(join(outDir, "fonts", font.file), font.bytes);
   await writeFile(join(outDir, "fonts", "NOTICE.txt"), PAGE_FONT_NOTICE);
   await writeFile(join(outDir, "brand.png"), Buffer.from(PAGE_BRAND_PNG, "base64"));
+  await writeFile(
+    join(outDir, "brand-256.webp"),
+    new Uint8Array(await Bun.file(join(rootDir, "assets/brand-256.webp")).arrayBuffer()),
+  );
   // ICO wraps our existing project PNG so implicit browser requests also receive a real icon.
   const icon = Buffer.from(ACCESS_ICON_192_BASE64, "base64");
   const favicon = Buffer.alloc(22 + icon.length);

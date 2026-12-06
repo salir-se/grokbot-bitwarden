@@ -220,10 +220,10 @@ describe("the unlock form view", () => {
     // Given: the controller finished and the room reported unlocked
     const status = {
       phase: "unlocked" as const,
-      message: "Bitwarden unlocked as jo***@example.com",
+      message: "Bitwarden unlocked as jo***ph@example.com",
       errorCode: null,
       secondFactor: null,
-      account: "jo***@example.com",
+      account: "jo***ph@example.com",
     };
 
     // When: the view is built for the unlocked, waiting and active room states
@@ -293,7 +293,7 @@ describe("the unlock form view", () => {
       message: null,
       errorCode: null,
       secondFactor: null,
-      account: "jo***@example.com",
+      account: "jo***ph@example.com",
     });
 
     // Then: nothing of the unlock area remains
@@ -423,8 +423,10 @@ describe("the unlock form wiring", () => {
     expect(h.element("unlock-password").value).toBe("");
 
     // And: the vault unlocked, the masked label went to the room, and the lock button shows
-    expect(h.element("unlock-status").textContent).toBe("Bitwarden unlocked as jo***@example.com");
-    expect(h.unlockedLabels).toEqual(["jo***@example.com"]);
+    expect(h.element("unlock-status").textContent).toBe(
+      "Bitwarden unlocked as jo***ph@example.com",
+    );
+    expect(h.unlockedLabels).toEqual(["jo***ph@example.com"]);
     expect(h.element("unlock-form").hidden).toBe(true);
     expect(h.element("disconnect").hidden).toBe(false);
     expect(h.element("unlock-button").disabled).toBe(false);

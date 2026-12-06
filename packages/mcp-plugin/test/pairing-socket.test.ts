@@ -63,6 +63,7 @@ function harness(
   }
   const elements = new Map(
     [
+      "access-settings",
       "binding",
       "connection",
       "handoff",
@@ -884,5 +885,25 @@ test("the private hosted port copies only a public browser fingerprint through t
   );
   // Then: only the bounded public fingerprint reaches the clipboard.
   expect(h.copied).toEqual(["a".repeat(64)]);
+  h.page.stop();
+});
+
+test("connecting expands access settings without undoing a later manual collapse", () => {
+  // Given: a connected page whose owner collapsed its access settings.
+  const h = harness();
+  h.socket().open();
+  const settings = h.element("access-settings");
+  settings.open = false;
+  // When: Bitwarden becomes locally unlocked.
+  h.page.notifyBitwardenUnlocked("ku***ex@example.com");
+  // Then: the policy choices are visible by default.
+  expect(settings.open).toBe(true);
+  // And: repeated status updates respect the owner's collapse until another connection begins.
+  settings.open = false;
+  h.page.notifyBitwardenUnlocked("ku***ex@example.com");
+  expect(settings.open).toBe(false);
+  h.page.notifyBitwardenLocked();
+  h.page.notifyBitwardenUnlocked("ku***ex@example.com");
+  expect(settings.open).toBe(true);
   h.page.stop();
 });

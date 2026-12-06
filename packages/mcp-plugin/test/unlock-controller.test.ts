@@ -735,7 +735,7 @@ describe("the page unlock controller", () => {
 
     // Then: the account is unlocked, shown masked, and every state passed through
     expect(status.phase).toBe("unlocked");
-    expect(status.account).toBe("jo***@example.com");
+    expect(status.account).toBe("jo***ph@example.com");
     expect(status.errorCode).toBeNull();
     const phases = new Set(seen.map((entry) => entry.phase));
     for (const phase of ["signing_in", "unlocking", "unlocked"] as const) {
@@ -1067,7 +1067,7 @@ describe("the page unlock controller", () => {
     }
 
     // And: the masked account is the only e-mail fragment ever exposed
-    expect(maskEmail(EMAIL)).toBe("jo***@example.com");
+    expect(maskEmail(EMAIL)).toBe("jo***ph@example.com");
     expect(maskEmail("j@single.invalid")).toBe("j***@single.invalid");
     expect(maskEmail("broken-address")).toBe("Bitwarden account");
   });
@@ -1094,4 +1094,20 @@ describe("the page unlock controller", () => {
     expect(status.errorCode).toBeNull();
     expect(status.message).toContain("not accepted");
   });
+});
+
+test("account labels reveal bounded nonoverlapping name fragments", () => {
+  // Given: account addresses with long, short and single-character names.
+  const cases = [
+    ["kuro.name.alex@example.com", "ku***ex@example.com"],
+    ["joseph@example.com", "jo***ph@example.com"],
+    ["john@example.com", "j***n@example.com"],
+    ["abc@example.com", "a***c@example.com"],
+    ["ab@example.com", "a***@example.com"],
+    ["a@example.com", "a***@example.com"],
+  ];
+  // When: each address becomes an owner-facing display label.
+  // Then: longer names retain both ends without revealing the middle or a whole short name.
+  for (const [email, label] of cases) expect(maskEmail(email!)).toBe(label!);
+  expect(maskEmail("name@" + "a".repeat(100) + ".com").length).toBeLessThanOrEqual(80);
 });

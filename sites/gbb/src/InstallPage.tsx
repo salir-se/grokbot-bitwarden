@@ -1,5 +1,3 @@
-import { useState } from "react";
-
 import { PAGE_BRAND } from "../../../packages/mcp-plugin/src/page-brand.ts";
 import { BUILD_LABEL } from "../../../packages/mcp-plugin/src/public-build.ts";
 import {
@@ -20,13 +18,7 @@ import {
   stagingGrokConnector,
 } from "./content.ts";
 
-declare const GBB_SITE_STAGING: boolean | undefined;
-declare const GBB_BUILD_SHA: string | undefined;
-const STAGING = typeof GBB_SITE_STAGING !== "undefined" && GBB_SITE_STAGING;
-
 function CopyBlock({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = useState(false);
-
   return (
     <div className="copy">
       <div className="copy-heading">
@@ -36,15 +28,11 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
       <pre tabIndex={0} role="region" aria-label={`${label} preview`}>
         <code>{text}</code>
       </pre>
-      <button
-        type="button"
-        onClick={() => {
-          void navigator.clipboard.writeText(text).then(() => {
-            setCopied(true);
-          });
-        }}
-      >
-        {copied ? "Copied" : label} <span aria-hidden="true">{copied ? "✓" : "→"}</span>
+      <button type="button">
+        <span data-copy-label aria-live="polite">
+          {label}
+        </span>{" "}
+        <span aria-hidden="true">→</span>
       </button>
     </div>
   );
@@ -53,7 +41,7 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
 function GrokMark() {
   return (
     <svg aria-hidden="true" focusable="false" viewBox={PAGE_BRAND.viewBox}>
-      <image href="/brand.png" width={PAGE_BRAND.width} height={PAGE_BRAND.height} />
+      <image href="/brand-256.webp" width={PAGE_BRAND.width} height={PAGE_BRAND.height} />
     </svg>
   );
 }
@@ -81,8 +69,8 @@ function VaultMark() {
 
 export function InstallPage({
   buildLabel = BUILD_LABEL,
-  staging = STAGING,
-  sourceSha = typeof GBB_BUILD_SHA === "string" ? GBB_BUILD_SHA : "",
+  staging = false,
+  sourceSha = "",
 }: { buildLabel?: string; staging?: boolean; sourceSha?: string } = {}) {
   const prompt = staging
     ? sourceSha
