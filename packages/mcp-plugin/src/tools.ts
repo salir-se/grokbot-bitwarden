@@ -727,7 +727,7 @@ function buildPairingGuide(
 
   if (hostedFillAvailable)
     steps.push(
-      "After confirming the six-digit code, immediately call bitwarden_browser_pair and enter its invitation in our installed Chrome receiver. That one code authorizes automatic key binding; no fingerprint comparison or extra owner approval is required. The enrollment window ends 120 seconds after code acceptance, and retries do not extend it. confirmation_required or a receiver reset/loss requires Disconnect and reconnect on the owner page for a fresh code. Use bitwarden_browser_fields for temporary field handles and bitwarden_browser_fill for fresh owner-approved encrypted login, password or TOTP input. Legacy approval decisions alone do not release credentials. Never read or repeat filled values into chat; filled does not mean signed in.",
+      "After confirming the six-digit code, immediately call bitwarden_browser_pair and enter its invitation in our installed Chrome receiver. That one code authorizes automatic key binding; no fingerprint comparison or extra owner approval is required. The enrollment window ends 120 seconds after code acceptance, and retries do not extend it. confirmation_required or a receiver reset/loss requires Disconnect and reconnect on the owner page for a fresh code. Use bitwarden_browser_fields for temporary field handles, bitwarden_browser_accounts to choose between several saved logins, and bitwarden_browser_fill for owner-approved encrypted login, password or TOTP input. Each fill needs fresh owner approval unless the owner explicitly enabled a hosted fill allowance on the access page. Legacy approval decisions alone do not release credentials. Never read or repeat filled values into chat; filled does not mean signed in.",
     );
   const payload = {
     track: MCP_PLUGIN_TRACK,
@@ -740,7 +740,7 @@ function buildPairingGuide(
     controlMode: "anonymous_session_secret",
     passkeyAvailable: false,
     availabilityNotice: hostedFillAvailable
-      ? "Trusted Chrome receiver fill is available after owner and browser pairing. Use bitwarden_browser_pair, bitwarden_browser_fields and bitwarden_browser_fill. Each actual fill needs fresh local owner approval. Native protected-host autofill and passkeys remain unavailable."
+      ? "Trusted Chrome receiver fill is available after owner and browser pairing. Use bitwarden_browser_pair, bitwarden_browser_accounts, bitwarden_browser_fields and bitwarden_browser_fill. Each actual fill needs fresh owner approval unless the owner explicitly enabled a hosted fill allowance. Native protected-host autofill and passkeys remain unavailable."
       : "Native autofill is unavailable in this step. The owner unlocks Bitwarden on the access page itself; the link only opens that page, and opening it does not finish pairing.",
     clientType,
     preferredDevice: "mobile browser outside Grok Bot",

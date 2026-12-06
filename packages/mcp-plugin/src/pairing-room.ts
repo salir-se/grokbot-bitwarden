@@ -939,7 +939,8 @@ export class PairingRoom {
                 this.#now() >= record.expiresAt
               )
                 return;
-              record.state = decision === "approve" ? "approved" : "denied";
+              record.state =
+                decision === "approve" ? "approved" : decision === "denied" ? "denied" : "expired";
               await this.#save();
               const sessionId = Object.keys(this.#state.sessions).find(
                 (id) => this.#state.sessions[id] === session,

@@ -58,6 +58,7 @@ async function fixture() {
   let beforeCreate: (() => Promise<void>) | undefined;
   let beforePut: (() => Promise<void>) | undefined;
   const records = new Map<string, any>();
+  const decisions: Array<{ id: string; decision: string }> = [];
   const sockets: Socket[] = [];
   const owner = new Socket();
   sockets.push(owner);
@@ -100,7 +101,9 @@ async function fixture() {
       if (beforeCreate) await beforeCreate();
       return { id: "r." + String(requests).padStart(22, "a"), expires_at_ms: now + 180_000 };
     },
-    async decideRequest() {},
+    async decideRequest(_connection, id, decision) {
+      decisions.push({ id, decision });
+    },
   };
   let hub = new HostedDeliveryHub(runtime, hooks, () => now);
   const recipient = await createRecipientKey();
@@ -240,6 +243,7 @@ async function fixture() {
       allowance = value;
     },
     requestCount: () => requests,
+    decisions,
     lock: () => {
       unlocked = false;
     },
@@ -1495,4 +1499,26 @@ test("many lock and unlock cycles never stop the page from opening a fresh sourc
   expect(stored.source.value.generation).toBe(fresh);
   expect(stored.retiredSources).toHaveLength(128);
   expect(stored.retiredSources.at(-1)).toBe(retired.at(-1));
+});
+
+test("an operation the hub ends without an owner decision withdraws its owner request", async () => {
+  // Given: one undecided request and one the owner denies.
+  const f = await fixture();
+  const p = await f.pending();
+  const denied = f.command();
+  expect((await f.hub.fill(denied)).state).toBe("pending");
+  await f.ownerCommand({ kind: "fill.deny", operation_id: denied.idempotency_key });
+
+  // When: the first request's intent expires on the hub before the owner decides.
+  f.advance(180_001);
+  expect((await f.hub.fill(p.command)).state).toBe("expired");
+  await Promise.resolve();
+
+  // Then: the expired one is withdrawn from the owner's pending list, the denial stays a denial.
+  const expiredId = p.outcome.request_id;
+  expect(f.decisions.filter((entry) => entry.id === expiredId)).toEqual([
+    { id: expiredId, decision: "expired" },
+  ]);
+  expect(f.decisions.filter((entry) => entry.decision === "expired")).toHaveLength(1);
+  expect(f.decisions.some((entry) => entry.decision === "denied")).toBe(true);
 });

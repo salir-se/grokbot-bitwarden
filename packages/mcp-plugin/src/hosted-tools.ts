@@ -96,7 +96,7 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     name: "bitwarden_browser_fill",
     title: "Request approved browser input",
     description:
-      "First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. Poll with the SAME idempotency_key. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Manual mode requires fresh owner consent. An allowance explicitly enabled for hosted fills can advance matching requests automatically while the owner source remains unlocked. Automatic requests are read-only activity; ambiguity returns needs_account. Use browser_accounts to choose a temporary account_handle and keep it unchanged on retries.",
+      "First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. Poll with the SAME idempotency_key. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Manual mode requires fresh owner consent. An allowance explicitly enabled for hosted fills can advance matching requests automatically while the owner source remains unlocked. Automatic requests are read-only activity; ambiguity returns needs_account. needs_account is final for its key: call browser_accounts, choose a temporary account_handle and send a NEW idempotency_key with it, then keep both unchanged on retries. Reusing a key with different arguments returns conflict.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -187,8 +187,8 @@ function reply(data: unknown, isError = false): McpToolCallResult {
     content: [{ type: "text", text: JSON.stringify(data) }],
   };
 }
-function failure(code: string) {
-  return reply({ ok: false, error: { code, isSafeToRetry: false } }, true);
+function failure(code: string, isSafeToRetry = false) {
+  return reply({ ok: false, error: { code, isSafeToRetry } }, true);
 }
 function exact(value: Record<string, unknown>, required: string[], optional: string[] = []) {
   return (
@@ -308,6 +308,8 @@ export async function executeHostedTool(
       return reply({ state: raw.state, fingerprint: raw.fingerprint });
     throw Error();
   } catch {
-    return failure("HOSTED_RESPONSE_REFUSED");
+    // The hub's answer was missing or malformed. Every hosted tool is read-only or idempotent
+    // by its key, so the same call can be repeated without a second effect.
+    return failure("HOSTED_RESPONSE_REFUSED", true);
   }
 }
