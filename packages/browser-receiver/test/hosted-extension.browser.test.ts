@@ -43,7 +43,7 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
           { expression: "chrome.runtime.getManifest().name", returnByValue: true },
           session.sessionId,
         );
-        if (manifest.result.value === "Grokbot Bitwarden Receiver") {
+        if (manifest.result.value === "Grok Bot Bitwarden Receiver") {
           worker = target;
           workerSession = session;
           break;
@@ -84,7 +84,8 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
         const result = await call(
           "Runtime.evaluate",
           {
-            expression: "Boolean(document.getElementById('enrollment-offer')?.value)",
+            expression:
+              "Boolean(document.getElementById('enrollment-offer')?.value) && document.querySelector('.brand img')?.complete && document.querySelector('.brand img')?.naturalWidth === 512",
             returnByValue: true,
           },
           popupSession.sessionId,

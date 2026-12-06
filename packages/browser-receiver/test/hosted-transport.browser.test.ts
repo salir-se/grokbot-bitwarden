@@ -124,7 +124,7 @@ test("the actual hosted artifact pairs on both sides and receives only encrypted
           { expression: "chrome.runtime.getManifest().name", returnByValue: true },
           attached.sessionId,
         );
-        if (manifest.result?.value === "Grokbot Bitwarden Receiver")
+        if (manifest.result?.value === "Grok Bot Bitwarden Receiver")
           return { ...target, sessionId: attached.sessionId };
         await browser!.call("Target.detachFromTarget", { sessionId: attached.sessionId });
       }

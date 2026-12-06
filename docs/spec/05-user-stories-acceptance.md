@@ -630,6 +630,9 @@ As the owner and agent, we can compare the installed build with the intended sta
 
 - **AC-52.1**: Given a published build, when downloading and opening the popup, then archive filename, receipt, setup prompt and installed version identify the same numeric version and source commit; stable aliases contain identical bytes and an unpacked update requires explicit reload.
 
+- **AC-52.2**: Given the unpacked hosted extension, when Chrome displays its manager, toolbar or popup, then it uses the approved square logo and canonical receiver name; the PNG hash is covered by the artifact receipt, and the popup loads it without additional permissions.
+- **AC-52.3**: Given an idle or restarted worker, when its own popup requests setup data, then it wakes and returns a fresh public identity after worker loss; connected transport keeps its existing 20-second ping rather than keeping disconnected workers permanently active.
+
 ## US-53: Read and navigate the landing page accessibly
 
 As a visitor, I can read the connection labels, address the brand link through speech or assistive technology, and load a small production client without missing browser assets.

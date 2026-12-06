@@ -321,7 +321,7 @@ test.skipIf(!enabled)(
             const ours = await evaluate(
               agent!,
               attached.sessionId,
-              "chrome.runtime.getManifest().name === 'Grokbot Bitwarden Receiver'",
+              "chrome.runtime.getManifest().name === 'Grok Bot Bitwarden Receiver'",
             );
             await agent!.call("Target.detachFromTarget", { sessionId: attached.sessionId });
             if (ours) return entry;

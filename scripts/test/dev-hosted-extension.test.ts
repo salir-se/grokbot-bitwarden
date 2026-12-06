@@ -20,7 +20,7 @@ test("hot rebuild reuses one owned browser, mounted extension and target while r
       await mkdir(directory, { recursive: true });
       await writeFile(
         join(directory, "manifest.json"),
-        JSON.stringify({ name: "Grokbot Bitwarden Receiver", version: `0.1.${builds}` }),
+        JSON.stringify({ name: "Grok Bot Bitwarden Receiver", version: `0.1.${builds}` }),
       );
     },
     runner: async (directory) => {
@@ -48,7 +48,7 @@ test("hot rebuild reuses one owned browser, mounted extension and target while r
           if (method === "Target.attachToTarget") return { sessionId: args.targetId };
           if (method === "Runtime.evaluate" && args.expression.includes("getManifest"))
             return {
-              result: { value: { name: "Grokbot Bitwarden Receiver", version: `0.1.${builds}` } },
+              result: { value: { name: "Grok Bot Bitwarden Receiver", version: `0.1.${builds}` } },
             };
           if (method === "Runtime.evaluate" && args.expression.includes("reload")) {
             worker++;

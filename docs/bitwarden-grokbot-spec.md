@@ -632,6 +632,8 @@ The access page groups device controls in the right column: QR invitation first,
 
 The fixed English install page may use smaller pinned font derivatives at its existing CSS weights, while retaining original licensed assets and source/output provenance. Access-page typography remains unchanged. Critical landing fonts have a 90 KB total byte budget and must preserve the reviewed desktop/mobile appearance.
 
+The unpacked hosted receiver must be recognizable in Chrome with the approved Grok Bot artwork and canonical Grok Bot Bitwarden Receiver name across extension manager, toolbar and popup. Its branded PNG is included in artifact integrity receipts without adding permissions. Normal unpaired/disconnected worker idling is supported; connected transport uses its existing 20-second heartbeat, and worker loss requires fresh pairing instead of persisting secret keys.
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -1674,6 +1676,9 @@ As Grok Bot, I can ask which eligible accounts exist for one website and request
 As the owner and agent, we can compare the installed build with the intended staging download.
 
 - **AC-52.1**: Given a published build, when downloading and opening the popup, then archive filename, receipt, setup prompt and installed version identify the same numeric version and source commit; stable aliases contain identical bytes and an unpacked update requires explicit reload.
+
+- **AC-52.2**: Given the unpacked hosted extension, when Chrome displays its manager, toolbar or popup, then it uses the approved square logo and canonical receiver name; the PNG hash is covered by the artifact receipt, and the popup loads it without additional permissions.
+- **AC-52.3**: Given an idle or restarted worker, when its own popup requests setup data, then it wakes and returns a fresh public identity after worker loss; connected transport keeps its existing 20-second ping rather than keeping disconnected workers permanently active.
 
 ## US-53: Read and navigate the landing page accessibly
 

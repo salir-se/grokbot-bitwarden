@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
 
+import { PAGE_BRAND } from "../../mcp-plugin/src/page-brand.ts";
 import { buildHostedReceiver } from "../build-hosted.ts";
 import receiverManifest from "../package.json";
 
@@ -29,6 +30,17 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     ).rejects.toThrow("INVALID_RECEIVER_SOURCE");
     expect(manifest.background).toEqual({ service_worker: "background.js", type: "module" });
     expect(manifest.action.default_popup).toBe("popup.html");
+    expect(manifest.name).toBe("Grok Bot Bitwarden Receiver");
+    expect(manifest.icons).toEqual({
+      16: "icon.png",
+      32: "icon.png",
+      48: "icon.png",
+      128: "icon.png",
+    });
+    expect(manifest.action.default_icon).toBe("icon.png");
+    expect(
+      hashBytes(new Uint8Array(await Bun.file(join(directory, "icon.png")).arrayBuffer())),
+    ).toBe(PAGE_BRAND.sourceSha256);
     expect(manifest.permissions).toEqual(["tabs", "webNavigation"]);
     expect(manifest.host_permissions).toEqual(["https://*/*"]);
     expect(manifest.minimum_chrome_version).toBe("116");
@@ -48,6 +60,7 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
       "THIRD_PARTY_NOTICES.txt",
       "background.js",
       "content.js",
+      "icon.png",
       "manifest.json",
       "popup.css",
       "popup.html",
@@ -68,6 +81,7 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     }
     expect(receipt.artifact_sha256).toBe(hashBytes(metadataBytes(receipt.resources)));
     const popup = await Bun.file(join(directory, "popup.html")).text();
+    expect(popup).toContain('src="icon.png"');
     expect(popup).toContain('id="enrollment-offer"');
     expect(popup).toContain('id="installed-build"');
     expect(popup).toContain("Installed build");

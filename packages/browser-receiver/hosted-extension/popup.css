@@ -20,6 +20,19 @@ main {
 header {
   padding-bottom: 22px;
 }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.brand img {
+  display: block;
+  border-radius: 22%;
+}
+.brand .eyebrow {
+  margin: 0;
+}
 .eyebrow,
 .step {
   margin: 0 0 8px;

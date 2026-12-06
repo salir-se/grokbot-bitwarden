@@ -68,7 +68,7 @@ async function findWorker(
           },
           sessionId,
         );
-        if (result.result?.value?.name === "Grokbot Bitwarden Receiver")
+        if (result.result?.value?.name === "Grok Bot Bitwarden Receiver")
           return {
             targetId: target.targetId,
             url: target.url,

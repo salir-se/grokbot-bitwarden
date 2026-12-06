@@ -3,14 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Bitwarden receiver</title>
+    <title>Grok Bot Bitwarden Receiver</title>
+    <link rel="icon" type="image/png" href="icon.png" />
     <link rel="stylesheet" href="popup.css" />
     <script type="module" src="popup.js"></script>
   </head>
   <body>
     <main>
       <header>
-        <p class="eyebrow">Grok Bot · Bitwarden</p>
+        <div class="brand">
+          <img src="icon.png" width="32" height="32" alt="" />
+          <p class="eyebrow">Grok Bot · Bitwarden</p>
+        </div>
         <h1>Your browser receiver</h1>
         <p class="hint">Installed build <output id="installed-build"></output></p>
         <p class="intro">

@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
 
+import { PAGE_BRAND_PNG } from "../mcp-plugin/src/page-brand.ts";
 import packageManifest from "./package.json";
 
 /** Preserve the complete permissive notices for the bundled cryptography and suffix dependencies. */
@@ -114,9 +115,11 @@ export async function buildHostedReceiver(
       await readFile(join(import.meta.dir, "hosted-extension", name)),
     );
   }
+  await writeFile(join(outdir, "icon.png"), Buffer.from(PAGE_BRAND_PNG, "base64"));
   const manifest = {
     manifest_version: 3,
-    name: "Grokbot Bitwarden Receiver",
+    name: "Grok Bot Bitwarden Receiver",
+    icons: { 16: "icon.png", 32: "icon.png", 48: "icon.png", 128: "icon.png" },
     version,
     version_name: versionName,
     description:
@@ -128,7 +131,11 @@ export async function buildHostedReceiver(
       { matches: ["https://*/*"], js: ["content.js"], all_frames: true, run_at: "document_idle" },
     ],
     background: { service_worker: "background.js", type: "module" },
-    action: { default_popup: "popup.html", default_title: "Bitwarden receiver" },
+    action: {
+      default_popup: "popup.html",
+      default_title: "Grok Bot Bitwarden Receiver",
+      default_icon: "icon.png",
+    },
     content_security_policy: {
       extension_pages: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ${serviceOrigin} ${socketOrigin}; object-src 'none'; base-uri 'none'`,
     },
@@ -145,6 +152,7 @@ export async function buildHostedReceiver(
     "THIRD_PARTY_NOTICES.txt",
     "background.js",
     "content.js",
+    "icon.png",
     "manifest.json",
     "popup.css",
     "popup.html",
