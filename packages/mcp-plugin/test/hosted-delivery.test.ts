@@ -1522,3 +1522,38 @@ test("an operation the hub ends without an owner decision withdraws its owner re
   expect(f.decisions.filter((entry) => entry.decision === "expired")).toHaveLength(1);
   expect(f.decisions.some((entry) => entry.decision === "denied")).toBe(true);
 });
+
+test("a receiver that never acknowledges its key is released when the code window closes", async () => {
+  // Given: the receiver used the one-code invitation but has not acknowledged its own key.
+  const f = await fixture();
+  await f.pair();
+  expect((await f.hub.pair(C)).state).toBe("waiting_confirmation");
+
+  // When: the code's 120-second enrollment window closes without that acknowledgement.
+  f.advance(120_001);
+  const after = await f.hub.pair(C);
+  await f.hub.receiverMessage(f.receiver, {
+    channel: HOSTED_CHANNEL,
+    kind: "receiver.confirm",
+    accountRevision: 0,
+    fingerprint: f.fingerprint,
+  });
+
+  // Then: the agent is told a fresh code is needed, and a late acknowledgement pairs nothing.
+  expect(after).toEqual({ state: "confirmation_required" });
+  expect(f.receiver.readyState).toBe(3);
+  expect(f.last("revoke")).toBeDefined();
+  expect((await f.hub.pair(C)).state).toBe("confirmation_required");
+});
+
+test("a receiver that acknowledges in time stays paired after the code window closes", async () => {
+  // Given: a receiver that acknowledged its key inside the enrollment window.
+  const f = await fixture();
+  await f.paired();
+
+  // When: the window closes long afterwards.
+  f.advance(10 * 60_000);
+
+  // Then: pairing is unaffected.
+  expect((await f.hub.pair(C)).state).toBe("paired");
+});
