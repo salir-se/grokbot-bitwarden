@@ -1,0 +1,149 @@
+import { expect, test } from "bun:test";
+
+import type { HostedDeliveryPort } from "@salir/gbb-common/browser";
+
+import { executeHostedTool } from "../src/hosted-tools.ts";
+
+const connection = "c.abcdefghijklmnopqrstuv";
+const port: HostedDeliveryPort = {
+  async pair() {
+    return {
+      state: "waiting_browser",
+      invitation: "e.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuv",
+      expires_at_ms: 120_000,
+    };
+  },
+  async fields() {
+    return { state: "unavailable" };
+  },
+  async fill(command) {
+    return {
+      operation_id: command.idempotency_key,
+      request_id: "r.abcdefghijklmnopqrstuv",
+      state: "pending",
+      fields_filled: [],
+    };
+  },
+};
+test("hosted tools expose request metadata without claiming native authentication", async () => {
+  // Given: the staging connection's bounded hosted request port.
+  const operation = crypto.randomUUID();
+  // When: an agent requests a paired browser and a password fill.
+  const paired = await executeHostedTool("bitwarden_browser_pair", { connection }, port);
+  const fill = await executeHostedTool(
+    "bitwarden_browser_fill",
+    { connection, website: "https://example.com", mode: "password", idempotency_key: operation },
+    port,
+  );
+  // Then: replies contain invitations or fixed state/roles, never credential values.
+  expect(paired.structuredContent).toEqual({
+    state: "waiting_browser",
+    invitation: "e.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuv",
+    expires_at_ms: 120_000,
+  });
+  expect(fill.structuredContent).toEqual({
+    operation_id: operation,
+    request_id: "r.abcdefghijklmnopqrstuv",
+    state: "pending",
+    fields_filled: [],
+  });
+});
+test("an expired enrollment authority gives the agent a clear fresh-code result", async () => {
+  // Given: the accepted code's one-use browser enrollment window has ended.
+  const expired: HostedDeliveryPort = {
+    ...port,
+    async pair() {
+      return { state: "confirmation_required" };
+    },
+  };
+
+  // When: Grok asks to attach another receiver.
+  const result = await executeHostedTool("bitwarden_browser_pair", { connection }, expired);
+
+  // Then: the reply requests a fresh ceremony without inventing another invitation.
+  expect(result.isError).not.toBe(true);
+  expect(result.structuredContent).toEqual({ state: "confirmation_required" });
+});
+
+test("invalid inputs, missing deployment support and tainted replies fail without reflection", async () => {
+  // Given: unsupported activation and a port that tries to return a plaintext value.
+  const tainted = {
+    ...port,
+    async fields() {
+      return { state: "ready", password: "private-canary", candidates: [] } as any;
+    },
+  };
+  // When: a caller widens input or an adapter widens output.
+  const replies = await Promise.all([
+    executeHostedTool("bitwarden_browser_pair", { connection, password: "private-canary" }, port),
+    executeHostedTool("bitwarden_browser_pair", { connection }, null),
+    executeHostedTool(
+      "bitwarden_browser_fields",
+      { connection, website: "https://example.com" },
+      tainted,
+    ),
+  ]);
+  // Then: the only diagnostics are fixed codes, with no supplied values.
+  expect(replies.every((reply) => reply.isError === true)).toBe(true);
+  expect(JSON.stringify(replies).includes("private-canary")).toBe(false);
+});
+
+test("account tool exposes only bounded choices and fill accepts an immutable opaque account", async () => {
+  // Given: a source returning one safe account and a fill port that records only opaque metadata.
+  const account = crypto.randomUUID();
+  let selected: string | undefined;
+  const accounts: HostedDeliveryPort = {
+    ...port,
+    async accounts() {
+      return {
+        state: "ready",
+        count: 1,
+        accounts: [{ account_handle: account, label: "Work", fields_available: ["password"] }],
+        expires_at_ms: 180_000,
+      };
+    },
+    async fill(command) {
+      selected = command.account_handle;
+      return port.fill(command);
+    },
+  };
+  // When: Grok lists account choices and selects one for an operation.
+  const result = await executeHostedTool(
+    "bitwarden_browser_accounts",
+    { connection, website: "https://example.com" },
+    accounts,
+  );
+  expect(result.structuredContent).toMatchObject({ state: "ready", count: 1 });
+  await executeHostedTool(
+    "bitwarden_browser_fill",
+    {
+      connection,
+      website: "https://example.com",
+      mode: "password",
+      idempotency_key: crypto.randomUUID(),
+      account_handle: account,
+    },
+    accounts,
+  );
+  // Then: only the opaque handle enters fill, and extra fields in account replies fail without reflection.
+  expect(selected).toBe(account);
+  const tainted: HostedDeliveryPort = {
+    ...accounts,
+    async accounts() {
+      return {
+        state: "ready",
+        count: 0,
+        accounts: [],
+        expires_at_ms: 1,
+        password: "PRIVATE_CANARY",
+      } as any;
+    },
+  };
+  const refused = await executeHostedTool(
+    "bitwarden_browser_accounts",
+    { connection, website: "https://example.com" },
+    tainted,
+  );
+  expect(refused.isError).toBe(true);
+  expect(JSON.stringify(refused)).not.toContain("PRIVATE_CANARY");
+});

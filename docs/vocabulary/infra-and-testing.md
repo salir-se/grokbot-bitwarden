@@ -15,3 +15,16 @@
 | **Outcome Test (`*.outcome.test.ts`)** | Mandatory test per feature that drives the real entrypoint and asserts the user-visible side effect with release flags ON. A skip/fallback/guard test never counts as an outcome test. | Unit test or skip/refusal test | [`testing-strategy.md`](../architecture/testing-strategy.md) |
 | **Expand → Migrate → Contract** | Three-phase schema and config migration discipline ensuring `Old app (N-1) + Expanded DB` rollback always works without rolling back the database. | In-place rename/drop migration (forbidden) | [`database-migrations.md`](../architecture/database-migrations.md) |
 | **npm trusted publisher** | GitHub Actions OIDC grant for `salir-se/grokbot-bitwarden` and workflow `npm-release.yml`, used to publish the public Track 2 tarball `@salir/grokbot-bitwarden`. The job environment is empty. | A stored `NPM_TOKEN`, the draft `0.1.0-rc.N` candidate workflow, or Worker publication | [`npm-trusted-publishing.md`](../architecture/npm-trusted-publishing.md) |
+
+## Hosted delivery evidence levels
+
+| Term | Canonical meaning | Does not establish |
+| --- | --- | --- |
+| **Shared-copy Chrome regression** | Actual app/controller/KDF assets and two Chrome tabs with loopback WebSockets; stand-in room and vault responses prove the named UI/custody behavior. | Real server aggregation, physical-phone behavior or QR admission |
+| **Isolated hosted component test** | One independently runnable protocol, install, discovery, owner-consent, receiver or lifecycle suite with named injected ports/fixtures. | A composed real-vault or deployed journey |
+| **Actor Docker qualification** | `bun run test:docker-vault`: real disposable Vaultwarden and Docker Chrome input with private test orchestration. | Live hosted transport, production Grok identity or a physical approval ceremony |
+| **Hosted Docker network qualification** | `bun scripts/docker-vault-journey.ts --hosted`: actual owner page, local Worker/DO and receiver channel composed with a real disposable vault. | Deployed staging, Bitwarden Cloud or public website compatibility |
+| **Deployed staging evidence** | Effects observed at an identified deployed source/build/extension revision. | An unexecuted device/Grok journey or production acceptance |
+| **Physical phone/Grok evidence** | Actual installation, permission, notification receipt/opening and owner decisions on the named devices and browser runtime. | Synthetic push dispatch, provider HTTP acceptance or desktop mobile-viewport rendering |
+
+Use the [independent test matrix](../architecture/testing-strategy.md#hosted-delivery-tests-run-the-smallest-relevant-slice-first) to choose the smallest failing seam. External website backends and upstream vault routes may be adapted in fixtures; label them explicitly. A skipped opt-in test provides no execution evidence. Download hashes identify bytes and are not signed artifact attestation.

@@ -1,0 +1,51 @@
+{
+  "opening": {
+    "product_identification": "",
+    "future_outcome": "",
+    "preview": "",
+    "entry_bridge": ""
+  },
+  "navigation": [],
+  "optional_branches": [],
+  "milestones": [],
+  "milestone_exception": null,
+  "completion": {
+    "scene_id": "",
+    "proof": "",
+    "evidence_ids": [],
+    "next_use": ""
+  },
+  "series": {
+    "index": null,
+    "prerequisites": []
+  },
+  "review_policy": {
+    "strategy": "individual",
+    "publication": "not_automatic_per_video_revision",
+    "scenario_reviewer": "",
+    "independence": ""
+  },
+  "voice_plan": {
+    "draft": "local if available",
+    "final": "",
+    "pronunciation_guide": "",
+    "retime_on_voice_change": true
+  },
+  "music_plan": {
+    "mode": null,
+    "rationale": "",
+    "discovery": "",
+    "track": null,
+    "reuse_exception": null,
+    "vocal_exception": null,
+    "series_style_reference": "",
+    "series_style_match": null,
+    "style_exception": null,
+    "speech_priority": true,
+    "ducking": "",
+    "fades": "",
+    "loops": "",
+    "silence": "",
+    "retime_on_voice_or_edit_change": true
+  }
+}

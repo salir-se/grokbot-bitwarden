@@ -1,0 +1,25 @@
+{
+  "video_id": "synthetic-001",
+  "feature": "quiet_hours",
+  "story_angle": "human boundary",
+  "narrative_pattern": "slice_of_life",
+  "emotional_arc": "confidence",
+  "opening_type": "recognition",
+  "climax_type": "none; quiet contrast",
+  "ending_type": "practice",
+  "techniques": [
+    "contrast",
+    "practice_handoff",
+    "quotable_insight",
+    "recognition",
+    "visual_attention_trigger",
+    "worked_example"
+  ],
+  "tone": "warm and clear",
+  "pace": "variable",
+  "dominant_metaphor": null,
+  "brand_associations": [
+    "control",
+    "trust"
+  ]
+}

@@ -135,9 +135,13 @@ interface WorkerScope {
  * Worker-scope bootstrap: listens for requests and answers them. Guarded so importing
  * the module in Bun tests (where no worker messages ever arrive) stays harmless.
  */
-function listen(scope: WorkerScope): void {
+export function listenForKdfRequests(scope: WorkerScope): void {
   scope.addEventListener("message", (event) => {
     void (async () => {
+      const password =
+        isMessage(event.data) && event.data.password instanceof Uint8Array
+          ? event.data.password
+          : null;
       let reply: KdfReply;
       try {
         reply = await handleKdfRequest(event.data);
@@ -145,11 +149,17 @@ function listen(scope: WorkerScope): void {
         // handleKdfRequest catches everything itself; this guard keeps foreign
         // exceptions from crashing the worker without carrying any detail.
         reply = { id: 0, ok: false, code: "KDF_FAILED" };
+      } finally {
+        wipeBytes(password);
       }
       if (reply.ok) {
-        // The key buffer moves to the page; the worker drops its copy at once.
-        scope.postMessage(reply, [reply.masterKey.buffer]);
-        wipeBytes(reply.masterKey);
+        try {
+          // A successful transfer detaches this view; only the page can wipe the key now.
+          scope.postMessage(reply, [reply.masterKey.buffer]);
+        } catch {
+          if (reply.masterKey.buffer.byteLength > 0) wipeBytes(reply.masterKey);
+          scope.postMessage({ id: reply.id, ok: false, code: "KDF_FAILED" });
+        }
       } else {
         scope.postMessage(reply);
       }
@@ -169,5 +179,5 @@ if (
   typeof candidate.postMessage === "function" &&
   typeof candidate.document === "undefined"
 ) {
-  listen(candidate as WorkerScope);
+  listenForKdfRequests(candidate as WorkerScope);
 }

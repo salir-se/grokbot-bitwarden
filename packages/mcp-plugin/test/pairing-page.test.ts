@@ -11,6 +11,141 @@ import {
 } from "../src/pairing-page.ts";
 
 describe("anonymous access page", () => {
+  test("carries the approved connection identity from the cobalt shell into the first task", async () => {
+    // Given: the owner selected the connection design for the live access workspace.
+    const body = await accessPage().text();
+    const matches: string[] = [];
+    const selectors = [
+      ".blue-shell .masthead .paired-brand .grok-mark svg",
+      ".blue-shell .masthead .paired-brand .vault-mark svg",
+      ".blue-shell .masthead #connection",
+      "#hosted-owner .request-heading .grok-mark svg",
+      "#hosted-owner .request-heading #hosted-owner-heading",
+    ];
+    const rewriter = new HTMLRewriter();
+    for (const selector of selectors)
+      rewriter.on(selector, {
+        element() {
+          matches.push(selector);
+        },
+      });
+
+    // When: the actual served markup is inspected rather than the design study.
+    await rewriter.transform(new Response(body)).text();
+
+    // Then: the paired marks and live connection status share the branded shell,
+    // and pending fills remain before the vault controls and secondary invitation.
+    expect(matches).toEqual(selectors);
+    expect(body).toContain("Grok Bot Bitwarden");
+    expect(body).not.toContain("Grokbot Bitwarden");
+    expect(body).toContain("Your access, in your hands.");
+    expect(body).toContain("Allow this fill?");
+    expect(body.indexOf('id="hosted-owner"')).toBeLessThan(body.indexOf('id="unlock"'));
+    expect(body.indexOf('id="unlock"')).toBeLessThan(body.indexOf('id="handoff-panel"'));
+    expect(ACCESS_PAGE_STYLE).toContain(".blue-shell :focus-visible { outline-color: #fff; }");
+  });
+
+  test("serves the supplied brand as a same-origin image under the existing security policy", async () => {
+    // Given: the paired marks use the approved image without allowing external images.
+    const body = await accessPage().text();
+    const image = pairingAsset("/pair/brand.png");
+
+    // When: the browser loads the local image referenced by the decorative SVG.
+    const bytes = new Uint8Array(await image!.arrayBuffer());
+
+    // Then: the asset is a PNG and keeps the page's closed image policy and cache discipline.
+    expect(body).toContain('href="/pair/brand.png"');
+    expect(body).not.toContain('href="data:image');
+    expect([...bytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect(image!.headers.get("content-type")).toBe("image/png");
+    expect(image!.headers.get("cache-control")).toBe("no-store");
+    expect(image!.headers.get("content-security-policy")).toBe(
+      ACCESS_PAGE_HEADERS["content-security-policy"] ?? null,
+    );
+  });
+
+  test("explains manual fill consent and the source-bound automatic allowance", async () => {
+    // Given: the owner can pair a browser and review actual credential fills on this page.
+    const body = await accessPage().text();
+    // When: the task order and consent explanation are inspected.
+    const tasks = body.indexOf('id="hosted-fill-list"');
+    // Then: fills precede secondary details, with manual consent and source-bound allowances explained.
+    expect(tasks).toBeGreaterThan(0);
+    expect(tasks).toBeLessThan(body.indexOf('id="receiver-pairing"'));
+    expect(body).toContain('id="receiver-copy"');
+    expect(body).not.toContain('id="receiver-approve"');
+    expect(body).not.toContain("Compare the entire fingerprint");
+    expect(body).toContain(
+      "With Ask every time, each credential fill needs your Allow fill on this device.",
+    );
+    expect(body).toContain(
+      "A fill allowance can approve matching requests while this source stays unlocked.",
+    );
+    expect(body).toContain('id="hosted-account-labels" hidden');
+    expect(body).toContain("Never enter usernames, passwords or codes");
+  });
+  test("keeps confirmation available independently of local vault controls", async () => {
+    // Given: a phone owner needs to copy the pairing code after returning to the page.
+    const body = await accessPage().text();
+    const matches = new Map<string, number>();
+    const rewriter = new HTMLRewriter();
+    for (const selector of [
+      "#session #challenge",
+      "#challenge #challenge-code",
+      "#challenge #challenge-countdown",
+      '#challenge button#copy-confirmation-code[type="button"]',
+      '#challenge #confirmation-status[role="status"]',
+    ]) {
+      rewriter.on(selector, {
+        element() {
+          matches.set(selector, (matches.get(selector) ?? 0) + 1);
+        },
+      });
+    }
+
+    // When: the page's semantic structure is inspected before any vault is unlocked.
+    await rewriter.transform(new Response(body)).text();
+
+    // Then: code and copy feedback are outside the vault-local visibility container.
+    expect(matches.get("#session #challenge") ?? 0).toBe(0);
+    for (const count of [...matches.values()]) expect(count).toBe(1);
+    expect(matches.size).toBe(4);
+    expect(body.indexOf('id="challenge"')).toBeLessThan(body.indexOf('id="unlock-form"'));
+    expect(body).toContain("Copy code");
+  });
+
+  test("puts waiting decisions before settings and makes device invitations secondary", async () => {
+    // Given: an owner opens the phone page to respond to Grok Bot.
+    const body = await accessPage().text();
+    const matches: string[] = [];
+    const rewriter = new HTMLRewriter();
+    for (const selector of [
+      "#requests[hidden] #request-list",
+      '#requests #request-focus-status[role="status"]',
+      "#handoff-panel[open] > summary",
+      '#notification-panel[hidden] #notification-button[type="button"]',
+      '#notification-panel #notification-status[role="status"]',
+      "#notification-panel #notification-install",
+      "#unlock details.vault-details > summary",
+      '#durations input[name="approval-duration"]',
+    ]) {
+      rewriter.on(selector, {
+        element() {
+          matches.push(selector);
+        },
+      });
+    }
+
+    // When: the available tasks and their document order are inspected.
+    await rewriter.transform(new Response(body)).text();
+
+    // Then: a pending request can be reached before account settings, with trust details retained.
+    expect(matches.length).toBe(10);
+    expect(body.indexOf('id="requests"')).toBeLessThan(body.indexOf('id="unlock"'));
+    expect(body.indexOf('id="request-list"')).toBeLessThan(body.indexOf('id="mode-ask"'));
+    expect(body).toContain('id="vault-custody"');
+  });
+
   test("names its control mode and loads code from this origin only", async () => {
     // Given: an owner who opened the pairing link
     // When: the access page is shown
@@ -25,21 +160,28 @@ describe("anonymous access page", () => {
       "passkey is not available",
       'id="handoff"',
       'id="connection"',
+      'id="copy-invitation"',
+      'aria-label="Copy invitation link"',
+      'id="handoff-countdown"',
+      'id="handoff-progress"',
+      'id="pairing-window"',
+      'id="page-ended"',
       '<script src="/pair/app.js" defer></script>',
       '<link rel="stylesheet" href="/pair/app.css">',
       'href="https://buymeacoffee.com/salir"',
-      "Buy me a coffee",
+      "Buy me a fika",
     ]) {
       expect(body).toContain(text);
     }
     expect(body).not.toContain("indexedDB");
+    expect(body).toContain('class="coffee-button"');
 
     // And: the binding ceremony has its own section with an Approve button that starts
     // hidden, a Show a new code button for the waiting state, and a Disconnect button
     expect(body).toContain('id="binding"');
-    expect(body).toContain('<button id="approve" type="button" hidden>Approve Grok Bot</button>');
+    expect(body).not.toContain('id="approve"');
     expect(body).toContain('<button id="renew" type="button" hidden>Show a new code</button>');
-    expect(body).toContain('<button id="disconnect" type="button">Disconnect</button>');
+    expect(body).toContain('<button id="disconnect" type="button" hidden>Disconnect</button>');
     expect(body).toContain('id="challenge-code"');
 
     // And: the approvals panel offers the three modes with exactly the three durations,
@@ -77,7 +219,9 @@ describe("anonymous access page", () => {
     );
     expect(body).not.toContain('<input id="unlock-password" type="password"');
     expect(body).toContain('<button id="unlock-button" type="submit">Unlock Bitwarden</button>');
-    expect(body).toContain('<button id="lock" type="button" hidden>Lock Bitwarden</button>');
+    expect(body).not.toContain('id="lock"');
+    expect(body).toContain('<section id="approvals" hidden>');
+    expect(body).toContain('<div id="session" hidden>');
     expect(body).toContain('id="unlock-code-row" hidden');
     expect(body).not.toContain("unlock is not available");
 

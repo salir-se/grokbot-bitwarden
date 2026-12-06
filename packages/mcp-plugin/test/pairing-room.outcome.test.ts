@@ -101,9 +101,21 @@ function nextState(socket: WebSocket): Promise<Record<string, unknown>> {
   });
 }
 
-function openPage(path: string): Promise<WebSocket> {
+function claimCookie(response: Response): string {
+  const cookie = response.headers.get("set-cookie")?.split(";")[0] ?? "";
+  expect(cookie.length > 0).toBe(true);
+  return cookie;
+}
+
+function openPage(path: string, cookie: string): Promise<WebSocket> {
   return new Promise((resolveSocket, reject) => {
-    const socket = new WebSocket(`${origin.replace("http", "ws")}${path}/ws`);
+    // Bun accepts client headers; the shared DOM declaration exposes browser arguments only.
+    const BunWebSocket = WebSocket as unknown as {
+      new (url: string, options: { headers: Record<string, string> }): WebSocket;
+    };
+    const socket = new BunWebSocket(`${origin.replace("http", "ws")}${path}/ws`, {
+      headers: { cookie, origin },
+    });
     const timer = setTimeout(() => reject(new Error("The page socket did not open")), 15_000);
     socket.onopen = () => {
       clearTimeout(timer);
@@ -117,6 +129,81 @@ function openPage(path: string): Promise<WebSocket> {
 }
 
 describe("access page sessions in the Cloudflare runtime", () => {
+  test("a passive tab cannot withdraw or preserve another tab's unlocked source", async () => {
+    // Given: a real bound connection with one unlocked source and one passive admitted tab.
+    let id = 0;
+    const callTool = (name: string, args: Record<string, unknown>) =>
+      fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: ++id,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      }).then((response) => response.json());
+    const guide = await callTool("bitwarden_pairing_guide", {});
+    const { pageUrl, connection } = guide.result.structuredContent as {
+      pageUrl: string;
+      connection: string;
+    };
+    const claimed = await fetch(`${origin}${new URL(pageUrl).pathname}`, { redirect: "manual" });
+    const path = new URL(claimed.headers.get("location")!).pathname;
+    const cookie = claimCookie(claimed);
+    const source = await openPage(path, cookie);
+    await nextState(source);
+    const passive = await openPage(path, cookie);
+    await nextState(passive);
+    try {
+      const unlocked = [nextState(source), nextState(passive)];
+      source.send(JSON.stringify({ type: "unlocked", account: { label: "Owner example" } }));
+      await Promise.all(unlocked);
+      const waiting = [nextState(source), nextState(passive)];
+      source.send(JSON.stringify({ type: "bind" }));
+      const ceremony = await Promise.all(waiting);
+      const code = (ceremony[0]!.challenge as { code: string }).code;
+      const active = [nextState(source), nextState(passive)];
+      const confirmed = await callTool("bitwarden_pairing_confirm", { connection, code });
+      expect(confirmed.result.structuredContent).toEqual({ status: "bound" });
+      expect((await Promise.all(active)).map((message) => message.state)).toEqual([
+        "active",
+        "active",
+      ]);
+
+      // When: the passive tab reports lock, followed by a poll on its ordered live transport.
+      const afterPassiveLock = nextState(passive);
+      passive.send(JSON.stringify({ type: "lock" }));
+      passive.send(JSON.stringify({ type: "poll" }));
+
+      // Then: its unrelated lock leaves the real source active.
+      expect(await afterPassiveLock).toMatchObject({ state: "active" });
+
+      // When: the actual source closes, workerd delivers its close callback while the passive tab remains.
+      const withdrawn = nextState(passive);
+      source.close(1000);
+
+      // Then: the callback broadcasts suspended access before any tool read can reconcile it.
+      expect(await withdrawn).toMatchObject({ state: "suspended" });
+      expect(
+        (await callTool("bitwarden_pairing_status", { connection })).result.structuredContent,
+      ).toEqual({ state: "suspended" });
+      const refused = await callTool("bitwarden_request_login", {
+        connection,
+        website: "https://example.com",
+      });
+      expect(refused.result.isError).toBe(true);
+      expect(refused.result.structuredContent.error).toMatchObject({
+        code: "SESSION_NOT_ACTIVE",
+        nextAction: "ask_user",
+      });
+      expect(refused.result.structuredContent.error.message).toContain("suspended");
+    } finally {
+      source.close(1000);
+      passive.close(1000);
+    }
+  }, 45_000);
+
   test("a claimed link opens a page whose sockets hibernate, count each other and hand off", async () => {
     // Given: a pairing link issued by the Worker, and an owner who opens it
     const attempt = (await (
@@ -126,11 +213,12 @@ describe("access page sessions in the Cloudflare runtime", () => {
       redirect: "manual",
     });
     const path = new URL(claimed.headers.get("location")!).pathname;
+    const cookie = claimCookie(claimed);
 
-    // When: two browsers open the page and the first asks for the current state
-    const first = await openPage(path);
+    // When: two tabs of the admitted browser open the page and the first polls.
+    const first = await openPage(path, cookie);
     const initial = await nextState(first);
-    const second = await openPage(path);
+    const second = await openPage(path, cookie);
     await nextState(second);
     first.send(JSON.stringify({ type: "poll" }));
     const polled = await nextState(first);
@@ -139,16 +227,22 @@ describe("access page sessions in the Cloudflare runtime", () => {
     expect(claimed.status).toBe(302);
     expect(initial).toMatchObject({ type: "state", openPages: 1 });
     expect(polled).toMatchObject({ type: "state", openPages: 2 });
+    expect(typeof initial.pairingExpiresInMs).toBe("number");
+    expect(initial.terminalReason).toBeNull();
     const codePath = String(polled.handoffSvgPath);
     const code = codePath.slice(JOIN_CODE_PREFIX.length, -".svg".length);
-    const joined = await fetch(`${origin}/pair/join/${code}`, { redirect: "manual" });
     const image = await fetch(`${origin}${codePath}`);
+    const joined = await fetch(`${origin}/pair/join/${code}`, { redirect: "manual" });
     expect(joined.status).toBe(302);
+    const secondBrowserCookie = claimCookie(joined);
     expect(joined.headers.get("location")).toBe(`${PAIRING_ORIGIN}${path}`);
     expect(image.headers.get("content-type")).toBe("image/svg+xml");
 
     // And: the page and its script reach a real browser with the strict headers
-    const page = await fetch(`${origin}${path}`);
+    const page = await fetch(`${origin}${path}`, { headers: { cookie: secondBrowserCookie } });
+    expect(page.status).toBe(200);
+    // And: copying the address alone never admits another browser.
+    expect((await fetch(`${origin}${path}`)).status).toBe(409);
     const script = await fetch(`${origin}/pair/app.js`);
     expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(page.headers.get("x-frame-options")).toBe("DENY");
@@ -204,6 +298,7 @@ describe("access page sessions in the Cloudflare runtime", () => {
       redirect: "manual",
     });
     const path = new URL(claimed.headers.get("location")!.replace(PAIRING_ORIGIN, origin)).pathname;
+    const cookie = claimCookie(claimed);
 
     // When: two copies of the page open live sockets
     const everyMessage = (socket: WebSocket): Promise<Record<string, unknown>>[] => {
@@ -234,7 +329,7 @@ describe("access page sessions in the Cloudflare runtime", () => {
       return received;
     };
 
-    const first = await openPage(path);
+    const first = await openPage(path, cookie);
     const firstMessages = everyMessage(first);
     const initial = await firstMessages[0]!;
     expect(initial).toMatchObject({ type: "state", state: "opened", account: null });
@@ -245,7 +340,7 @@ describe("access page sessions in the Cloudflare runtime", () => {
     expect(unlocked).toMatchObject({ type: "state", state: "unlocked", account: "Owner example" });
 
     // And: the owner presses Approve, so both copies hear the fresh code
-    const second = await openPage(path);
+    const second = await openPage(path, cookie);
     const secondMessages = everyMessage(second);
     const secondInitial = await secondMessages[0]!;
     expect(secondInitial).toMatchObject({ type: "state", state: "unlocked" });
@@ -329,6 +424,8 @@ describe("access page sessions in the Cloudflare runtime", () => {
     const activeFirst = await firstMessages[4]!;
     const activeSecond = await secondMessages[3]!;
     expect(activeFirst).toMatchObject({ type: "state", state: "active" });
+    expect(activeFirst.pairingExpiresInMs).toBeNull();
+    expect(activeFirst.terminalReason).toBeNull();
     expect(typeof activeFirst.boundAt).toBe("string");
     expect(activeSecond).toMatchObject({ type: "state", state: "active" });
 
@@ -378,6 +475,7 @@ describe("access page sessions in the Cloudflare runtime", () => {
       redirect: "manual",
     });
     const path = new URL(claimed.headers.get("location")!.replace(PAIRING_ORIGIN, origin)).pathname;
+    const cookie = claimCookie(claimed);
 
     const queue = (socket: WebSocket, label: string): Promise<Record<string, unknown>>[] => {
       const received: Promise<Record<string, unknown>>[] = [];
@@ -420,9 +518,9 @@ describe("access page sessions in the Cloudflare runtime", () => {
         }),
       }).then((response) => response.json());
 
-    const first = await openPage(path);
+    const first = await openPage(path, cookie);
     const firstMessages = queue(first, "1");
-    const second = await openPage(path);
+    const second = await openPage(path, cookie);
     const secondMessages = queue(second, "2");
     await firstMessages[0]!;
     await secondMessages[0]!;

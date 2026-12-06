@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "grokbot:extension/fill-request",
+  "title": "Protected extension fill request",
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connection", "request", "website", "mode", "idempotency_key"],
+      "properties": {
+        "connection": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Opaque paired connection handle."
+        },
+        "request": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "The approved login request's opaque request id."
+        },
+        "website": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Exact HTTPS destination origin, without path, query or fragment."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["login", "username", "password", "totp"],
+          "description": "Which field roles to fill. Login means username and password."
+        },
+        "idempotency_key": {
+          "type": "string",
+          "maxLength": 36,
+          "description": "One UUID for this input operation. Reuse it for retries."
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "fields_filled"],
+      "properties": {
+        "state": {
+          "enum": ["filled", "unavailable", "refused", "input_unknown"]
+        },
+        "fields_filled": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["username", "password", "totp"]
+          }
+        }
+      }
+    }
+  }
+}

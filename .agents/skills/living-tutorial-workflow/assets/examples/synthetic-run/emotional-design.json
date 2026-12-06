@@ -1,0 +1,19 @@
+{
+  "initial": "uncertainty",
+  "target": "confidence",
+  "aftertaste": "relief",
+  "arc_id": "confidence",
+  "event_map": [
+    {
+      "event": "Show explicit routine and urgent paths",
+      "effect": "confidence"
+    }
+  ],
+  "brand_associations": [
+    "control",
+    "trust"
+  ],
+  "risks": [
+    "Do not claim every emergency will be detected."
+  ]
+}

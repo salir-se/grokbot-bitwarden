@@ -1,0 +1,494 @@
+[
+  {
+    "id": "cold_open",
+    "effects": [
+      "attention",
+      "curiosity"
+    ],
+    "requires": "meaningful event immediately understandable",
+    "operation": "open on event, then orient",
+    "avoid": "needs long explanation to be relevant",
+    "validation": "opening matches title; test comprehension",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "outcome_preview",
+    "effects": [
+      "attention",
+      "confidence"
+    ],
+    "requires": "actual result can be shown clearly",
+    "operation": "show finished state early; explain why it matters",
+    "avoid": "central story depends on unresolved result; use partial preview",
+    "validation": "result visible and promise specific",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "recognition",
+    "effects": [
+      "empathy",
+      "relevance"
+    ],
+    "requires": "credible familiar circumstance",
+    "operation": "name recognizable situation without claiming universal experience",
+    "avoid": "stereotype or invented customer story",
+    "validation": "target user recognizes situation in interview",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "personal_story",
+    "effects": [
+      "empathy",
+      "memorability"
+    ],
+    "requires": "documented first-person experience or labeled scenario",
+    "operation": "tell one concrete event and consequence",
+    "avoid": "fabricated testimonial",
+    "validation": "source or label present",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "information_gap",
+    "effects": [
+      "curiosity",
+      "attention"
+    ],
+    "requires": "viewer understands what is unknown and why it matters",
+    "operation": "frame gap and deliver answer",
+    "avoid": "trivial or irrelevant question",
+    "validation": "question-answer mapping and listener interest",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "open_loop",
+    "effects": [
+      "curiosity",
+      "anticipation"
+    ],
+    "requires": "meaningful question with planned resolution",
+    "operation": "open one clear question; resolve at earliest useful point",
+    "avoid": "urgent answer delayed, excess simultaneous questions",
+    "validation": "every promise closed; check retention qualitatively",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "foreshadowing",
+    "effects": [
+      "anticipation",
+      "continuity"
+    ],
+    "requires": "later payoff related to current detail",
+    "operation": "plant subtle relevant detail",
+    "avoid": "hint never resolved",
+    "validation": "payoff references earlier setup",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "prediction",
+    "effects": [
+      "curiosity",
+      "active_processing"
+    ],
+    "requires": "understandable question with verifiable result",
+    "operation": "invite prediction; hold briefly; reveal and explain",
+    "avoid": "no meaningful uncertainty or high cognitive overload",
+    "validation": "viewer can predict; answer explained",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "experiment",
+    "effects": [
+      "trust",
+      "curiosity"
+    ],
+    "requires": "testable hypothesis and fair method",
+    "operation": "define inputs/conditions; run; interpret evidence",
+    "avoid": "cherry-picked results or fabricated measurements",
+    "validation": "reproducible method, actual scoped result",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "expectation_violation",
+    "effects": [
+      "surprise",
+      "reframing"
+    ],
+    "requires": "documented or explicitly hypothetical expectation and real difference",
+    "operation": "state expectation; show contradiction; explain",
+    "avoid": "strawman or exaggerated claim",
+    "validation": "contrast supported; viewer can explain why",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "progressive_revelation",
+    "effects": [
+      "curiosity",
+      "clarity"
+    ],
+    "requires": "knowledge has meaningful dependencies",
+    "operation": "reveal just enough at each stage",
+    "avoid": "critical prerequisite withheld",
+    "validation": "no prerequisite introduced after use",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "escalation",
+    "effects": [
+      "anticipation",
+      "engagement"
+    ],
+    "requires": "real increasing constraint or complexity",
+    "operation": "add meaningful constraint after success",
+    "avoid": "fake stakes or repeated identical challenges",
+    "validation": "each step adds new value",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "contrast",
+    "effects": [
+      "clarity",
+      "surprise",
+      "relief"
+    ],
+    "requires": "comparable meaningful before/after or alternatives",
+    "operation": "show difference with same criteria; narrate conclusion",
+    "avoid": "unfair comparison",
+    "validation": "conditions and outcome explicit",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "callback",
+    "effects": [
+      "memorability",
+      "continuity"
+    ],
+    "requires": "earlier relevant idea established",
+    "operation": "return to idea with new meaning",
+    "avoid": "repetition without added value",
+    "validation": "earlier and later scenes linked",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "humor",
+    "effects": [
+      "delight",
+      "relief"
+    ],
+    "requires": "audience-appropriate relevant humor",
+    "operation": "use light observation or analogy",
+    "avoid": "serious harm, insulting audience, distracting joke",
+    "validation": "read aloud; audience feedback if possible",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "running_gag",
+    "effects": [
+      "delight",
+      "recognition"
+    ],
+    "requires": "genuinely useful recurring playful motif",
+    "operation": "repeat sparingly with variation",
+    "avoid": "formulaic overuse",
+    "validation": "motif adds value and not repeated mechanically",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "pattern_interrupt",
+    "effects": [
+      "attention"
+    ],
+    "requires": "meaningful shift in mode or scene",
+    "operation": "change pace, sound, frame or perspective for a reason",
+    "avoid": "random cuts during complex explanation",
+    "validation": "shift corresponds to meaning",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "micro_win",
+    "effects": [
+      "confidence",
+      "progress"
+    ],
+    "requires": "observable useful intermediate result",
+    "operation": "show small completion and why it matters",
+    "avoid": "meaningless status animation",
+    "validation": "clear state transition",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "plot_twist",
+    "effects": [
+      "surprise",
+      "curiosity"
+    ],
+    "requires": "actual unexpected explanation or change",
+    "operation": "reveal credible alternate interpretation",
+    "avoid": "contrived surprise",
+    "validation": "earlier evidence supports turn",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "analogy",
+    "effects": [
+      "clarity",
+      "memorability"
+    ],
+    "requires": "accurate familiar comparison",
+    "operation": "map relevant relationships and limit",
+    "avoid": "misleading equivalence",
+    "validation": "learner can name mapping and boundary",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "visual_metaphor",
+    "effects": [
+      "clarity",
+      "memorability"
+    ],
+    "requires": "abstract relationship can be represented accurately",
+    "operation": "show labeled conceptual model",
+    "avoid": "diagram misrepresents implementation",
+    "validation": "diagram checked against model",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "final_reveal",
+    "effects": [
+      "satisfaction",
+      "wonder"
+    ],
+    "requires": "earned meaningful output",
+    "operation": "show assembled outcome and interpret",
+    "avoid": "withhold practical answer just to force end",
+    "validation": "proof confirms promise",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "visual_proof",
+    "effects": [
+      "trust",
+      "clarity"
+    ],
+    "requires": "observable evidence matching scoped claim",
+    "operation": "show actual result, hold, speak interpretation",
+    "avoid": "mock or edited output implied real",
+    "validation": "evidence linked and inspected",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "honest_limitation",
+    "effects": [
+      "trust",
+      "confidence"
+    ],
+    "requires": "material limitation is known",
+    "operation": "state boundary and alternative",
+    "avoid": "irrelevant exhaustive caveats",
+    "validation": "claim scope accurate",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "failure_recovery",
+    "effects": [
+      "confidence",
+      "trust"
+    ],
+    "requires": "real or labeled reproducible relevant failure",
+    "operation": "show symptom; diagnose; repair; verify",
+    "avoid": "invented failure, unsafe production test",
+    "validation": "recovery reproduced or marked planned",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "visual_attention_trigger",
+    "effects": [
+      "visual_attention",
+      "anticipation"
+    ],
+    "requires": "visual event adds meaningful value",
+    "operation": "cue before event; give switch time; reveal, hold, interpret",
+    "avoid": "cue after event or no value",
+    "validation": "timing and glance test",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "context_anchor",
+    "effects": [
+      "continuity",
+      "clarity"
+    ],
+    "requires": "viewer may have missed detail or context changes",
+    "operation": "briefly name progress and next need",
+    "avoid": "constant recap boilerplate",
+    "validation": "interruption test",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "semantic_repetition",
+    "effects": [
+      "memorability",
+      "clarity"
+    ],
+    "requires": "important idea merits reinforcement",
+    "operation": "revisit with new example or meaning",
+    "avoid": "verbatim redundancy during dense instruction",
+    "validation": "new context and useful recall",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "progressive_disclosure",
+    "effects": [
+      "clarity",
+      "confidence"
+    ],
+    "requires": "complexity can be partitioned",
+    "operation": "start with essential path, defer optional detail",
+    "avoid": "missing mandatory step",
+    "validation": "dependency coverage",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "chunking",
+    "effects": [
+      "clarity",
+      "competence"
+    ],
+    "requires": "meaningful subgoals exist",
+    "operation": "split at semantic boundaries, add navigation",
+    "avoid": "arbitrary time cuts",
+    "validation": "each unit has clear output",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "cause_effect",
+    "effects": [
+      "clarity",
+      "competence"
+    ],
+    "requires": "causal mechanism or scoped relationship supported",
+    "operation": "explain why action leads to state",
+    "avoid": "mere correlation presented as cause",
+    "validation": "action/result/explanation consistency",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "worked_example",
+    "effects": [
+      "competence",
+      "confidence"
+    ],
+    "requires": "valid complete example",
+    "operation": "model real task with checkpoints and variation",
+    "avoid": "copy-only when transfer promised",
+    "validation": "fresh task trial",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "practice_handoff",
+    "effects": [
+      "competence",
+      "agency"
+    ],
+    "requires": "safe accessible next action",
+    "operation": "give one specific challenge or template",
+    "avoid": "unavailable resources or forced CTA",
+    "validation": "independent success measured if available",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "quotable_insight",
+    "effects": [
+      "memorability",
+      "sharing"
+    ],
+    "requires": "central idea can stand alone accurately",
+    "operation": "compress into natural concrete sentence",
+    "avoid": "slogan unsupported or generic",
+    "validation": "retelling and share test",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "remarkability",
+    "effects": [
+      "sharing",
+      "wonder"
+    ],
+    "requires": "genuinely unusual result or perspective",
+    "operation": "demonstrate remarkable event honestly",
+    "avoid": "inflation or manufactured result",
+    "validation": "evidence and independent share rationale",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "practical_value",
+    "effects": [
+      "sharing",
+      "relevance"
+    ],
+    "requires": "specific useful solution",
+    "operation": "deliver concise reusable workflow or resource",
+    "avoid": "overclaim applicability",
+    "validation": "reproduction test",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "social_currency",
+    "effects": [
+      "sharing",
+      "identity"
+    ],
+    "requires": "useful professional insight",
+    "operation": "make insight worth discussing",
+    "avoid": "status manipulation or belittling",
+    "validation": "viewer identifies colleague who benefits",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "compression",
+    "effects": [
+      "relief",
+      "sharing"
+    ],
+    "requires": "real complexity can be simplified without omission",
+    "operation": "remove routine latency or explain compactly",
+    "avoid": "concealed complexity or fake speed",
+    "validation": "shortest valid path retained",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "scale",
+    "effects": [
+      "wonder",
+      "trust"
+    ],
+    "requires": "measurable scale in defined environment",
+    "operation": "demonstrate or measure with scope",
+    "avoid": "unmeasured performance claim",
+    "validation": "measurement and conditions documented",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "elegance",
+    "effects": [
+      "admiration",
+      "clarity"
+    ],
+    "requires": "actual simplification or coherent design",
+    "operation": "show old complexity and simpler supported model",
+    "avoid": "unsupported superiority",
+    "validation": "compare actual mechanisms",
+    "effect_status": "hypothesis; human response not guaranteed"
+  },
+  {
+    "id": "quiet_hold",
+    "effects": [
+      "clarity",
+      "satisfaction"
+    ],
+    "requires": "viewer needs processing or observation time",
+    "operation": "hold stable screen and allow silence",
+    "avoid": "unnecessary dead air",
+    "validation": "viewer can read result",
+    "effect_status": "hypothesis; human response not guaranteed"
+  }
+]

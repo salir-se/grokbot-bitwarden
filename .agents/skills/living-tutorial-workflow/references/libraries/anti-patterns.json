@@ -1,0 +1,102 @@
+[
+  {
+    "id": "slow_start",
+    "symptom": "value delayed",
+    "repair": "trim intro"
+  },
+  {
+    "id": "feature_enumeration",
+    "symptom": "list without cause",
+    "repair": "build around job"
+  },
+  {
+    "id": "monotony",
+    "symptom": "uniform rhythm or delivery",
+    "repair": "vary naturally by meaning"
+  },
+  {
+    "id": "unmotivated_action",
+    "symptom": "no reason for click",
+    "repair": "explain intent"
+  },
+  {
+    "id": "information_dump",
+    "symptom": "competing new concepts",
+    "repair": "segment and hold"
+  },
+  {
+    "id": "context_switch",
+    "symptom": "lost narrative",
+    "repair": "add causal bridge"
+  },
+  {
+    "id": "redundant_narration",
+    "symptom": "reads obvious pixels",
+    "repair": "narrate meaning"
+  },
+  {
+    "id": "artificial_suspense",
+    "symptom": "unearned delay",
+    "repair": "deliver answer"
+  },
+  {
+    "id": "clickbait_mismatch",
+    "symptom": "broken title promise",
+    "repair": "align title and proof"
+  },
+  {
+    "id": "visual_noise",
+    "symptom": "competing cues",
+    "repair": "one relevant focus"
+  },
+  {
+    "id": "unresolved_loop",
+    "symptom": "promised question unanswered",
+    "repair": "resolve or remove"
+  },
+  {
+    "id": "generic_ai_prose",
+    "symptom": "interchangeable story",
+    "repair": "specific human circumstance"
+  },
+  {
+    "id": "fake_testimonial",
+    "symptom": "invented praise",
+    "repair": "remove or label scenario"
+  },
+  {
+    "id": "forced_humor",
+    "symptom": "distraction",
+    "repair": "omit joke"
+  },
+  {
+    "id": "audio_deixis",
+    "symptom": "listener lost",
+    "repair": "name state"
+  },
+  {
+    "id": "proof_by_montage",
+    "symptom": "misleading cut",
+    "repair": "show actual evidence"
+  },
+  {
+    "id": "false_mastery",
+    "symptom": "watching treated as skill",
+    "repair": "offer practice and measure"
+  },
+  {
+    "id": "formula_clone",
+    "symptom": "same premise/hook/finale",
+    "repair": "vary authentic story angle"
+  },
+  {
+    "id": "overlong_branding",
+    "symptom": "time cost and interruption",
+    "repair": "lead with value"
+  },
+  {
+    "id": "premature_wrapup",
+    "symptom": "value delayed until after exit cue",
+    "repair": "deliver value before conclusion"
+  }
+]

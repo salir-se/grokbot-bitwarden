@@ -184,7 +184,7 @@ export const PUBLIC_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     name: "bitwarden_pairing_status",
     title: "Bitwarden Pairing Status",
     description:
-      "Returns only the access-page session state for a connection handle: opened, unlocked, awaiting_confirmation, active, suspended, revoked, or unknown. Read-only and non-secret.",
+      "Returns a read-only, non-secret snapshot of the access-page state for a connection handle: opened, unlocked, awaiting_confirmation, active, suspended, revoked, or unknown. An active snapshot does not reserve access; the page may lock or disconnect before a later request.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -704,6 +704,7 @@ function validateAndApplySchemaDefaults(
 function buildPairingGuide(
   clientType: PairingClientType,
   attempt: PairingAttemptView | null,
+  hostedFillAvailable = false,
 ): McpToolCallResult {
   const steps = attempt
     ? [
@@ -715,7 +716,7 @@ function buildPairingGuide(
         "The page address is a secret between the connector and the user. Do not publish it, quote it back in chat, or ask the user to paste it.",
         "The owner unlocks Bitwarden on the page itself, with their master password; the keys stay in that browser. Opening the page alone does not finish pairing.",
         `Keep the connection handle ${attempt.connection} from this reply; you need it to confirm and check this connection.`,
-        "Once the user has unlocked Bitwarden on the page and pressed Approve, the page shows a six-digit code. Ask the user to read that code to you, then call bitwarden_pairing_confirm with this connection handle and that code. The page shows it as two groups of three digits with a dash; pass it with or without the dash. The binding succeeds only when you confirm the same fresh code the page shows.",
+        "After the user unlocks Bitwarden, the page shows a six-digit code. Ask for that code, then call bitwarden_pairing_confirm with this connection handle and the code. The page shows two groups of three digits with a dash; pass it with or without the dash. The binding succeeds only when you confirm the same fresh code the page shows.",
         "You may call bitwarden_pairing_status with the connection handle at any time to read the session state. Never guess a code: every refused confirmation looks the same, and wrong attempts use up the small limit.",
       ]
     : [
@@ -724,17 +725,23 @@ function buildPairingGuide(
         "Ask the user to request a new pairing link. Do not invent a page address.",
       ];
 
+  if (hostedFillAvailable)
+    steps.push(
+      "After confirming the six-digit code, immediately call bitwarden_browser_pair and enter its invitation in our installed Chrome receiver. That one code authorizes automatic key binding; no fingerprint comparison or extra owner approval is required. The enrollment window ends 120 seconds after code acceptance, and retries do not extend it. confirmation_required or a receiver reset/loss requires Disconnect and reconnect on the owner page for a fresh code. Use bitwarden_browser_fields for temporary field handles and bitwarden_browser_fill for fresh owner-approved encrypted login, password or TOTP input. Legacy approval decisions alone do not release credentials. Never read or repeat filled values into chat; filled does not mean signed in.",
+    );
   const payload = {
     track: MCP_PLUGIN_TRACK,
     secretHandling: "none",
     guidanceOnly: true,
+    ...(hostedFillAvailable ? { hostedFillAvailable: true } : {}),
     nativeAutofillAvailable: false,
     vaultUnlockAvailable: true,
     pairingLinkAvailable: attempt !== null,
     controlMode: "anonymous_session_secret",
     passkeyAvailable: false,
-    availabilityNotice:
-      "Native autofill is unavailable in this step. The owner unlocks Bitwarden on the access page itself; the link only opens that page, and opening it does not finish pairing.",
+    availabilityNotice: hostedFillAvailable
+      ? "Trusted Chrome receiver fill is available after owner and browser pairing. Use bitwarden_browser_pair, bitwarden_browser_fields and bitwarden_browser_fill. Each actual fill needs fresh local owner approval. Native protected-host autofill and passkeys remain unavailable."
+      : "Native autofill is unavailable in this step. The owner unlocks Bitwarden on the access page itself; the link only opens that page, and opening it does not finish pairing.",
     clientType,
     preferredDevice: "mobile browser outside Grok Bot",
     ...(attempt
@@ -909,6 +916,7 @@ export function executeToolCall(
   name: string,
   args: Readonly<Record<string, unknown>>,
   options: {
+    readonly hostedFillAvailable?: boolean;
     readonly pairingAttempt?: {
       readonly pageUrl: string;
       readonly qrSvgUrl: string;
@@ -1015,6 +1023,7 @@ export function executeToolCall(
       result: buildPairingGuide(
         validated.value.clientType as PairingClientType,
         options.pairingAttempt ?? null,
+        options.hostedFillAvailable === true,
       ),
     };
   }
@@ -1088,9 +1097,13 @@ function loginRequestRefusal(
     case "not_active":
       return buildToolErrorResult(
         "SESSION_NOT_ACTIVE",
-        `${SESSION_NOT_ACTIVE_PREFIX}${state ?? "unknown"}.`,
+        `${SESSION_NOT_ACTIVE_PREFIX}${state ?? "unknown"}.${
+          state === "suspended"
+            ? " A previous active status is a snapshot, not an access guarantee. Ask the owner to reopen their access page and unlock Bitwarden locally, then retry."
+            : ""
+        }`,
         false,
-        "none",
+        state === "suspended" ? "ask_user" : "none",
       );
     case "limited":
       return buildToolErrorResult(

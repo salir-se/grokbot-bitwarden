@@ -11,4 +11,5 @@ export * from "./kdf.ts";
 export * from "./enc-string.ts";
 export * from "./client.ts";
 export * from "./unlock.ts";
+export * from "./uri-match.ts";
 export * from "./wipe.ts";

@@ -29,6 +29,10 @@ test("builds real Workers, validates their manifest and dry-runs the exact no-bu
       "manifest.json",
       "mcp-plugin.mjs",
     ]);
+    // And: the access-page footer is stamped from this artifact's source, not a mutable endpoint.
+    expect((await readFile(join(artifact, "mcp-plugin.mjs"), "utf8")).includes(sourceSha)).toBe(
+      true,
+    );
     const child = Bun.spawn(["python3", "-c", await promotionVerifier()], {
       stdout: "pipe",
       stderr: "pipe",

@@ -37,7 +37,7 @@ describe("the generated access page bundle", () => {
     expect(script).toContain('type: "poll"');
     expect(script).toContain('type: "unlocked"');
     expect(script).toContain('type: "bind"');
-    expect(script).toContain('type: "disconnect"');
+    expect(script).toContain('type: "account.disconnect"');
     expect(script).toContain('type: "lock"');
     expect(script).toContain("notifyBitwardenUnlocked");
     expect(script).toContain("notifyBitwardenLocked");

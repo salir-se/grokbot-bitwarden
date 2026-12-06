@@ -21,7 +21,8 @@
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
-    "drizzle-orm": "^0.45.4"
+    "drizzle-orm": "^0.45.4",
+    "tldts": "7.6.4"
   },
   "devDependencies": {
     "hash-wasm": "^4.13.0"

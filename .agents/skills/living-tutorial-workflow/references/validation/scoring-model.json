@@ -1,0 +1,38 @@
+{
+  "scale": {
+    "0": "contradicted/absent",
+    "1": "weak",
+    "2": "plausible",
+    "3": "strong",
+    "4": "exceptional, supported by specific evidence",
+    "unknown": null
+  },
+  "concept_weights": {
+    "audience_relevance": 15,
+    "emotion": 15,
+    "curiosity": 10,
+    "originality": 10,
+    "brand_affinity": 15,
+    "shareability": 15,
+    "demonstrability": 10,
+    "audio_potential": 10
+  },
+  "formula": "sum(weight * score/4) over rated dimensions; report rated weight coverage and unknowns separately, do not silently normalize away missing dimensions",
+  "hard_constraints": [
+    "truth",
+    "safe feasibility",
+    "promise alignment"
+  ],
+  "diversity_weights": {
+    "premise": 25,
+    "narrative_pattern": 15,
+    "opening": 10,
+    "emotional_arc": 15,
+    "techniques": 10,
+    "rhythm": 10,
+    "ending": 10,
+    "language_motifs": 5
+  },
+  "diversity_method": "weighted similarity across available dimensions; Jaccard for technique sets, semantic review for premise. Report missing history; no automatic cutoff.",
+  "status": "proposed editorial heuristics, not validated prediction model"
+}

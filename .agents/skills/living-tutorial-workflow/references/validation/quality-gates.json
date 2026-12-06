@@ -1,0 +1,255 @@
+{
+  "script": [
+    {
+      "id": "G01",
+      "name": "Technical correctness",
+      "criterion": "All final factual claims have scoped evidence; no unsupported promises.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G02",
+      "name": "Promise fulfillment",
+      "criterion": "Title, thumbnail, hook and script deliver the same promised result.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G03",
+      "name": "Narrative continuity",
+      "criterion": "Dependencies and causal transitions hold.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G04",
+      "name": "Audio independence",
+      "criterion": "Narration-only reconstruction of procedural path and outcomes; nonprocedural story intelligible without screen; exact impractical strings have a written equivalent.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G05",
+      "name": "Proof integrity",
+      "criterion": "Evidence supports claims; planned capture is not described as observed.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G06",
+      "name": "Reproducibility",
+      "criterion": "Promised procedure is valid, with prerequisites and expected outcome; if no procedure is promised, document exception.",
+      "blocking": true,
+      "allow_na": true
+    },
+    {
+      "id": "G07",
+      "name": "Cognitive clarity",
+      "criterion": "Critical instructions not obscured by competing material; pacing and segmentation planned.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G08",
+      "name": "Brand integrity",
+      "criterion": "No fake testimonials, misleading comparisons, hype or privacy violation.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G09",
+      "name": "Accessibility plan",
+      "criterion": "Captions, meaningful description, readable focus and companion plan appropriate to audience.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G10",
+      "name": "Open loop resolution",
+      "criterion": "Promised answers are delivered; optional future questions are explicitly not promises.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G11",
+      "name": "Editorial appeal",
+      "criterion": "Concrete opening, reason to continue, memorable idea, share or reference rationale.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G12",
+      "name": "Diversity",
+      "criterion": "Compared available history; originality/reuse justified without invented data.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G13",
+      "name": "Standalone beginner-safe opening",
+      "criterion": "Product/job/future result and real preview; explicit prerequisites, default and alternatives where relevant.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G14",
+      "name": "Navigation and branches",
+      "criterion": "Real entry, continuous scene states, narrated and visible bridges, optionality and return paths; no unexplained jumps.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G15",
+      "name": "Reference environment parity",
+      "criterion": "Credentials-free scoped account, roles/tier/flags, current behavior and sandboxed effects; evidence and known differences.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G16",
+      "name": "End-to-end value",
+      "criterion": "Setup, execution, proof and meaningful product usage; workflow-specific consequences and limitations.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G17",
+      "name": "Production and review plan",
+      "criterion": "Resolved profile, earned milestones or rationale, framing, draft voice and retiming plan, independent scenario review and per-video release policy.",
+      "blocking": true,
+      "allow_na": false
+    },
+    {
+      "id": "G18",
+      "name": "Soundtrack decision and rights",
+      "criterion": "Explicit music or silence decision; approved demo reuse when appropriate, rights and source recorded, series fit, instrumental preference, speech priority and mix strategy.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    }
+  ],
+  "production": [
+    {
+      "id": "P01",
+      "name": "Capture fidelity",
+      "criterion": "Actual footage matches approved feature scope, actions and observed results.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    },
+    {
+      "id": "P02",
+      "name": "Audio",
+      "criterion": "Actual narration intelligible and matches script; preview may be explicitly silent.",
+      "blocking": true,
+      "allow_na": true,
+      "na_condition": "preview without speech only"
+    },
+    {
+      "id": "P03",
+      "name": "Timing",
+      "criterion": "Actual media synchronized with cues, events and holds.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    },
+    {
+      "id": "P04",
+      "name": "Captions",
+      "criterion": "Accurate final captions/transcript when speech present.",
+      "blocking": true,
+      "allow_na": true,
+      "na_condition": "preview without speech only"
+    },
+    {
+      "id": "P05",
+      "name": "Readability",
+      "criterion": "Actual key frames readable on target screen.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    },
+    {
+      "id": "P06",
+      "name": "Privacy",
+      "criterion": "Actual final export inspected for sensitive data.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    },
+    {
+      "id": "P07",
+      "name": "Playback",
+      "criterion": "Actual media opens and plays; review performed, not just file existence.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    },
+    {
+      "id": "P08",
+      "name": "Frame and navigation QC",
+      "criterion": "Full decoded-frame scan with coverage, every scene boundary and flagged intervals inspected; actual navigation and layout verified.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    },
+    {
+      "id": "P09",
+      "name": "Voice revision integrity",
+      "criterion": "Final voice measured, cues/captions retimed, complete sentences and approved pronunciation; independent audio review; explicitly silent preview exception.",
+      "blocking": true,
+      "allow_na": true,
+      "na_condition": "preview without speech only"
+    },
+    {
+      "id": "P10",
+      "name": "Production profile fidelity",
+      "criterion": "Actual frame, full controls, overlays, milestone sequence/alignment/spoken completion, product visual identity and justified exceptions verified.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    },
+    {
+      "id": "P11",
+      "name": "Whole-export review",
+      "criterion": "Entire normal-speed playback, relevant adjacent scenes after changes, reviewer and exact media hash recorded.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    },
+    {
+      "id": "P12",
+      "name": "Reviewable revision and reproducibility",
+      "criterion": "Versioned accessible reviewer asset, preserved production inputs and commands; readiness not publication authorization.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    },
+    {
+      "id": "P13",
+      "name": "Soundtrack and final mix",
+      "criterion": "Actual current export reviewed for speech dominance, ducking, smooth fades/loops, absence of distracting vocals, approved source and series fit; explicit absence check for no-music export.",
+      "blocking": true,
+      "allow_na": false,
+      "na_condition": null
+    }
+  ],
+  "audience": [
+    {
+      "id": "A01",
+      "name": "Actual engagement and sharing",
+      "blocking": false
+    },
+    {
+      "id": "A02",
+      "name": "Actual learning and transfer",
+      "blocking": false
+    },
+    {
+      "id": "A03",
+      "name": "Actual emotional and brand response",
+      "blocking": false
+    }
+  ],
+  "policy": "Script gates assess planned editorial readiness, not actual audience/media outcomes. NA needs an explicit reason. Never mark an unperformed blocking test pass."
+}

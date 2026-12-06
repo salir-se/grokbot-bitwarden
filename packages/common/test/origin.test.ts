@@ -163,6 +163,28 @@ describe("normalizeHttpsOrigin (SEC-6, E-18, T-SEC-02)", () => {
 });
 
 describe("extractRegistrableDomain & domain/origin matchers (SEC-6, SEC-7)", () => {
+  test("honors private tenants and public suffix wildcard exceptions beyond a handwritten list", () => {
+    // Given: independent hosted tenants and public suffix rules with wildcards and exceptions.
+    const tenants = ["blogspot.com", "web.app", "uk.com"];
+
+    // When: sibling hosts are compared using the complete private public suffix list.
+    // Then: independent tenants cannot share a credential boundary.
+    for (const suffix of tenants) {
+      expect(extractRegistrableDomain(suffix)).toBeNull();
+      expect(isSameRegistrableDomain(`alice.${suffix}`, `bob.${suffix}`)).toBe(false);
+      expect(isSameRegistrableDomain(`login.alice.${suffix}`, `alice.${suffix}`)).toBe(true);
+    }
+
+    // And: wildcard suffixes stay isolated while their explicit exceptions remain usable.
+    expect(extractRegistrableDomain("foo.kawasaki.jp")).toBeNull();
+    expect(extractRegistrableDomain("login.foo.kawasaki.jp")).toBe("login.foo.kawasaki.jp");
+    expect(extractRegistrableDomain("login.city.kawasaki.jp")).toBe("city.kawasaki.jp");
+    expect(isSameRegistrableDomain("alice.foo.kawasaki.jp", "bob.foo.kawasaki.jp")).toBe(false);
+    expect(extractRegistrableDomain("www.ck")).toBe("www.ck");
+    expect(extractRegistrableDomain("school.sch.uk")).toBeNull();
+    expect(extractRegistrableDomain("login.school.sch.uk")).toBe("login.school.sch.uk");
+  });
+
   test("extracts eTLD+1 for standard TLDs, multi-part public suffixes, and Unicode IDNs", () => {
     // Given: hostnames spanning standard TLDs, multi-part public suffixes, and Unicode internationalized domains
     const cases: ReadonlyArray<readonly [string, string]> = [

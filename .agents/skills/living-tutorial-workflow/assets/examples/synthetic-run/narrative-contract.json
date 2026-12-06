@@ -1,0 +1,26 @@
+{
+  "central_idea": "Quiet time and reachability can coexist through priority rules.",
+  "central_question": "Can routine notifications wait without blocking urgent ones?",
+  "pattern": "slice_of_life",
+  "engine": "everyday tension and a clear control",
+  "initial_state": "uncertain about muting all messages",
+  "final_state": "understands priority and how to configure a rule",
+  "promises": [
+    {
+      "id": "Q1",
+      "text": "Show the rule and explain the urgent exception."
+    }
+  ],
+  "beats": [
+    "evening situation",
+    "configure rule",
+    "explain expected result",
+    "apply to own routine"
+  ],
+  "brand_associations": [
+    "control",
+    "trust"
+  ],
+  "share_trigger": "A simple distinction between quiet time and urgent reachability.",
+  "closure": "Routine alerts wait; urgent alerts bypass the rule, subject to correct priority."
+}

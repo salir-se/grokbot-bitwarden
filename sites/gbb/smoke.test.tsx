@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { buildSite } from "./build.ts";
+import manifest from "../../package.json";
+import receiverManifest from "../../packages/browser-receiver/package.json";
+import { PAGE_FONTS } from "../../packages/mcp-plugin/src/page-fonts.ts";
+import LANDING_FONTS from "./assets/fonts.json";
+import { buildSite, writeSite } from "./build.ts";
 import {
   CLI_COMMANDS,
+  CLI_REASONS,
   CLI_STDOUT,
   COFFEE_LABEL,
   COFFEE_URL,
@@ -11,6 +19,65 @@ import {
   MCP_URL,
   SITE_ORIGIN,
 } from "./src/content.ts";
+
+test("staging setup offers the actual unpacked receiver while the default site stays unchanged", async () => {
+  // Given: the same exact source revision for public/default and explicit staging builds.
+  const sourceSha = "c".repeat(40);
+  // When: each environment renders its install guidance and downloadable payloads.
+  const production = await buildSite(sourceSha);
+  const staging = await buildSite(sourceSha, { staging: true });
+  // Then: only staging advertises the receiver and its actual three-tool flow.
+  expect(production.receiver).toBeUndefined();
+  expect(production.html).not.toContain("gbb-trusted-receiver.zip");
+  expect(staging.receiver?.zip.byteLength).toBeGreaterThan(0);
+  expect(staging.html).toContain(
+    `/downloads/gbb-trusted-receiver-v${receiverManifest.version}-cccccccc.zip`,
+  );
+  expect(staging.html).toContain(
+    `/downloads/gbb-trusted-receiver-v${receiverManifest.version}-cccccccc.receipt.json`,
+  );
+  for (const text of [
+    "chrome://extensions",
+    "Load unpacked",
+    "bitwarden_browser_pair",
+    "bitwarden_browser_fields",
+    "bitwarden_browser_fill",
+    "input_unknown",
+    "same idempotency_key",
+    "finish binding automatically",
+    "120 seconds after code acceptance",
+  ]) {
+    expect(staging.html).toContain(text);
+    expect(staging.llms).toContain(text);
+  }
+  expect(staging.html).not.toContain("cannot put the login into a page");
+  expect(staging.html).not.toContain(
+    "Website autofill and persistent CLI access are not available in this build.",
+  );
+  expect(staging.html).toContain("bitwarden_browser_pair");
+  // And: writing a production build over staging output cannot leave a hidden staging download.
+  const directory = await mkdtemp(join(tmpdir(), "gbb-staging-install-"));
+  try {
+    await writeSite(staging, directory);
+    expect(await Bun.file(join(directory, "downloads/gbb-trusted-receiver.zip")).exists()).toBe(
+      true,
+    );
+    expect(
+      new Bun.CryptoHasher("sha256")
+        .update(await Bun.file(join(directory, "brand.png")).arrayBuffer())
+        .digest("hex"),
+    ).toBe("54439f0ca38e052aab3e8e85280e1bdfe6c820e8a625897400d4d347bf39d017");
+    await writeSite(production, directory);
+    expect(await Bun.file(join(directory, "downloads/gbb-trusted-receiver.zip")).exists()).toBe(
+      false,
+    );
+    expect(
+      await Bun.file(join(directory, "downloads/gbb-trusted-receiver.receipt.json")).exists(),
+    ).toBe(false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 function ldGraph(html: string) {
   const script = /<script type="application\/ld\+json">(.*?)<\/script>/.exec(html);
@@ -21,7 +88,8 @@ function ldGraph(html: string) {
 
 test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO and GEO", async () => {
   // Given: the public install site is built with Bun's React renderer
-  const site = await buildSite();
+  const sourceSha = "a".repeat(40);
+  const site = await buildSite(sourceSha);
 
   // When: a browser or crawler reads the shipped HTML, robots, sitemap, and answer-engine notes
   const html = site.html;
@@ -30,12 +98,14 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   const sitemap = site.sitemap;
 
   // Then: the page is the canonical install URL and names one clear topic
-  expect(html).toContain("<title>Install Grokbot Bitwarden in Grok Bot</title>");
+  expect(html).toContain("<title>Install Grok Bot Bitwarden in Grok Bot</title>");
   expect(html).toContain(`<link rel="canonical" href="${SITE_ORIGIN}/">`);
   expect(html).toContain('name="description"');
   expect(html).toContain('property="og:title"');
   expect(html).toContain('name="twitter:card"');
   expect(html).toContain("application/ld+json");
+  expect(html).toContain(`v${manifest.version} · aaaaaaaa`);
+  expect(html.includes(sourceSha.slice(0, 8))).toBe(true);
   expect(html).toContain('"@type":"HowTo"');
   expect(html).toContain('"@type":"FAQPage"');
 
@@ -44,7 +114,7 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   expect(html).toContain(GROK_CONNECTOR);
   expect(html).toContain("https://gbb.salir.one/mcp");
   expect(html).not.toContain("workers.dev");
-  expect(html).toContain("Copy Grok Bot connector");
+  expect(html).toContain("Copy setup prompt");
   expect(html).toContain("secretHandling");
   expect(html).toContain("does not read a Bitwarden vault");
 
@@ -55,14 +125,18 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   expect(html).not.toContain("git clone");
   expect(html).not.toContain("packaging/public-cli");
   expect(html).toContain(CLI_STDOUT);
-  expect(html).toContain("Copy CLI commands");
+  expect(html).toContain("Copy version-check command");
   expect(html).toContain("does not unlock Bitwarden");
+  expect(CLI_REASONS.length).toBe(5);
+  for (const reason of CLI_REASONS) expect(html).toContain(reason.title);
+  expect(html).toContain("Planned local mode");
 
   // And: every public page offers the same Buy Me a Coffee link
   expect(COFFEE_URL).toBe("https://buymeacoffee.com/salir");
-  expect(COFFEE_LABEL).toBe("Buy me a coffee");
+  expect(COFFEE_LABEL).toBe("Buy me a fika");
   expect(html).toContain(`href="${COFFEE_URL}"`);
   expect(html).toContain(COFFEE_LABEL);
+  expect(html).toContain('class="coffee-button"');
   expect(html).toContain('rel="noreferrer noopener"');
 
   // And: answer engines get the same facts in plain text
@@ -75,6 +149,7 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   expect(robots).toContain("Allow: /");
   expect(sitemap).toContain(`${SITE_ORIGIN}/`);
   expect(site.script.length).toBeGreaterThan(0);
+  await expect(buildSite("not-a-source-revision")).rejects.toThrow("INVALID_BUILD_REVISION");
 });
 
 test("install page describes pairing, unlock and approval with the honest limits", async () => {
@@ -85,17 +160,20 @@ test("install page describes pairing, unlock and approval with the honest limits
   const html = site.html;
   const llms = site.llms;
 
-  // Then: the connector block keeps its dialog steps and adds the pairing journey
+  // Then: a pasteable prompt asks the agent to install the connector and keeps unlock with its owner
   expect(html).toContain(GROK_CONNECTOR);
-  expect(GROK_CONNECTOR).toContain("1. Open Grok Bot.");
-  expect(GROK_CONNECTOR).toContain("4. Choose Add plugin.");
+  expect(GROK_CONNECTOR).toContain("Set up Grok Bot Bitwarden for me.");
+  expect(GROK_CONNECTOR).toContain("Configure the connector yourself");
+  expect(GROK_CONNECTOR).toContain(
+    "Never ask me to paste a master password, API key or session key into chat",
+  );
   for (const step of [
-    "Ask Grok Bot for a Bitwarden check-in",
-    "Scan the code or open the link in a phone or another browser outside Grok Bot",
+    "perform a Bitwarden check-in",
+    "outside your browser",
     "The link expires in three minutes",
     "unlock Bitwarden: choose the region",
     "The keys stay in that browser",
-    "Press Approve Grok Bot and read the six-digit code to Grok Bot",
+    "six-digit code",
     "Access active while this page is connected",
     "Choose Disconnect on the page to withdraw access",
   ]) {
@@ -113,13 +191,19 @@ test("install page describes pairing, unlock and approval with the honest limits
   expect(html).toContain("Which Bitwarden accounts work on the access page?");
   expect(html).toContain("self-hosted servers are not supported in this build");
 
-  // And: the older pinned sentences still hold beside the new ones
+  // And: the safety explanations state both protection and remaining trust
+  expect(html).toContain("Why should I trust this page?");
+  expect(html).toContain("trust the JavaScript we serve");
+  expect(html).toContain("Can an API key replace my master password?");
+  expect(html).toContain("Why are self-hosted servers unavailable?");
+
+  // And: capability limits stay visible beside the setup and local-mode benefits
   expect(html).toContain("secretHandling");
   expect(html).toContain("does not read a Bitwarden vault");
   expect(html).toContain(CLI_COMMANDS);
   expect(html).toContain(CLI_STDOUT);
   expect(html).toContain("does not unlock Bitwarden");
-  expect(html).toContain("Copy CLI commands");
+  expect(html).toContain("Copy version-check command");
 
   // And: the HowTo keeps its two steps and the FAQPage lists every question with the new counts
   const graph = ldGraph(html);
@@ -131,15 +215,170 @@ test("install page describes pairing, unlock and approval with the honest limits
   const faqPage = graph.find((node) => node["@type"] === "FAQPage") as {
     mainEntity: Array<{ name: string }>;
   };
-  expect(faqPage.mainEntity.length).toBe(5);
+  expect(faqPage.mainEntity.length).toBe(FAQ.length);
   expect(faqPage.mainEntity.map((entity) => entity.name)).toEqual(FAQ.map((item) => item.question));
 
   // And: answer engines get the journey steps and the honest limits in plain text too
-  expect(llms).toContain("Ask Grok Bot for a Bitwarden check-in");
+  expect(llms).toContain("perform a Bitwarden check-in");
   expect(llms).toContain("Access active while this page is connected");
   expect(llms).toContain("Choose Disconnect on the page to withdraw access");
   expect(llms).toContain("Can Grok Bot sign me in to a website?");
   expect(llms).toContain("Which Bitwarden accounts work on the access page?");
   expect(llms).toContain("cannot put the login into a page");
   expect(llms).toContain("self-hosted servers are not supported in this build");
+});
+
+test("approved connection branding identifies both sides without overstating the default build", async () => {
+  // Given: default and staging visitors use the same approved Grok Bot and Bitwarden identity.
+  const production = await buildSite("d".repeat(40));
+  const staging = await buildSite("d".repeat(40), { staging: true });
+
+  // When: they read the landing introduction and connection diagram.
+  for (const site of [production, staging]) {
+    // Then: the supplied mark replaces the placeholder and both devices have readable labels.
+    expect(site.html).toContain('aria-label="Grok Bot / Bitwarden"');
+    expect(site.html).toContain('href="/brand-256.webp"');
+    expect(site.html).not.toContain("data:image/png;base64,");
+    expect(site.html).toContain('class="connection-route"');
+    expect(site.html).toContain("Your access page");
+    expect(site.html).toContain("Keep the decisions.");
+    expect(site.html).not.toContain('class="brand-mark" aria-hidden="true">gb.</span>');
+
+    // And: the full setup and keyboard-focusable copy preview remain available.
+    expect(site.html).toContain('id="grok-bot"');
+    expect(site.html).toContain(
+      'tabindex="0" role="region" aria-label="Copy setup prompt preview"',
+    );
+    expect(site.html).toContain("Copy version-check command");
+    expect(site.html).toContain("A few things to know");
+  }
+
+  // And: only staging describes the implemented extension fill journey.
+  expect(staging.html).toContain("Encrypted, approved fields");
+  expect(staging.html).toContain("Extension + filling");
+  expect(production.html).toContain("Connection + decisions");
+  expect(production.html).toContain("Requests + decisions");
+  expect(production.html).not.toContain("Encrypted, approved fields");
+});
+
+test("staging publishes versioned receiver files and copies their exact build URLs with update guidance", async () => {
+  // Given: a staging source revision that differs from the module's development defaults.
+  const site = await buildSite("b".repeat(40), { staging: true });
+  const archive = `gbb-trusted-receiver-v${receiverManifest.version}-bbbbbbbb`;
+  const directory = await mkdtemp(join(tmpdir(), "gbb-versioned-receiver-"));
+  try {
+    // When: the built setup prompt and the shipped download files are read.
+    await writeSite(site, directory);
+    const receipt = JSON.parse(site.receiver!.receipt);
+
+    // Then: all public representations point at the same exact version and source.
+    for (const text of [site.html, site.llms]) {
+      expect(text).toContain(`${archive}.zip`);
+      expect(text).toContain(`${archive}.receipt.json`);
+      expect(text).toContain("installed build");
+      expect(text).toContain("Reload");
+      expect(text).toContain("Unpacked extensions do not update automatically");
+      expect(text).toContain("bitwarden_browser_accounts");
+      expect(text).toContain("account_handle");
+      expect(text).toContain("active owner-granted allowance");
+    }
+    expect(site.html).toContain("b".repeat(8));
+    expect(site.html).toContain("bitwarden_browser_accounts");
+    expect(site.html).toContain(`href="/downloads/${archive}.zip"`);
+    expect(site.html).toContain(`href="/downloads/${archive}.receipt.json"`);
+    expect(site.html).not.toContain("v0.1.0-development.zip");
+    expect(receipt.zip_filename).toBe(`${archive}.zip`);
+    expect(receipt.source_sha).toBe("b".repeat(40));
+    // And: stable URLs remain exact-byte aliases for older setup links.
+    expect(
+      new Uint8Array(await Bun.file(join(directory, "downloads", `${archive}.zip`)).arrayBuffer()),
+    ).toEqual(new Uint8Array(site.receiver!.zip));
+    expect(await Bun.file(join(directory, "downloads", `${archive}.receipt.json`)).text()).toBe(
+      site.receiver!.receipt,
+    );
+    expect(
+      new Uint8Array(
+        await Bun.file(join(directory, "downloads/gbb-trusted-receiver.zip")).arrayBuffer(),
+      ),
+    ).toEqual(new Uint8Array(site.receiver!.zip));
+    expect(
+      await Bun.file(join(directory, "downloads/gbb-trusted-receiver.receipt.json")).text(),
+    ).toBe(site.receiver!.receipt);
+
+    // And: a default build removes all previous staging receiver downloads from reused output.
+    await writeSite(await buildSite("b".repeat(40)), directory);
+    expect(await Bun.file(join(directory, "downloads", `${archive}.zip`)).exists()).toBe(false);
+    expect(await Bun.file(join(directory, "downloads", `${archive}.receipt.json`)).exists()).toBe(
+      false,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("landing ships a usable favicon and a small client without development diagnostics", async () => {
+  // Given: the default landing build and a fresh static output directory.
+  const site = await buildSite("e".repeat(40));
+  const directory = await mkdtemp(join(tmpdir(), "gbb-landing-quality-"));
+  try {
+    // When: a browser receives the page and follows its favicon link.
+    await writeSite(site, directory);
+    expect(site.script.includes("Download the React DevTools")).toBe(false);
+    expect(site.html.includes('<link rel="icon" href="/favicon.ico"')).toBe(true);
+    const icon = Buffer.from(await Bun.file(join(directory, "favicon.ico")).arrayBuffer());
+
+    // Then: the icon is a complete ICO containing a PNG, not a missing-page HTML response.
+    expect(icon.readUInt16LE(0)).toBe(0);
+    expect(icon.readUInt16LE(2)).toBe(1);
+    expect(icon.readUInt16LE(4)).toBe(1);
+    expect(icon.readUInt32LE(18)).toBe(22);
+    expect(icon.readUInt32LE(14)).toBe(icon.length - 22);
+    expect(icon.subarray(22, 30).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(icon[6]).toBe(icon.readUInt32BE(38));
+    expect(icon[7]).toBe(icon.readUInt32BE(42));
+
+    // And: minification also selects no UI framework and keeps its byte budget.
+    expect(site.script).not.toContain("Download the React DevTools");
+    expect(site.script).not.toContain("react_stack_bottom_frame");
+    expect(Buffer.byteLength(site.script)).toBeLessThan(5000);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("critical fonts are discovered before styles and the displayed logo stays small", async () => {
+  // Given: the approved font families and original artwork remain part of the build.
+  const site = await buildSite("f".repeat(40));
+  const directory = await mkdtemp(join(tmpdir(), "gbb-landing-critical-"));
+  try {
+    // When: a fresh browser reads the head and the generated asset directory.
+    await writeSite(site, directory);
+    // Then: each critical font is preloaded with the same cross-origin mode as CSS font requests.
+    let criticalFontBytes = 0;
+    for (const font of LANDING_FONTS) {
+      const preload = `<link rel="preload" href="/fonts/${font.file}" as="font" type="font/woff2" crossorigin>`;
+      expect(site.html.includes(preload)).toBe(true);
+      expect(site.html.indexOf(preload)).toBeLessThan(site.html.indexOf("<style>"));
+      const bytes = await Bun.file(join(directory, "fonts", font.file)).arrayBuffer();
+      criticalFontBytes += bytes.byteLength;
+      expect(Buffer.from(bytes).subarray(0, 4).toString()).toBe("wOF2");
+      expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")).toBe(font.sha256);
+      const source = PAGE_FONTS.find((source) => source.file === font.source_file)!;
+      expect(source.family).toBe(font.family);
+      expect(source.sha256).toBe(font.source_sha256);
+    }
+    expect(criticalFontBytes).toBeLessThan(90000);
+    // And: the display variant keeps the full square while the original PNG remains unchanged.
+    expect(site.html.includes('href="/brand-256.webp"')).toBe(true);
+    const logo = await Bun.file(join(directory, "brand-256.webp")).arrayBuffer();
+    expect(logo.byteLength).toBeLessThan(30000);
+    expect(Buffer.from(logo).subarray(8, 12).toString()).toBe("WEBP");
+    expect(
+      new Bun.CryptoHasher("sha256")
+        .update(await Bun.file(join(directory, "brand.png")).arrayBuffer())
+        .digest("hex"),
+    ).toBe("54439f0ca38e052aab3e8e85280e1bdfe6c820e8a625897400d4d347bf39d017");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

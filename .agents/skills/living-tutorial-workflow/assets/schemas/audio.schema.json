@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "narration": {
+            "type": "string",
+            "minLength": 1
+          },
+          "performance": {
+            "type": "object"
+          },
+          "pronunciation": {
+            "type": "object"
+          },
+          "cues": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "standalone_summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "duration_estimate": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "scene_id",
+          "narration",
+          "performance",
+          "pronunciation",
+          "cues",
+          "standalone_summary",
+          "duration_estimate"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "scenes"
+  ],
+  "additionalProperties": true
+}

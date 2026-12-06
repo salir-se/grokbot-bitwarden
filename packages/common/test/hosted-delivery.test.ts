@@ -1,0 +1,182 @@
+import { expect, test } from "bun:test";
+
+import {
+  type FieldDiscovery,
+  type FieldSelection,
+  HOSTED_CHANNEL,
+  parseFieldDiscovery,
+  parseFieldSelection,
+  parseHostedFillOutcome,
+  parseHostedOwnerCommand,
+  parseHostedOwnerFrame,
+  parseHostedReceiverCommand,
+  parseHostedReceiverFrame,
+  parseHostedReceiverResult,
+} from "../src/hosted-delivery.ts";
+
+const id = () => crypto.randomUUID();
+const selection = (): FieldSelection => ({
+  discovery_id: id(),
+  frame_handle: id(),
+  fields: [{ field_handle: id(), role: "password" }],
+});
+const discovery = (): FieldDiscovery => ({
+  discovery_id: id(),
+  top_origin: "https://example.com",
+  expires_at_ms: 30_000,
+  frames: [
+    {
+      frame_handle: id(),
+      origin_chain: ["https://example.com"],
+      fields: [
+        {
+          field_handle: id(),
+          form_handle: id(),
+          ordinal: 1,
+          kind: "password",
+          role_hints: ["password"],
+        },
+      ],
+    },
+  ],
+});
+
+test("hosted metadata schemas preserve only bounded opaque field identities", () => {
+  // Given: actual receiver-shaped field metadata and an opaque selection.
+  const found = discovery(),
+    selected = selection();
+  // When: the protocol parses a discovery and selection.
+  const parsed = parseFieldDiscovery(found);
+  // Then: accepted metadata has the exact shape and cannot be widened with values or selectors.
+  expect(parsed).toEqual(found);
+  expect(parseFieldSelection(selected)).toEqual(selected);
+  for (const raw of [
+    { ...found, password: "private" },
+    { ...found, top_origin: "https://example.com/path" },
+    { ...found, frames: [] },
+    {
+      ...found,
+      frames: [{ ...found.frames[0], fields: Array(65).fill(found.frames[0]!.fields[0]) }],
+    },
+    { ...found, frames: [{ ...found.frames[0], origin_chain: ["https://other.example"] }] },
+  ])
+    expect(() => parseFieldDiscovery(raw)).toThrow("HOSTED_MESSAGE_REFUSED");
+  expect(() => parseFieldSelection({ ...selected, selector: "input" })).toThrow(
+    "HOSTED_MESSAGE_REFUSED",
+  );
+  expect(() =>
+    parseFieldSelection({ ...selected, fields: [...selected.fields, ...selected.fields] }),
+  ).toThrow("HOSTED_MESSAGE_REFUSED");
+});
+
+test("owner commands cannot carry vault IDs or approval widening", () => {
+  // Given: the admitted owner's private metadata channel.
+  const frame = {
+    channel: HOSTED_CHANNEL,
+    kind: "fill.ready" as const,
+    accountRevision: 2,
+    operation_id: id(),
+  };
+  // When: a fresh local decision is encoded.
+  expect(parseHostedOwnerCommand(frame)).toEqual(frame);
+  // Then: unknown fields, wrong generations and arbitrary requests are refused without reflecting values.
+  for (const raw of [
+    { ...frame, itemId: "private" },
+    { ...frame, accountRevision: -1 },
+    { ...frame, operation_id: "bad" },
+    { ...frame, kind: "evaluate" },
+    {
+      channel: HOSTED_CHANNEL,
+      kind: "source.open",
+      accountRevision: 2,
+      source: { generation: id(), signing_key: "bad" },
+    },
+  ])
+    expect(() => parseHostedOwnerCommand(raw)).toThrow("HOSTED_MESSAGE_REFUSED");
+});
+
+test("receiver messages and outcomes cannot reflect page content", () => {
+  // Given: an enrolled receiver's bounded reply and the source's suspension frame.
+  const reply = {
+    channel: HOSTED_CHANNEL,
+    kind: "receiver.reply" as const,
+    accountRevision: 1,
+    id: id(),
+    result: { state: "refused" as const, fields_filled: [] },
+  };
+  // When: frames cross the private extension channel.
+  expect(parseHostedReceiverCommand(reply)).toEqual(reply);
+  expect(parseHostedReceiverResult(reply.result)).toEqual(reply.result);
+  expect(
+    parseHostedReceiverFrame({ channel: HOSTED_CHANNEL, kind: "pong", accountRevision: 1 }),
+  ).toEqual({ channel: HOSTED_CHANNEL, kind: "pong", accountRevision: 1 });
+  // Then: raw values, invalid role receipts and malformed contexts are rejected.
+  for (const raw of [
+    { state: "filled", fields_filled: ["password"], password: "private" },
+    { state: "refused", fields_filled: ["password"] },
+    { candidates: Array(33).fill({}) },
+  ])
+    expect(() => parseHostedReceiverResult(raw)).toThrow("HOSTED_MESSAGE_REFUSED");
+  expect(() =>
+    parseHostedReceiverFrame({ channel: HOSTED_CHANNEL, kind: "context", accountRevision: 1 }),
+  ).toThrow("HOSTED_MESSAGE_REFUSED");
+  expect(() =>
+    parseHostedOwnerFrame({
+      channel: HOSTED_CHANNEL,
+      kind: "release",
+      accountRevision: 1,
+      binding: {},
+    }),
+  ).toThrow("HOSTED_MESSAGE_REFUSED");
+});
+
+test("wire enums reject arrays instead of coercing them into trusted primitive values", () => {
+  // Given: JSON values whose string coercion resembles an allowed enum.
+  const found = discovery();
+  const malformed = structuredClone(found) as any;
+  malformed.frames[0].fields[0].kind = ["password"];
+
+  // When: untrusted discovery and receipt messages cross the wire boundary.
+  // Then: each malformed primitive is rejected before reaching any caller or model output.
+  expect(() => parseFieldDiscovery(malformed)).toThrow("HOSTED_MESSAGE_REFUSED");
+  expect(() =>
+    parseHostedFillOutcome({
+      operation_id: id(),
+      request_id: "",
+      state: ["pending"],
+      fields_filled: [],
+    }),
+  ).toThrow("HOSTED_MESSAGE_REFUSED");
+  expect(() => parseHostedReceiverResult({ state: ["refused"], fields_filled: [] })).toThrow(
+    "HOSTED_MESSAGE_REFUSED",
+  );
+});
+
+test("owner receipt frames allow only bounded terminal metadata", () => {
+  // Given: a context containing a finished operation without field targets or secrets.
+  const receipt = {
+    operation_id: id(),
+    request_id: "",
+    state: "input_unknown" as const,
+    fields_filled: [],
+  };
+  const frame = {
+    channel: HOSTED_CHANNEL,
+    kind: "context" as const,
+    connection: "c.abcdefghijklmnopqrstuv",
+    accountRevision: 0,
+    receiver: null,
+    source: null,
+    requests: [],
+    receipts: [receipt],
+  };
+  // When: the owner receives its outcome history.
+  expect(parseHostedOwnerFrame(frame)).toEqual(frame);
+  // Then: unfinished, oversized or secret-bearing histories are rejected.
+  for (const receipts of [
+    [{ ...receipt, state: "pending" }],
+    Array(9).fill(receipt),
+    [{ ...receipt, password: "private" }],
+  ])
+    expect(() => parseHostedOwnerFrame({ ...frame, receipts })).toThrow("HOSTED_MESSAGE_REFUSED");
+});

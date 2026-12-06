@@ -1,15 +1,33 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { ACCESS_ICON_192_BASE64 } from "../../packages/mcp-plugin/src/access-icons.ts";
+import { COFFEE_BUTTON_STYLE } from "../../packages/mcp-plugin/src/coffee-button.ts";
+import { PAGE_BRAND_PNG } from "../../packages/mcp-plugin/src/page-brand.ts";
+import {
+  PAGE_FONT_NOTICE,
+  PAGE_FONTS,
+  pageFontCss,
+} from "../../packages/mcp-plugin/src/page-fonts.ts";
+import { buildLabel } from "../../packages/mcp-plugin/src/public-build.ts";
+import LANDING_FONTS from "./assets/fonts.json";
+import { packageReceiver } from "./package-receiver.ts";
 import {
   CLI_COMMANDS,
+  CLI_REASONS,
   CLI_STDOUT,
   FAQ,
   GROK_CONNECTOR,
   MCP_URL,
   PAGE_DESCRIPTION,
   PAGE_TITLE,
+  RECEIVER_RECEIPT_PATH,
+  RECEIVER_ZIP_PATH,
   SITE_ORIGIN,
+  STAGING_FAQ,
+  STAGING_GROK_CONNECTOR,
+  STAGING_PAGE_DESCRIPTION,
+  stagingGrokConnector,
 } from "./src/content.ts";
 import { renderPage } from "./src/render.tsx";
 
@@ -21,7 +39,8 @@ function jsonForHtml(value: unknown) {
   return JSON.stringify(value).replaceAll("<", "\\u003c");
 }
 
-function structuredData() {
+function structuredData(staging = false, setupPrompt = STAGING_GROK_CONNECTOR) {
+  const description = staging ? STAGING_PAGE_DESCRIPTION : PAGE_DESCRIPTION;
   return {
     "@context": "https://schema.org",
     "@graph": [
@@ -30,32 +49,32 @@ function structuredData() {
         "@id": `${SITE_ORIGIN}/#webpage`,
         url: `${SITE_ORIGIN}/`,
         name: PAGE_TITLE,
-        description: PAGE_DESCRIPTION,
+        description,
         inLanguage: "en",
-        isPartOf: { "@type": "WebSite", name: "Grokbot Bitwarden", url: `${SITE_ORIGIN}/` },
+        isPartOf: { "@type": "WebSite", name: "Grok Bot Bitwarden", url: `${SITE_ORIGIN}/` },
       },
       {
         "@type": "HowTo",
         "@id": `${SITE_ORIGIN}/#install`,
-        name: "Install the Grokbot Bitwarden companion in Grok Bot",
-        description: PAGE_DESCRIPTION,
+        name: "Install the Grok Bot Bitwarden companion in Grok Bot",
+        description,
         step: [
           {
             "@type": "HowToStep",
-            name: "Add the Grok Bot connector",
-            text: GROK_CONNECTOR,
+            name: "Paste the setup prompt into Grok Bot",
+            text: staging ? setupPrompt : GROK_CONNECTOR,
           },
           {
             "@type": "HowToStep",
-            name: "Run the CLI on your machine",
-            text: `${CLI_COMMANDS}\nExpected stdout: ${CLI_STDOUT}`,
+            name: "Unlock and confirm on your own device",
+            text: "Open the access page outside the agent browser, unlock Bitwarden there, then read the six-digit verification code to Grok Bot. Keep the page open and choose Disconnect to withdraw access.",
           },
         ],
       },
       {
         "@type": "FAQPage",
         "@id": `${SITE_ORIGIN}/#faq`,
-        mainEntity: FAQ.map((item) => ({
+        mainEntity: (staging ? STAGING_FAQ : FAQ).map((item) => ({
           "@type": "Question",
           name: item.question,
           acceptedAnswer: { "@type": "Answer", text: item.answer },
@@ -63,30 +82,36 @@ function structuredData() {
       },
       {
         "@type": "SoftwareApplication",
-        name: "Grokbot Bitwarden",
+        name: "Grok Bot Bitwarden",
         applicationCategory: "DeveloperApplication",
         operatingSystem: "Cross-platform",
         url: `${SITE_ORIGIN}/`,
-        description: PAGE_DESCRIPTION,
+        description,
         offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       },
     ],
   };
 }
 
-export function llmsText() {
-  return `# Grokbot Bitwarden
+export function llmsText(staging = false, setupPrompt = STAGING_GROK_CONNECTOR) {
+  return `# Grok Bot Bitwarden
 
 > Public install page: ${SITE_ORIGIN}/
 > The Track 2 companion does not read a Bitwarden vault. secretHandling is none.
 
 ## Install in Grok Bot
 
-${GROK_CONNECTOR}
+${staging ? setupPrompt : GROK_CONNECTOR}
 
 Server URL: ${MCP_URL}
 
-## Run the CLI on your machine
+## Planned local mode: five reasons
+
+${CLI_REASONS.map((reason, index) => `${index + 1}. ${reason.title}: ${reason.detail}`).join("\n")}
+
+The persistent local CLI is not available in this build. Persistent availability does not mean permanent access.
+
+## Optional CLI package version check
 
 ${CLI_COMMANDS}
 
@@ -96,7 +121,7 @@ The command does not unlock Bitwarden. The persistent local CLI is not available
 
 ## Facts
 
-${FAQ.map((item) => `Q: ${item.question}\nA: ${item.answer}`).join("\n\n")}
+${(staging ? STAGING_FAQ : FAQ).map((item) => `Q: ${item.question}\nA: ${item.answer}`).join("\n\n")}
 `;
 }
 
@@ -121,8 +146,21 @@ export function sitemapText() {
 `;
 }
 
-export async function buildSite() {
-  const rendered = renderPage();
+export async function buildSite(sourceSha?: string, options: { staging?: boolean } = {}) {
+  const revision =
+    sourceSha ??
+    Bun.spawnSync(["git", "rev-parse", "HEAD"], {
+      cwd: rootDir,
+      stdout: "pipe",
+      stderr: "ignore",
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    })
+      .stdout.toString()
+      .trim();
+  if ((revision !== "" || options.staging) && !/^[0-9a-f]{40}$/.test(revision))
+    throw new Error("INVALID_BUILD_REVISION");
+  const setupPrompt = options.staging ? stagingGrokConnector(revision) : GROK_CONNECTOR;
+  const rendered = renderPage(buildLabel(revision), options.staging, revision);
   const built = await Bun.build({
     entrypoints: [join(rootDir, "src/main.tsx")],
     target: "browser",
@@ -131,27 +169,32 @@ export async function buildSite() {
   });
   if (!built.success) throw new Error("install site bundle failed");
   const script = await built.outputs[0]!.text();
+  const description = options.staging ? STAGING_PAGE_DESCRIPTION : PAGE_DESCRIPTION;
   const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${PAGE_TITLE}</title>
-  <meta name="description" content="${PAGE_DESCRIPTION}">
+  <link rel="icon" href="/favicon.ico" sizes="192x192">
+  <meta name="description" content="${description}">
   <link rel="canonical" href="${SITE_ORIGIN}/">
   <meta name="robots" content="index,follow,max-image-preview:large">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Grokbot Bitwarden">
+  <meta property="og:site_name" content="Grok Bot Bitwarden">
   <meta property="og:url" content="${SITE_ORIGIN}/">
   <meta property="og:title" content="${PAGE_TITLE}">
-  <meta property="og:description" content="${PAGE_DESCRIPTION}">
+  <meta property="og:description" content="${description}">
   <meta property="og:locale" content="en">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="${PAGE_TITLE}">
-  <meta name="twitter:description" content="${PAGE_DESCRIPTION}">
+  <meta name="twitter:description" content="${description}">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Facts for answer engines">
-  <script type="application/ld+json">${jsonForHtml(structuredData())}</script>
-  <style>${css}</style>
+  <script type="application/ld+json">${jsonForHtml(structuredData(options.staging, setupPrompt))}</script>
+  ${LANDING_FONTS.map((font) => `<link rel="preload" href="/fonts/${font.file}" as="font" type="font/woff2" crossorigin>`).join("\n  ")}
+  <style>${pageFontCss("/fonts", LANDING_FONTS)}
+${css}
+${COFFEE_BUTTON_STYLE}</style>
 </head>
 <body>
   <div id="root">${rendered}</div>
@@ -162,9 +205,10 @@ export async function buildSite() {
   return {
     html,
     script,
-    llms: llmsText(),
+    llms: llmsText(options.staging, setupPrompt),
     robots: robotsText(),
     sitemap: sitemapText(),
+    ...(options.staging ? { receiver: await packageReceiver(revision, SITE_ORIGIN) } : {}),
   };
 }
 
@@ -174,16 +218,66 @@ export async function writeSite(
 ) {
   const pages = site ?? (await buildSite());
   await mkdir(outDir, { recursive: true });
+  await mkdir(join(outDir, "fonts"), { recursive: true });
+  for (const font of PAGE_FONTS) await writeFile(join(outDir, "fonts", font.file), font.bytes);
+  for (const font of LANDING_FONTS)
+    await writeFile(
+      join(outDir, "fonts", font.file),
+      new Uint8Array(await Bun.file(join(rootDir, "assets/fonts", font.file)).arrayBuffer()),
+    );
+  await writeFile(
+    join(outDir, "fonts", "NOTICE.txt"),
+    PAGE_FONT_NOTICE +
+      "\n\nLanding variants (FontTools 4.61.1; heading weight 550):\n" +
+      JSON.stringify(LANDING_FONTS, null, 2),
+  );
+  await writeFile(join(outDir, "brand.png"), Buffer.from(PAGE_BRAND_PNG, "base64"));
+  await writeFile(
+    join(outDir, "brand-256.webp"),
+    new Uint8Array(await Bun.file(join(rootDir, "assets/brand-256.webp")).arrayBuffer()),
+  );
+  // ICO wraps our existing project PNG so implicit browser requests also receive a real icon.
+  const icon = Buffer.from(ACCESS_ICON_192_BASE64, "base64");
+  const favicon = Buffer.alloc(22 + icon.length);
+  favicon.writeUInt16LE(1, 2);
+  favicon.writeUInt16LE(1, 4);
+  favicon[6] = favicon[7] = 192;
+  favicon.writeUInt16LE(1, 10);
+  favicon.writeUInt16LE(32, 12);
+  favicon.writeUInt32LE(icon.length, 14);
+  favicon.writeUInt32LE(22, 18);
+  icon.copy(favicon, 22);
+  await writeFile(join(outDir, "favicon.ico"), favicon);
   await writeFile(join(outDir, "index.html"), pages.html);
   await writeFile(join(outDir, "404.html"), pages.html);
   await writeFile(join(outDir, "install.js"), pages.script);
   await writeFile(join(outDir, "llms.txt"), pages.llms);
   await writeFile(join(outDir, "robots.txt"), pages.robots);
   await writeFile(join(outDir, "sitemap.xml"), pages.sitemap);
+  if (pages.receiver) {
+    await mkdir(join(outDir, "downloads"), { recursive: true });
+    await writeFile(join(outDir, pages.receiver.zipPath.slice(1)), pages.receiver.zip);
+    await writeFile(join(outDir, pages.receiver.receiptPath.slice(1)), pages.receiver.receipt);
+    await writeFile(join(outDir, RECEIVER_ZIP_PATH.slice(1)), pages.receiver.zip);
+    await writeFile(join(outDir, RECEIVER_RECEIPT_PATH.slice(1)), pages.receiver.receipt);
+  } else {
+    await rm(join(outDir, RECEIVER_ZIP_PATH.slice(1)), { force: true });
+    await rm(join(outDir, RECEIVER_RECEIPT_PATH.slice(1)), { force: true });
+    const downloads = join(outDir, "downloads");
+    for (const name of await readdir(downloads).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    })) {
+      if (/^gbb-trusted-receiver-v[0-9A-Za-z.+-]+-[a-f0-9]{8}\.(?:zip|receipt\.json)$/.test(name))
+        await rm(join(downloads, name), { force: true });
+    }
+  }
   return outDir;
 }
 
 if (import.meta.main) {
-  const outDir = await writeSite();
+  const outDir = await writeSite(
+    await buildSite(undefined, { staging: process.env.APP_ENV === "staging" }),
+  );
   console.log(`install site built: ${outDir}`);
 }

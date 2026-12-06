@@ -1,0 +1,27 @@
+{
+  "environment": "fictional sandbox, not available",
+  "project_revision": "synthetic-v1",
+  "observed_at": null,
+  "entry_points": [
+    "Fictional demo workspace"
+  ],
+  "account_alias": "fictional demo",
+  "role": "fictional user",
+  "permissions": [],
+  "plan": null,
+  "entitlements": [],
+  "feature_flags": [],
+  "locale": null,
+  "fixture": "two simulated priorities",
+  "providers_models": [],
+  "commercial_terms": [],
+  "external_effects": [],
+  "viewer_differences": [],
+  "evidence_ids": [
+    "E1",
+    "E2"
+  ],
+  "limitations": [
+    "Synthetic planned workflow only; no real account, route or capture."
+  ]
+}

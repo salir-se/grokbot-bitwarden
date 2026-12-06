@@ -1,0 +1,26 @@
+{
+  "records": [
+    {
+      "id": "E1",
+      "kind": "documented",
+      "locator": "synthetic fixture: fictional spec \u00a71",
+      "revision": "synthetic-v1",
+      "scope": "fictional example only",
+      "summary": "Quiet hours suppress nonurgent notifications within configured hours; urgent messages bypass the rule.",
+      "limitations": [
+        "No real source or execution; example only."
+      ]
+    },
+    {
+      "id": "E2",
+      "kind": "documented",
+      "locator": "synthetic fixture: fictional acceptance scenario \u00a72",
+      "revision": "synthetic-v1",
+      "scope": "fictional example only",
+      "summary": "Demo uses 22:00\u201307:00 with a nonurgent message held and urgent message delivered.",
+      "limitations": [
+        "Expected behavior only; not measured or captured."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "profile_id": "default-beginner-public-tutorial",
+  "audience": {
+    "product_experience": "none",
+    "explicit_prerequisites": [],
+    "format_exception": null
+  },
+  "opening": {
+    "identify_product_early": true,
+    "working_product_preview": true,
+    "long_logo_intro": false
+  },
+  "milestones": {
+    "enabled": false,
+    "target_count": 3,
+    "icon": "numbered_medal",
+    "style": "bronze",
+    "vertical_alignment": true,
+    "spoken_confirmation": true,
+    "exceptions_require_rationale": true,
+    "exception_reason": "Fictional 70-second script-only example; no real accomplishments to award."
+  },
+  "framing": {
+    "style": "match_actual_device",
+    "address_bar_zoom_when_typing": true,
+    "palette_source": "project_brand_assets",
+    "font_source": "project_brand_assets"
+  },
+  "audio": {
+    "draft_voice_preference": "local_tts",
+    "premium_after_draft_approval": true,
+    "music": "approved_licensed_only",
+    "pronunciation_guide_required": true,
+    "soundtrack": {
+      "reuse_approved_demo_when_appropriate": true,
+      "instrumental_preferred": true,
+      "speech_dominant": true,
+      "duck_during_narration": true,
+      "smooth_fades": true,
+      "unobtrusive_loops": true,
+      "consistent_series_style": true,
+      "music_optional": true
+    }
+  },
+  "review": {
+    "production_strategy": "individual",
+    "independent_scenario_review": true,
+    "full_frame_scan": true,
+    "normal_speed_playback": true,
+    "publication": "not_automatic_per_video_revision"
+  }
+}

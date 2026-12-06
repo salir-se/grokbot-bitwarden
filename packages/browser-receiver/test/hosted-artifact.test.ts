@@ -1,0 +1,99 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
+
+import { PAGE_BRAND } from "../../mcp-plugin/src/page-brand.ts";
+import { buildHostedReceiver } from "../build-hosted.ts";
+import receiverManifest from "../package.json";
+
+test("the trusted hosted artifact exposes only its scoped browser and private transport capabilities", async () => {
+  // Given: a clean destination for the hosted receiver's extension files.
+  const scratch = await mkdtemp(join(tmpdir(), "gbb-hosted-artifact-"));
+  try {
+    // When: its real bundled worker and popup are built.
+    const sourceSha = "a".repeat(40);
+    const directory = await buildHostedReceiver(join(scratch, "extension"), { sourceSha });
+    const manifest = await Bun.file(join(directory, "manifest.json")).json();
+    const receipt = await Bun.file(join(directory, "build-receipt.json")).json();
+
+    // Then: Chrome can load it with only self-hosted code and its own popup.
+    expect(manifest.manifest_version).toBe(3);
+    expect(manifest.version).toBe(receiverManifest.version);
+    expect(manifest.version_name).toBe(`${receiverManifest.version} (aaaaaaaa)`);
+    expect(receipt.source_sha).toBe(sourceSha);
+    expect(receipt.version).toBe(receiverManifest.version);
+    await expect(
+      buildHostedReceiver(join(scratch, "invalid"), { sourceSha: "main" }),
+    ).rejects.toThrow("INVALID_RECEIVER_SOURCE");
+    expect(manifest.background).toEqual({ service_worker: "background.js", type: "module" });
+    expect(manifest.action.default_popup).toBe("popup.html");
+    expect(manifest.name).toBe("Grok Bot Bitwarden Receiver");
+    expect(manifest.icons).toEqual({
+      16: "icon.png",
+      32: "icon.png",
+      48: "icon.png",
+      128: "icon.png",
+    });
+    expect(manifest.action.default_icon).toBe("icon.png");
+    expect(
+      hashBytes(new Uint8Array(await Bun.file(join(directory, "icon.png")).arrayBuffer())),
+    ).toBe(PAGE_BRAND.sourceSha256);
+    expect(manifest.permissions).toEqual(["tabs", "webNavigation"]);
+    expect(manifest.host_permissions).toEqual(["https://*/*"]);
+    expect(manifest.minimum_chrome_version).toBe("116");
+    expect(manifest.content_scripts).toEqual([
+      { matches: ["https://*/*"], js: ["content.js"], all_frames: true, run_at: "document_idle" },
+    ]);
+    expect(manifest.externally_connectable).toBeUndefined();
+    expect(manifest.web_accessible_resources).toBeUndefined();
+    expect(manifest.content_security_policy.extension_pages).toContain("script-src 'self'");
+    expect(manifest.content_security_policy.extension_pages).toContain("wss://gbb.salir.one");
+
+    // And: the receipt covers every shipped byte and truthfully declares the unqualified fill boundary.
+    expect(receipt.profile).toBe("trusted-hosted-receiver-v1");
+    expect(receipt.credential_fill_available).toBe(true);
+    expect(Object.keys(receipt.resources).sort()).toEqual([
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.txt",
+      "background.js",
+      "content.js",
+      "icon.png",
+      "manifest.json",
+      "popup.css",
+      "popup.html",
+      "popup.js",
+    ]);
+    expect(await Bun.file(join(directory, "LICENSE")).text()).toContain("Apache License");
+    const notices = await Bun.file(join(directory, "THIRD_PARTY_NOTICES.txt")).text();
+    expect(notices).toContain("@hpke/core");
+    expect(notices).toContain("@hpke/common");
+    expect(notices).toContain("@noble/hashes");
+    // And: the full private suffix matcher and its dependency retain their published MIT notices.
+    expect(notices).toContain("tldts@7.6.4 (MIT)");
+    expect(notices).toContain("tldts-core@7.6.4 (MIT)");
+    for (const [name, digest] of Object.entries(receipt.resources)) {
+      expect(hashBytes(new Uint8Array(await Bun.file(join(directory, name)).arrayBuffer()))).toBe(
+        digest as string,
+      );
+    }
+    expect(receipt.artifact_sha256).toBe(hashBytes(metadataBytes(receipt.resources)));
+    const popup = await Bun.file(join(directory, "popup.html")).text();
+    expect(popup).toContain('src="icon.png"');
+    expect(popup).toContain('id="enrollment-offer"');
+    expect(popup).toContain('id="installed-build"');
+    expect(popup).toContain("Installed build");
+    expect(popup).toContain('aria-live="polite"');
+    expect(popup).toContain('id="invitation"');
+    expect(popup).not.toContain('id="confirm"');
+    expect(popup).toContain("six-digit confirmation");
+    expect(popup).toContain("browser and the website");
+    const worker = await Bun.file(join(directory, "background.js")).text();
+    expect(worker).not.toContain("__gbbReceiverProof");
+    expect(worker).not.toMatch(/localStorage|sessionStorage|indexedDB|chrome\.storage/);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});

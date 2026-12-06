@@ -1,0 +1,36 @@
+{
+  "feature": "Quiet hours",
+  "workflow": [
+    "Open notification settings",
+    "Set quiet hours 22:00\u201307:00",
+    "Save",
+    "Verify simulated nonurgent and urgent message states"
+  ],
+  "prerequisites": [
+    "fictional demo workspace"
+  ],
+  "constraints": [
+    "Urgent messages bypass quiet hours",
+    "No live recipients"
+  ],
+  "claims": [
+    {
+      "id": "C1",
+      "statement": "Quiet hours hold nonurgent notifications during configured hours.",
+      "evidence_ids": [
+        "E1"
+      ],
+      "status": "supported",
+      "scope": "fictional spec only"
+    },
+    {
+      "id": "C2",
+      "statement": "Urgent messages bypass quiet hours.",
+      "evidence_ids": [
+        "E1"
+      ],
+      "status": "supported",
+      "scope": "fictional spec only"
+    }
+  ]
+}

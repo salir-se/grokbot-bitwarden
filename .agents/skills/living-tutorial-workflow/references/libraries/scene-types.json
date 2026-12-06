@@ -1,0 +1,202 @@
+[
+  {
+    "id": "hook",
+    "purpose": "hook",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "cold_open",
+    "purpose": "cold open",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "recognition",
+    "purpose": "recognition",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "outcome_preview",
+    "purpose": "outcome preview",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "problem",
+    "purpose": "problem",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "stakes",
+    "purpose": "stakes",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "consequence",
+    "purpose": "consequence",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "promise",
+    "purpose": "promise",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "question",
+    "purpose": "question",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "prediction",
+    "purpose": "prediction",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "experiment",
+    "purpose": "experiment",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "discovery",
+    "purpose": "discovery",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "concept",
+    "purpose": "concept",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "action",
+    "purpose": "action",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "decision",
+    "purpose": "decision",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "cause_effect",
+    "purpose": "cause effect",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "complication",
+    "purpose": "complication",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "contrast",
+    "purpose": "contrast",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "reversal",
+    "purpose": "reversal",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "breakthrough",
+    "purpose": "breakthrough",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "humor",
+    "purpose": "humor",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "relief",
+    "purpose": "relief",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "wonder",
+    "purpose": "wonder",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "micro_win",
+    "purpose": "micro win",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "context",
+    "purpose": "context",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "prerequisite",
+    "purpose": "prerequisite",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "navigation",
+    "purpose": "navigation",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "transition",
+    "purpose": "transition",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "evidence",
+    "purpose": "evidence",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "verification",
+    "purpose": "verification",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "limitation",
+    "purpose": "limitation",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "recovery",
+    "purpose": "recovery",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "climax",
+    "purpose": "climax",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "consolidation",
+    "purpose": "consolidation",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "transfer",
+    "purpose": "transfer",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "afterglow",
+    "purpose": "afterglow",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "quotable_insight",
+    "purpose": "quotable insight",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "shareable_moment",
+    "purpose": "shareable moment",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "standalone_reveal",
+    "purpose": "standalone reveal",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  },
+  {
+    "id": "practice",
+    "purpose": "practice",
+    "rule": "Select by intended state change; no mandatory sequence. Define event, entry/exit, evidence and value."
+  }
+]

@@ -1,0 +1,72 @@
+{
+  "rules": [
+    {
+      "a": "prediction",
+      "b": "experiment",
+      "relation": "reinforce",
+      "reason": "prediction receives evidence"
+    },
+    {
+      "a": "open_loop",
+      "b": "final_reveal",
+      "relation": "reinforce",
+      "reason": "resolve earned promise"
+    },
+    {
+      "a": "contrast",
+      "b": "visual_proof",
+      "relation": "reinforce",
+      "reason": "visible comparison"
+    },
+    {
+      "a": "analogy",
+      "b": "worked_example",
+      "relation": "reinforce",
+      "reason": "model and application"
+    },
+    {
+      "a": "visual_attention_trigger",
+      "b": "visual_proof",
+      "relation": "reinforce",
+      "reason": "cue then observable evidence"
+    },
+    {
+      "a": "humor",
+      "b": "failure_recovery",
+      "relation": "conditional",
+      "reason": "never mock serious consequences"
+    },
+    {
+      "a": "open_loop",
+      "b": "progressive_disclosure",
+      "relation": "conditional",
+      "reason": "do not hide prerequisites or urgent answers"
+    },
+    {
+      "a": "pattern_interrupt",
+      "b": "worked_example",
+      "relation": "conditional",
+      "reason": "avoid unnecessary motion during complex operations"
+    },
+    {
+      "a": "semantic_repetition",
+      "b": "compression",
+      "relation": "conditional",
+      "reason": "repeat only meaningful ideas"
+    },
+    {
+      "a": "escalation",
+      "b": "quiet_hold",
+      "relation": "conditional",
+      "reason": "allow processing between peaks"
+    }
+  ],
+  "global_conflicts": [
+    "Dense explanation vs competing music/motion",
+    "Urgent how-to vs delayed reveal",
+    "Multiple unresolved loops vs novice comprehension",
+    "Unverified facts vs dramatic claim",
+    "Forced variety vs authentic story"
+  ],
+  "policy": "Unlisted pairs are not automatically safe; evaluate context and log conflicts."
+}

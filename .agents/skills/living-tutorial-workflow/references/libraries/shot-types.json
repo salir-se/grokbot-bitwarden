@@ -1,0 +1,50 @@
+[
+  {
+    "id": "establishing",
+    "purpose": "orient"
+  },
+  {
+    "id": "focus",
+    "purpose": "direct attention"
+  },
+  {
+    "id": "detail",
+    "purpose": "read a critical item"
+  },
+  {
+    "id": "action",
+    "purpose": "demonstrate input"
+  },
+  {
+    "id": "reaction",
+    "purpose": "show changed state"
+  },
+  {
+    "id": "comparison",
+    "purpose": "contrast outcomes"
+  },
+  {
+    "id": "conceptual_diagram",
+    "purpose": "explain invisible relationship"
+  },
+  {
+    "id": "progress_montage",
+    "purpose": "compress meaningful progress"
+  },
+  {
+    "id": "time_compression",
+    "purpose": "trim latency transparently"
+  },
+  {
+    "id": "presenter",
+    "purpose": "human connection"
+  },
+  {
+    "id": "reveal",
+    "purpose": "show valuable result"
+  },
+  {
+    "id": "static_hold",
+    "purpose": "give processing time"
+  }
+]
