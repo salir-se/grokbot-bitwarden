@@ -35,6 +35,9 @@ Relay reliability correction: the local relay enforces its original five-second 
 Users who keep their logins in Bitwarden cannot let Grok Bot sign in for them without either pasting passwords (unsafe), re-entering them in a Secure Form (friction), or duplicating them in the Grok Bot Vault. 1Password users have an approval-gated native extension fill flow; its reusable approvals are not the fresh-per-release policy required here. Bitwarden's open-source user base (including this owner, whose bot already has a Bitwarden org) has none. Bitwarden's own MCP server returns secrets to the model, which is not acceptable.
 
 ## 3.2 Goals
+
+Operator notification diagnostics accept a canonical private access-page URL at `POST /admin/notifications/test` only with a dedicated environment-specific Bearer token. The backend resolves the current bound, opted-in connection and creates a labelled decision-only test through normal Web Push quotas, expiry and intent routing. It never grants browser admission, notification consent, vault access or fill permission. API acceptance reports device delivery as unverified. Missing token configuration disables the endpoint; activation is separate from implementation. See [the operator diagnostic boundary](../adr/0048-token-protected-notification-diagnostics.md).
+
 - G1. Bitwarden users sign in through Grok Bot with per-login approval and zero secret exposure to the model.
 - G2. Parity with 1Password tool surface and UX so agents, skills, and users need no new concepts.
 - G3. Works for free Bitwarden accounts, EU cloud, and self-hosted servers without Grok Bot code changes (server choice is client-side).

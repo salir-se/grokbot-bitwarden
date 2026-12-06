@@ -51,6 +51,7 @@ export const HANDOFF_TTL_MS = 30_000;
 export const INITIAL_PAIRING_TTL_MS = 600_000;
 export const MAX_ADMITTED_BROWSERS = 16;
 export const IDLE_SESSION_TTL_MS = 86_400_000;
+export const PAIRING_NAMESPACE_NAME = "access-pages";
 export const RATE_WINDOW_MS = 60_000;
 export const MAX_BOOTSTRAPS_PER_CLIENT_MINUTE = 20;
 export const MAX_LIVE_BOOTSTRAPS = 500;
@@ -323,7 +324,7 @@ function exactFields(value: unknown, fields: string[]): value is Record<string, 
   );
 }
 
-async function notificationBody(request: Request): Promise<unknown> {
+export async function notificationBody(request: Request, maxBytes = 4096): Promise<unknown> {
   if (
     request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
       "application/json" ||
@@ -338,7 +339,7 @@ async function notificationBody(request: Request): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > 4096) {
+      if (length > maxBytes) {
         void reader.cancel().catch(() => {});
         return null;
       }
@@ -358,8 +359,9 @@ async function notificationBody(request: Request): Promise<unknown> {
   }
 }
 
-function privateJson(value: unknown): Response {
+function privateJson(value: unknown, status = 200): Response {
   return Response.json(value, {
+    status,
     headers: {
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
@@ -1088,6 +1090,42 @@ export class PairingRoom {
         );
       }
       return Response.json(await this.#requestResult(body.connection, body.requestId));
+    }
+
+    if (path === "/pair/internal/test-notification") {
+      if (!request.headers.has(PAIRING_INTERNAL_HEADER)) return this.#notValid();
+      if (request.method !== "POST") return plainText(405, "Use POST.", { allow: "POST" });
+      const body = await notificationBody(request, 1024);
+      if (!exactFields(body, ["sessionId"]) || typeof body.sessionId !== "string")
+        return this.#notValid();
+      await this.#load();
+      const session = this.#state.sessions[body.sessionId];
+      if (!this.#push) return privateJson({ error: "NOTIFICATIONS_UNAVAILABLE" }, 503);
+      if (
+        !session ||
+        !this.#bound(session) ||
+        !this.#liveSession(body.sessionId, this.#now()) ||
+        !session.notificationSubscriptions.some(
+          (entry) =>
+            entry.accountRevision === (session.accountRevision ?? 0) &&
+            session.browserHashes.includes(entry.browserHash),
+        )
+      )
+        return privateJson({ error: "NOTIFICATION_TARGET_UNAVAILABLE" }, 409);
+      const result = await this.#requestLogin(
+        session.connectionHandle,
+        "https://example.com",
+        "Developer notification test. No credentials are requested or released.",
+      );
+      if ("error" in result)
+        return privateJson(
+          { error: "NOTIFICATION_REQUEST_REFUSED" },
+          result.error.code === "LOGIN_REQUEST_LIMITED" ? 429 : 409,
+        );
+      return privateJson(
+        { requestState: result.request.state, notificationDelivery: "not_verified" },
+        202,
+      );
     }
 
     const state = await this.#load();

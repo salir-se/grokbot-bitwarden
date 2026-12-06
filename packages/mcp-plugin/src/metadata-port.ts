@@ -139,6 +139,7 @@ export interface PairingSessionNamespace {
 }
 
 export interface McpPluginEnv extends PushEnv {
+  readonly MCP_ADMIN_TOKEN?: string;
   readonly APP_ENV?: string;
   readonly MCP_OAUTH_ISSUER?: string;
   readonly MCP_RESOURCE_ORIGIN?: string;

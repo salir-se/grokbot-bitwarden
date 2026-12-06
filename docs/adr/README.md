@@ -59,8 +59,11 @@ The owner selected one accepted six-digit code as the sole hosted human binding 
 | [ADR-042](0042-staging-hosted-owner-extension-transport.md) | Staging hosted owner-to-extension credential transport | Proposed; owner roadmap and staging selected | 2026-12-05 | Single-code enrollment, fresh local fill consent, signed delivery and independent test slices |
 | [ADR-043](0043-single-code-enrollment-and-shared-connection-status.md) | One confirmation code for hosted enrollment and shared connection status | Proposed; owner direction selected | 2026-12-05 | One 120-second enrollment grant, automatic key acknowledgement and shared status without shared keys |
 | [ADR-044](0044-saved-uri-policy-for-owner-selected-logins.md) | Preserve saved URI policy when selecting and sealing logins | Proposed; owner direction selected | 2026-12-05 | Structured URI rules, supported origin-based modes and full private suffix matching |
+| [ADR-048](0048-token-protected-notification-diagnostics.md) | Token-protected notification diagnostics | Proposed; owner roadmap selected | 2026-12-06 | Operator authentication, internal page resolution and normal decision-only Web Push |
 
 ## 2. Technology Radar Summary
+
+The owner selected an authenticated operator diagnostic that resolves a private page link on the server and reuses normal decision-only notifications. It cannot grant admission, opt-in or credential permission. [The operator API decision](0048-token-protected-notification-diagnostics.md) records its dedicated secret, quotas and pending activation.
 
 | ADR | Pattern / ring | Current interpretation |
 | --- | --- | --- |

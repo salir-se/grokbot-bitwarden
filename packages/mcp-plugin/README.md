@@ -200,6 +200,28 @@ Regression coverage runs notification settings through the **public Worker**, in
 bun test packages/mcp-plugin/test/notifications.test.ts packages/mcp-plugin/test/pairing-notifications.test.ts scripts/test/test-notification.test.ts
 ```
 
+## Operator notification API
+
+`POST /admin/notifications/test` resolves a canonical private access-page URL inside the room. Send `Authorization: Bearer <MCP_ADMIN_TOKEN>` and JSON `{ "pageUrl": "https://gbb.salir.one/pair/s.<session>" }`. The target must already be bound, unexpired and opted in from an admitted browser; suspended bindings may receive the normal pending test. No submitted URL is fetched. The dedicated operator token protects every `/admin/*` route before lookup; it is separate from MCP OAuth and must never reach browser code, Grok Bot, logs or URLs. [The operator privilege boundary](../../docs/adr/0048-token-protected-notification-diagnostics.md) explains the design.
+
+To use the simple REST probe, load the operator token into `MCP_ADMIN_TOKEN` through the selected environment's existing secret process, run this command, paste one private page URL at its stdin prompt and press Ctrl-D. Keep the token and URL out of command arguments and shell history:
+
+```bash
+bun scripts/test-admin-notification.ts
+```
+
+Use `--endpoint http://127.0.0.1:8787/admin/notifications/test` for a local Worker; other custom endpoints require HTTPS. The probe makes one request with a ten-second deadline, refuses redirects and does not retry. The response is HTTP 202 with `{requestState, notificationDelivery:"not_verified"}`. This establishes request acceptance only, not provider acceptance or physical-device receipt.
+
+The test uses the same labelled `https://example.com` decision-only request as the connection-handle probe above. All opted-in admitted copies may receive it; owner allowances inform, suspended sources ask, and no credentials are read or filled. Three pending requests, twenty per hour and the original three-minute lifetime remain enforced. Deny the diagnostic or let it expire; prefer disposable connections. Inspect the page before retrying an uncertain response.
+
+Activation is **pending**: absent/invalid `MCP_ADMIN_TOKEN` returns 503; wrong/missing authorization returns 401. Before activation, generate 32 random bytes encoded as unpadded base64url, seal the value in the selected environment's root SOPS file and install that value as the MCP Worker's secret binding using the environment-secret deployment process. Do not store it in Wrangler `vars`, an API URL, this script or a public bundle. This change provisions no real token and sends no operator notification. Provisioning, staging deployment and a chosen disposable-device receipt/opening test are separate operational steps. Rotate the environment token after exposure; no overlap or fallback token is accepted.
+
+The isolated regression crosses the real CLI, public site router, companion Worker, room and captured push port over loopback HTTP. It proves private resolution and routing, with synthetic provider acceptance. Existing sender tests separately cover payload encryption, reset/opt-out races and provider failures.
+
+```bash
+bun test packages/mcp-plugin/test/admin-notifications.test.ts packages/mcp-plugin/test/pairing-notifications.test.ts scripts/test/test-admin-notification.test.ts
+```
+
 ## Staging hosted owner/receiver path
 
 ```mermaid

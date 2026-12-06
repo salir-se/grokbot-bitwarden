@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 
 import { sendTestNotification } from "../../../scripts/test-notification.ts";
+import installWorker from "../../../sites/gbb/src/worker.ts";
 import mcpWorker from "../src/index.ts";
 import {
   PAIRING_INTERNAL_HEADER,
@@ -148,6 +149,7 @@ async function fixture(
   const page = await createPage();
   const publicRequest = (request: Request) =>
     mcpWorker.fetch(request, {
+      MCP_ADMIN_TOKEN: "synthetic-admin-" + "a".repeat(32),
       PAIRING_SESSIONS: {
         idFromName: () => "access-pages",
         get: () => ({ fetch: (request) => room.handle(request) }),
@@ -172,6 +174,21 @@ async function fixture(
     headers,
     request,
     publicRequest,
+    admin: () =>
+      installWorker.fetch(
+        new Request(PAIRING_ORIGIN + "/admin/notifications/test", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer synthetic-admin-" + "a".repeat(32),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ pageUrl: PAIRING_ORIGIN + page.path }),
+        }),
+        {
+          MCP: { fetch: publicRequest },
+          ASSETS: { fetch: async () => new Response("Not forwarded", { status: 404 }) },
+        },
+      ),
     createPage,
     advance: (amount: number) => {
       now += amount;
@@ -198,6 +215,138 @@ async function fixture(
       ),
   };
 }
+
+test("the admin page-link diagnostic crosses both Workers and sends only an opaque decision intent", async () => {
+  // Given: a verified browser has explicitly enabled notifications for its connection.
+  const f = await fixture();
+  expect((await f.subscribe()).status).toBe(200);
+
+  // When: an authenticated operator submits its private page link through the public host.
+  const response = await f.admin();
+
+  // Then: the existing decision-only request and notification routing remain authoritative.
+  expect(response.status).toBe(202);
+  expect(await response.json()).toEqual({
+    requestState: "pending",
+    notificationDelivery: "not_verified",
+  });
+  expect(f.delivered).toHaveLength(1);
+  expect(f.state().requests).toHaveLength(1);
+  expect(f.state().requests[0].reason).toBe(
+    "Developer notification test. No credentials are requested or released.",
+  );
+  expect(f.state().requests[0].website).toBe("https://example.com");
+  expect(f.state().requests[0].hosted).toBeUndefined();
+  expect((await f.resolve(f.delivered[0]!)).status).toBe(200);
+
+  // And: a second browser cannot resolve it without admission, and expiry cannot be renewed.
+  expect((await f.resolve(f.delivered[0]!, false)).status).toBe(403);
+  f.advance(180_000);
+  expect((await f.resolve(f.delivered[0]!)).status).toBe(410);
+});
+
+test("the admin CLI accepts a private page on stdin and reaches the real room over HTTP", async () => {
+  // Given: the public host routes a disposable subscribed room behind operator authorization.
+  const f = await fixture();
+  await f.subscribe();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) =>
+      installWorker.fetch(request, {
+        MCP: { fetch: f.publicRequest },
+        ASSETS: { fetch: async () => new Response(null, { status: 404 }) },
+      }),
+  });
+  const token = "synthetic-admin-" + "a".repeat(32);
+  try {
+    // When: the actual CLI reads the private URL from stdin and the token from its environment.
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "scripts/test-admin-notification.ts",
+        "--endpoint",
+        server.url.origin + "/admin/notifications/test",
+      ],
+      {
+        env: { MCP_ADMIN_TOKEN: token },
+        stdin: new Blob([PAIRING_ORIGIN + f.page.path + "\n"]),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const output = await new Response(child.stdout).text();
+    const error = await new Response(child.stderr).text();
+
+    // Then: one real room push is dispatched, while output contains only bounded acceptance metadata.
+    expect(await child.exited).toBe(0);
+    expect(error).toBe("");
+    expect(JSON.parse(output)).toEqual({
+      requestState: "pending",
+      notificationDelivery: "not_verified",
+    });
+    expect(output.includes(token)).toBe(false);
+    expect(output.includes(f.page.path)).toBe(false);
+    expect(f.delivered).toHaveLength(1);
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("the admin diagnostic never creates requests without current opt-in or after disconnect", async () => {
+  // Given: notification testing cannot create consent or connection authority.
+  for (const options of [{}, { unbound: true }, { unavailable: true }]) {
+    const f = await fixture(options);
+
+    // When: an operator targets a page that is not eligible for notifications.
+    expect([409, 503]).toContain((await f.admin()).status);
+
+    // Then: the connection gains neither a request nor a notification.
+    expect(f.state().requests).toHaveLength(0);
+    expect(f.delivered).toHaveLength(0);
+  }
+  const f = await fixture();
+  await f.subscribe();
+  await f.send({ type: "account.disconnect" });
+  expect((await f.admin()).status).toBe(409);
+  expect(f.delivered).toHaveLength(0);
+  expect(f.state().requests).toHaveLength(0);
+
+  // And: a public caller cannot forge the Worker's internal diagnostic command.
+  const g = await fixture();
+  await g.subscribe();
+  const forged = await g.publicRequest(
+    new Request(PAIRING_ORIGIN + "/pair/internal/test-notification", {
+      method: "POST",
+      headers: { "x-pairing-internal": "yes", "content-type": "application/json" },
+      body: JSON.stringify({ sessionId: g.page.path.slice(6) }),
+    }),
+  );
+  expect(forged.status).toBe(404);
+  expect(g.delivered).toHaveLength(0);
+});
+
+test("admin tests preserve background delivery, allowance information and normal request quotas", async () => {
+  // Given: a subscribed connection has a timed owner allowance.
+  const kinds: boolean[] = [];
+  const f = await fixture({
+    send: async (_subscription, _intent, _ttl, current, metadata) => {
+      if (current?.()) kinds.push(metadata?.informational === true);
+      return "accepted";
+    },
+  });
+  await f.subscribe();
+  await f.send({ type: "policy.set", mode: "allow_all_timed", duration: "1_hour" });
+
+  // When: an operator tests notifications while active and then while locked.
+  expect((await (await f.admin()).json()).requestState).toBe("auto_approved");
+  await f.send({ type: "lock" });
+  for (let index = 0; index < 3; index++) expect((await f.admin()).status).toBe(202);
+
+  // Then: active allowances inform; a suspended source requires a decision and respects its quota.
+  expect(kinds).toEqual([true, false, false, false]);
+  expect((await f.admin()).status).toBe(429);
+});
 
 test("notification mutations reject malformed, oversized, foreign and stale requests", async () => {
   // Given: an admitted bound browser can configure its own notification subscription.
