@@ -3,6 +3,13 @@ import { expect, test } from "bun:test";
 import { sendAdminTestNotification } from "../test-admin-notification.ts";
 
 const token = "synthetic-admin-" + "a".repeat(32);
+const providerDelivery = {
+  accepted: 1,
+  gone: 0,
+  failed: 0,
+  httpStatuses: { "201": 1 },
+  failures: {},
+};
 const pageUrl = "https://gbb.salir.one/pair/s." + "a".repeat(22);
 
 test("the actual admin CLI keeps help, malformed input and oversized stdin private", async () => {
@@ -49,7 +56,7 @@ test("the admin probe posts a page link and bearer token once without claiming d
     expect(url).toBe("https://gbb.salir.one/admin/notifications/test");
     calls.push(init);
     return Response.json(
-      { requestState: "pending", notificationDelivery: "not_verified" },
+      { requestState: "pending", notificationDelivery: "not_verified", providerDelivery },
       { status: 202 },
     );
   });
@@ -63,7 +70,11 @@ test("the admin probe posts a page link and bearer token once without claiming d
   });
   expect(calls[0]!.body).toBe(JSON.stringify({ pageUrl }));
   expect(calls[0]!.redirect).toBe("error");
-  expect(result).toEqual({ requestState: "pending", notificationDelivery: "not_verified" });
+  expect(result).toEqual({
+    requestState: "pending",
+    notificationDelivery: "not_verified",
+    providerDelivery,
+  });
 });
 
 test("admin probe input and response failures stay bounded and private", async () => {
@@ -109,4 +120,62 @@ test("admin probe input and response failures stay bounded and private", async (
       throw new Error(pageUrl + token);
     }),
   ).rejects.toThrow("TEST_NOTIFICATION_FAILED");
+});
+
+test("admin probe refuses malformed or private provider summaries without reflecting them", async () => {
+  // Given: an operator response may be malformed or contain private provider metadata.
+  const invalid = [
+    undefined,
+    null,
+    {},
+    { ...providerDelivery, endpoint: pageUrl },
+    { ...providerDelivery, accepted: -1 },
+    { ...providerDelivery, accepted: 17 },
+    { ...providerDelivery, accepted: 1.5 },
+    { ...providerDelivery, httpStatuses: { "201": 2 } },
+    { ...providerDelivery, httpStatuses: { [token]: 1 } },
+    { ...providerDelivery, failures: { [pageUrl]: 1 } },
+    { ...providerDelivery, failures: { timeout: 1 } },
+    { ...providerDelivery, httpStatuses: { "403": 1 } },
+    { ...providerDelivery, httpStatuses: { "201": 0 } },
+  ];
+
+  // When: the server returns each unexpected shape after accepting a request.
+  for (const summary of invalid) {
+    const response = Response.json(
+      { requestState: "pending", notificationDelivery: "not_verified", providerDelivery: summary },
+      { status: 202 },
+    );
+
+    // Then: only a fixed failure is emitted, with no private URL, token or body.
+    await expect(
+      sendAdminTestNotification(pageUrl, token, undefined, async () => response),
+    ).rejects.toThrow("TEST_NOTIFICATION_FAILED");
+  }
+});
+
+test("admin probe returns bounded mixed provider outcomes without claiming device receipt", async () => {
+  // Given: several admitted browsers produce distinct provider outcomes.
+  const mixed = {
+    accepted: 1,
+    gone: 1,
+    failed: 2,
+    httpStatuses: { "201": 1, "410": 1, "403": 1 },
+    failures: { timeout: 1 },
+  };
+
+  // When: the authenticated API reports the completed transport attempts.
+  const result = await sendAdminTestNotification(pageUrl, token, undefined, async () =>
+    Response.json(
+      { requestState: "pending", notificationDelivery: "not_verified", providerDelivery: mixed },
+      { status: 202 },
+    ),
+  );
+
+  // Then: accepted-for-delivery remains distinct from actual notification receipt.
+  expect(result).toEqual({
+    requestState: "pending",
+    notificationDelivery: "not_verified",
+    providerDelivery: mixed,
+  });
 });

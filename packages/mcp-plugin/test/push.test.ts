@@ -185,7 +185,10 @@ test("the actual library encrypts only an opaque intent and signs a verifiable V
   })!;
 
   // When: the server sends one bounded wake-up intent.
-  expect(await port.send(subscription(), INTENT, 180)).toBe("accepted");
+  expect(await port.send(subscription(), INTENT, 180)).toEqual({
+    outcome: "accepted",
+    status: 201,
+  });
 
   // Then: the receiver decrypts exactly the version and intent, with no page or vault data.
   const body = new Uint8Array(sent!.body as Uint8Array);
@@ -228,6 +231,7 @@ test.each([
   [410, "gone"],
   [302, "failed"],
   [401, "failed"],
+  [403, "failed"],
   [429, "failed"],
   [500, "failed"],
 ] as const)("provider status %i becomes fixed metadata %s", async (status, expected) => {
@@ -245,7 +249,7 @@ test.each([
   const result = await port.send(subscription(), INTENT, 0);
 
   // Then: only the fixed outcome is returned and no redirect or body read occurs.
-  expect(result).toBe(expected);
+  expect(result).toEqual({ outcome: expected, status });
   expect(calls).toBe(1);
   expect(read).not.toHaveBeenCalled();
 });
@@ -266,7 +270,10 @@ test("provider exceptions and unexpected redirects never become returned diagnos
   ]);
 
   // Then: both failures return fixed metadata only.
-  expect(outcomes).toEqual(["failed", "failed"]);
+  expect(outcomes).toEqual([
+    { outcome: "failed", failure: "network" },
+    { outcome: "failed", failure: "redirect" },
+  ]);
 });
 
 test("invalid intent, TTL, subscription or encryption point never reaches fetch", async () => {
@@ -287,17 +294,20 @@ test("invalid intent, TTL, subscription or encryption point never reaches fetch"
     [INTENT, NaN],
     [INTENT, 1.5],
   ] as const)
-    expect(await port.send(subscription(), intent, ttl)).toBe("failed");
+    expect(await port.send(subscription(), intent, ttl)).toEqual({
+      outcome: "failed",
+      failure: "invalid_input",
+    });
   expect(
     await port.send({ ...subscription(), endpoint: "https://localhost/private" }, INTENT, 60),
-  ).toBe("failed");
+  ).toEqual({ outcome: "failed", failure: "invalid_input" });
   expect(
     await port.send(
       { ...subscription(), keys: { auth: encode(auth), p256dh: encode(invalidPoint) } },
       INTENT,
       60,
     ),
-  ).toBe("failed");
+  ).toEqual({ outcome: "failed", failure: "crypto" });
 
   // Then: no arbitrary or malformed data was sent.
   expect(calls).toBe(0);
@@ -321,7 +331,7 @@ test("send snapshots subscription and configuration before asynchronous encrypti
   options.WEB_PUSH_PRIVATE_KEY = "private";
 
   // Then: only the validated snapshots are used.
-  expect(await pending).toBe("accepted");
+  expect(await pending).toEqual({ outcome: "accepted", status: 201 });
   expect(await decrypt(new Uint8Array(sent!.body as Uint8Array))).toEqual({ v: 1, intent: INTENT });
 });
 
@@ -339,7 +349,7 @@ test("a request withdrawn during encryption cannot start a provider push", async
   current = false;
 
   // Then: the provider never receives a stale wake-up intent.
-  expect(await pending).toBe("failed");
+  expect(await pending).toEqual({ outcome: "failed", failure: "fenced" });
   expect(calls).toBe(0);
 });
 
@@ -362,7 +372,7 @@ test("timeout returns fixed failure and suppresses late network delivery", async
   timeout();
 
   // Then: the caller gets no private diagnostics and no late request is started.
-  expect(await pending).toBe("failed");
+  expect(await pending).toEqual({ outcome: "failed", failure: "timeout" });
   expect(calls).toBe(0);
 });
 
@@ -386,7 +396,7 @@ test("the default fetch transport returns metadata even when response cancellati
     const outcome = await port.send(subscription(), INTENT, 60);
 
     // Then: stream diagnostics are suppressed and only acceptance is returned.
-    expect(outcome).toBe("accepted");
+    expect(outcome).toEqual({ outcome: "accepted", status: 201 });
     expect(transport).toHaveBeenCalledTimes(1);
   } finally {
     transport.mockRestore();
@@ -418,7 +428,7 @@ test("timeout aborts a pending provider request without waiting for its response
   timeout();
 
   // Then: delivery is aborted and returns fixed failure promptly.
-  expect(await pending).toBe("failed");
+  expect(await pending).toEqual({ outcome: "failed", failure: "timeout" });
   expect(signal!.aborted).toBe(true);
 });
 
@@ -430,8 +440,8 @@ test("informational automatic-request push encrypts only its factual metadata fl
     return new Response(null, { status: 201 });
   })!;
   // When: an automatic request sends its read-only activity notice.
-  expect(await port.send(subscription(), INTENT, 120, () => true, { informational: true })).toBe(
-    "accepted",
+  expect(await port.send(subscription(), INTENT, 120, () => true, { informational: true })).toEqual(
+    { outcome: "accepted", status: 201 },
   );
   // Then: only intent/version/informational metadata is encrypted, with no login outcome claim.
   expect(await decrypt(new Uint8Array(sent!.body as Uint8Array))).toEqual({

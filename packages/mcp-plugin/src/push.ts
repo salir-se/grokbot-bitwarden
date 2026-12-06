@@ -11,7 +11,20 @@ export interface PushSubscription {
   readonly keys: { readonly p256dh: string; readonly auth: string };
 }
 
-export type PushOutcome = "accepted" | "gone" | "failed";
+export type PushFailure =
+  "invalid_input" | "crypto" | "network" | "timeout" | "fenced" | "redirect" | "transport";
+export type PushOutcome =
+  | { readonly outcome: "accepted" | "gone" | "failed"; readonly status: number }
+  | { readonly outcome: "failed"; readonly failure: PushFailure };
+
+/** Operator-only aggregate; never contains subscriptions, provider bodies or device identities. */
+export interface PushDeliverySummary {
+  accepted: number;
+  gone: number;
+  failed: number;
+  httpStatuses: Record<string, number>;
+  failures: Partial<Record<PushFailure, number>>;
+}
 
 export interface PairingPushPort {
   readonly publicKey: string;
@@ -151,16 +164,17 @@ export function createPushPort(
         ttlSeconds < 0 ||
         ttlSeconds > 180
       )
-        return "failed";
+        return { outcome: "failed", failure: "invalid_input" };
       const controller = new AbortController();
       let timer!: ReturnType<typeof setTimeout>;
       const deadline = new Promise<PushOutcome>((resolve) => {
         timer = setTimeout(() => {
           controller.abort();
-          resolve("failed");
+          resolve({ outcome: "failed", failure: "timeout" });
         }, TIMEOUT_MS);
       });
       const delivery = (async (): Promise<PushOutcome> => {
+        let encrypted = false;
         try {
           const payload = await buildPushPayload(
             {
@@ -174,10 +188,12 @@ export function createPushPort(
             { ...subscription, expirationTime: null },
             vapid,
           );
+          encrypted = true;
           const headers = new Headers(payload.headers);
           // The library defaults a zero TTL to sixty; preserve the caller's bounded TTL.
           headers.set("ttl", String(ttlSeconds));
-          if (controller.signal.aborted || isCurrent() !== true) return "failed";
+          if (controller.signal.aborted) return { outcome: "failed", failure: "timeout" };
+          if (isCurrent() !== true) return { outcome: "failed", failure: "fenced" };
           const response = await fetcher(subscription.endpoint, {
             method: "POST",
             headers,
@@ -188,11 +204,21 @@ export function createPushPort(
             signal: controller.signal,
           });
           void response.body?.cancel().catch(() => {});
-          if (response.redirected) return "failed";
-          if (response.status === 404 || response.status === 410) return "gone";
-          return response.ok ? "accepted" : "failed";
+          if (response.redirected) return { outcome: "failed", failure: "redirect" };
+          return {
+            outcome:
+              response.status === 404 || response.status === 410
+                ? "gone"
+                : response.ok
+                  ? "accepted"
+                  : "failed",
+            status: response.status,
+          };
         } catch {
-          return "failed";
+          return {
+            outcome: "failed",
+            failure: controller.signal.aborted ? "timeout" : encrypted ? "network" : "crypto",
+          };
         }
       })();
       try {
