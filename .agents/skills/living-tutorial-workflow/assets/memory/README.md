@@ -1,0 +1,4 @@
+# Editorial memory
+Append actual published-video records and observations only when authorized. Empty files intentionally contain no invented history. Use JSONL, one JSON object per line. Recommended keys: video_id, feature, channel, format, audience, date, revision, creative_fingerprint, artifact_ref, metrics and source; technique observation also includes scene_id, intended_effect, observed_signal, sample_size, confidence, confounders. Rejected ideas record premise, rejection reason, feasibility and future conditions. Never store customer PII, secrets or raw private analytics without permission. Read recent comparable videos first (default last 10–20 if available); no history is not evidence of originality. No automatic publication or scheduled collection.
+
+These are immutable seed files. Use an authorized project-scoped state directory, not the skill installation. See `references/PROJECT_STATE.md`.

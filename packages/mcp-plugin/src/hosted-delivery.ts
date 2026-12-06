@@ -1,0 +1,1634 @@
+import {
+  type ExtensionFillBinding,
+  extensionReceiverFingerprint,
+  hashBytes,
+  isCanonicalUuid,
+  metadataBytes,
+  normalizeHttpsOrigin,
+  parseExtensionFillBinding,
+  parseExtensionReceiverOffer,
+  parseSignedExtensionDelivery,
+  verifyMetadata,
+} from "@salir/gbb-common/browser";
+
+import {
+  type FieldRole,
+  type FieldSelection,
+  HOSTED_ACCOUNT_MS,
+  HOSTED_CHANNEL,
+  HOSTED_DISCOVERY_MS,
+  HOSTED_FIELD_MASKS,
+  HOSTED_INTENT_MS,
+  HOSTED_MAX_FRAME_BYTES,
+  type HostedAccountsResult,
+  type HostedDeliveryPort,
+  type HostedDiscoveryCandidate,
+  type HostedEnrollmentGrant,
+  type HostedFieldsResult,
+  type HostedFillAllowance,
+  type HostedFillCommand,
+  type HostedFillIntent,
+  type HostedFillMode,
+  type HostedFillOutcome,
+  type HostedFillState,
+  type HostedOwnerCommand,
+  type HostedPairResult,
+  type HostedReceiverInfo,
+  type HostedReceiverResult,
+  type HostedSource,
+  parseFieldSelection,
+  parseHostedAccountsResult,
+  parseHostedEnrollmentGrant,
+  parseHostedEnrollmentReceipt,
+  parseHostedFillAllowance,
+  parseHostedOwnerCommand,
+  parseHostedReceiverCommand,
+  parseHostedReceiverResult,
+  parseHostedSource,
+} from "../../common/src/hosted-delivery.ts";
+import type { PairingRuntime, PairingSocket } from "./pairing-room.ts";
+
+export interface HostedDeliveryHooks {
+  owner(
+    socket: PairingSocket,
+  ): { connection: string; accountRevision: number; bound: boolean; unlocked: boolean } | null;
+  allowance?(connection: string): HostedFillAllowance | null;
+  enrollment?(connection: string): HostedEnrollmentGrant | null;
+  connection(connection: string): { accountRevision: number; bound: boolean } | null;
+  owners(connection: string): PairingSocket[];
+  createRequest(
+    connection: string,
+    website: string,
+    reason: string,
+    allowanceRevision?: number,
+  ): Promise<{ id: string; expires_at_ms: number } | null>;
+  automateRequest?(connection: string, id: string, allowanceRevision: number): Promise<void>;
+  decideRequest(connection: string, id: string, decision: "approve" | "denied"): Promise<void>;
+}
+interface Receiver extends HostedReceiverInfo {
+  socketId: string;
+}
+interface Source {
+  value: HostedSource;
+  socketId: string;
+}
+interface Operation {
+  id: string;
+  fingerprint: string;
+  revision: number;
+  requestId: string;
+  website: string;
+  reason: string;
+  mode: HostedFillMode;
+  state: HostedFillState;
+  expiresAt: number;
+  creating: boolean;
+  sourceGeneration: string | null;
+  receiverEpoch: string | null;
+  selection: FieldSelection | null;
+  selectionHash: string | null;
+  binding: ExtensionFillBinding | null;
+  rpcId: string | null;
+  accountHandle: string | null;
+  allowanceRevision: number | null;
+}
+interface RecordState {
+  version: 1;
+  connection: string;
+  revision: number;
+  invitation: {
+    hash: string;
+    expiresAt: number;
+    raw?: string;
+    grant?: HostedEnrollmentGrant;
+  } | null;
+  spentEnrollmentId: string | null;
+  receiver: Receiver | null;
+  source: Source | null;
+  retiredSources: string[];
+  discoveries: HostedDiscoveryCandidate[];
+  operations: Operation[];
+}
+interface PendingDiscovery {
+  connection: string;
+  revision: number;
+  socketId: string;
+  deadline: number;
+  finish(result: HostedReceiverResult | null): void;
+}
+const INDEX = "hosted-delivery:index";
+const key = (connection: string) => `hosted-delivery:${connection}`;
+const connectionId = (value: unknown): value is string =>
+  typeof value === "string" && /^c\.[0-9a-z]{22}$/.test(value);
+const requestId = (value: unknown): value is string =>
+  typeof value === "string" && /^r\.[A-Za-z0-9_-]{22}$/.test(value);
+const integer = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
+const roles = ["username", "password", "totp"] as const;
+const terminal = (state: HostedFillState) =>
+  !["pending", "ready", "preparing", "releasing", "delivering"].includes(state);
+const comparable = (value: unknown): string => {
+  if (Array.isArray(value)) return "[" + value.map(comparable).join(",") + "]";
+  if (value && typeof value === "object")
+    return (
+      "{" +
+      Object.keys(value)
+        .sort()
+        .map(
+          (key) => JSON.stringify(key) + ":" + comparable((value as Record<string, unknown>)[key]),
+        )
+        .join(",") +
+      "}"
+    );
+  return JSON.stringify(value);
+};
+const selectionHash = (value: unknown) => hashBytes(new TextEncoder().encode(comparable(value)));
+const identical = (a: unknown, b: unknown) => selectionHash(a) === selectionHash(b);
+const object = (value: unknown): value is { [key: string]: any } =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+const validOrigin = (value: unknown): value is string => {
+  const parsed = typeof value === "string" ? normalizeHttpsOrigin(value) : null;
+  return parsed?.ok === true && parsed.origin === value;
+};
+
+/** Relay-owned metadata only. Source identity is trusted to this relay; ciphertext is never persisted. */
+export class HostedDeliveryHub implements HostedDeliveryPort {
+  #index: Promise<string[] | null> | undefined;
+  readonly #records = new Map<string, Promise<RecordState | null>>();
+  readonly #discovery = new Map<string, PendingDiscovery>();
+  readonly #accounts = new Map<
+    string,
+    {
+      connection: string;
+      revision: number;
+      source: Source;
+      socket: PairingSocket;
+      deadline: number;
+      finish(result: HostedAccountsResult): void;
+    }
+  >();
+
+  #allowance(record: RecordState): HostedFillAllowance | null {
+    try {
+      const value = parseHostedFillAllowance(this.hooks.allowance?.(record.connection));
+      return value.expires_at_ms === null || this.now() < value.expires_at_ms ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  #allowed(record: RecordState, operation: Operation): boolean {
+    return (
+      operation.allowanceRevision === null ||
+      this.#allowance(record)?.revision === operation.allowanceRevision
+    );
+  }
+  async policyChanged(connection: string): Promise<void> {
+    const record = await this.#record(connection, false);
+    if (record) {
+      await this.#sync(record);
+      const allowance = this.#allowance(record);
+      if (allowance && this.#valid(record) && this.#sourceSocket(record)) {
+        const promoted = record.operations.filter(
+          (operation) =>
+            operation.state === "pending" &&
+            !operation.creating &&
+            operation.allowanceRevision === null &&
+            this.now() < operation.expiresAt,
+        );
+        for (const operation of promoted) {
+          operation.allowanceRevision = allowance.revision;
+          operation.expiresAt = Math.min(operation.expiresAt, allowance.expires_at_ms ?? Infinity);
+        }
+        if (promoted.length) {
+          await this.#save(record);
+          await this.#sync(record);
+          for (const operation of promoted)
+            if (
+              operation.state === "pending" &&
+              this.#allowed(record, operation) &&
+              this.#sourceSocket(record)
+            )
+              await this.hooks.automateRequest?.(
+                connection,
+                operation.requestId,
+                allowance.revision,
+              );
+          await this.#sync(record);
+        }
+      }
+      this.#contexts(record);
+    }
+  }
+  async accounts(connection: string, website: string): Promise<HostedAccountsResult> {
+    try {
+      if (!validOrigin(website) || this.#accounts.size >= 32) return { state: "unavailable" };
+      const record = await this.#record(connection, false);
+      if (!record || !this.#valid(record)) return { state: "unavailable" };
+      const socket = this.#sourceSocket(record),
+        source = record.source;
+      if (!socket || !source || this.#accounts.size >= 32) return { state: "unavailable" };
+      const id = crypto.randomUUID(),
+        revision = record.revision,
+        deadline = this.now() + 5000;
+      const result = await new Promise<HostedAccountsResult>((resolve) => {
+        const timer = setTimeout(() => finish({ state: "unavailable" }), 5000);
+        const finish = (result: HostedAccountsResult) => {
+          clearTimeout(timer);
+          this.#accounts.delete(id);
+          resolve(result);
+        };
+        this.#accounts.set(id, { connection, revision, source, socket, deadline, finish });
+        this.#send(socket, {
+          channel: HOSTED_CHANNEL,
+          kind: "accounts.query",
+          accountRevision: revision,
+          id,
+          website,
+          source_generation: source.value.generation,
+          expires_at_ms: deadline,
+        });
+      });
+      if (
+        !this.#valid(record) ||
+        record.revision !== revision ||
+        record.source !== source ||
+        this.#sourceSocket(record) !== socket ||
+        this.now() >= deadline ||
+        result.state !== "ready" ||
+        result.expires_at_ms <= this.now()
+      )
+        return { state: "unavailable" };
+      return {
+        ...result,
+        expires_at_ms: Math.min(this.now() + HOSTED_ACCOUNT_MS, result.expires_at_ms),
+      };
+    } catch {
+      return { state: "unavailable" };
+    }
+  }
+  readonly #retiredRecords = new WeakSet<RecordState>();
+  readonly #retiring = new Set<string>();
+  readonly #enrollmentQueue = new Map<string, Promise<unknown>>();
+
+  async #serializeEnrollment<T>(connection: string, action: () => Promise<T>): Promise<T> {
+    const prior = this.#enrollmentQueue.get(connection) ?? Promise.resolve();
+    const next = prior.catch(() => {}).then(action);
+    this.#enrollmentQueue.set(connection, next);
+    try {
+      return await next;
+    } finally {
+      if (this.#enrollmentQueue.get(connection) === next) this.#enrollmentQueue.delete(connection);
+    }
+  }
+  #grant(record: RecordState): HostedEnrollmentGrant | null {
+    try {
+      const grant = parseHostedEnrollmentGrant(this.hooks.enrollment?.(record.connection));
+      return grant.connection === record.connection &&
+        grant.account_revision === record.revision &&
+        grant.issued_at_ms <= this.now() &&
+        this.now() < grant.expires_at_ms &&
+        grant.id !== record.spentEnrollmentId
+        ? grant
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  constructor(
+    private readonly runtime: PairingRuntime,
+    private readonly hooks: HostedDeliveryHooks,
+    private readonly now = Date.now,
+    private readonly random: (size: number) => Uint8Array = (size) =>
+      crypto.getRandomValues(new Uint8Array(size)),
+  ) {}
+
+  openReceiver(socket: PairingSocket): void {
+    const pending = this.runtime
+      .sockets()
+      .filter(
+        (other) =>
+          this.#attachment(other)?.role === "hosted-receiver-pending" && other.readyState === 1,
+      ).length;
+    socket.serializeAttachment({ role: "hosted-receiver-pending", expiresAt: this.now() + 5_000 });
+    if (pending >= 32) socket.close(1008, "Receiver unavailable");
+  }
+  ownsSocket(socket: PairingSocket): boolean {
+    return ["hosted-receiver", "hosted-receiver-pending"].includes(this.#attachment(socket)?.role);
+  }
+  #attachment(socket: PairingSocket): any {
+    try {
+      const value = socket.deserializeAttachment();
+      return object(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  #send(socket: PairingSocket | null, frame: unknown): void {
+    if (socket?.readyState !== 1) return;
+    try {
+      socket.send(JSON.stringify(frame));
+    } catch {
+      /* Socket loss is reconciled before the next effect. */
+    }
+  }
+  #socketId(socket: PairingSocket): string {
+    const attachment = this.#attachment(socket) ?? {};
+    if (isCanonicalUuid(attachment.hostedSourceSocketId)) return attachment.hostedSourceSocketId;
+    const id = crypto.randomUUID();
+    socket.serializeAttachment({ ...attachment, hostedSourceSocketId: id });
+    return id;
+  }
+  #valid(record: RecordState): boolean {
+    const current = this.hooks.connection(record.connection);
+    return current?.bound === true && current.accountRevision === record.revision;
+  }
+  #receiver(record: RecordState): PairingSocket | null {
+    const receiver = record.receiver;
+    if (!receiver) return null;
+    return (
+      this.runtime.sockets().find((socket) => {
+        const a = this.#attachment(socket);
+        return (
+          socket.readyState === 1 &&
+          a?.role === "hosted-receiver" &&
+          a.connection === record.connection &&
+          a.accountRevision === record.revision &&
+          a.socketId === receiver.socketId &&
+          a.receiverEpoch === receiver.offer.receiver_epoch
+        );
+      }) ?? null
+    );
+  }
+  #paired(record: RecordState): boolean {
+    return (
+      this.#valid(record) &&
+      record.receiver?.owner_confirmed === true &&
+      record.receiver.receiver_confirmed &&
+      this.#receiver(record) !== null
+    );
+  }
+  #sourceSocket(record: RecordState): PairingSocket | null {
+    if (!record.source || !this.#paired(record)) return null;
+    return (
+      this.hooks.owners(record.connection).find((socket) => {
+        const owner = this.hooks.owner(socket);
+        return (
+          socket.readyState === 1 &&
+          this.#attachment(socket)?.hostedSourceSocketId === record.source!.socketId &&
+          owner?.connection === record.connection &&
+          owner.accountRevision === record.revision &&
+          owner.bound &&
+          owner.unlocked
+        );
+      }) ?? null
+    );
+  }
+  #current(record: RecordState, operation: Operation, state: HostedFillState): boolean {
+    return (
+      operation.state === state &&
+      this.#allowed(record, operation) &&
+      this.#valid(record) &&
+      this.#paired(record) &&
+      this.#sourceSocket(record) !== null &&
+      operation.sourceGeneration === record.source?.value.generation &&
+      operation.receiverEpoch === record.receiver?.offer.receiver_epoch &&
+      this.now() < operation.expiresAt &&
+      (!operation.binding || this.now() < operation.binding.expires_at_ms)
+    );
+  }
+  #outcome(operation: Operation): HostedFillOutcome {
+    return {
+      operation_id: operation.id,
+      request_id: operation.requestId,
+      state: operation.state,
+      fields_filled:
+        operation.state === "filled"
+          ? roles.filter((_, index) => (HOSTED_FIELD_MASKS[operation.mode] & (1 << index)) !== 0)
+          : [],
+    };
+  }
+  #failure(id: string, state: HostedFillState): HostedFillOutcome {
+    return {
+      operation_id: isCanonicalUuid(id) ? id : crypto.randomUUID(),
+      request_id: "",
+      state,
+      fields_filled: [],
+    };
+  }
+  #finish(operation: Operation, state: HostedFillState): void {
+    operation.state = state;
+    operation.creating = false;
+    // Terminal receipts retain only replay metadata, not obsolete fields or target descriptions.
+    operation.website = "";
+    operation.reason = "";
+    operation.sourceGeneration = null;
+    operation.receiverEpoch = null;
+    operation.selection = null;
+    operation.binding = null;
+    operation.rpcId = null;
+  }
+  async #indexValues(): Promise<string[] | null> {
+    return (this.#index ??= (async () => {
+      const raw = await this.runtime.storage.get(INDEX);
+      if (raw === undefined) return [];
+      return Array.isArray(raw) &&
+        raw.length <= 500 &&
+        raw.every(connectionId) &&
+        new Set(raw).size === raw.length
+        ? [...raw]
+        : null;
+    })());
+  }
+  async #record(connection: string, create = true): Promise<RecordState | null> {
+    if (
+      !connectionId(connection) ||
+      this.#retiring.has(connection) ||
+      this.hooks.connection(connection) === null
+    )
+      return null;
+    let pending = this.#records.get(connection);
+    if (!pending) {
+      pending = (async () => {
+        const index = await this.#indexValues();
+        if (!index) return null;
+        const indexed = index.includes(connection);
+        if (!indexed) {
+          const owner = this.hooks.connection(connection);
+          if (!create || !owner?.bound || index.length >= 500) return null;
+          index.push(connection);
+          await this.runtime.storage.put(INDEX, [...index]);
+        }
+        const raw = await this.runtime.storage.get(key(connection));
+        if (indexed && raw === undefined) return null;
+        const current = this.hooks.connection(connection);
+        if (!current) return null;
+        let record: RecordState;
+        if (raw === undefined)
+          record = {
+            version: 1,
+            connection,
+            revision: current.accountRevision,
+            invitation: null,
+            spentEnrollmentId: null,
+            receiver: null,
+            source: null,
+            retiredSources: [],
+            discoveries: [],
+            operations: [],
+          };
+        else {
+          record = this.#read(raw, connection);
+          for (const operation of record.operations) {
+            if (operation.state === "delivering") this.#finish(operation, "input_unknown");
+            else if (operation.creating || ["preparing", "releasing"].includes(operation.state))
+              this.#finish(operation, "refused");
+          }
+        }
+        await this.#save(record);
+        return record;
+      })().catch(() => null);
+      this.#records.set(connection, pending);
+    }
+    const record = await pending;
+    if (!record) this.#records.delete(connection);
+    if (record) await this.#sync(record);
+    return record;
+  }
+  #read(raw: unknown, connection: string): RecordState {
+    if (
+      !object(raw) ||
+      JSON.stringify(raw).length > 128_000 ||
+      raw.version !== 1 ||
+      raw.connection !== connection ||
+      !integer(raw.revision) ||
+      !Array.isArray(raw.operations) ||
+      raw.operations.length > 128 ||
+      !Array.isArray(raw.discoveries) ||
+      !Array.isArray(raw.retiredSources) ||
+      raw.retiredSources.length > 128 ||
+      !raw.retiredSources.every(isCanonicalUuid) ||
+      (raw.spentEnrollmentId !== undefined &&
+        raw.spentEnrollmentId !== null &&
+        !isCanonicalUuid(raw.spentEnrollmentId))
+    )
+      throw new Error("HOSTED_STATE_REFUSED");
+    const record: RecordState = {
+      version: 1,
+      connection,
+      revision: raw.revision,
+      invitation: null,
+      spentEnrollmentId: raw.spentEnrollmentId ?? null,
+      receiver: null,
+      source: null,
+      retiredSources: [...raw.retiredSources],
+      discoveries: [
+        ...(
+          parseHostedReceiverResult({ candidates: raw.discoveries }) as {
+            candidates: readonly HostedDiscoveryCandidate[];
+          }
+        ).candidates,
+      ],
+      operations: [],
+    };
+    if (raw.invitation !== null) {
+      if (
+        !object(raw.invitation) ||
+        !/^[a-f0-9]{64}$/.test(raw.invitation.hash) ||
+        !integer(raw.invitation.expiresAt)
+      )
+        throw new Error("HOSTED_STATE_REFUSED");
+      record.invitation = { hash: raw.invitation.hash, expiresAt: raw.invitation.expiresAt };
+      if (raw.invitation.grant !== undefined) {
+        const grant = parseHostedEnrollmentGrant(raw.invitation.grant);
+        if (
+          typeof raw.invitation.raw !== "string" ||
+          !/^e\.[a-z0-9]{22}\.[A-Za-z0-9_-]{22}$/.test(raw.invitation.raw) ||
+          raw.invitation.raw.split(".")[1] !== connection.slice(2) ||
+          hashBytes(new TextEncoder().encode(raw.invitation.raw)) !== raw.invitation.hash ||
+          grant.connection !== connection ||
+          grant.account_revision !== record.revision ||
+          grant.expires_at_ms !== raw.invitation.expiresAt ||
+          grant.id === record.spentEnrollmentId
+        )
+          throw new Error("HOSTED_STATE_REFUSED");
+        record.invitation = { ...record.invitation, grant, raw: raw.invitation.raw };
+      }
+    }
+    if (raw.receiver !== null) {
+      if (
+        !object(raw.receiver) ||
+        !isCanonicalUuid(raw.receiver.socketId) ||
+        typeof raw.receiver.owner_confirmed !== "boolean" ||
+        typeof raw.receiver.receiver_confirmed !== "boolean"
+      )
+        throw new Error("HOSTED_STATE_REFUSED");
+      const offer = parseExtensionReceiverOffer(raw.receiver.offer);
+      if (extensionReceiverFingerprint(offer) !== raw.receiver.fingerprint)
+        throw new Error("HOSTED_STATE_REFUSED");
+      record.receiver = {
+        offer,
+        fingerprint: raw.receiver.fingerprint,
+        owner_confirmed: raw.receiver.owner_confirmed,
+        receiver_confirmed: raw.receiver.receiver_confirmed,
+        socketId: raw.receiver.socketId,
+        ...(raw.receiver.enrollment === undefined
+          ? {}
+          : { enrollment: parseHostedEnrollmentReceipt(raw.receiver.enrollment) }),
+      };
+      if (
+        record.receiver.enrollment &&
+        (record.receiver.enrollment.connection !== connection ||
+          record.receiver.enrollment.account_revision !== record.revision ||
+          record.receiver.enrollment.receiver_fingerprint !== record.receiver.fingerprint ||
+          record.receiver.enrollment.id !== record.spentEnrollmentId ||
+          !record.receiver.owner_confirmed)
+      )
+        throw new Error("HOSTED_STATE_REFUSED");
+    }
+    if (raw.source !== null) {
+      if (!object(raw.source) || !isCanonicalUuid(raw.source.socketId))
+        throw new Error("HOSTED_STATE_REFUSED");
+      record.source = { value: parseHostedSource(raw.source.value), socketId: raw.source.socketId };
+    }
+    for (const value of raw.operations) {
+      if (
+        !object(value) ||
+        !isCanonicalUuid(value.id) ||
+        !/^[a-f0-9]{64}$/.test(value.fingerprint) ||
+        !integer(value.revision) ||
+        !(value.requestId === "" || requestId(value.requestId)) ||
+        (value.accountHandle !== undefined &&
+          value.accountHandle !== null &&
+          !isCanonicalUuid(value.accountHandle)) ||
+        (value.allowanceRevision !== undefined &&
+          value.allowanceRevision !== null &&
+          !integer(value.allowanceRevision)) ||
+        !Object.hasOwn(HOSTED_FIELD_MASKS, value.mode) ||
+        ![
+          "pending",
+          "ready",
+          "preparing",
+          "releasing",
+          "delivering",
+          "filled",
+          "refused",
+          "input_unknown",
+          "denied",
+          "expired",
+          "unavailable",
+          "needs_account",
+        ].includes(value.state) ||
+        !integer(value.expiresAt) ||
+        typeof value.creating !== "boolean" ||
+        (value.sourceGeneration !== null && !isCanonicalUuid(value.sourceGeneration)) ||
+        (value.receiverEpoch !== null && !isCanonicalUuid(value.receiverEpoch)) ||
+        (value.rpcId !== null && !isCanonicalUuid(value.rpcId)) ||
+        (value.selectionHash !== null && !/^[a-f0-9]{64}$/.test(value.selectionHash)) ||
+        typeof value.reason !== "string" ||
+        value.reason.length > 200 ||
+        /[\u0000-\u001f]/.test(value.reason) ||
+        !(value.website === "" || validOrigin(value.website))
+      )
+        throw new Error("HOSTED_STATE_REFUSED");
+      record.operations.push({
+        id: value.id,
+        fingerprint: value.fingerprint,
+        revision: value.revision,
+        requestId: value.requestId,
+        website: value.website,
+        reason: value.reason,
+        mode: value.mode,
+        state: value.state,
+        expiresAt: value.expiresAt,
+        creating: value.creating,
+        sourceGeneration: value.sourceGeneration,
+        receiverEpoch: value.receiverEpoch,
+        selection: value.selection === null ? null : parseFieldSelection(value.selection),
+        selectionHash: value.selectionHash,
+        binding: value.binding === null ? null : parseExtensionFillBinding(value.binding),
+        rpcId: value.rpcId,
+        accountHandle: value.accountHandle ?? null,
+        allowanceRevision: value.allowanceRevision ?? null,
+      });
+    }
+    if (
+      new Set(record.operations.map((operation) => operation.id)).size !== record.operations.length
+    )
+      throw new Error("HOSTED_STATE_REFUSED");
+    return record;
+  }
+  async #save(record: RecordState): Promise<void> {
+    if (this.#retiredRecords.has(record)) throw new Error("HOSTED_STATE_RETIRED");
+    if (new TextEncoder().encode(JSON.stringify(record)).length > 128_000)
+      throw new Error("HOSTED_STATE_FULL");
+    await this.runtime.storage.put(key(record.connection), structuredClone(record));
+  }
+  #contexts(record: RecordState): void {
+    const receiver = record.receiver
+      ? {
+          offer: record.receiver.offer,
+          fingerprint: record.receiver.fingerprint,
+          owner_confirmed: record.receiver.owner_confirmed,
+          receiver_confirmed: record.receiver.receiver_confirmed,
+          ...(record.receiver.enrollment ? { enrollment: record.receiver.enrollment } : {}),
+        }
+      : null;
+    const source = this.#sourceSocket(record) ? record.source!.value : null;
+    const requests: HostedFillIntent[] = record.operations
+      .filter((operation) => !terminal(operation.state) && !operation.creating)
+      .map((operation) => ({
+        ...this.#outcome(operation),
+        ...(operation.accountHandle ? { account_handle: operation.accountHandle } : {}),
+        ...(operation.allowanceRevision !== null
+          ? { allowance_revision: operation.allowanceRevision }
+          : {}),
+        website: operation.website,
+        reason: operation.reason,
+        mode: operation.mode,
+        fields: HOSTED_FIELD_MASKS[operation.mode],
+        expires_at_ms: operation.expiresAt,
+      }));
+    for (const socket of this.hooks.owners(record.connection))
+      this.#send(socket, {
+        channel: HOSTED_CHANNEL,
+        kind: "context",
+        connection: record.connection,
+        accountRevision: record.revision,
+        receiver,
+        source,
+        fill_allowance: this.#allowance(record),
+        requests,
+        receipts: record.operations
+          .filter(
+            (operation) => terminal(operation.state) && operation.revision === record.revision,
+          )
+          .slice(-8)
+          .map((operation) => this.#outcome(operation)),
+      });
+    if (receiver)
+      this.#send(this.#receiver(record), {
+        channel: HOSTED_CHANNEL,
+        kind: "receiver.context",
+        connection: record.connection,
+        accountRevision: record.revision,
+        receiver,
+        source,
+      });
+  }
+  #retireSource(record: RecordState): void {
+    if (record.source && !record.retiredSources.includes(record.source.value.generation))
+      record.retiredSources.push(record.source.value.generation);
+    record.source = null;
+  }
+  async #sync(record: RecordState): Promise<void> {
+    let changed = false;
+    const connection = this.hooks.connection(record.connection);
+    const invalid = !connection?.bound || connection.accountRevision !== record.revision;
+    const receiverLost = record.receiver !== null && this.#receiver(record) === null;
+    const sourceLost = record.source !== null && this.#sourceSocket(record) === null;
+    if (invalid || receiverLost) {
+      const socket = this.#receiver(record);
+      this.#send(socket, {
+        channel: HOSTED_CHANNEL,
+        kind: "revoke",
+        accountRevision: record.revision,
+      });
+      socket?.close(1000, "Receiver changed");
+      changed =
+        !!record.invitation ||
+        !!record.receiver ||
+        !!record.source ||
+        record.discoveries.length > 0;
+      record.invitation = null;
+      record.receiver = null;
+      this.#retireSource(record);
+      record.discoveries = [];
+      for (const operation of record.operations)
+        if (!terminal(operation.state)) {
+          this.#finish(operation, operation.state === "delivering" ? "input_unknown" : "refused");
+          changed = true;
+        }
+      if (connection && connection.accountRevision !== record.revision) {
+        record.revision = connection.accountRevision;
+        changed = true;
+      }
+    } else if (sourceLost) {
+      this.#retireSource(record);
+      changed = true;
+      for (const operation of record.operations)
+        if (
+          !terminal(operation.state) &&
+          (operation.state !== "pending" || operation.allowanceRevision !== null)
+        )
+          this.#finish(operation, operation.state === "delivering" ? "input_unknown" : "refused");
+      // Withdraw receiver authority before waiting for storage; retain the recipient pairing.
+      this.#contexts(record);
+    }
+    for (const pending of [...this.#accounts.values()])
+      if (
+        pending.connection === record.connection &&
+        (!this.#valid(record) ||
+          record.source !== pending.source ||
+          this.#sourceSocket(record) !== pending.socket ||
+          this.now() >= pending.deadline)
+      )
+        pending.finish({ state: "unavailable" });
+    for (const operation of record.operations)
+      if (!terminal(operation.state) && !this.#allowed(record, operation)) {
+        this.#finish(operation, operation.state === "delivering" ? "input_unknown" : "refused");
+        changed = true;
+      }
+    const now = this.now();
+    if (record.invitation && now >= record.invitation.expiresAt) {
+      record.invitation = null;
+      changed = true;
+    }
+    const discoveries = record.discoveries.filter(
+      (candidate) => now < candidate.discovery.expires_at_ms,
+    );
+    if (discoveries.length !== record.discoveries.length) {
+      record.discoveries = discoveries;
+      changed = true;
+    }
+    for (const operation of record.operations)
+      if (
+        !terminal(operation.state) &&
+        (now >= operation.expiresAt ||
+          (operation.binding && now >= operation.binding.expires_at_ms))
+      ) {
+        this.#finish(
+          operation,
+          operation.state === "delivering"
+            ? "input_unknown"
+            : operation.binding
+              ? "refused"
+              : "expired",
+        );
+        changed = true;
+      }
+    if (changed) {
+      await this.#save(record);
+      this.#contexts(record);
+    }
+  }
+
+  async pair(connection: string): Promise<HostedPairResult> {
+    try {
+      return await this.#serializeEnrollment(connection, async (): Promise<HostedPairResult> => {
+        const record = await this.#record(connection);
+        if (!record || !this.#valid(record)) return { state: "unavailable" };
+        if (record.receiver)
+          return {
+            state: this.#paired(record) ? "paired" : "waiting_confirmation",
+            fingerprint: record.receiver.fingerprint,
+          };
+        const grant = this.#grant(record);
+        if (!grant) return { state: "confirmation_required" };
+        if (!record.invitation?.grant || record.invitation.grant.id !== grant.id) {
+          const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+          const nonce = Array.from(
+            this.random(22),
+            (value) => alphabet[value % alphabet.length],
+          ).join("");
+          if (nonce.length !== 22) return { state: "unavailable" };
+          const raw = `e.${connection.slice(2)}.${nonce}`;
+          record.invitation = {
+            hash: hashBytes(new TextEncoder().encode(raw)),
+            raw,
+            grant,
+            expiresAt: grant.expires_at_ms,
+          };
+        }
+        const invitation = record.invitation;
+        await this.#save(record);
+        return this.#valid(record) &&
+          this.#grant(record)?.id === grant.id &&
+          record.invitation === invitation &&
+          invitation.raw
+          ? {
+              state: "waiting_browser",
+              invitation: invitation.raw,
+              expires_at_ms: invitation.expiresAt,
+            }
+          : { state: "unavailable" };
+      });
+    } catch {
+      return { state: "unavailable" };
+    }
+  }
+  async #enrollReceiver(
+    socket: PairingSocket,
+    command: { invitation: string; offer: unknown },
+  ): Promise<void> {
+    const connection = "c." + command.invitation.split(".")[1];
+    await this.#serializeEnrollment(connection, async () => {
+      const attachment = this.#attachment(socket);
+      if (
+        socket.readyState !== 1 ||
+        attachment?.role !== "hosted-receiver-pending" ||
+        !integer(attachment.expiresAt) ||
+        this.now() >= attachment.expiresAt
+      )
+        throw new Error("RECEIVER_REFUSED");
+      const record = await this.#record(connection);
+      const invitation = record?.invitation;
+      const grant = record ? this.#grant(record) : null;
+      if (
+        !record ||
+        !this.#valid(record) ||
+        socket.readyState !== 1 ||
+        this.now() >= attachment.expiresAt ||
+        record.receiver ||
+        !invitation?.grant ||
+        !grant ||
+        invitation.grant.id !== grant.id ||
+        this.now() >= invitation.expiresAt ||
+        invitation.hash !== hashBytes(new TextEncoder().encode(command.invitation))
+      )
+        throw new Error("RECEIVER_REFUSED");
+      const offer = parseExtensionReceiverOffer(command.offer);
+      const fingerprint = extensionReceiverFingerprint(offer);
+      const enrollment = parseHostedEnrollmentReceipt({
+        ...grant,
+        receiver_fingerprint: fingerprint,
+        accepted_at_ms: this.now(),
+      });
+      // Spend the one-code authority durably before any recipient can become pinned.
+      record.spentEnrollmentId = grant.id;
+      record.invitation = null;
+      await this.#save(record);
+      if (
+        !this.#valid(record) ||
+        record.revision !== grant.account_revision ||
+        socket.readyState !== 1 ||
+        this.now() >= grant.expires_at_ms ||
+        this.hooks.enrollment?.(connection)?.id !== grant.id
+      )
+        throw new Error("RECEIVER_REFUSED");
+      const socketId = crypto.randomUUID();
+      record.retiredSources = [];
+      const receiver: Receiver = {
+        offer,
+        fingerprint,
+        owner_confirmed: true,
+        receiver_confirmed: false,
+        enrollment,
+        socketId,
+      };
+      // Commit the candidate without making it visible to live-socket authority checks yet.
+      await this.#save({ ...record, receiver });
+      if (this.#retiredRecords.has(record)) {
+        await this.runtime.storage.delete(key(connection));
+        throw new Error("HOSTED_STATE_RETIRED");
+      }
+      if (
+        !this.#valid(record) ||
+        record.revision !== grant.account_revision ||
+        record.spentEnrollmentId !== grant.id ||
+        record.receiver ||
+        socket.readyState !== 1 ||
+        this.now() >= grant.expires_at_ms ||
+        this.hooks.enrollment?.(connection)?.id !== grant.id
+      ) {
+        // A reset or socket loss may have overtaken the candidate write. Preserve the latest state.
+        await this.#save(record);
+        throw new Error("RECEIVER_REFUSED");
+      }
+      record.receiver = receiver;
+      socket.serializeAttachment({
+        role: "hosted-receiver",
+        connection,
+        accountRevision: record.revision,
+        receiverEpoch: offer.receiver_epoch,
+        socketId,
+      });
+      this.#contexts(record);
+    });
+  }
+  async receiverMessage(socket: PairingSocket, raw: unknown): Promise<void> {
+    try {
+      if (typeof raw === "string") {
+        if (new TextEncoder().encode(raw).length > HOSTED_MAX_FRAME_BYTES)
+          throw new Error("FRAME_REFUSED");
+        raw = JSON.parse(raw);
+      }
+      const command = parseHostedReceiverCommand(raw);
+      const attachment = this.#attachment(socket);
+      if (socket.readyState !== 1 || !this.ownsSocket(socket)) return;
+      if (command.kind === "receiver.hello") {
+        await this.#enrollReceiver(socket, command);
+        return;
+      }
+      if (
+        attachment.role !== "hosted-receiver" ||
+        command.accountRevision !== attachment.accountRevision
+      )
+        return;
+      const record = await this.#record(attachment.connection, false);
+      if (
+        !record ||
+        !this.#valid(record) ||
+        this.#receiver(record) !== socket ||
+        command.accountRevision !== record.revision
+      )
+        return;
+      if (command.kind === "ping") {
+        this.#send(socket, {
+          channel: HOSTED_CHANNEL,
+          kind: "pong",
+          accountRevision: record.revision,
+        });
+        return;
+      }
+      if (command.kind === "receiver.confirm") {
+        if (command.fingerprint !== record.receiver!.fingerprint) return;
+        record.receiver = { ...record.receiver!, receiver_confirmed: true };
+        await this.#save(record);
+        if (this.#valid(record) && this.#receiver(record) === socket) this.#contexts(record);
+        return;
+      }
+      const waiting = this.#discovery.get(command.id);
+      if (
+        waiting &&
+        waiting.connection === record.connection &&
+        waiting.revision === record.revision &&
+        waiting.socketId === record.receiver!.socketId &&
+        this.now() < waiting.deadline
+      ) {
+        waiting.finish(parseHostedReceiverResult(command.result));
+        return;
+      }
+      const operation = record.operations.find((value) => value.rpcId === command.id);
+      if (!operation || !operation.binding) return;
+      const result = parseHostedReceiverResult(command.result);
+      if (operation.state === "preparing") {
+        if (!("prepared" in result) || !this.#current(record, operation, "preparing")) {
+          this.#finish(operation, "refused");
+          await this.#save(record);
+          this.#contexts(record);
+          return;
+        }
+        operation.state = "releasing";
+        operation.rpcId = null;
+        await this.#save(record);
+        if (!this.#current(record, operation, "releasing")) {
+          await this.#sync(record);
+          return;
+        }
+        this.#send(this.#sourceSocket(record), {
+          channel: HOSTED_CHANNEL,
+          kind: "release",
+          accountRevision: record.revision,
+          binding: operation.binding,
+        });
+      } else if (operation.state === "delivering") {
+        if (!("state" in result) || !this.#current(record, operation, "delivering")) {
+          this.#finish(operation, "input_unknown");
+        } else {
+          const expected = roles.filter(
+            (_, index) => (HOSTED_FIELD_MASKS[operation.mode] & (1 << index)) !== 0,
+          );
+          this.#finish(
+            operation,
+            result.state === "filled" &&
+              !identical([...result.fields_filled].sort(), [...expected].sort())
+              ? "input_unknown"
+              : result.state,
+          );
+        }
+        await this.#save(record);
+        this.#contexts(record);
+      }
+    } catch {
+      socket.close(1008, "Receiver refused");
+      await this.closed(socket).catch(() => {});
+    }
+  }
+
+  async fields(connection: string, website: string): Promise<HostedFieldsResult> {
+    try {
+      const record = await this.#record(connection);
+      if (!record || !this.#paired(record) || !validOrigin(website) || this.#discovery.size >= 32)
+        return { state: "unavailable" };
+      const socket = this.#receiver(record)!;
+      const id = crypto.randomUUID();
+      const revision = record.revision,
+        socketId = record.receiver!.socketId,
+        deadline = this.now() + 5_000;
+      const result = await new Promise<HostedReceiverResult | null>((resolve) => {
+        let timer: ReturnType<typeof setTimeout>;
+        const finish = (result: HostedReceiverResult | null) => {
+          if (this.#discovery.get(id)?.finish !== finish) return;
+          this.#discovery.delete(id);
+          clearTimeout(timer);
+          resolve(result);
+        };
+        timer = setTimeout(() => finish(null), 5_000);
+        this.#discovery.set(id, { connection, revision, socketId, deadline, finish });
+        this.#send(socket, {
+          channel: HOSTED_CHANNEL,
+          kind: "discover",
+          accountRevision: revision,
+          id,
+          website,
+          expires_at_ms: deadline,
+        });
+      });
+      await this.#sync(record);
+      if (
+        !result ||
+        !("candidates" in result) ||
+        !this.#paired(record) ||
+        record.revision !== revision ||
+        record.receiver?.socketId !== socketId
+      )
+        return { state: "unavailable" };
+      const parsed = parseHostedReceiverResult(result) as {
+        candidates: readonly HostedDiscoveryCandidate[];
+      };
+      if (
+        parsed.candidates.some(
+          (candidate) =>
+            candidate.target.origin !== website ||
+            candidate.discovery.top_origin !== website ||
+            candidate.discovery.expires_at_ms <= this.now(),
+        )
+      )
+        return { state: "unavailable" };
+      const limit = this.now() + HOSTED_DISCOVERY_MS;
+      record.discoveries = parsed.candidates.map((candidate) => ({
+        ...candidate,
+        discovery: {
+          ...candidate.discovery,
+          expires_at_ms: Math.min(candidate.discovery.expires_at_ms, limit),
+        },
+      }));
+      await this.#save(record);
+      if (
+        !this.#paired(record) ||
+        record.revision !== revision ||
+        record.receiver?.socketId !== socketId
+      )
+        return { state: "unavailable" };
+      return {
+        state: "ready",
+        candidates: structuredClone(record.discoveries.map((candidate) => candidate.discovery)),
+      };
+    } catch {
+      return { state: "unavailable" };
+    }
+  }
+  #fingerprint(command: HostedFillCommand, revision: number): string {
+    return hashBytes(
+      metadataBytes({
+        website: command.website,
+        mode: command.mode,
+        reason: command.reason ?? "",
+        ...(command.account_handle ? { account_handle: command.account_handle } : {}),
+        revision,
+      }),
+    );
+  }
+  #select(
+    record: RecordState,
+    operation: Operation,
+    raw: FieldSelection,
+  ): { selection: FieldSelection; target: HostedDiscoveryCandidate["target"] } | null {
+    try {
+      const selection = parseFieldSelection(raw);
+      const matches = record.discoveries.filter(
+        (candidate) =>
+          candidate.discovery.discovery_id === selection.discovery_id &&
+          candidate.discovery.top_origin === operation.website &&
+          candidate.discovery.expires_at_ms > this.now() &&
+          candidate.discovery.frames.some((frame) => frame.frame_handle === selection.frame_handle),
+      );
+      if (matches.length !== 1) return null;
+      const frame = matches[0]!.discovery.frames.find(
+        (frame) => frame.frame_handle === selection.frame_handle,
+      )!;
+      const expected = roles.filter(
+        (_, index) => (HOSTED_FIELD_MASKS[operation.mode] & (1 << index)) !== 0,
+      );
+      if (
+        !identical(selection.fields.map((field) => field.role).sort(), [...expected].sort()) ||
+        selection.fields.some(
+          (field) =>
+            !frame.fields.some(
+              (candidate) =>
+                candidate.field_handle === field.field_handle &&
+                candidate.role_hints.includes(field.role),
+            ),
+        )
+      )
+        return null;
+      return { selection, target: matches[0]!.target };
+    } catch {
+      return null;
+    }
+  }
+  async fill(command: HostedFillCommand): Promise<HostedFillOutcome> {
+    const id = command?.idempotency_key;
+    try {
+      if (
+        !isCanonicalUuid(id) ||
+        !connectionId(command.connection) ||
+        !validOrigin(command.website) ||
+        !Object.hasOwn(HOSTED_FIELD_MASKS, command.mode) ||
+        (command.account_handle !== undefined && !isCanonicalUuid(command.account_handle)) ||
+        (command.reason !== undefined &&
+          (typeof command.reason !== "string" ||
+            command.reason.length > 200 ||
+            /[\u0000-\u001f]/.test(command.reason)))
+      )
+        return this.#failure(id, "refused");
+      const record = await this.#record(command.connection);
+      if (!record) return this.#failure(id, "unavailable");
+      let operation = record.operations.find((value) => value.id === id);
+      if (operation) {
+        if (operation.fingerprint !== this.#fingerprint(command, operation.revision))
+          return { ...this.#outcome(operation), state: "conflict", fields_filled: [] };
+        if (
+          operation.selectionHash &&
+          command.selection &&
+          operation.selectionHash !== selectionHash(parseFieldSelection(command.selection))
+        )
+          return { ...this.#outcome(operation), state: "conflict", fields_filled: [] };
+        if (operation.state !== "ready") return this.#outcome(operation);
+        if (!command.selection) return this.#outcome(operation);
+        if (!this.#current(record, operation, "ready")) {
+          await this.#sync(record);
+          return this.#outcome(operation);
+        }
+        const selected = this.#select(record, operation, command.selection);
+        if (!selected)
+          return { ...this.#outcome(operation), state: "needs_fields", fields_filled: [] };
+        const now = this.now();
+        operation.binding = parseExtensionFillBinding({
+          version: 1,
+          purpose: "extension_fill",
+          connection: record.connection,
+          source_generation: record.source!.value.generation,
+          receiver_epoch: record.receiver!.offer.receiver_epoch,
+          operation_id: id,
+          request_id: operation.requestId,
+          target: selected.target,
+          fields: HOSTED_FIELD_MASKS[operation.mode],
+          issued_at_ms: now,
+          expires_at_ms: Math.min(
+            now + 5_000,
+            operation.expiresAt,
+            operation.allowanceRevision === null
+              ? Infinity
+              : (this.#allowance(record)?.expires_at_ms ?? Infinity),
+          ),
+        });
+        operation.selection = selected.selection;
+        operation.selectionHash = selectionHash(selected.selection);
+        operation.state = "preparing";
+        operation.rpcId = crypto.randomUUID();
+        await this.#save(record);
+        if (!this.#current(record, operation, "preparing")) {
+          await this.#sync(record);
+          return this.#outcome(operation);
+        }
+        this.#send(this.#receiver(record), {
+          channel: HOSTED_CHANNEL,
+          kind: "prepare",
+          accountRevision: record.revision,
+          id: operation.rpcId,
+          binding: operation.binding,
+          selection: operation.selection,
+        });
+        this.#contexts(record);
+        return this.#outcome(operation);
+      }
+      if (!this.#paired(record)) return this.#failure(id, "unavailable");
+      if (
+        !record.discoveries.some(
+          (candidate) =>
+            candidate.discovery.top_origin === command.website &&
+            candidate.discovery.expires_at_ms > this.now(),
+        )
+      )
+        return this.#failure(id, "needs_fields");
+      if (
+        record.operations.length >= 128 ||
+        record.operations.filter((value) => !terminal(value.state)).length >= 3
+      )
+        return this.#failure(id, "refused");
+      const allowance = this.#allowance(record);
+      if (allowance && !this.#sourceSocket(record)) return this.#failure(id, "unavailable");
+      operation = {
+        id,
+        fingerprint: this.#fingerprint(command, record.revision),
+        revision: record.revision,
+        requestId: "",
+        website: command.website,
+        reason: command.reason ?? "",
+        mode: command.mode,
+        state: "pending",
+        expiresAt: Math.min(this.now() + HOSTED_INTENT_MS, allowance?.expires_at_ms ?? Infinity),
+        creating: true,
+        sourceGeneration: null,
+        receiverEpoch: null,
+        selection: null,
+        selectionHash: null,
+        binding: null,
+        rpcId: null,
+        accountHandle: command.account_handle ?? null,
+        allowanceRevision: allowance?.revision ?? null,
+      };
+      record.operations.push(operation);
+      await this.#save(record);
+      if (!this.#valid(record) || !this.#paired(record) || !this.#allowed(record, operation)) {
+        await this.#sync(record);
+        return this.#outcome(operation);
+      }
+      const request = await this.hooks.createRequest(
+        record.connection,
+        operation.website,
+        operation.reason,
+        operation.allowanceRevision ?? undefined,
+      );
+      if (
+        !this.#valid(record) ||
+        !this.#paired(record) ||
+        !this.#allowed(record, operation) ||
+        terminal(operation.state)
+      ) {
+        await this.#sync(record);
+        return this.#outcome(operation);
+      }
+      if (
+        !request ||
+        !requestId(request.id) ||
+        !integer(request.expires_at_ms) ||
+        request.expires_at_ms <= this.now()
+      )
+        this.#finish(operation, "refused");
+      else {
+        operation.requestId = request.id;
+        operation.expiresAt = Math.min(operation.expiresAt, request.expires_at_ms);
+        operation.creating = false;
+      }
+      await this.#save(record);
+      await this.#sync(record);
+      this.#contexts(record);
+      return this.#outcome(operation);
+    } catch {
+      return this.#failure(id, "unavailable");
+    }
+  }
+  async ownerMessage(socket: PairingSocket, raw: HostedOwnerCommand): Promise<void> {
+    try {
+      const command = parseHostedOwnerCommand(raw);
+      const admitted = this.hooks.owner(socket);
+      if (!admitted || admitted.accountRevision !== command.accountRevision) return;
+      const record = await this.#record(admitted.connection, command.kind !== "context");
+      const current = this.hooks.owner(socket);
+      if (
+        !current ||
+        current.connection !== admitted.connection ||
+        current.accountRevision !== command.accountRevision
+      )
+        return;
+      if (!record) {
+        if (command.kind === "context")
+          this.#send(socket, {
+            channel: HOSTED_CHANNEL,
+            kind: "context",
+            connection: admitted.connection,
+            accountRevision: admitted.accountRevision,
+            receiver: null,
+            source: null,
+            requests: [],
+          });
+        return;
+      }
+      if (command.kind === "accounts.result") {
+        const pending = this.#accounts.get(command.id);
+        if (
+          pending &&
+          pending.connection === record.connection &&
+          pending.revision === record.revision &&
+          pending.socket === socket &&
+          pending.source === record.source &&
+          this.#sourceSocket(record) === socket &&
+          this.now() < pending.deadline
+        )
+          pending.finish(parseHostedAccountsResult(command.result));
+        return;
+      }
+      if (command.kind === "context") {
+        this.#contexts(record);
+        return;
+      }
+      if (!this.#valid(record) || record.revision !== command.accountRevision || !current.bound)
+        return;
+      if (command.kind === "receiver.approve") {
+        if (!record.receiver || command.fingerprint !== record.receiver.fingerprint) return;
+        record.receiver = { ...record.receiver, owner_confirmed: true };
+        await this.#save(record);
+        if (this.#valid(record)) this.#contexts(record);
+        return;
+      }
+      if (command.kind === "source.open") {
+        if (!current.unlocked || !this.#paired(record)) return;
+        const source = parseHostedSource(command.source),
+          socketId = this.#socketId(socket);
+        if (
+          record.source &&
+          (record.source.socketId !== socketId || !identical(record.source.value, source))
+        )
+          return;
+        if (
+          !record.source &&
+          (record.retiredSources.includes(source.generation) || record.retiredSources.length >= 128)
+        )
+          return;
+        record.source = { value: source, socketId };
+        await this.#save(record);
+        if (this.#valid(record) && this.#sourceSocket(record) === socket)
+          await this.policyChanged(record.connection);
+        else await this.#sync(record);
+        return;
+      }
+      if (command.kind === "source.close") {
+        if (
+          record.source?.socketId !== this.#socketId(socket) ||
+          record.source.value.generation !== command.generation
+        )
+          return;
+        this.#retireSource(record);
+        for (const op of record.operations)
+          if (!terminal(op.state) && (op.state !== "pending" || op.allowanceRevision !== null))
+            this.#finish(op, op.state === "delivering" ? "input_unknown" : "refused");
+        this.#contexts(record);
+        await this.#save(record);
+        return;
+      }
+      const operation = record.operations.find((value) => value.id === command.operation_id);
+      if (!operation || terminal(operation.state) || operation.creating) return;
+      if (command.kind === "fill.account_required") {
+        if (
+          this.#sourceSocket(record) !== socket ||
+          !current.unlocked ||
+          !this.#allowed(record, operation) ||
+          operation.state !== "pending"
+        )
+          return;
+        this.#finish(operation, "needs_account");
+        await this.#save(record);
+        this.#contexts(record);
+        return;
+      }
+      if (command.kind === "fill.deny") {
+        if (operation.allowanceRevision !== null) return;
+        this.#finish(operation, operation.state === "delivering" ? "input_unknown" : "denied");
+        await this.#save(record);
+        await this.hooks.decideRequest(record.connection, operation.requestId, "denied");
+        this.#contexts(record);
+        return;
+      }
+      if (this.#sourceSocket(record) !== socket || !current.unlocked) return;
+      if (command.kind === "fill.ready") {
+        if (
+          operation.state !== "pending" ||
+          this.now() >= operation.expiresAt ||
+          !this.#allowed(record, operation) ||
+          (operation.allowanceRevision === null
+            ? command.allowance_revision !== undefined
+            : command.allowance_revision !== operation.allowanceRevision)
+        )
+          return;
+        operation.state = "ready";
+        operation.sourceGeneration = record.source!.value.generation;
+        operation.receiverEpoch = record.receiver!.offer.receiver_epoch;
+        await this.#save(record);
+        if (!this.#current(record, operation, "ready")) {
+          await this.#sync(record);
+          return;
+        }
+        await this.hooks.decideRequest(record.connection, operation.requestId, "approve");
+        if (!this.#current(record, operation, "ready")) await this.#sync(record);
+        else this.#contexts(record);
+        return;
+      }
+      if (command.kind === "source.delivery") {
+        if (!this.#current(record, operation, "releasing") || !operation.binding) return;
+        const delivery = parseSignedExtensionDelivery(command.delivery);
+        if (
+          !identical(delivery.body.binding, operation.binding) ||
+          delivery.body.recipient_public_key !== record.receiver!.offer.recipient_public_key ||
+          !verifyMetadata(record.source!.value.signing_key, delivery.body, delivery.signature)
+        ) {
+          this.#finish(operation, "refused");
+          await this.#save(record);
+          this.#contexts(record);
+          return;
+        }
+        operation.state = "delivering";
+        operation.rpcId = crypto.randomUUID();
+        await this.#save(record);
+        if (!this.#current(record, operation, "delivering")) {
+          await this.#sync(record);
+          return;
+        }
+        this.#send(this.#receiver(record), {
+          channel: HOSTED_CHANNEL,
+          kind: "deliver",
+          accountRevision: record.revision,
+          id: operation.rpcId,
+          binding: operation.binding,
+          delivery,
+        });
+        this.#contexts(record);
+      }
+    } catch {
+      /* Foreign data and storage failures never produce a credential-bearing diagnostic. */
+    }
+  }
+  async closed(socket: PairingSocket): Promise<void> {
+    const attachment = this.#attachment(socket);
+    for (const pending of [...this.#accounts.values()])
+      if (pending.socket === socket) pending.finish({ state: "unavailable" });
+    const index = await this.#indexValues();
+    if (!index) return;
+    for (const connection of index) {
+      const record = await this.#record(connection, false);
+      if (!record) continue;
+      if (record.receiver?.socketId === attachment?.socketId) {
+        record.receiver = null;
+        this.#retireSource(record);
+        record.invitation = null;
+        record.discoveries = [];
+        for (const op of record.operations)
+          if (!terminal(op.state))
+            this.#finish(op, op.state === "delivering" ? "input_unknown" : "refused");
+        await this.#save(record);
+        this.#contexts(record);
+      } else if (record.source?.socketId === attachment?.hostedSourceSocketId) {
+        this.#retireSource(record);
+        for (const op of record.operations)
+          if (!terminal(op.state) && (op.state !== "pending" || op.allowanceRevision !== null))
+            this.#finish(op, op.state === "delivering" ? "input_unknown" : "refused");
+        this.#contexts(record);
+        await this.#save(record);
+      }
+    }
+    for (const pending of [...this.#discovery.values()])
+      if (pending.socketId === attachment?.socketId) pending.finish(null);
+  }
+  async invalidate(connection: string): Promise<void> {
+    for (const pending of [...this.#accounts.values()])
+      if (pending.connection === connection) pending.finish({ state: "unavailable" });
+    const record = await this.#record(connection, false);
+    if (!record) return;
+    const socket = this.#receiver(record);
+    this.#send(socket, {
+      channel: HOSTED_CHANNEL,
+      kind: "revoke",
+      accountRevision: record.revision,
+    });
+    socket?.close(1000, "Connection changed");
+    record.invitation = null;
+    record.receiver = null;
+    this.#retireSource(record);
+    record.discoveries = [];
+    for (const op of record.operations)
+      if (!terminal(op.state))
+        this.#finish(op, op.state === "delivering" ? "input_unknown" : "refused");
+    const current = this.hooks.connection(connection);
+    if (current) record.revision = current.accountRevision;
+    await this.#save(record);
+    this.#contexts(record);
+    for (const pending of [...this.#discovery.values()])
+      if (pending.connection === connection) pending.finish(null);
+  }
+  async #forget(connection: string, index: string[]): Promise<void> {
+    if (this.#retiring.has(connection)) return;
+    this.#retiring.add(connection);
+    try {
+      for (const pending of [...this.#accounts.values()])
+        if (pending.connection === connection) pending.finish({ state: "unavailable" });
+      for (const pending of [...this.#discovery.values()])
+        if (pending.connection === connection) pending.finish(null);
+      for (const socket of this.runtime.sockets()) {
+        const attachment = this.#attachment(socket);
+        if (attachment?.role === "hosted-receiver" && attachment.connection === connection) {
+          this.#send(socket, {
+            channel: HOSTED_CHANNEL,
+            kind: "revoke",
+            accountRevision: attachment.accountRevision,
+          });
+          socket.close(1000, "Connection retired");
+        }
+      }
+      const loading = this.#records.get(connection);
+      this.#records.delete(connection);
+      const record = loading ? await loading : null;
+      if (record) this.#retiredRecords.add(record);
+      await this.runtime.storage.delete(key(connection));
+      const position = index.indexOf(connection);
+      if (position !== -1) index.splice(position, 1);
+      try {
+        await this.runtime.storage.put(INDEX, [...index]);
+      } catch (error) {
+        if (!index.includes(connection)) index.push(connection);
+        throw error;
+      }
+    } finally {
+      this.#retiring.delete(connection);
+    }
+  }
+  async sweep(): Promise<void> {
+    const now = this.now();
+    for (const pending of [...this.#accounts.values()])
+      if (now >= pending.deadline) pending.finish({ state: "unavailable" });
+    for (const socket of this.runtime.sockets()) {
+      const attachment = this.#attachment(socket);
+      if (
+        attachment?.role === "hosted-receiver-pending" &&
+        integer(attachment.expiresAt) &&
+        now >= attachment.expiresAt
+      )
+        socket.close(1008, "Receiver hello expired");
+    }
+    const index = await this.#indexValues();
+    if (index)
+      for (const connection of [...index]) {
+        if (this.hooks.connection(connection) === null) await this.#forget(connection, index);
+        else await this.#record(connection, false);
+      }
+    for (const pending of [...this.#discovery.values()])
+      if (now >= pending.deadline) pending.finish(null);
+  }
+  async nextDeadline(): Promise<number | null> {
+    const times: number[] = [...this.#accounts.values()].map((value) => value.deadline);
+    for (const socket of this.runtime.sockets()) {
+      const attachment = this.#attachment(socket);
+      if (
+        socket.readyState === 1 &&
+        attachment?.role === "hosted-receiver-pending" &&
+        integer(attachment.expiresAt)
+      )
+        times.push(attachment.expiresAt);
+    }
+    const index = await this.#indexValues();
+    if (index)
+      for (const connection of index) {
+        const record = await this.#record(connection, false);
+        if (!record) continue;
+        if (record.invitation) times.push(record.invitation.expiresAt);
+        const allowance = this.#allowance(record);
+        if (allowance?.expires_at_ms) times.push(allowance.expires_at_ms);
+        for (const candidate of record.discoveries) times.push(candidate.discovery.expires_at_ms);
+        for (const op of record.operations)
+          if (!terminal(op.state)) times.push(op.binding?.expires_at_ms ?? op.expiresAt);
+      }
+    for (const pending of this.#discovery.values()) times.push(pending.deadline);
+    return times.length ? Math.max(this.now() + 1, Math.min(...times)) : null;
+  }
+}

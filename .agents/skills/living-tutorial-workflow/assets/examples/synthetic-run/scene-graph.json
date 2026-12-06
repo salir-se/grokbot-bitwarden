@@ -1,0 +1,86 @@
+{
+  "order": [
+    "SC01",
+    "SC02",
+    "SC03",
+    "SC04"
+  ],
+  "scenes": [
+    {
+      "id": "SC01",
+      "type": "recognition",
+      "purpose": "Recognize a credible dilemma",
+      "before": {
+        "knowledge": "no rule"
+      },
+      "after": {
+        "knowledge": "priority matters"
+      },
+      "depends_on": [],
+      "claim_ids": [
+        "C1",
+        "C2"
+      ],
+      "opens": [
+        "Q1"
+      ],
+      "closes": []
+    },
+    {
+      "id": "SC02",
+      "type": "action",
+      "purpose": "Show planned setup",
+      "before": {
+        "knowledge": "knows distinction"
+      },
+      "after": {
+        "knowledge": "schedule configured"
+      },
+      "depends_on": [
+        "SC01"
+      ],
+      "claim_ids": [],
+      "opens": [],
+      "closes": []
+    },
+    {
+      "id": "SC03",
+      "type": "verification",
+      "purpose": "Explain expected outcome",
+      "before": {
+        "knowledge": "rule configured"
+      },
+      "after": {
+        "knowledge": "two states understood"
+      },
+      "depends_on": [
+        "SC02"
+      ],
+      "claim_ids": [
+        "C1",
+        "C2"
+      ],
+      "opens": [],
+      "closes": [
+        "Q1"
+      ]
+    },
+    {
+      "id": "SC04",
+      "type": "transfer",
+      "purpose": "Transfer to own use",
+      "before": {
+        "knowledge": "expected behavior known"
+      },
+      "after": {
+        "knowledge": "can plan safe test"
+      },
+      "depends_on": [
+        "SC03"
+      ],
+      "claim_ids": [],
+      "opens": [],
+      "closes": []
+    }
+  ]
+}

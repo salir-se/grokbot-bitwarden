@@ -1,0 +1,70 @@
+{
+  "scenes": [
+    {
+      "scene_id": "SC01",
+      "effect": "relevance",
+      "selected": [
+        "recognition"
+      ],
+      "rationale": "Human context earns interest",
+      "prerequisites": [
+        "fictional spec and clearly labeled example"
+      ],
+      "conflicts": [],
+      "test": "recognition interview",
+      "rejected": [
+        "artificial suspense"
+      ]
+    },
+    {
+      "scene_id": "SC02",
+      "effect": "competence",
+      "selected": [
+        "worked_example"
+      ],
+      "rationale": "A concise practical setup",
+      "prerequisites": [
+        "fictional spec and clearly labeled example"
+      ],
+      "conflicts": [],
+      "test": "safe demo reproduction",
+      "rejected": [
+        "artificial suspense"
+      ]
+    },
+    {
+      "scene_id": "SC03",
+      "effect": "clarity",
+      "selected": [
+        "visual_attention_trigger",
+        "contrast"
+      ],
+      "rationale": "Visual contrast clarifies the two states",
+      "prerequisites": [
+        "fictional spec and clearly labeled example"
+      ],
+      "conflicts": [],
+      "test": "glance test",
+      "rejected": [
+        "artificial suspense"
+      ]
+    },
+    {
+      "scene_id": "SC04",
+      "effect": "agency",
+      "selected": [
+        "practice_handoff",
+        "quotable_insight"
+      ],
+      "rationale": "Specific next action",
+      "prerequisites": [
+        "fictional spec and clearly labeled example"
+      ],
+      "conflicts": [],
+      "test": "independent practice",
+      "rejected": [
+        "artificial suspense"
+      ]
+    }
+  ]
+}

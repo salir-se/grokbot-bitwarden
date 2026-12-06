@@ -1,4 +1,4 @@
-import { createHash, X509Certificate } from "node:crypto";
+import { createHash, createHmac, X509Certificate } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,9 @@ const fixtureFetch = (...args) => fixtureTrack(fetch(...args));
 `;
 
 /** Isolated browser component fixture. Never include these routes in a deployed application. */
-export async function startHttpsLoginLab() {
+export async function startHttpsLoginLab(
+  options: { totp?: { secret: Uint8Array; digits: 6 | 8 } } = {},
+) {
   const scratch = await mkdtemp(join(tmpdir(), "gbb-login-tls-"));
   const key = join(scratch, "key.pem");
   const cert = join(scratch, "cert.pem");
@@ -60,6 +62,7 @@ export async function startHttpsLoginLab() {
       input: 0,
       posts: 0,
       matchingPosts: 0,
+      matchingTotpPosts: 0,
       usernamePosts: 0,
       passwordPosts: 0,
       crossOriginPosts: 0,
@@ -101,6 +104,21 @@ export async function startHttpsLoginLab() {
           if (url.hostname !== "login.example.test") counters.crossOriginPosts++;
           if (body.get("username") === sample.username && body.get("password") === sample.password)
             counters.matchingPosts++;
+          if (
+            options.totp &&
+            body.get("username") === sample.username &&
+            body.get("password") === sample.password
+          ) {
+            // Independent server verifier: accept only the current counter, never log the submitted code.
+            const counter = Buffer.alloc(8);
+            counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+            const digest = createHmac("sha1", options.totp.secret).update(counter).digest();
+            const offset = digest[digest.length - 1]! & 15;
+            const expected = String(
+              (digest.readUInt32BE(offset) & 0x7fffffff) % 10 ** options.totp.digits,
+            ).padStart(options.totp.digits, "0");
+            if (body.get("totp") === expected) counters.matchingTotpPosts++;
+          }
           if (body.get("password") === sample.password && !body.has("username"))
             counters.passwordPosts++;
           if (body.get("username") === sample.username && !body.has("password"))
@@ -154,7 +172,7 @@ export async function startHttpsLoginLab() {
         const formBody =
           kind === "cross-frame"
             ? `<iframe src="https://other.example.test:${server.port}/standard"></iframe>`
-            : `<form method="${kind === "get" ? "GET" : "POST"}" action="${action}" ${handler}>${username}${passwordMarkup}<button type="submit" ${extra}>Continue</button></form>`;
+            : `<form method="${kind === "get" ? "GET" : "POST"}" action="${action}" ${handler}>${username}${passwordMarkup}${options.totp ? '<input name="totp" type="text" autocomplete="one-time-code" inputmode="numeric">' : ""}<button type="submit" ${extra}>Continue</button></form>`;
         const frameMarkup = `<iframe title="Same-origin sign-in" src="${kind === "same-frame-focus" ? "/frame-focus-child" : kind === "same-frame-shadow" ? "/open-shadow" : kind === "same-frame-listener-delay" ? "/frame-listener-delay" : "/standard"}" style="width:${kind === "same-frame-ambiguous" ? 320 : 600}px;height:350px;border:0;${kind === "same-frame-hidden" ? "display:none" : kind === "same-frame-offscreen" ? "position:absolute;left:-900px" : kind === "same-frame-transform" ? "transform:rotate(180deg)" : ""}"></iframe>`;
         const body =
           kind.startsWith("open-shadow") || kind === "closed-shadow"

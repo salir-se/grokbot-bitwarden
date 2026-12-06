@@ -31,3 +31,14 @@ The [v4 extension profile](../spec/13-extension-autofill-profile.md) governs sec
 | **Access-coordination MCP profile** | Proposed authenticated opaque intent/status/cancellation profile for the primary journey. | Extends future metadata-only planning only after separate qualification; never returns passwords or exposes private native control. |
 
 [The primary access design](../architecture/browser-session-access.md) and [Proposed ADR-029](../adr/0029-browser-session-primary-and-local-cli-access.md) own these terms. Existing Track 1/2 names still describe the native destination and public distribution boundaries; neither an access page nor MCP authentication qualifies native receiver support.
+
+## Staging trusted-browser profile
+
+The [staging hosted transport proposal](../adr/0042-staging-hosted-owner-extension-transport.md) adds a separately named trusted-browser profile beside the public companion. It is not first-party native protected autofill. Its selected trust model permits the agent runtime and destination page to observe inserted values while keeping credentials out of our MCP outputs and diagnostics. The stronger native profile continues to treat model/browser observations as a boundary requiring independent exclusion.
+
+| Term | Canonical meaning | Boundary |
+| --- | --- | --- |
+| **Trusted hosted receiver profile** | Owner-selected staging extension and control plane for browser field discovery and signed recipient delivery. | Activated only by the existing staging environment; does not establish protected observation isolation or production Grok identity. |
+| **Decision allowance** | Existing owner-set policy that can skip a decision-record prompt. | Cannot authorize encryption or replace a fresh hosted Allow fill gesture. |
+| **Local Allow fill** | Fresh owner action selecting one exact-origin item and its requested roles for one operation. | Separate from MCP installation, browser pairing, vault unlock, server approval state and notification focus. |
+| **Dual receiver confirmation** | Extension and owner independently confirm the full epoch-bound receiver-offer fingerprint. | The owner copy also needs its own explicit comparison or remembered matching public pin; server flags alone are insufficient. |

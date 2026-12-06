@@ -99,7 +99,7 @@ test("the actual workflow CLI adapter preserves proposal-only arguments and priv
   await mkdir(bin, { recursive: true });
   await Bun.write(
     join(directory, "node_modules/release-please/package.json"),
-    '{"version":"17.6.0"}',
+    '{"version":"17.12.0"}',
   );
   const output = join(directory, "args.json");
   await Bun.write(
@@ -197,6 +197,17 @@ test("the actual workflow CLI adapter preserves proposal-only arguments and priv
       expect(
         await run([process.execPath, "--preload", preload, adapter], { ...env, ...changed }),
       ).toEqual({ code: 1, text: `release-proposal: ERROR ${code}\n` });
+
+    // And: a stale pre-upgrade installation cannot receive proposal identity through a still-present CLI.
+    const installedManifest = join(directory, "node_modules/release-please/package.json");
+    await Bun.write(installedManifest, '{"version":"17.6.0"}');
+    await rm(output);
+    expect(await run([process.execPath, "--preload", preload, adapter], env)).toEqual({
+      code: 1,
+      text: "release-proposal: ERROR TOOL\n",
+    });
+    expect(await Bun.file(output).exists()).toBe(false);
+    await Bun.write(installedManifest, '{"version":"17.12.0"}');
 
     // And: on a runner the code also becomes an annotation and a job-summary line
     const summary = join(directory, "summary.md");

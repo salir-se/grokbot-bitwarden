@@ -1,5 +1,6 @@
 # Temporary folder for sharing files with the AI assistant
 .inbox/
+.codex-attachments/
 
 # Bun / Node / TypeScript / Cloudflare Wrangler / Test Outputs
 node_modules/

@@ -32,6 +32,8 @@ interface StateMessage {
   openPages: number;
   handoffSvgPath: string;
   handoffExpiresInMs: number;
+  pairingExpiresInMs: number | null;
+  terminalReason: "pairing_expired" | null;
   state: PairingSessionState;
   account: string | null;
   challenge: { code: string; expiresInMs: number } | null;
@@ -81,6 +83,7 @@ class FakeSocket implements PairingSocket {
 class MemoryRuntime implements PairingRuntime {
   readonly records = new Map<string, unknown>();
   readonly live: PairingSocket[] = [];
+  alarm: number | null = null;
 
   readonly storage = {
     get: async (key: string) => this.records.get(key),
@@ -90,9 +93,13 @@ class MemoryRuntime implements PairingRuntime {
     delete: async (key: string) => {
       this.records.delete(key);
     },
-    getAlarm: async () => null,
-    setAlarm: async () => {},
-    deleteAlarm: async () => {},
+    getAlarm: async () => this.alarm,
+    setAlarm: async (time: number) => {
+      this.alarm = time;
+    },
+    deleteAlarm: async () => {
+      this.alarm = null;
+    },
   };
 
   sockets(): readonly PairingSocket[] {
@@ -113,6 +120,8 @@ interface Harness {
   readonly room: PairingRoom;
   readonly runtime: MemoryRuntime;
   advance(milliseconds: number): void;
+  rememberClaim(response: Response): string;
+  pageRequest(path: string): Request;
   openSocket(sessionPath: string): Promise<SocketPair>;
   send(server: FakeSocket, message: unknown): Promise<void>;
   closeSocket(server: FakeSocket): Promise<void>;
@@ -125,6 +134,7 @@ interface Harness {
 
 function harness(): Harness {
   const runtime = new MemoryRuntime();
+  const cookies = new Map<string, string>();
   let now = START;
   let pending: SocketPair | null = null;
   const room = new PairingRoom(runtime, {
@@ -142,8 +152,22 @@ function harness(): Harness {
     advance: (milliseconds) => {
       now += milliseconds;
     },
+    rememberClaim: (response) => {
+      const path = new URL(response.headers.get("location")!).pathname;
+      const cookie = response.headers.get("set-cookie")?.split(";")[0] ?? "";
+      expect(cookie.length > 0).toBe(true);
+      cookies.set(path, cookie);
+      return path;
+    },
+    pageRequest: (path) => get(path, { cookie: cookies.get(path) ?? "" }),
     openSocket: async (sessionPath) => {
-      const response = await room.handle(get(`${sessionPath}/ws`, { upgrade: "websocket" }));
+      const response = await room.handle(
+        get(`${sessionPath}/ws`, {
+          upgrade: "websocket",
+          origin: PAIRING_ORIGIN,
+          cookie: cookies.get(sessionPath) ?? "",
+        }),
+      );
       const pair = pending;
       pending = null;
       if (!pair) throw new Error("The room did not open a socket");
@@ -191,7 +215,7 @@ async function openedPage(
 ): Promise<{ path: string; pair: SocketPair; connection: string }> {
   const attempt = await createLink(h);
   const claimed = await h.room.handle(get(new URL(attempt.pageUrl).pathname));
-  const path = new URL(claimed.headers.get("location")!).pathname;
+  const path = h.rememberClaim(claimed);
   const pair = await h.openSocket(path);
   return { path, pair, connection: attempt.connection };
 }
@@ -247,6 +271,203 @@ async function requestResult(
 function soleSession(h: Harness): Record<string, unknown> {
   return Object.values(h.stored().sessions)[0]!;
 }
+
+describe("access belongs to the copies that actually unlocked Bitwarden", () => {
+  test("a passive copy locking cannot suspend the owner's unlocked copy", async () => {
+    // Given: an unlocked owner and another admitted copy that never unlocked Bitwarden.
+    const h = harness();
+    const owner = await activePage(h);
+    const passive = await h.openSocket(owner.path);
+
+    // When: the passive copy leaves and reports its own vault locked.
+    await h.send(passive.server, { type: "lock" });
+
+    // Then: the owner's live source still provides access to this connection.
+    expect(soleSession(h).state).toBe("active");
+    expect((await requestLogin(h, owner.connection)).request?.state).toBe("pending");
+  });
+
+  test("closing the only unlocked source suspends access despite an open passive copy", async () => {
+    // Given: only one of two admitted copies holds an unlocked vault.
+    const h = harness();
+    const owner = await activePage(h);
+    const passive = await h.openSocket(owner.path);
+
+    // When: that source closes while the passive copy stays open.
+    await h.closeSocket(owner.pair.server);
+
+    // Then: both stored state and the remaining copy acknowledge lost access.
+    expect(soleSession(h).state).toBe("suspended");
+    expect(h.lastState(passive.server).state).toBe("suspended");
+    expect((await requestLogin(h, owner.connection)).error).toMatchObject({
+      code: "SESSION_NOT_ACTIVE",
+      state: "suspended",
+    });
+  });
+
+  test.each(["lock", "close"])(
+    "another unlocked source preserves access after its peer's %s",
+    async (withdrawal) => {
+      // Given: two copies have independently reported their local Bitwarden vault unlocked.
+      const h = harness();
+      const owner = await activePage(h);
+      const second = await h.openSocket(owner.path);
+      await h.send(second.server, { type: "unlocked", account: { label: "Owner example" } });
+
+      // When: one source withdraws while the second retains its keys.
+      if (withdrawal === "lock") await h.send(owner.pair.server, { type: "lock" });
+      else await h.closeSocket(owner.pair.server);
+
+      // Then: the remaining genuine source preserves access until it also locks.
+      expect(soleSession(h).state).toBe("active");
+      expect((await requestLogin(h, owner.connection)).request?.state).toBe("pending");
+      await h.send(second.server, { type: "lock" });
+      expect(soleSession(h).state).toBe("suspended");
+    },
+  );
+
+  test.each(["status", "request-login"])(
+    "%s reconciles source loss even when no close event arrived",
+    async (command) => {
+      // Given: the owner's socket disappeared without its close callback while a passive tab remains.
+      const h = harness();
+      const owner = await activePage(h);
+      const passive = await h.openSocket(owner.path);
+      owner.pair.server.close();
+
+      // When: Grok Bot reads the connection through either public-tool room command.
+      const response = await h.room.handle(
+        internalRequest(`/pair/internal/${command}`, {
+          connection: owner.connection,
+          ...(command === "request-login" ? { website: "https://example.com" } : {}),
+        }),
+      );
+      const result = await response.json();
+
+      // Then: recorded active metadata cannot outlive its actual source.
+      if (command === "status") expect(result).toEqual({ state: "suspended" });
+      else expect(result).toEqual({ error: { code: "SESSION_NOT_ACTIVE", state: "suspended" } });
+      expect(soleSession(h).state).toBe("suspended");
+      expect(h.lastState(passive.server).state).toBe("suspended");
+    },
+  );
+
+  test("hibernation retains current source ownership in the socket attachment", async () => {
+    // Given: a source attachment survives a real serialization boundary with no vault data.
+    const h = harness();
+    const owner = await activePage(h);
+    owner.pair.server.serializeAttachment(JSON.parse(JSON.stringify(owner.pair.server.attachment)));
+    expect(Object.keys(owner.pair.server.attachment as object).sort()).toEqual([
+      "browserHash",
+      "sessionId",
+      "unlockedRevision",
+    ]);
+
+    // When: a new room instance resumes the same hibernated sockets and persisted metadata.
+    const restored = new PairingRoom(h.runtime, { now: () => START });
+    const response = await restored.handle(
+      internalRequest("/pair/internal/status", {
+        connection: owner.connection,
+      }),
+    );
+
+    // Then: the genuine current source remains active without storing any unlock in room metadata.
+    expect(await response.json()).toEqual({ state: "active" });
+    expect(Object.hasOwn(soleSession(h), "unlockedRevision")).toBe(false);
+  });
+
+  test.each([undefined, null, -1, 0.5, "0", 1])(
+    "legacy or invalid source marker %j fails closed on reconstruction",
+    async (marker) => {
+      // Given: stored active metadata has no valid current-revision source attestation.
+      const h = harness();
+      const owner = await activePage(h);
+      const attachment = owner.pair.server.attachment as Record<string, unknown>;
+      if (marker === undefined) delete attachment.unlockedRevision;
+      else attachment.unlockedRevision = marker;
+
+      // When: the hibernated room is reconstructed and its state is requested.
+      const restored = new PairingRoom(h.runtime, { now: () => START });
+      const response = await restored.handle(
+        internalRequest("/pair/internal/status", {
+          connection: owner.connection,
+        }),
+      );
+
+      // Then: the old active record cannot stand in for an unlocked source.
+      expect(await response.json()).toEqual({ state: "suspended" });
+      expect(soleSession(h).state).toBe("suspended");
+    },
+  );
+
+  test("account reset invalidates all source markers until a copy reports its current unlock", async () => {
+    // Given: two genuine sources belonged to the previous account revision.
+    const h = harness();
+    const owner = await activePage(h);
+    const second = await h.openSocket(owner.path);
+    await h.send(second.server, { type: "unlocked", account: { label: "Owner example" } });
+
+    // When: disconnect resets the account and a stale source offers an old bind or unlock.
+    await h.send(owner.pair.server, { type: "account.disconnect" });
+    await h.send(second.server, { type: "unlocked", account: { label: "Old account" } });
+    await h.send(second.server, { type: "bind", accountRevision: 1 });
+    await h.send(second.server, { type: "poll", accountRevision: 1 });
+
+    // Then: old attachment markers cannot create a fresh ceremony or restore access.
+    expect(h.lastState(second.server).state).toBe("opened");
+    expect(h.lastState(second.server).challenge).toBeNull();
+
+    // And: only a new local unlock report for the current revision starts the new ceremony.
+    await h.send(second.server, {
+      type: "unlocked",
+      account: { label: "New account" },
+      accountRevision: 1,
+    });
+    await h.send(second.server, { type: "bind", accountRevision: 1 });
+    expect(h.lastState(second.server).state).toBe("awaiting_confirmation");
+  });
+
+  test("a closed source cannot reactivate access with a queued unlock report", async () => {
+    // Given: the only source has closed and the room has suspended access.
+    const h = harness();
+    const owner = await activePage(h);
+    owner.pair.server.close();
+    await h.closeSocket(owner.pair.server);
+
+    // When: an already queued report arrives from that retired transport.
+    await h.send(owner.pair.server, { type: "unlocked", account: { label: "Owner example" } });
+
+    // Then: a closed socket cannot become a fresh source.
+    expect(soleSession(h).state).toBe("suspended");
+  });
+
+  test("a passive copy can deny but only its locally unlocked peer can approve", async () => {
+    // Given: a pending decision and a passive copy sharing an otherwise active connection.
+    const h = harness();
+    const owner = await activePage(h);
+    const passive = await h.openSocket(owner.path);
+    const first = (await requestLogin(h, owner.connection)).request!;
+
+    // When: the locked copy sends an approval frame directly, bypassing its disabled UI.
+    await h.send(passive.server, { type: "request.decide", id: first.id, decision: "approve" });
+
+    // Then: another copy's source cannot authorize this copy's approval.
+    expect((await requestResult(h, owner.connection, first.id as string)).request?.state).toBe(
+      "pending",
+    );
+
+    // And: Deny remains available while locked, while the actual source may approve a new decision.
+    await h.send(passive.server, { type: "request.decide", id: first.id, decision: "denied" });
+    expect((await requestResult(h, owner.connection, first.id as string)).request?.state).toBe(
+      "denied",
+    );
+    const second = (await requestLogin(h, owner.connection)).request!;
+    await h.send(owner.pair.server, { type: "request.decide", id: second.id, decision: "approve" });
+    expect((await requestResult(h, owner.connection, second.id as string)).request?.state).toBe(
+      "approved",
+    );
+  });
+});
 
 describe("the owner's approval mode on the session", () => {
   test("the state message carries the policy and the mode it means right now", async () => {
@@ -311,9 +532,9 @@ describe("the owner's approval mode on the session", () => {
   });
 
   test("until disconnect grants no expiry, after the owner confirms the danger", async () => {
-    // Given: an open access page
+    // Given: the owner already confirmed an active account connection.
     const h = harness();
-    const { pair } = await openedPage(h);
+    const { pair } = await activePage(h);
 
     // When: the owner allows everything until disconnect
     await h.send(pair.server, { type: "policy.set", mode: "allow_all_until_disconnect" });
@@ -442,6 +663,116 @@ describe("the owner's approval mode on the session", () => {
     await h.send(reloaded.server, { type: "poll" });
     const remaining = h.lastState(reloaded.server).policy.allowance as { expiresAtMs: number };
     expect(remaining.expiresAtMs).toBe(START + 600_000);
+  });
+
+  test("account disconnect returns every copy to login and fences old approvals and unlocks", async () => {
+    // Given: an active account with an allowance, a recorded request and another open copy.
+    const h = harness();
+    const { path, pair, connection } = await activePage(h);
+    const second = await h.openSocket(path);
+    await h.send(pair.server, { type: "policy.set", mode: "allow_all_until_disconnect" });
+    await requestLogin(h, connection);
+    const oldPolicy = h.lastState(pair.server).policy;
+
+    // When: the owner disconnects the account without abandoning the access page.
+    await h.send(pair.server, { type: "account.disconnect", accountRevision: 0 });
+
+    // Then: binding, account, approvals and requests are cleared for every copy.
+    const session = soleSession(h);
+    expect(session.state).toBe("opened");
+    expect(session.accountLabel).toBe("");
+    expect(session.boundAt).toBeNull();
+    expect(session.requests).toEqual([]);
+    expect((session.policy as { allowance: unknown }).allowance).toBeNull();
+    for (const socket of [pair.server, second.server]) {
+      expect(h.lastState(socket).state).toBe("opened");
+      expect(
+        (h.lastState(socket) as StateMessage & { accountRevision: number }).accountRevision,
+      ).toBe(1);
+    }
+
+    // And: an in-flight old unlock or stored allowance cannot reconnect or widen access.
+    await h.send(second.server, {
+      type: "unlocked",
+      account: { label: "Old account" },
+      accountRevision: 0,
+    });
+    await h.send(second.server, { type: "policy.sync", policy: oldPolicy, accountRevision: 0 });
+    expect(soleSession(h).state).toBe("opened");
+    expect((soleSession(h).policy as { allowance: unknown }).allowance).toBeNull();
+    expect((await requestLogin(h, connection)).request).toBeUndefined();
+
+    // When: the owner logs in again on the same page under the current revision.
+    expect((await h.room.handle(h.pageRequest(path))).status).toBe(200);
+    await h.send(pair.server, {
+      type: "unlocked",
+      account: { label: "New account" },
+      accountRevision: 1,
+    });
+
+    // Then: a fresh two-sided confirmation is required instead of resuming the old binding.
+    expect(h.lastState(pair.server).state).toBe("unlocked");
+    expect(h.lastState(pair.server).boundAt).toBeNull();
+    await h.send(pair.server, { type: "bind", accountRevision: 1 });
+    expect(h.lastState(pair.server).state).toBe("awaiting_confirmation");
+  });
+
+  test("account reset revision survives room reconstruction and rejects pre-reset work", async () => {
+    // Given: an account was disconnected and the Durable Object is reconstructed from storage.
+    const h = harness();
+    const { pair } = await activePage(h);
+    await h.send(pair.server, { type: "account.disconnect", accountRevision: 0 });
+    const restored = new PairingRoom(h.runtime, { random: counterRandom(), now: () => START });
+    const before = pair.server.received.length;
+
+    // When: the existing page polls with the current account revision.
+    await restored.webSocketMessage(
+      pair.server,
+      JSON.stringify({ type: "poll", accountRevision: 1 }),
+    );
+
+    // Then: it gets an answer and remains able to use the page after hibernation.
+    expect(pair.server.received.length).toBeGreaterThan(before);
+    expect(
+      (h.lastState(pair.server) as StateMessage & { accountRevision: number }).accountRevision,
+    ).toBe(1);
+
+    // And: an old unlock frame still cannot reconnect the account after reconstruction.
+    await restored.webSocketMessage(
+      pair.server,
+      JSON.stringify({ type: "unlocked", account: { label: "Old account" }, accountRevision: 0 }),
+    );
+    expect(h.lastState(pair.server).state).toBe("opened");
+  });
+
+  test.each([-1, 0.5, "1", null, Number.MAX_SAFE_INTEGER + 1])(
+    "corrupt persisted account revision %j fails closed",
+    async (accountRevision) => {
+      // Given: a stored account revision cannot be trusted after reconstruction.
+      const h = harness();
+      const { path } = await activePage(h);
+      const stored = h.runtime.records.get("room") as {
+        sessions: Record<string, Record<string, unknown>>;
+      };
+      Object.values(stored.sessions)[0]!.accountRevision = accountRevision;
+      const restored = new PairingRoom(h.runtime, { random: counterRandom(), now: () => START });
+      // When: the old page tries to return.
+      const response = await restored.handle(get(path));
+      // Then: it cannot regain access by resetting a corrupt revision to zero.
+      expect(response.status).toBe(404);
+    },
+  );
+
+  test("an account reset cannot reopen a permanently revoked page", async () => {
+    // Given: terminal revocation closed an active access page.
+    const h = harness();
+    const { path, pair } = await activePage(h);
+    await h.send(pair.server, { type: "disconnect" });
+    // When: a buffered account-disconnect frame arrives afterwards.
+    await h.send(pair.server, { type: "account.disconnect", accountRevision: 0 });
+    // Then: the page and its connection stay revoked permanently.
+    expect(soleSession(h).state).toBe("revoked");
+    expect((await h.room.handle(get(path))).status).toBe(410);
   });
 
   test("disconnect ends the allowance and clears every request, for every open copy", async () => {

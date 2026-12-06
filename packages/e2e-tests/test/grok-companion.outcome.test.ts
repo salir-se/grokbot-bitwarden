@@ -1120,10 +1120,20 @@ describe("PR-14d Grok Bot Companion Outcome Suite (T-GCI-01..14 & R4)", () => {
         const content = readFileSync(filePath, "utf8");
         for (const pattern of bannedPatterns) {
           if (pattern.regex.test(content)) {
+            // Owners may copy a short-lived invitation; agent credential transport stays forbidden.
+            if (
+              (rel === "packages/mcp-plugin/pairing-app/socket.ts" ||
+                rel === "packages/mcp-plugin/src/pairing-app.bundle.ts") &&
+              pattern.label === "clipboard write API" &&
+              content.includes("return clipboard.writeText(text);") &&
+              content.match(new RegExp(pattern.regex.source, "gi"))?.length === 1
+            ) {
+              continue;
+            }
             if (
               rel === "scripts/check-release-policy.ts" &&
               pattern.label === "raw githubusercontent" &&
-              content.includes("googleapis/release-please/v17.6.0/schemas/config.json") &&
+              content.includes("googleapis/release-please/v17.12.0/schemas/config.json") &&
               content.match(new RegExp(pattern.regex.source, "gi"))?.length === 1
             ) {
               continue;

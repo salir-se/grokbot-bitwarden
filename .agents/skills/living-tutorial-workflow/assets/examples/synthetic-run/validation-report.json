@@ -1,0 +1,119 @@
+{
+  "gates": [
+    {
+      "id": "G01",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: All final factual claims have scoped evidence; no unsupported promises."
+    },
+    {
+      "id": "G02",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: Title, thumbnail, hook and script deliver the same promised result."
+    },
+    {
+      "id": "G03",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: Dependencies and causal transitions hold."
+    },
+    {
+      "id": "G04",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: Central narrative is intelligible without looking; exact details have an equivalent path."
+    },
+    {
+      "id": "G05",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: Evidence supports claims; planned capture is not described as observed."
+    },
+    {
+      "id": "G06",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: Promised procedure is valid, with prerequisites and expected outcome; if no procedure is promised, document exception."
+    },
+    {
+      "id": "G07",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: Critical instructions not obscured by competing material; pacing and segmentation planned."
+    },
+    {
+      "id": "G08",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: No fake testimonials, misleading comparisons, hype or privacy violation."
+    },
+    {
+      "id": "G09",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: Captions, meaningful description, readable focus and companion plan appropriate to audience."
+    },
+    {
+      "id": "G10",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: Promised answers are delivered; optional future questions are explicitly not promises."
+    },
+    {
+      "id": "G11",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: Concrete opening, reason to continue, memorable idea, share or reference rationale."
+    },
+    {
+      "id": "G12",
+      "status": "pass",
+      "evidence": "Synthetic fixture demonstrates planned contract only: Compared available history; originality/reuse justified without invented data."
+    },
+    {
+      "id": "G13",
+      "status": "pass",
+      "evidence": "Synthetic planned contract only; no real scenario or media review: Product/job/future result and real preview; explicit prerequisites, default and alternatives where relevant."
+    },
+    {
+      "id": "G14",
+      "status": "pass",
+      "evidence": "Synthetic planned contract only; no real scenario or media review: Real entry, continuous scene states, narrated and visible bridges, optionality and return paths; no unexplained jumps."
+    },
+    {
+      "id": "G15",
+      "status": "pass",
+      "evidence": "Synthetic planned contract only; no real scenario or media review: Credentials-free scoped account, roles/tier/flags, current behavior and sandboxed effects; evidence and known differences."
+    },
+    {
+      "id": "G16",
+      "status": "pass",
+      "evidence": "Synthetic planned contract only; no real scenario or media review: Setup, execution, proof and meaningful product usage; workflow-specific consequences and limitations."
+    },
+    {
+      "id": "G17",
+      "status": "pass",
+      "evidence": "Synthetic planned contract only; no real scenario or media review: Resolved profile, earned milestones or rationale, framing, draft voice and retiming plan, independent scenario review and per-video release policy."
+    },
+    {
+      "id": "G18",
+      "status": "pass",
+      "evidence": "Synthetic script fixture explicitly plans no music; no actual soundtrack or audio review claimed."
+    }
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "reviewer": "example audio editor",
+      "scene_id": "SC03",
+      "severity": "major",
+      "blocking": true,
+      "status": "resolved",
+      "issue": "Do not present expected outcome as observed.",
+      "evidence": "Narration explicitly labels states expected.",
+      "owner_stage": "11",
+      "proposed_correction": "State expected, not recorded.",
+      "affected_gates": [
+        "G05"
+      ]
+    }
+  ],
+  "review_scopes": [
+    "Illustrative text review, not actual product QA."
+  ],
+  "untested_limitations": [
+    "Real product execution",
+    "Actual audio/video",
+    "Human learning, emotion, reach and sharing"
+  ]
+}

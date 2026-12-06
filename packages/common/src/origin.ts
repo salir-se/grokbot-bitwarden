@@ -3,6 +3,8 @@
  * Enforces HTTPS-only origins, rejects IP literals, localhost, embedded userinfo, and malformed URLs.
  */
 
+import { getDomain } from "tldts";
+
 export interface OriginNormalizationSuccess {
   readonly ok: true;
   readonly origin: string;
@@ -17,112 +19,6 @@ export interface OriginNormalizationFailure {
 }
 
 export type OriginNormalizationResult = OriginNormalizationSuccess | OriginNormalizationFailure;
-
-const MULTI_PART_PUBLIC_SUFFIXES = new Set<string>([
-  "co.uk",
-  "org.uk",
-  "gov.uk",
-  "ac.uk",
-  "me.uk",
-  "net.uk",
-  "ltd.uk",
-  "plc.uk",
-  "sch.uk",
-  "com.au",
-  "net.au",
-  "org.au",
-  "edu.au",
-  "gov.au",
-  "asn.au",
-  "id.au",
-  "co.jp",
-  "ne.jp",
-  "or.jp",
-  "go.jp",
-  "ac.jp",
-  "ed.jp",
-  "gr.jp",
-  "lg.jp",
-  "com.br",
-  "net.br",
-  "org.br",
-  "gov.br",
-  "edu.br",
-  "co.nz",
-  "net.nz",
-  "org.nz",
-  "govt.nz",
-  "co.in",
-  "net.in",
-  "org.in",
-  "gov.in",
-  "ac.in",
-  "co.kr",
-  "or.kr",
-  "go.kr",
-  "co.za",
-  "org.za",
-  "gov.za",
-  "com.cn",
-  "net.cn",
-  "org.cn",
-  "gov.cn",
-  "com.mx",
-  "org.mx",
-  "gob.mx",
-  "com.sg",
-  "org.sg",
-  "gov.sg",
-  "com.hk",
-  "org.hk",
-  "gov.hk",
-  "com.tw",
-  "org.tw",
-  "gov.tw",
-  "com.ar",
-  "org.ar",
-  "gob.ar",
-  "co.il",
-  "org.il",
-  "gov.il",
-  "com.tr",
-  "org.tr",
-  "gov.tr",
-  "co.id",
-  "or.id",
-  "go.id",
-  "com.my",
-  "org.my",
-  "gov.my",
-  "com.ph",
-  "org.ph",
-  "gov.ph",
-  "co.th",
-  "or.th",
-  "go.th",
-  "com.vn",
-  "org.vn",
-  "gov.vn",
-  "com.ua",
-  "org.ua",
-  "gov.ua",
-  "com.pl",
-  "org.pl",
-  "gov.pl",
-  // Common multi-tenant shared-hosting public suffixes (PSL private section)
-  "github.io",
-  "gitlab.io",
-  "pages.dev",
-  "workers.dev",
-  "vercel.app",
-  "netlify.app",
-  "herokuapp.com",
-  "appspot.com",
-  "azurewebsites.net",
-  "fly.dev",
-  "onrender.com",
-  "s3.amazonaws.com",
-]);
 
 const CONTROL_OR_WHITESPACE_RE = /[\u0000-\u0020\u007F]/;
 const HOST_DELIMITER_RE = /[/?#@:\\]/;
@@ -191,27 +87,7 @@ export function extractRegistrableDomain(hostname: string): string | null {
     return null;
   }
 
-  if (labels.length >= 3) {
-    const lastThree = labels.slice(-3).join(".");
-    if (MULTI_PART_PUBLIC_SUFFIXES.has(lastThree)) {
-      if (labels.length < 4) {
-        return null;
-      }
-
-      return labels.slice(-4).join(".");
-    }
-  }
-
-  const lastTwo = `${labels[labels.length - 2] ?? ""}.${tld}`;
-  if (MULTI_PART_PUBLIC_SUFFIXES.has(lastTwo)) {
-    if (labels.length < 3) {
-      return null;
-    }
-
-    return labels.slice(-3).join(".");
-  }
-
-  return lastTwo;
+  return getDomain(canonical, { allowPrivateDomains: true });
 }
 
 export function normalizeHttpsOrigin(rawUrl: string): OriginNormalizationResult {

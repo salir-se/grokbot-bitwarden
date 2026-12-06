@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import mcpWorker, { type McpPluginEnv } from "../src/index.ts";
 import {
@@ -13,6 +13,7 @@ import {
   type PairingSessionState,
   type PairingSocket,
 } from "../src/pairing-room.ts";
+import type { PairingPushPort, PushSubscription } from "../src/push.ts";
 
 /**
  * Two-sided binding of a Grok Bot connection and the owner's Bitwarden vault: the page
@@ -32,6 +33,8 @@ interface StateMessage {
   openPages: number;
   handoffSvgPath: string;
   handoffExpiresInMs: number;
+  pairingExpiresInMs: number | null;
+  terminalReason: "pairing_expired" | null;
   state: PairingSessionState;
   account: string | null;
   challenge: { code: string; expiresInMs: number } | null;
@@ -78,6 +81,7 @@ class FakeSocket implements PairingSocket {
 class MemoryRuntime implements PairingRuntime {
   readonly records = new Map<string, unknown>();
   readonly live: PairingSocket[] = [];
+  alarm: number | null = null;
 
   readonly storage = {
     get: async (key: string) => this.records.get(key),
@@ -87,9 +91,13 @@ class MemoryRuntime implements PairingRuntime {
     delete: async (key: string) => {
       this.records.delete(key);
     },
-    getAlarm: async () => null,
-    setAlarm: async () => {},
-    deleteAlarm: async () => {},
+    getAlarm: async () => this.alarm,
+    setAlarm: async (time: number) => {
+      this.alarm = time;
+    },
+    deleteAlarm: async () => {
+      this.alarm = null;
+    },
   };
 
   sockets(): readonly PairingSocket[] {
@@ -112,6 +120,8 @@ interface Harness {
   readonly room: PairingRoom;
   readonly runtime: MemoryRuntime;
   advance(milliseconds: number): void;
+  rememberClaim(response: Response): string;
+  pageRequest(path: string): Request;
   openSocket(sessionPath: string): Promise<SocketPair>;
   send(server: FakeSocket, message: unknown): Promise<void>;
   closeSocket(server: FakeSocket): Promise<void>;
@@ -122,11 +132,13 @@ interface Harness {
   };
 }
 
-function harness(): Harness {
+function harness(push?: PairingPushPort): Harness {
   const runtime = new MemoryRuntime();
+  const cookies = new Map<string, string>();
   let now = START;
   let pending: SocketPair | null = null;
   const room = new PairingRoom(runtime, {
+    ...(push ? { push } : {}),
     random: counterRandom(),
     now: () => now,
     webSocketPair: () => {
@@ -141,8 +153,22 @@ function harness(): Harness {
     advance: (milliseconds) => {
       now += milliseconds;
     },
+    rememberClaim: (response) => {
+      const path = new URL(response.headers.get("location")!).pathname;
+      const cookie = response.headers.get("set-cookie")?.split(";")[0] ?? "";
+      expect(cookie.length > 0).toBe(true);
+      cookies.set(path, cookie);
+      return path;
+    },
+    pageRequest: (path) => get(path, { cookie: cookies.get(path) ?? "" }),
     openSocket: async (sessionPath) => {
-      const response = await room.handle(get(`${sessionPath}/ws`, { upgrade: "websocket" }));
+      const response = await room.handle(
+        get(`${sessionPath}/ws`, {
+          upgrade: "websocket",
+          origin: PAIRING_ORIGIN,
+          cookie: cookies.get(sessionPath) ?? "",
+        }),
+      );
       const pair = pending;
       pending = null;
       if (!pair) throw new Error("The room did not open a socket");
@@ -182,7 +208,7 @@ async function openedPage(
 ): Promise<{ path: string; pair: SocketPair; connection: string }> {
   const attempt = await createLink(h);
   const claimed = await h.room.handle(get(new URL(attempt.pageUrl).pathname));
-  const path = new URL(claimed.headers.get("location")!).pathname;
+  const path = h.rememberClaim(claimed);
   const pair = await h.openSocket(path);
   return { path, pair, connection: attempt.connection };
 }
@@ -256,7 +282,7 @@ describe("the connection handle", () => {
     const { path, pair, connection } = await codeCeremony(h);
 
     // When: the page is loaded again and asks for the current state
-    const page = await h.room.handle(get(path));
+    const page = await h.room.handle(h.pageRequest(path));
     const html = await page.text();
     await h.send(pair.server, { type: "poll" });
 
@@ -274,6 +300,8 @@ describe("the page reports Bitwarden unlocked", () => {
     const h = harness();
     const { pair } = await openedPage(h);
     expect(h.lastState(pair.server).state).toBe("opened");
+    expect(typeof h.lastState(pair.server).pairingExpiresInMs).toBe("number");
+    expect(h.lastState(pair.server).terminalReason).toBeNull();
 
     // When: the page reports the unlocked Bitwarden account with its display label
     await h.send(pair.server, { type: "unlocked", account: { label: "oleksandr@example.com" } });
@@ -305,6 +333,8 @@ describe("the page reports Bitwarden unlocked", () => {
     expect(state.state).toBe("active");
     expect(state.account).toBe("Owner example");
     expect(state.boundAt).not.toBeNull();
+    expect(state.pairingExpiresInMs).toBeNull();
+    expect(state.terminalReason).toBeNull();
   });
 
   test("reports from states where an unlock makes no sense change nothing", async () => {
@@ -409,6 +439,58 @@ describe("the owner approves a confirmation code", () => {
       internalRequest("/pair/internal/confirm", { connection, code: state.challenge!.code }),
     );
     expect(await fresh.json()).toEqual({ bound: true });
+  });
+
+  test("a passive copy cannot renew another source's confirmation", async () => {
+    // Given: a live ceremony shared with an admitted copy that never unlocked Bitwarden.
+    const h = harness();
+    const { path, code } = await codeCeremony(h);
+    const passive = await h.openSocket(path);
+    const original = soleSession(h);
+
+    // When: the passive copy attempts to replace the confirmation directly.
+    await h.send(passive.server, { type: "bind" });
+    await h.send(passive.server, { type: "poll" });
+
+    // Then: the original challenge and its lifetime remain authoritative.
+    expect(h.lastState(passive.server).challenge!.code).toBe(code);
+    expect(soleSession(h).confirmationId).toBe(original.confirmationId);
+    expect(soleSession(h).confirmationExpiresAt).toBe(original.confirmationExpiresAt);
+  });
+
+  test("a source locking during confirmation hashing cannot renew through another unlocked copy", async () => {
+    // Given: two genuine sources retain one pending ceremony and the next hash is delayed.
+    const h = harness();
+    const { path, pair, code } = await codeCeremony(h);
+    const second = await h.openSocket(path);
+    await h.send(second.server, { type: "unlocked", account: { label: "Owner example" } });
+    const originalId = soleSession(h).confirmationId;
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const delayed = spyOn(crypto.subtle, "digest").mockImplementation(async (algorithm, data) => {
+      entered.resolve();
+      await gate.promise;
+      return digest(algorithm, data);
+    });
+    let renewal: Promise<void> | undefined;
+    try {
+      // When: the requesting source locks before its pending renewal hash completes.
+      renewal = h.send(pair.server, { type: "bind" });
+      await entered.promise;
+      await h.send(pair.server, { type: "lock" });
+      gate.resolve();
+      await renewal;
+
+      // Then: the other source preserves the old ceremony without authorizing the withdrawn renewal.
+      expect(soleSession(h).state).toBe("awaiting_confirmation");
+      expect(soleSession(h).confirmationId).toBe(originalId);
+      expect(h.lastState(second.server).challenge!.code).toBe(code);
+    } finally {
+      gate.resolve();
+      await renewal;
+      delayed.mockRestore();
+    }
   });
 
   test("a fresh code clears the attempt count and works after expiry without a reload", async () => {
@@ -664,21 +746,64 @@ describe("Grok Bot confirms the code", () => {
 });
 
 describe("closing the last copy of the page", () => {
-  test("unlocked and awaiting_confirmation fall back to opened and void the code", async () => {
+  test("closing a waiting page preserves its original confirmation while locking access", async () => {
     // Given: one page waiting for a code confirmation
     const h = harness();
-    const { pair } = await codeCeremony(h);
+    const { path, pair, code } = await codeCeremony(h);
+    const original = structuredClone(soleSession(h));
 
     // When: its only open copy closes
     await h.closeSocket(pair.server);
 
-    // Then: the session is opened again and nothing about the unlock or code remains
+    // Then: vault access is locked but the same short-lived confirmation remains recoverable.
     const session = soleSession(h);
     expect(session.state).toBe("opened");
     expect(session.accountLabel).toBe("");
-    expect(session.confirmationCodeHash).toBe("");
-    expect(session.confirmationExpiresAt).toBe(0);
+    expect(session.confirmationCodeHash).toBe(original.confirmationCodeHash);
+    expect(session.confirmationExpiresAt).toBe(original.confirmationExpiresAt);
     expect(session.wrongAttempts).toBe(0);
+    h.advance(30_000);
+    const reopened = await h.openSocket(path);
+    expect(h.lastState(reopened.server).challenge!.code === code).toBe(true);
+    expect(h.lastState(reopened.server).challenge!.expiresInMs).toBe(90_000);
+  });
+
+  test("confirmation after a refresh binds a locked connection without activating vault access", async () => {
+    // Given: the owner started pairing before the page dropped its local vault keys.
+    const h = harness();
+    const { pair, code, connection } = await codeCeremony(h);
+    await h.send(pair.server, { type: "lock" });
+    h.advance(15_000);
+
+    // When: Grok Bot confirms the code the owner copied before switching apps.
+    const result = await h.room.handle(
+      internalRequest("/pair/internal/confirm", { connection, code }),
+    );
+
+    // Then: identity is paired, while vault access stays suspended until a fresh unlock.
+    expect(await result.json()).toEqual({ bound: true });
+    expect(soleSession(h).state).toBe("suspended");
+    expect(soleSession(h).confirmationCodeHash).toBe("");
+  });
+
+  test("unlocking a refreshed page resumes the same code and remaining attempt budget", async () => {
+    // Given: one failed confirmation occurred before the page was refreshed.
+    const h = harness();
+    const { pair, code, connection } = await codeCeremony(h);
+    const wrong = code === "000000" ? "111111" : "000000";
+    await h.room.handle(internalRequest("/pair/internal/confirm", { connection, code: wrong }));
+    const original = structuredClone(soleSession(h));
+    await h.send(pair.server, { type: "lock" });
+    h.advance(30_000);
+
+    // When: the owner unlocks the vault again on the same access page.
+    await h.send(pair.server, { type: "unlocked", account: { label: "Owner example" } });
+
+    // Then: recovery keeps the original code, expiry and failed-attempt count.
+    expect(h.lastState(pair.server).state).toBe("awaiting_confirmation");
+    expect(h.lastState(pair.server).challenge!.code === code).toBe(true);
+    expect(soleSession(h).confirmationExpiresAt).toBe(original.confirmationExpiresAt);
+    expect(soleSession(h).wrongAttempts).toBe(1);
   });
 
   test("active becomes suspended, and only a fresh unlock report activates it again", async () => {
@@ -702,11 +827,12 @@ describe("closing the last copy of the page", () => {
     expect(h.lastState(reopened.server).state).toBe("active");
   });
 
-  test("other open copies keep the session in its state", async () => {
-    // Given: a ceremony with two open copies
+  test("another genuinely unlocked copy keeps the ceremony awaiting confirmation", async () => {
+    // Given: a ceremony with two copies that each unlocked Bitwarden.
     const h = harness();
     const { path, pair } = await codeCeremony(h);
     const second = await h.openSocket(path);
+    await h.send(second.server, { type: "unlocked", account: { label: "Owner example" } });
 
     // When: one copy closes
     await h.closeSocket(pair.server);
@@ -727,6 +853,164 @@ describe("closing the last copy of the page", () => {
 
     // Then: the state is unchanged
     expect(soleSession(h).state).toBe("opened");
+  });
+});
+
+describe("mobile approval notifications", () => {
+  async function pushFixture() {
+    const key = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
+      "deriveBits",
+    ]);
+    const publicKey = Buffer.from(await crypto.subtle.exportKey("raw", key.publicKey)).toString(
+      "base64url",
+    );
+    const subscription: PushSubscription = {
+      endpoint: "https://fcm.googleapis.com/wp/synthetic-subscription",
+      keys: { p256dh: publicKey, auth: Buffer.alloc(16, 7).toString("base64url") },
+    };
+    const delivered: string[] = [];
+    const push: PairingPushPort = {
+      publicKey,
+      async send(_subscription, intent) {
+        delivered.push(intent);
+        return "accepted";
+      },
+    };
+    const h = harness(push);
+    const page = await codeCeremony(h);
+    await h.room.handle(
+      internalRequest("/pair/internal/confirm", { connection: page.connection, code: page.code }),
+    );
+    const request = (method: string, body?: unknown, origin = PAIRING_ORIGIN) =>
+      new Request(`${PAIRING_ORIGIN}${page.path}/notifications`, {
+        method,
+        headers: {
+          cookie: h.pageRequest(page.path).headers.get("cookie")!,
+          origin,
+          "content-type": "application/json",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    return { h, page, subscription, publicKey, delivered, request };
+  }
+
+  test("only the admitted browser can opt in, and notification settings never return subscription credentials", async () => {
+    // Given: a verified connection and a separate browser without its admission cookie.
+    const f = await pushFixture();
+    const stranger = new Request(`${PAIRING_ORIGIN}${f.page.path}/notifications`, {
+      method: "POST",
+      headers: { origin: PAIRING_ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify({ accountRevision: 0, subscription: f.subscription }),
+    });
+
+    // When: foreign, cross-origin and owner opt-in requests arrive.
+    expect((await f.h.room.handle(stranger)).status).toBe(403);
+    expect(
+      (
+        await f.h.room.handle(
+          f.request(
+            "POST",
+            { accountRevision: 0, subscription: f.subscription },
+            "https://foreign.example",
+          ),
+        )
+      ).status,
+    ).toBe(403);
+    const accepted = await f.h.room.handle(
+      f.request("POST", { accountRevision: 0, subscription: f.subscription }),
+    );
+
+    // Then: only the owner subscribes, and the response exposes fixed public settings.
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({
+      available: true,
+      enabled: true,
+      publicKey: f.publicKey,
+      accountRevision: 0,
+    });
+    expect(f.delivered.length).toBe(0);
+  });
+
+  test("an approval notification carries only an opaque intent and resolves through current browser admission", async () => {
+    // Given: the admitted owner explicitly enabled notifications.
+    const f = await pushFixture();
+    await f.h.room.handle(f.request("POST", { accountRevision: 0, subscription: f.subscription }));
+
+    // When: Grok Bot requests a login decision.
+    const created = await f.h.room.handle(
+      internalRequest("/pair/internal/request-login", {
+        connection: f.page.connection,
+        website: "https://example.com",
+        reason: "Synthetic decision",
+      }),
+    );
+    const body = (await created.json()) as { request: { id: string; state: string } };
+
+    // Then: one opaque intent is sent, and only the admitted browser can resolve its pending request.
+    expect(body.request.state).toBe("pending");
+    expect(f.delivered).toHaveLength(1);
+    expect(f.delivered[0]).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    const url = `${PAIRING_ORIGIN}/pair/notifications/resolve/${f.delivered[0]}`;
+    expect((await f.h.room.handle(new Request(url))).status).toBe(403);
+    const resolved = await f.h.room.handle(
+      new Request(url, {
+        headers: { cookie: f.h.pageRequest(f.page.path).headers.get("cookie")! },
+      }),
+    );
+    expect(await resolved.json()).toEqual({ path: f.page.path, requestId: body.request.id });
+
+    // And: expiry cannot be extended by opening the notification.
+    f.h.advance(180_000);
+    expect(
+      (
+        await f.h.room.handle(
+          new Request(url, {
+            headers: { cookie: f.h.pageRequest(f.page.path).headers.get("cookie")! },
+          }),
+        )
+      ).status,
+    ).toBe(410);
+  });
+
+  test("a notified suspended connection queues a decision without automatic approval and reset ends delivery", async () => {
+    // Given: notifications are enabled before the owner backgrounds an unlocked connection.
+    const f = await pushFixture();
+    await f.h.room.handle(f.request("POST", { accountRevision: 0, subscription: f.subscription }));
+    await f.h.send(f.page.pair.server, { type: "policy.set", mode: "allow_all_until_disconnect" });
+    await f.h.send(f.page.pair.server, { type: "lock" });
+
+    // When: Grok Bot requests a login while the vault is locked.
+    const created = await f.h.room.handle(
+      internalRequest("/pair/internal/request-login", {
+        connection: f.page.connection,
+        website: "https://example.com",
+      }),
+    );
+    const body = (await created.json()) as { request: { id: string; state: string } };
+
+    // Then: it waits for a decision, leaves access suspended and permits denial without unlocking.
+    expect(body.request.state).toBe("pending");
+    expect(soleSession(f.h).state).toBe("suspended");
+    await f.h.send(f.page.pair.server, {
+      type: "request.decide",
+      id: body.request.id,
+      decision: "approve",
+    });
+    expect((soleSession(f.h).requests as Array<{ state: string }>)[0]!.state).toBe("pending");
+    await f.h.send(f.page.pair.server, {
+      type: "request.decide",
+      id: body.request.id,
+      decision: "denied",
+    });
+    expect((soleSession(f.h).requests as Array<{ state: string }>)[0]!.state).toBe("denied");
+
+    // And: explicit Disconnect removes the subscription and invalidates old intents.
+    await f.h.send(f.page.pair.server, { type: "account.disconnect" });
+    expect((await f.h.room.handle(f.request("GET"))).status).toBe(409);
+    const stale = await f.h.room.handle(
+      f.request("POST", { accountRevision: 0, subscription: f.subscription }),
+    );
+    expect(stale.status).toBe(409);
   });
 });
 

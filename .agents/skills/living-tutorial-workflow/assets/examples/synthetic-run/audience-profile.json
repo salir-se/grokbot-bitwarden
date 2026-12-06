@@ -1,0 +1,22 @@
+{
+  "primary": "Team member managing after-hours notifications",
+  "secondary": [
+    "Team leads",
+    "People curious about notification design"
+  ],
+  "jobs": {
+    "functional": "Control routine alerts",
+    "emotional": "Rest without fear of missing urgent issues",
+    "social": "Remain reachable when necessary",
+    "intellectual": "Understand priority vs availability"
+  },
+  "prior_knowledge": [
+    "Basic notification settings"
+  ],
+  "intent": "public discovery and guided learning",
+  "format": "tutorial",
+  "learning_outcome": "Configure quiet hours and predict which notifications are held.",
+  "assumptions": [
+    "Fictional audience, no interviews."
+  ]
+}

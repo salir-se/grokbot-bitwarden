@@ -308,6 +308,60 @@ describe("cipher field decryption", () => {
     expect(fields.totp).toBe("JBSWY3DPEHPK3PXP");
   });
 
+  test("keeps each decrypted URI beside its matching policy when empty URIs are skipped", async () => {
+    // Given: a personal item with an empty URI between two differently restricted saved websites.
+    const unlock = await makeUnlock();
+    const key = fullUserKey(unlock);
+    const cipher = {
+      login: {
+        uris: [
+          {
+            uri: await encryptType2(key, new TextEncoder().encode("https://hub.docker.com")),
+            match: null,
+          },
+          { uri: null, match: 3 },
+          {
+            uri: await encryptType2(key, new TextEncoder().encode("https://login.docker.com")),
+            match: 5,
+          },
+          {
+            uri: await encryptType2(key, new TextEncoder().encode("https://docker.com:8443")),
+            match: 1,
+          },
+          { uri: await encryptType2(key, new TextEncoder().encode("https://docker.com")) },
+        ],
+      },
+    };
+
+    // When: the owner decrypts the saved URI metadata.
+    const fields = await decryptCipherFields(cipher, unlock.userKey);
+
+    // Then: legacy URI strings remain available and no policy moves to a different URI.
+    expect(fields.uriRules).toEqual([
+      { uri: "https://hub.docker.com", match: null },
+      { uri: "https://login.docker.com", match: 5 },
+      { uri: "https://docker.com:8443", match: 1 },
+      { uri: "https://docker.com", match: null },
+    ]);
+    expect(fields.uris).toEqual(fields.uriRules.map((rule) => rule.uri));
+  });
+
+  test("refuses malformed matching metadata rather than treating it as the default", async () => {
+    // Given: a valid encrypted website with corrupted matching settings.
+    const unlock = await makeUnlock();
+    const uri = await encryptType2(
+      fullUserKey(unlock),
+      new TextEncoder().encode("https://docker.com"),
+    );
+
+    // When: unsupported setting shapes are decrypted.
+    // Then: the item fails closed with a fixed code and cannot silently gain Base domain matching.
+    for (const match of ["0", [0], [], {}, true, -1, 6, 0.5])
+      await expect(
+        decryptCipherFields({ login: { uris: [{ uri, match }] } }, unlock.userKey),
+      ).rejects.toMatchObject({ code: "CIPHER_UNSUPPORTED" });
+  });
+
   test("refuses organization ciphers and per-item keys with fixed codes", async () => {
     // Given: an organization cipher and a personal cipher carrying its own item key
     const unlock = await makeUnlock();

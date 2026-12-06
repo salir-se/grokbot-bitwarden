@@ -1,0 +1,32 @@
+[
+  {
+    "id": "known_to_new",
+    "example": "The rule is saved. Now we need to see whether it actually runs.",
+    "use": "causal progression"
+  },
+  {
+    "id": "constraint",
+    "example": "That works locally. Deployment adds one constraint.",
+    "use": "new challenge"
+  },
+  {
+    "id": "contrast",
+    "example": "The first approach works, but it needs a manual check.",
+    "use": "compare"
+  },
+  {
+    "id": "context_anchor",
+    "example": "We have verified the first result; only the schedule remains.",
+    "use": "reentry"
+  },
+  {
+    "id": "question",
+    "example": "What would happen if we applied the same rule to another team?",
+    "use": "curiosity and transfer"
+  },
+  {
+    "id": "quiet_close",
+    "example": "The task is complete. You can now use the same pattern for your own project.",
+    "use": "closure"
+  }
+]

@@ -8,12 +8,7 @@
  */
 
 import type { SessionState } from "../view-model.ts";
-import {
-  createUnlockController,
-  type FetchLike,
-  type UnlockController,
-  type UnlockStatus,
-} from "./controller.ts";
+import { createUnlockController, type FetchLike, type UnlockController } from "./controller.ts";
 import { createKdfWorkerDeriver, type WorkerLike } from "./derive-in-worker.ts";
 import { type RoomState, unlockFormView } from "./view.ts";
 
@@ -28,6 +23,9 @@ export interface UnlockUiHost {
 export interface UnlockPageHooks {
   notifyBitwardenUnlocked(label: string): void;
   notifyBitwardenLocked(): void;
+  canConnect(): boolean;
+  disconnectBitwarden(): void;
+  onAccountReset(listener: () => void): void;
   onState(listener: (state: SessionState) => void): void;
 }
 
@@ -62,7 +60,11 @@ interface UnlockElements {
   codeLabel: HTMLElement | null;
   code: HTMLInputElement | null;
   codeButton: HTMLButtonElement | null;
-  lock: HTMLButtonElement | null;
+  approvals: HTMLElement | null;
+  copy: HTMLElement | null;
+  note: HTMLElement | null;
+  heading: HTMLElement | null;
+  pairing: HTMLElement | null;
   status: HTMLElement | null;
   disconnect: HTMLButtonElement | null;
 }
@@ -79,7 +81,11 @@ function readElements(host: UnlockUiHost): UnlockElements {
     codeLabel: host.element("unlock-code-label"),
     code: host.element("unlock-code") as HTMLInputElement | null,
     codeButton: host.element("unlock-continue") as HTMLButtonElement | null,
-    lock: host.element("lock") as HTMLButtonElement | null,
+    approvals: host.element("approvals"),
+    copy: host.element("unlock-copy"),
+    note: host.element("unlock-note"),
+    heading: host.element("unlock-heading"),
+    pairing: host.element("session"),
     status: host.element("unlock-status"),
     disconnect: host.element("disconnect") as HTMLButtonElement | null,
   };
@@ -127,26 +133,40 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
   keepMasterPasswordMasked(elements.password);
 
   let roomState: RoomState = "opened";
+  let disconnectPending = false;
 
   function render(): void {
-    const view = unlockFormView(roomState, controller.status);
-    const status: UnlockStatus = controller.status;
+    const view = unlockFormView(
+      disconnectPending && roomState !== "revoked" ? "opened" : roomState,
+      controller.status,
+    );
+    const busy = view.busy || disconnectPending || !page.canConnect();
     if (elements.section) elements.section.hidden = !view.showSection;
     if (elements.form) {
       elements.form.hidden = !view.showForm;
-      if (elements.region) elements.region.disabled = view.busy;
-      if (elements.email) elements.email.disabled = view.busy;
-      if (elements.password) elements.password.disabled = view.busy;
+      if (elements.region) elements.region.disabled = busy;
+      if (elements.email) elements.email.disabled = busy;
+      if (elements.password) elements.password.disabled = busy;
       if (elements.button) {
-        elements.button.disabled = view.busy;
+        elements.button.disabled = busy;
         elements.button.hidden = !view.showForm;
       }
     }
+    if (!view.showForm && elements.password) elements.password.value = "";
     if (elements.codeRow) elements.codeRow.hidden = !view.showCode;
     if (elements.codeLabel && view.codeLabel) elements.codeLabel.textContent = view.codeLabel;
-    if (elements.code) elements.code.disabled = view.busy;
-    if (elements.codeButton) elements.codeButton.disabled = view.busy;
-    if (elements.lock) elements.lock.hidden = !view.showLock;
+    if (elements.code) elements.code.disabled = busy;
+    if (!view.showCode && elements.code) elements.code.value = "";
+    if (elements.codeButton) elements.codeButton.disabled = busy;
+    if (elements.disconnect) elements.disconnect.hidden = !view.showDisconnect;
+    if (elements.approvals) elements.approvals.hidden = !view.showDisconnect;
+    if (elements.pairing) elements.pairing.hidden = !view.showDisconnect;
+    if (elements.copy) elements.copy.hidden = view.showDisconnect;
+    if (elements.note) elements.note.hidden = view.showDisconnect;
+    if (elements.heading)
+      elements.heading.textContent = view.showDisconnect
+        ? "Bitwarden connected"
+        : "Connect Bitwarden";
     if (elements.status) elements.status.textContent = view.message ?? "";
   }
 
@@ -154,22 +174,45 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
     render();
     // The room learns only the masked label; nothing else about the account or the
     // keys ever leaves the page.
-    if (status.phase === "unlocked" && status.account !== null) {
+    if (!disconnectPending && status.phase === "unlocked" && status.account !== null) {
       page.notifyBitwardenUnlocked(status.account);
     }
   });
   page.onState((state) => {
     roomState = state;
-    render();
     // The room reported the session revoked: nothing is left to protect, so the keys
     // go at once. The room already knows; no message is sent.
     if (state === "revoked") controller.lock();
+    else if (
+      (state === "unlocked" || state === "awaiting_confirmation" || state === "active") &&
+      (controller.status.phase === "signing_in" ||
+        controller.status.phase === "unlocking" ||
+        controller.status.phase === "second_factor" ||
+        controller.status.phase === "new_device")
+    )
+      controller.lock();
+    render();
+    if (
+      !disconnectPending &&
+      (state === "opened" || state === "suspended") &&
+      controller.status.phase === "unlocked" &&
+      controller.status.account !== null &&
+      page.canConnect()
+    )
+      page.notifyBitwardenUnlocked(controller.status.account);
   });
 
   if (elements.form) {
     elements.form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!elements.region || !elements.email || !elements.password) return;
+      if (
+        disconnectPending ||
+        !page.canConnect() ||
+        !elements.region ||
+        !elements.email ||
+        !elements.password
+      )
+        return;
       const value = elements.password.value;
       // The password field is cleared immediately; the value lives only in this scope.
       elements.password.value = "";
@@ -194,12 +237,19 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
     page.notifyBitwardenLocked();
   }
 
-  if (elements.lock) {
-    elements.lock.addEventListener("click", lockNow);
-  }
-  // Disconnect wipes the keys in this browser; the socket glue sends its own message.
+  page.onAccountReset(() => {
+    disconnectPending = false;
+    roomState = "opened";
+    controller.lock();
+  });
+  // Fence local asynchronous work before notifying the room.
   if (elements.disconnect) {
-    elements.disconnect.addEventListener("click", () => controller.lock());
+    elements.disconnect.addEventListener("click", () => {
+      disconnectPending = true;
+      controller.lock();
+      page.disconnectBitwarden();
+      render();
+    });
   }
   // Leaving the page drops the keys; the room is told best effort before the socket
   // closes, and the room's close handling falls back regardless.

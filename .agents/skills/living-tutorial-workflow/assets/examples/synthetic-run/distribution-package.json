@@ -1,0 +1,30 @@
+{
+  "title": "Quiet hours without missing urgent messages",
+  "thumbnail_concept": "Moon and two priority states",
+  "description": "A fictional example explaining quiet hours and priority exceptions.",
+  "chapters": [
+    {
+      "time": 0,
+      "title": "The evening dilemma"
+    },
+    {
+      "time": 16,
+      "title": "Configure the rule"
+    },
+    {
+      "time": 33,
+      "title": "Understand the expected result"
+    },
+    {
+      "time": 53,
+      "title": "Try it yourself"
+    }
+  ],
+  "shareable_excerpt": {
+    "scene_id": "SC03",
+    "reason": "Explains the key distinction independently"
+  },
+  "cta": "Test both priority classes in a safe demo.",
+  "transcript_path": "transcript.md",
+  "companion_path": "companion.md"
+}

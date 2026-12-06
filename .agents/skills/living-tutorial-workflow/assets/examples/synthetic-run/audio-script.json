@@ -1,0 +1,54 @@
+{
+  "scenes": [
+    {
+      "scene_id": "SC01",
+      "narration": "You want a quiet evening, but turning every notification off can feel like the wrong compromise. In this fictional example, quiet hours give routine messages a different rule from urgent ones.",
+      "performance": {
+        "tone": "warm",
+        "pace": "natural"
+      },
+      "pronunciation": {},
+      "cues": [],
+      "standalone_summary": "Quiet hours address a familiar boundary",
+      "duration_estimate": 16
+    },
+    {
+      "scene_id": "SC02",
+      "narration": "In notification settings, set quiet hours from ten at night to seven in the morning, then save. The schedule is an example; choose the hours that fit your own routine.",
+      "performance": {
+        "tone": "clear",
+        "pace": "natural"
+      },
+      "pronunciation": {},
+      "cues": [],
+      "standalone_summary": "Set an example time range",
+      "duration_estimate": 17
+    },
+    {
+      "scene_id": "SC03",
+      "narration": "Here is the distinction to look for. A routine message should wait during quiet hours, while a message marked urgent should still arrive. These are the expected states in our example, not a recorded test result.",
+      "performance": {
+        "tone": "curious",
+        "pace": "natural"
+      },
+      "pronunciation": {},
+      "cues": [
+        "Here is the distinction to look for."
+      ],
+      "standalone_summary": "Routine waits; urgent bypasses",
+      "duration_estimate": 20
+    },
+    {
+      "scene_id": "SC04",
+      "narration": "The point is not to turn everything off. It is to decide what can wait. Try your own schedule in a safe demo and check both priority classes before relying on it.",
+      "performance": {
+        "tone": "calm",
+        "pace": "natural"
+      },
+      "pronunciation": {},
+      "cues": [],
+      "standalone_summary": "Test your own rule safely",
+      "duration_estimate": 17
+    }
+  ]
+}

@@ -1,6 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
-import { type BitwardenKdfConfig, stretchMasterKey, wipeBytes } from "@salir/gbb-common/browser";
+import {
+  type BitwardenKdfConfig,
+  createRecipientKey,
+  openRecipient,
+  stretchMasterKey,
+  wipeBytes,
+} from "@salir/gbb-common/browser";
 
 import {
   createUnlockController,
@@ -163,6 +169,560 @@ async function unlocked(controller: UnlockController): Promise<void> {
   expect(status.phase).toBe("unlocked");
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("unlock cancellation", () => {
+  for (const stage of [
+    "prelogin",
+    "derivation",
+    "token",
+    "sync",
+    "second_factor",
+    "new_device",
+  ] as const) {
+    test(`locking during ${stage} cannot restore the vault`, async () => {
+      // Given: an unlock whose external work has not completed yet.
+      const entered = deferred<void>();
+      const resume = deferred<void>();
+      const token = await tokenResponseFor(new Uint8Array(32).fill(0x11));
+      const cipher = await loginCipher("Example", "https://example.com");
+      const calls: string[] = [];
+      let tokenCalls = 0;
+      let derived: Uint8Array | undefined;
+      let heldPassword: Uint8Array | undefined;
+      const pause = async () => {
+        entered.resolve();
+        await resume.promise;
+      };
+      const controller = createUnlockController({
+        deriveMasterKey: async (password) => {
+          heldPassword = password;
+          if (stage === "derivation") await pause();
+          derived = new Uint8Array(32).fill(0x11);
+          return derived;
+        },
+        relayFetch: async (input) => {
+          const path = String(input);
+          calls.push(path);
+          if (path.endsWith("password")) {
+            if (stage === "prelogin") await pause();
+            return Response.json(PBKDF2_REPLY.body);
+          }
+          if (path.endsWith("token")) {
+            tokenCalls += 1;
+            if (tokenCalls === 1 && stage === "second_factor") {
+              return Response.json({ TwoFactorProviders2: { 0: {} } }, { status: 400 });
+            }
+            if (tokenCalls === 1 && stage === "new_device") {
+              return Response.json(
+                { ErrorModel: { Message: "new device verification required" } },
+                { status: 400 },
+              );
+            }
+            if (stage === "token" || stage === "second_factor" || stage === "new_device")
+              await pause();
+            return Response.json(token);
+          }
+          if (stage === "sync") await pause();
+          return Response.json({ ciphers: [cipher] });
+        },
+      });
+      let result = controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+      if (stage === "second_factor" || stage === "new_device") {
+        await result;
+        result =
+          stage === "second_factor"
+            ? controller.submitSecondFactor("123456")
+            : controller.submitNewDeviceCode("123456");
+      }
+      await entered.promise;
+
+      // When: the owner locks before the outstanding answer arrives.
+      controller.lock();
+      expect(heldPassword === undefined || heldPassword.every((byte) => byte === 0)).toBe(true);
+      const callsAtLock = calls.length;
+      resume.resolve();
+      await result;
+
+      // Then: no late answer restores access or starts another vault operation.
+      expect(controller.status.phase).toBe("locked");
+      expect(await controller.findLogins("https://example.com")).toEqual([]);
+      expect(calls.length).toBe(callsAtLock);
+      expect(derived === undefined || derived.every((byte) => byte === 0)).toBe(true);
+    });
+  }
+
+  test("a late error cannot overwrite a lock or a newer unlock", async () => {
+    // Given: an old prelogin is still waiting while the owner starts a new session.
+    const entered = deferred<void>();
+    const old = deferred<Response>();
+    const token = await tokenResponseFor(new Uint8Array(32).fill(0x11));
+    let first = true;
+    const controller = createUnlockController({
+      deriveMasterKey: fakeDerivation(),
+      relayFetch: async (input) => {
+        if (first) {
+          first = false;
+          entered.resolve();
+          return old.promise;
+        }
+        if (String(input).endsWith("password")) return Response.json(PBKDF2_REPLY.body);
+        if (String(input).endsWith("token")) return Response.json(token);
+        return Response.json({ ciphers: [] });
+      },
+    });
+    const stale = controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+    await entered.promise;
+    controller.lock();
+    await unlocked(controller);
+
+    // When: the cancelled operation fails after the replacement has unlocked.
+    old.reject(new Error("synthetic transport failure"));
+    await stale;
+
+    // Then: the replacement keeps its own state and keys.
+    expect(controller.status.phase).toBe("unlocked");
+  });
+
+  for (const phase of ["signing_in", "unlocking", "unlocked"] as const) {
+    test(`locking from a ${phase} observer wins over the reported state`, async () => {
+      // Given: the owner's observer immediately locks when it sees this transition.
+      const h = await harness();
+      h.controller.subscribe((status) => {
+        if (status.phase === phase) h.controller.lock();
+      });
+      const laterObserver: UnlockStatus[] = [];
+      h.controller.subscribe((status) => laterObserver.push(status));
+
+      // When: the owner starts an unlock.
+      const result = await h.controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+
+      // Then: neither the return value nor later listeners can revive the stale transition.
+      expect(result.phase).toBe("locked");
+      expect(h.controller.status.phase).toBe("locked");
+      expect(laterObserver.at(-1)?.phase).toBe("locked");
+    });
+  }
+});
+
+describe("selected item delivery", () => {
+  test("bare hostname lookup remains compatible without authorizing a bare destination", async () => {
+    // Given: a personal login saved for the website used by the real Argon2id outcome fixture.
+    const item = await loginCipher("Bare-host lookup", "https://argon2.example.invalid/sign-in");
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    try {
+      // When: a local lookup supplies a hostname instead of a complete HTTPS URL.
+      const matches = await h.controller.findLogins("argon2.example.invalid");
+
+      // Then: lookup finds the same item while selected delivery still requires a canonical HTTPS origin.
+      expect(matches.length === 1 && matches[0]?.id === item.id).toBe(true);
+      expect((await h.controller.findLogins("ARGON2.Example.Invalid")).length).toBe(1);
+      const input = {
+        website: "argon2.example.invalid",
+        itemId: String(item.id),
+        recipientPublicKey: recipient.publicKey,
+        binding: new Uint8Array([5]),
+        fields: ["password"] as const,
+      };
+      await expect(h.controller.sealLoginForReceiver(input)).rejects.toThrow("RELEASE_REFUSED");
+
+      // And: malformed hosts, bare paths, insecure URLs, userinfo, local addresses and ports cannot enter this compatibility path.
+      for (const website of [
+        "argon2.example.invalid/sign-in",
+        "argon2.example.invalid?next=1",
+        "argon2.example.invalid#login",
+        "owner@argon2.example.invalid",
+        "//argon2.example.invalid",
+        "argon2.example.invalid:8443",
+        " argon2.example.invalid",
+        "argon2.example.invalid\n",
+        "argon2.example.invalid.",
+        "http://argon2.example.invalid",
+        "https:argon2.example.invalid",
+        "argon2.example.invalid\\login",
+        "127.0.0.1",
+        "2130706433",
+        "[::1]",
+        "localhost",
+        "bad..argon2.example.invalid",
+      ])
+        expect(await h.controller.findLogins(website)).toEqual([]);
+    } finally {
+      h.controller.lock();
+    }
+  });
+
+  test("a Never URI does not erase another explicit Base domain URI on the same item", async () => {
+    // Given: one item with a forbidden URI and a separate permitted sibling-domain URI.
+    const item = await loginCipher("Multiple URIs", "https://login.docker.com");
+    const login = item.login as { uris: Array<{ uri: string; match: number | null }> };
+    login.uris[0]!.match = 5;
+    login.uris.push({
+      uri: await encryptWithType2(
+        new Uint8Array(64).fill(0x42),
+        new TextEncoder().encode("https://hub.docker.com/login"),
+      ),
+      match: 0,
+    });
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    try {
+      // When: discovery and release evaluate the rules independently.
+      const matches = await h.controller.findLogins("https://login.docker.com");
+      const sealed = await h.controller.sealLoginForReceiver({
+        website: "https://login.docker.com",
+        itemId: String(item.id),
+        recipientPublicKey: recipient.publicKey,
+        binding: new Uint8Array([2]),
+        fields: ["password"],
+      });
+      const opened = await openRecipient(recipient, sealed, new Uint8Array([2]));
+      try {
+        // Then: the matching URI authorizes only this item's selected fields, despite another Never URI.
+        expect(matches.length === 1 && matches[0]?.id === item.id).toBe(true);
+        expect(
+          opened.expose(
+            (bytes) =>
+              JSON.parse(new TextDecoder().decode(bytes)).password === "site-password-value",
+          ),
+        ).toBe(true);
+      } finally {
+        opened.zeroize();
+      }
+    } finally {
+      h.controller.lock();
+    }
+  });
+
+  test("discovers and seals a sibling-domain login under its saved URI policy", async () => {
+    // Given: two personal Docker entries, one without any website, and one with a saved sibling URI.
+    const absent = await loginCipher("hub.docker.com", "https://hub.docker.com");
+    (absent.login as Record<string, unknown>).uris = [];
+    (absent.login as Record<string, unknown>).totp = await encryptWithType2(
+      new Uint8Array(64).fill(0x42),
+      new TextEncoder().encode("JBSWY3DPEHPK3PXP"),
+    );
+    const saved = await loginCipher("Docker", "https://hub.docker.com/account/signup-with-github");
+    (saved.login as Record<string, unknown>).username = await encryptWithType2(
+      new Uint8Array(64).fill(0x42),
+      new TextEncoder().encode("synthetic-docker-user"),
+    );
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [absent, saved] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    const binding = new Uint8Array([9, 3]);
+
+    // When: the actual HTTPS login origin requests username and password from the selected matching item.
+    const matches = await h.controller.findLogins("https://login.docker.com", {
+      fields: ["username", "password"],
+    });
+    const sealed = await h.controller.sealLoginForReceiver({
+      website: "https://login.docker.com",
+      itemId: String(saved.id),
+      recipientPublicKey: recipient.publicKey,
+      binding,
+      fields: ["username", "password"],
+    });
+    const opened = await openRecipient(recipient, sealed, binding);
+    try {
+      const fields = opened.expose((bytes) => JSON.parse(new TextDecoder().decode(bytes)));
+
+      // Then: discovery and release agree, only the receiver opens the selected credentials, and absent TOTP is not borrowed.
+      expect(matches.length === 1 && matches[0]?.id === saved.id).toBe(true);
+      expect(
+        fields.username === "synthetic-docker-user" && fields.password === "site-password-value",
+      ).toBe(true);
+      expect(Object.keys(fields).sort()).toEqual(["password", "username"]);
+      expect(
+        await h.controller.findLogins("https://login.docker.com", {
+          exactOrigin: true,
+          fields: ["password"],
+        }),
+      ).toEqual([]);
+      expect(
+        await h.controller.findLogins("https://login.docker.com", { fields: ["totp"] }),
+      ).toEqual([]);
+      for (const itemId of [String(absent.id), String(saved.id)])
+        await expect(
+          h.controller.sealLoginForReceiver({
+            website: "https://login.docker.com",
+            itemId,
+            recipientPublicKey: recipient.publicKey,
+            binding,
+            fields: ["totp"],
+          }),
+        ).rejects.toThrow("RELEASE_REFUSED");
+    } finally {
+      opened.zeroize();
+      h.controller.lock();
+    }
+  });
+
+  test("discovery and sealing both honor Never, Host, path-dependent and malformed URI policies", async () => {
+    // Given: saved rules which must not qualify even when the requested origin itself matches.
+    const modes: unknown[] = [1, 2, 3, 4, 5, "0", [0], {}, -1, 6];
+    const items = await Promise.all(
+      modes.map(async (match, index) => {
+        const item = await loginCipher(
+          `Restricted${index}`,
+          match === 1 ? "https://docker.com:8443/path" : "https://docker.com",
+        );
+        const login = item.login as { uris: Array<{ match: unknown }> };
+        login.uris[0]!.match = match;
+        return item;
+      }),
+    );
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: items } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    try {
+      // When: both discovery and selected-item release inspect those rules independently.
+      // Then: an exact origin shortcut never bypasses the saved restriction.
+      expect(await h.controller.findLogins("https://docker.com")).toEqual([]);
+      expect(await h.controller.findLogins("https://docker.com", { exactOrigin: true })).toEqual(
+        [],
+      );
+      for (const item of items)
+        await expect(
+          h.controller.sealLoginForReceiver({
+            website: "https://docker.com",
+            itemId: String(item.id),
+            recipientPublicKey: recipient.publicKey,
+            binding: new Uint8Array([1]),
+            fields: ["password"],
+          }),
+        ).rejects.toThrow("RELEASE_REFUSED");
+
+      // And: a matching Host port qualifies under both discovery and the release recheck.
+      expect((await h.controller.findLogins("https://docker.com:8443")).length).toBe(1);
+      const sealed = await h.controller.sealLoginForReceiver({
+        website: "https://docker.com:8443",
+        itemId: String(items[0]!.id),
+        recipientPublicKey: recipient.publicKey,
+        binding: new Uint8Array([1]),
+        fields: ["password"],
+      });
+      const opened = await openRecipient(recipient, sealed, new Uint8Array([1]));
+      expect(
+        opened.expose(
+          (bytes) => JSON.parse(new TextDecoder().decode(bytes)).password === "site-password-value",
+        ),
+      ).toBe(true);
+      opened.zeroize();
+    } finally {
+      h.controller.lock();
+    }
+  });
+
+  test("seals only requested fields to the enrolled recipient and exact binding", async () => {
+    // Given: the owner's unlocked personal item and a recipient whose private key stays separate.
+    const item = await loginCipher("Example", "https://example.com/login");
+    const login = item.login as Record<string, unknown>;
+    login.username = await encryptWithType2(
+      new Uint8Array(64).fill(0x42),
+      new TextEncoder().encode("synthetic-user"),
+    );
+    login.totp = await encryptWithType2(
+      new Uint8Array(64).fill(0x42),
+      new TextEncoder().encode("JBSWY3DPEHPK3PXP"),
+    );
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    const binding = new TextEncoder().encode("synthetic-exact-request-binding");
+
+    // When: the approved source releases the three requested field roles.
+    const sealed = await h.controller.sealLoginForReceiver({
+      website: "https://example.com",
+      itemId: String(item.id),
+      recipientPublicKey: recipient.publicKey,
+      binding,
+      fields: ["username", "password", "totp"],
+    });
+    const opened = await openRecipient(recipient, sealed, binding);
+    const fields = opened.expose((bytes) => JSON.parse(new TextDecoder().decode(bytes)));
+    opened.zeroize();
+
+    // Then: only the selected fields decrypt, and wrong bindings and recipients cannot open it.
+    expect(Object.keys(sealed).sort()).toEqual(["ciphertext", "enc"]);
+    expect(Object.keys(fields).sort()).toEqual(["password", "totp", "username"]);
+    expect(fields.username === "synthetic-user").toBe(true);
+    expect(fields.password === "site-password-value").toBe(true);
+    expect(fields.totp === "JBSWY3DPEHPK3PXP").toBe(true);
+    expect(JSON.stringify(sealed).includes("site-password-value")).toBe(false);
+    expect(
+      await openRecipient(recipient, sealed, new Uint8Array([0])).then(
+        () => false,
+        () => true,
+      ),
+    ).toBe(true);
+    expect(
+      await openRecipient(await createRecipientKey(), sealed, binding).then(
+        () => false,
+        () => true,
+      ),
+    ).toBe(true);
+
+    // And: a password-only release does not carry the username or TOTP seed.
+    const passwordOnly = await h.controller.sealLoginForReceiver({
+      website: "https://example.com",
+      itemId: String(item.id),
+      recipientPublicKey: recipient.publicKey,
+      binding,
+      fields: ["password"],
+    });
+    const selected = await openRecipient(recipient, passwordOnly, binding);
+    expect(
+      selected.expose((bytes) => Object.keys(JSON.parse(new TextDecoder().decode(bytes)))),
+    ).toEqual(["password"]);
+    selected.zeroize();
+  });
+
+  test("refuses unavailable, foreign-origin, invalid-field and locked item releases", async () => {
+    // Given: a vault item for one domain, without a TOTP seed.
+    const item = await loginCipher("Example", "https://example.com/login");
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    const input = {
+      website: "https://example.com",
+      itemId: String(item.id),
+      recipientPublicKey: recipient.publicKey,
+      binding: new Uint8Array([1]),
+      fields: ["password"] as readonly ("username" | "password" | "totp")[],
+    };
+
+    // When: a request selects another origin, absent item or field, or malformed roles.
+    for (const change of [
+      { website: "https://login.other.com" },
+      { website: "http://example.com" },
+      { itemId: "missing" },
+      { fields: ["totp"] },
+      { fields: [] },
+      { fields: ["password", "password"] },
+      { fields: ["notes"] },
+      { binding: new Uint8Array(0) },
+    ]) {
+      const error = await h.controller
+        .sealLoginForReceiver({ ...input, ...change } as typeof input)
+        .then(
+          () => null,
+          (caught) => caught,
+        );
+
+      // Then: the refusal is fixed and never includes item or credential content.
+      expect(error?.message).toBe("RELEASE_REFUSED");
+    }
+    h.controller.lock();
+    await expect(h.controller.sealLoginForReceiver(input)).rejects.toThrow("RELEASE_REFUSED");
+  });
+
+  test("locking during selected-item decryption prevents release", async () => {
+    // Given: an unlocked item whose decryption is asynchronous.
+    const item = await loginCipher("Example", "https://example.com");
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+
+    // When: the owner locks immediately after the source begins release.
+    const release = h.controller.sealLoginForReceiver({
+      website: "https://example.com",
+      itemId: String(item.id),
+      recipientPublicKey: recipient.publicKey,
+      binding: new Uint8Array([1]),
+      fields: ["password"],
+    });
+    h.controller.lock();
+
+    // Then: no sealed item can escape the cancelled source generation.
+    await expect(release).rejects.toThrow("RELEASE_REFUSED");
+  });
+
+  test("locking during encryption prevents the completed envelope from escaping", async () => {
+    // Given: an approved release whose recipient encryption is waiting on WebCrypto.
+    const item = await loginCipher("Example", "https://example.com");
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    const entered = deferred<void>();
+    const resume = deferred<void>();
+    const deriveBits = crypto.subtle.deriveBits.bind(crypto.subtle);
+    const derivation = spyOn(crypto.subtle, "deriveBits").mockImplementation(
+      async (algorithm, key, length) => {
+        entered.resolve();
+        await resume.promise;
+        return deriveBits(algorithm, key, length);
+      },
+    );
+    try {
+      const release = h.controller.sealLoginForReceiver({
+        website: "https://example.com",
+        itemId: String(item.id),
+        recipientPublicKey: recipient.publicKey,
+        binding: new Uint8Array([1]),
+        fields: ["password"],
+      });
+      await entered.promise;
+
+      // When: the owner locks while the encryption is still in flight.
+      h.controller.lock();
+      resume.resolve();
+
+      // Then: the late ciphertext is refused instead of being delivered.
+      await expect(release).rejects.toThrow("RELEASE_REFUSED");
+    } finally {
+      derivation.mockRestore();
+    }
+  });
+
+  test("asynchronous release keeps the originally selected recipient and fields", async () => {
+    // Given: the owner's request is held while its chosen item decrypts.
+    const item = await loginCipher("Example", "https://example.com");
+    const login = item.login as Record<string, unknown>;
+    login.username = await encryptWithType2(
+      new Uint8Array(64).fill(0x42),
+      new TextEncoder().encode("synthetic-user"),
+    );
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    const other = await createRecipientKey();
+    const binding = new Uint8Array([1]);
+    const input = {
+      website: "https://example.com",
+      itemId: String(item.id),
+      recipientPublicKey: recipient.publicKey,
+      binding: binding.slice(),
+      fields: ["password"] as Array<"username" | "password" | "totp">,
+    };
+
+    // When: another caller mutates the shared argument object after the operation starts.
+    const release = h.controller.sealLoginForReceiver(input);
+    input.recipientPublicKey = other.publicKey;
+    input.fields[0] = "username";
+    input.binding[0] = 2;
+    const sealed = await release;
+    const opened = await openRecipient(recipient, sealed, binding);
+
+    // Then: the envelope still belongs to the original approved selection.
+    expect(
+      opened.expose((bytes) => Object.keys(JSON.parse(new TextDecoder().decode(bytes)))),
+    ).toEqual(["password"]);
+    opened.zeroize();
+  });
+});
+
 describe("the page unlock controller", () => {
   test("walks idle, signing in, unlocking, to unlocked with a masked account", async () => {
     // Given: a controller wired to a fake relay and a fake derivation
@@ -175,7 +735,7 @@ describe("the page unlock controller", () => {
 
     // Then: the account is unlocked, shown masked, and every state passed through
     expect(status.phase).toBe("unlocked");
-    expect(status.account).toBe("jo***@example.com");
+    expect(status.account).toBe("jo***ph@example.com");
     expect(status.errorCode).toBeNull();
     const phases = new Set(seen.map((entry) => entry.phase));
     for (const phase of ["signing_in", "unlocking", "unlocked"] as const) {
@@ -380,6 +940,32 @@ describe("the page unlock controller", () => {
     expect(again.phase).toBe("locked");
   });
 
+  test("account metadata reports empty encrypted fields as unavailable", async () => {
+    // Given: a matching personal login stores empty encrypted values for every field.
+    const cipher = await loginCipher("Empty", "https://example.com");
+    const empty = await encryptWithType2(new Uint8Array(64).fill(0x42), new Uint8Array());
+    Object.assign(cipher.login as Record<string, unknown>, {
+      username: empty,
+      password: empty,
+      totp: empty,
+    });
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [cipher] } } });
+    await unlocked(h.controller);
+    // When: the owner source discovers the account's non-secret field availability.
+    const matches = await h.controller.findLogins("https://example.com");
+    // Then: no empty string advertises a usable username, password or TOTP seed.
+    expect(
+      matches.map((item) => ({
+        username: item.hasUsername,
+        password: item.hasPassword,
+        totp: item.hasTotp,
+      })),
+    ).toEqual([{ username: false, password: false, totp: false }]);
+    expect(await h.controller.findLogins("https://example.com", { fields: ["password"] })).toEqual(
+      [],
+    );
+  });
+
   test("finds logins whose URI matches the website exactly or by registrable domain", async () => {
     // Given: a vault with an exact match, a subdomain match, and unrelated items
     const h = await harness({
@@ -403,13 +989,65 @@ describe("the page unlock controller", () => {
     // Then: the two same-site items are found with presence flags, nothing else
     const names = matches.map((match) => match.name).sort();
     expect(names).toEqual(["Exact", "Subdomain"]);
-    expect(matches.every((match) => match.hasPassword && !match.hasTotp)).toBe(true);
+    expect(
+      matches.every((match) => match.hasPassword && !match.hasUsername && !match.hasTotp),
+    ).toBe(true);
     expect(matches.every((match) => typeof match.id === "string")).toBe(true);
+
+    // And: actual delivery can narrow eligibility to exact origin and the requested roles.
+    const exact = await h.controller.findLogins("https://example.com", {
+      exactOrigin: true,
+      fields: ["password"],
+    });
+    expect(exact.length === 1 && exact[0]?.name === "Exact").toBe(true);
+    expect(
+      await h.controller.findLogins("https://example.com", {
+        exactOrigin: true,
+        fields: ["username"],
+      }),
+    ).toEqual([]);
 
     // And: an unknown site finds nothing, and a locked controller finds nothing
     expect(await h.controller.findLogins("https://unrelated.invalid/")).toEqual([]);
     h.controller.lock();
     expect(await h.controller.findLogins("https://example.com/")).toEqual([]);
+  });
+
+  test("keeps duplicate login names distinguishable by username only on the owner's page", async () => {
+    // Given: two personal logins have the same item name and different accounts for one site.
+    const accounts = ["synthetic-first-account", "synthetic-second-account"];
+    const items = await Promise.all(
+      accounts.map(async (username, index) => {
+        const item = await loginCipher("hub.docker.com", "https://hub.docker.com");
+        item.id = `local-account-${index}`;
+        (item.login as Record<string, unknown>).username = await encryptWithType2(
+          new Uint8Array(64).fill(0x42),
+          new TextEncoder().encode(username),
+        );
+        return item;
+      }),
+    );
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: items } } });
+    await unlocked(h.controller);
+
+    try {
+      // When: the owner page asks for its local matching account choices.
+      const matches = await h.controller.findLogins("https://login.docker.com", {
+        fields: ["username"],
+      });
+
+      // Then: each local choice retains its account label without adding it to status or requests.
+      expect(matches.length).toBe(2);
+      expect(
+        matches.every(
+          (match, index) => match.name === "hub.docker.com" && match.username === accounts[index],
+        ),
+      ).toBe(true);
+      const outward = JSON.stringify({ status: h.controller.status, requests: h.relay.requests });
+      expect(accounts.every((username) => !outward.includes(username))).toBe(true);
+    } finally {
+      h.controller.lock();
+    }
   });
 
   test("never puts a secret into a message, a status, or an error code", async () => {
@@ -429,7 +1067,7 @@ describe("the page unlock controller", () => {
     }
 
     // And: the masked account is the only e-mail fragment ever exposed
-    expect(maskEmail(EMAIL)).toBe("jo***@example.com");
+    expect(maskEmail(EMAIL)).toBe("jo***ph@example.com");
     expect(maskEmail("j@single.invalid")).toBe("j***@single.invalid");
     expect(maskEmail("broken-address")).toBe("Bitwarden account");
   });
@@ -456,4 +1094,20 @@ describe("the page unlock controller", () => {
     expect(status.errorCode).toBeNull();
     expect(status.message).toContain("not accepted");
   });
+});
+
+test("account labels reveal bounded nonoverlapping name fragments", () => {
+  // Given: account addresses with long, short and single-character names.
+  const cases = [
+    ["kuro.name.alex@example.com", "ku***ex@example.com"],
+    ["joseph@example.com", "jo***ph@example.com"],
+    ["john@example.com", "j***n@example.com"],
+    ["abc@example.com", "a***c@example.com"],
+    ["ab@example.com", "a***@example.com"],
+    ["a@example.com", "a***@example.com"],
+  ];
+  // When: each address becomes an owner-facing display label.
+  // Then: longer names retain both ends without revealing the middle or a whole short name.
+  for (const [email, label] of cases) expect(maskEmail(email!)).toBe(label!);
+  expect(maskEmail("name@" + "a".repeat(100) + ".com").length).toBeLessThanOrEqual(80);
 });

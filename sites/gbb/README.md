@@ -1,12 +1,17 @@
 # Grokbot Bitwarden install site
 
-Public page at `https://gbb.salir.one`. It gives copyable steps for the Grok Bot custom connector at `https://gbb.salir.one/mcp` and for `bunx @salir/grokbot-bitwarden-cli` on the owner's machine. The connector steps walk through the whole journey: after adding the connector, the owner asks Grok Bot for a Bitwarden check-in, opens the access page from the QR code or the three-minute link, unlocks Bitwarden on that page and approves Grok Bot with a six-digit code, then keeps the page connected while Grok Bot works and chooses Disconnect to withdraw access. The FAQ covers whether Grok Bot can sign the owner in to a website (it cannot; each login is decided on the access page) and which Bitwarden accounts the page supports. The page links to Buy me a coffee at `https://buymeacoffee.com/salir`. Requests to `/mcp`, `/pair/*`, `/vault/identity/*` and `/vault/api/*` are forwarded to the staging companion; the last two are the access page's route to its vault (ADR-034). The Worker code and `wrangler.toml` must agree on that list, and `worker.test.ts` fails when they do not. The page does not read a Bitwarden vault.
+The owner-approved “The connection” direction pairs the supplied square Grok Bot app icon with Bitwarden-style blue, white working surfaces and an owner-to-agent diagram. Its centered cobalt introduction adapts to phone widths while preserving the complete setup and safety content. The presentation says **Grok Bot**; package names and URLs remain unchanged. Vault graphics are original inline SVG; locally bundled Roboto Slab and Roboto Condensed fonts have system fallbacks. The install page preserves its connector/CLI copy controls and capability facts; the access-page template lives in `packages/mcp-plugin/src/pairing-page.ts`. Approval is not described as credential input or successful website sign-in. Local render evidence is under ignored `.output/ui-review/`.
+
+Public page at `https://gbb.salir.one`. The primary copy control provides a setup prompt for Grok Bot to configure the remote connector and guide owner-side pairing without receiving vault secrets. The local-mode section lists five planned benefits and labels the current `bunx @salir/grokbot-bitwarden-cli` command as an optional version check only. The safety FAQ explains page-code trust, relay exposure, approval and revocation boundaries, API-key limitations, unsupported self-hosted connections and unfinished protected fill/hardware cutoff. `content.ts` supplies the prompt, benefit list and FAQ to HTML, structured data and `/llms.txt` together. The page displays the standard yellow **Buy me a fika** support button linked to `https://buymeacoffee.com/salir`.
+
+Requests to `/mcp`, `/pair/*`, `/vault/identity/*` and `/vault/api/*` are forwarded to the staging companion. The last two reach the fixed US/EU cloud vault relay. Worker code and `wrangler.toml` agree on that list; `worker.test.ts` checks the contract. The install page itself does not read a vault; the separate access page handles local unlock.
 
 ```mermaid
 flowchart LR
   visitor[Visitor] --> page[Install page]
   page --> grok[Grok Bot connector steps]
   page --> cli[Local CLI steps]
+  page --> extension[Staging receiver setup prompt]
   page --> facts[SEO and answer-engine facts]
 ```
 
@@ -23,3 +28,89 @@ The site is a root workspace member, so one root install provides its React depe
 `smoke.test.tsx` and `worker.test.ts` in the tooling layer of the repository test pyramid.
 
 The smoke test renders the page with Bun and React, bundles the browser script with `Bun.build`, and checks the Grok Bot block, the CLI block, the canonical URL, and the answer-engine files.
+
+The shared `packages/mcp-plugin/src/page-brand.ts` module pins the owner-supplied square PNG identity and its full viewport. Source bytes remain unchanged and are shipped at same-origin `/brand.png`; the companion serves identical bytes at `/pair/brand.png`. The icon's light/dark artwork does not change the approved blue/light page palette. The landing uses a derived display asset while retaining the original bytes; external image requests or relaxed CSP are not needed. This visual pairing does not claim endorsement by either product.
+
+The install build vendors the shared page fonts under `/fonts/` with their full Apache-2.0 notices. Roboto Slab headings and Roboto Condensed text load from this origin, with system fallbacks; no runtime Google Fonts request is made. The companion serves identical bytes for its access page.
+
+Both public-page footers show `v<package-version> · <eight-character-commit>` from immutable build metadata. The stamp identifies the built artifact source revision, does not fetch the latest remote commit, and labels unavailable development provenance rather than inventing a hash. It does not certify a clean working tree or a qualified release. Build/render tests verify the stamp; the access-page template uses the same metadata contract.
+
+Setup and safety copy must describe current browser admission: first claim sets a Secure, HttpOnly, SameSite=Lax per-room cookie; same-browser tabs work, another browser needs the current one-time thirty-second invitation, and unfinished setup has a fixed ten-minute deadline until Grok Bot confirms the code. Cookie loss or terminal expiry requires a current invitation or fresh pairing. The setup countdown, invitation timer and approval-allowance durations are separate. See the [owner-selected admission and deadline rationale](../../docs/adr/0039-browser-admission-and-pairing-deadlines.md); it does not activate protected fill, API-key unlock, self-hosted routing or hardware cutoff.
+
+### Rendered layout regressions
+
+The default and staging setup sections group download links and the full-prompt copy control in one column. Desktop keeps it beside the introduction; phone widths stack it below. A focusable preview scrolls within `min(24rem, 50vh)` while its Copy button remains outside and copies every instruction.
+
+Run the four screenshot/geometry/copy/keyboard cases independently with:
+
+```bash
+bun test packages/e2e-tests/test/install-layout.browser.test.ts
+```
+
+This reuses the already qualified pinned Docker Chrome image (including its system fonts) against the actual built HTML, JavaScript and bundled fonts, covering both build variants at 1280×900 and 390×844. The browser test lane includes it automatically; CI explicitly provisions that same image before the lane. Local runs require the image already present; the test never pulls an image or skips an unavailable browser. One browser/container is reused across all four cases. Reviewed PNG baselines are in `packages/e2e-tests/test/visual-baselines/install-layout`; actual renders are written to ignored `.output/ui-review/install-layout`. Dimensions must match, and fewer than 0.5% of pixels may differ by more than 32 channel levels to allow minor antialiasing. A deliberate card displacement proves the comparison rejects a visual change.
+
+After inspecting new renders, update baselines explicitly (never in CI):
+
+```bash
+GBB_UPDATE_VISUALS=1 bun test packages/e2e-tests/test/install-layout.browser.test.ts
+```
+
+Screenshot approval complements the structural assertions; a passing content/HTML smoke alone does not establish layout correctness. Mobile viewport emulation does not qualify every physical browser or device.
+
+If the CI browser lane fails, it reruns this public-page fixture in isolation to retain its actual setup failure. This fixture uses no account, vault or credential values; credential-bearing browser suites retain their private diagnostics policy.
+
+To provision the same public fixture once on a new development host:
+
+```bash
+bun -e 'import { DOCKER_CHROMIUM_IMAGE } from "./scripts/docker-chromium.ts"; process.exitCode = await Bun.spawn(["docker", "pull", DOCKER_CHROMIUM_IMAGE], {stdout:"inherit",stderr:"inherit"}).exited'
+```
+
+To check the deployed staging page against those same baselines and its current checkout's commit stamp, without updating references:
+
+```bash
+GBB_VISUAL_BASE_URL=https://gbb.salir.one bun test packages/e2e-tests/test/install-layout.browser.test.ts
+```
+
+The deployed check runs only the two staging viewports and refuses baseline updates or other remote origins. It does not open an access page or touch vault credentials.
+
+### Staging setup and trust language
+
+The staged prompt must guide connector setup, owner-side Bitwarden unlock and the six-digit code, then deliver the current one-use receiver invitation to our Chrome extension within 120 seconds of code acceptance. This is one human binding ceremony: no fingerprint comparison or extra Approve browser step. Invitation retries retain their original deadline; consumed/expired grants and receiver replacement require a new code, currently by Disconnect and reconnecting. The owner page automatically checks the enrollment receipt and the extension acknowledges its own key. Copies of that same connection share status and global Disconnect; a passive copy holds no vault keys.
+
+Explain the assurance directly: Grok Bot, its browser/runtime and the hosted control plane are trusted, including the first agent-selected recipient. There is no extension/host attestation or independent malicious-agent/service protection. Our MCP/chat surface excludes credentials, while the destination page and privileged browser tools can observe filled values. For the trusted hosted profile, local Allow fill or an active owner-granted allowance authorizes input while Bitwarden is unlocked. Previous decision-only allowances must be enabled once again after upgrading; informational automatic-use notifications cannot grant access. The protected native profile retains its stronger, separate consent requirements. The [one-code rationale](../../docs/adr/0043-single-code-enrollment-and-shared-connection-status.md) and [URI-policy subset](../../docs/adr/0044-saved-uri-policy-for-owner-selected-logins.md) define the exact limits.
+
+Implementation and local tests do not establish deployment. The new one-code/shared-status/URI changes require source-stamped deployment of the site, companion and receiver plus a new [staging journey](../../docs/architecture/testing-strategy.md#hosted-delivery-tests-run-the-smallest-relevant-slice-first). Existing physical-phone, Bitwarden Cloud, public-website and actual Grok acceptance gaps remain distinct; do not describe the currently deployed older artifacts as this revision.
+
+### Versioned unpacked-extension downloads
+
+A staging build publishes the receiver as `/downloads/gbb-trusted-receiver-v<package-version>-<eight-character-source>.zip` with its matching `.receipt.json`. The copied setup prompt, server-rendered page, structured HowTo and `/llms.txt` all receive that exact build revision. The server-rendered HTML derives its prompt and manual download links from the same build revision; the browser copies that exact text without a second source/profile configuration. The existing `/downloads/gbb-trusted-receiver.zip` and `.receipt.json` URLs remain identical-byte aliases for older setup links. A default build removes stable and versioned staging downloads from reused output.
+
+The receipt includes `version`, full `source_sha`, `zip_filename`, `receipt_filename`, ZIP/resource hashes and the embedded-receipt hash. The installed popup and `manifest.version_name` show the version plus short source; numeric `manifest.version` stays Chrome-compatible. The prompt tells Grok Bot to compare the installed build with the published receipt, extract a missing extension or replace an outdated unpacked folder, press Chrome's Reload control, verify the build again and restart connection setup. Unpacked extensions do not update automatically; download alone is not installation or reload.
+
+Before filling, the prompt asks `bitwarden_browser_accounts` for the connection and website, chooses only its opaque `account_handle` using safe labels and available-field metadata, and passes that handle to fill. Ambiguous accounts require owner selection rather than a random choice. This metadata list excludes credential values; optional non-secret account labels require owner opt-in. An active owner-granted allowance permits automatic input while the vault remains unlocked; otherwise local Allow fill is required. Automatic-use requests are read-only and notifications are informational. Earlier decision-only allowances must be enabled again once after upgrading.
+
+Focused distribution checks: `bun test sites/gbb/package-receiver.integration.test.ts sites/gbb/smoke.test.tsx packages/browser-receiver/test/hosted-artifact.test.ts`. The receiver's real Chrome popup regression additionally verifies the visible installed build.
+
+### Landing quality checks
+
+React renders the landing at build time; its browser bundle is only a small copy-control enhancement. APP_ENV continues to select product capabilities independently. Small hero text meets at least 4.5:1 contrast, the wordmark's accessible name matches its visible text, and /favicon.ico wraps the existing project icon as a real PNG-backed ICO. Build smoke tests check the favicon and development-code/byte-budget regressions; real Chrome visual tests check the accessible name, computed contrast and working copy buttons at desktop and mobile widths.
+
+For a clean public-page audit, use Lighthouse 13.5.0 with a newly launched Chrome profile, no extensions and no --port connection to your personal browser. Keep desktop and mobile reports separate; mobile uses Lighthouse's default mobile throttling, while desktop uses --preset=desktop. For example, with Chrome installed:
+
+```bash
+mkdir -p .output/lighthouse
+bunx lighthouse@13.5.0 https://gbb.salir.one/ --preset=desktop --chrome-flags="--headless --disable-extensions" --output=json --output=html --output-path=.output/lighthouse/desktop
+bunx lighthouse@13.5.0 https://gbb.salir.one/ --chrome-flags="--headless --disable-extensions" --output=json --output=html --output-path=.output/lighthouse/mobile
+```
+
+These reports are synthetic public-landing evidence. They do not open an access page, read a vault, establish physical-phone usability or replace the credential security tests. Avoid production changes based on extension-injected JavaScript warnings from a personal-profile audit.
+
+### Measured 100-score landing profile
+
+The [owner-approved rendering choice](../../docs/adr/0046-static-landing-with-small-browser-enhancements.md) removes React hydration from the browser while retaining React's build-time renderer. src/main.tsx copies the complete rendered preview, provides success feedback, and focuses the preview with a fixed message on clipboard refusal. Build-specific text lives only in the HTML, structured data and answer-engine content.
+
+The page preloads the existing three WOFF2 assets without changing their bytes or font-display policy. assets/brand-256.webp is a 256px full-square lossless WebP display derivative; /brand.png remains the unchanged original. It was generated with cwebp 1.6.0 using -lossless -z 9 -resize 256 256 against PAGE_BRAND_PNG. No encoder or image-processing runtime is shipped. Real Chrome pixels qualify the displayed result.
+
+Release acceptance requires three consecutive clean runs of both desktop and mobile scoring 100 in performance, accessibility, best practices and SEO, using Lighthouse 13.5.0, the desktop preset/default mobile settings, fresh profiles, no extensions and no pre-existing storage. Keep every JSON/HTML report and the exact source stamp. Do not reduce throttling, skip categories or report only the best run. Physical-device or production-network guarantees remain separate from this synthetic acceptance test.
+
+The [landing font variants](assets/fonts/README.md) keep the selected faces and exact heading weight while reducing active font bytes from 136,048 to 67,308. The deployed e10134b7 run scored mobile performance 99 (LCP 2.1 s, CLS 0), so this further optimization is measured against that retained report. Three original fonts remain available for compatibility and the access page keeps its original typography.

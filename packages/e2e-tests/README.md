@@ -76,3 +76,17 @@ mise run dev:down
 ## Test execution and timings
 
 The required CI pyramid now runs browser, security canary and chaos cases as independent jobs, with Vaultwarden probes provisioned in the integration lane. The scheduled/manual E2E workflow remains additional qualification. `bun run test` executes the complete serial inventory; scoped `test:<layer>` commands and `.output/test-performance/` evidence expose every result above 100 ms. The load/soak job explicitly reports that its suite is not implemented.
+
+## Isolated hosted delivery qualification
+
+The trusted hosted profile has its small unit/browser suites beside their production packages, so installation, fake browser APIs, real page layouts/frames, pairing, consent, encrypted delivery and receipt/lifecycle failures can be repeated independently. Use the [command and evidence matrix](../../docs/architecture/testing-strategy.md#hosted-delivery-tests-run-the-smallest-relevant-slice-first) before running a full journey.
+
+`bun run test:docker-vault` runs the existing real-vault actor/driver qualification. `bun run test:docker-hosted` instead composes the actual owner page, local Worker/DO, metadata MCP and installable trusted receiver through their network channels, with real disposable Vaultwarden and Docker Chrome. Both require the preprovisioned immutable images and owned cleanup documented in [the Docker decision](../../docs/adr/0041-trusted-agent-browser-docker-qualification.md). Ordinary test runs may skip opt-in scenarios; a skip is no execution evidence, and the dedicated runner fails on missing prerequisites.
+
+These use scripted owner decisions and local website/upstream fixtures. Record deployed staging separately at the actual source/build/extension revision. Physical phone notification receipt, actual Grok installation and live public website authentication need their own observations. Input success, form submission and signed-in state are distinct. The trusted-browser profile does not satisfy protected native observation-isolation canaries, which remain required for that separate profile.
+
+### Public-page visual regressions
+
+`test/install-layout.browser.test.ts` serves the actual default/staging install builds and compares their connection heroes and setup sections to reviewed PNG baselines with pinned Docker Chrome and bundled fonts at desktop and mobile dimensions. It checks column placement, bounded preview height, overflow, full copied text and real keyboard scrolling. Two additional cases render the actual access-page HTML, style, fonts and local logo with a deterministic connected/pending-request DOM fixture; they check approval placement, centered connection controls and the device card. This fixture does not unlock a vault or qualify authentication, QR redemption or transport. One browser process serves all six cases. See the [site's local commands and baseline policy](../../sites/gbb/README.md#rendered-layout-regressions); physical-device compatibility remains a separate check.
+
+The hosted Docker journey additionally discovers two matching Bitwarden accounts using temporary metadata-only handles, selects the item containing TOTP, exercises manual and one-hour automatic fills, checks read-only automatic activity and verifies Stop restores explicit consent. Versioned receiver filenames and installed build display have separate packaging and Docker popup checks for fast iteration.

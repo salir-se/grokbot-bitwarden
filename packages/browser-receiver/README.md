@@ -1,5 +1,19 @@
 # `@salir/gbb-browser-receiver`
 
+## Hosted enrollment artifact and protected input components
+
+Run `bun run build:hosted-extension` from the repository root to build the separate `trusted-hosted-receiver-v1` artifact under `.output/hosted-extension/`. The staging install page explicitly opts into publishing its ZIP and resource-hash receipt; default site packaging stays separate. The MV3 artifact uses `tabs`, `webNavigation` and HTTPS content scripts for actual browser identity and field targeting, plus a fixed-origin hosted WebSocket. Successful owner/Grok six-digit code acceptance authorizes one receiver enrollment for 120 seconds from acceptance. The popup takes its one-use invitation and automatically acknowledges its own epoch-bound key; the owner page validates and pins the code-derived receipt automatically. No manual fingerprint comparison or Approve browser action remains. It has no externally connectable or web-accessible command facade. Worker restart, reset or transport/revision fencing creates fresh recipient identity requiring a fresh code ceremony; source closure alone can preserve public pairing. Resource/ZIP hashes identify bytes and are not signed attestation or proof of marketplace/Grok installation.
+
+`ExtensionFillReceiver` remains the stronger protected component: it requires a privately supplied `ProtectedFillBroker` before opening or inserting any item. The separately named trusted hosted receiver uses ordinary browser input under the owner-selected trusted-runtime model. Both consume owner-signed sealed fields, generate TOTP receiver-side and enforce target/generation/deadline/replay checks; only the protected profile claims independent observation exclusion. A real Chromium regression shows that ordinary page observers can copy inserted values. Neither profile submits the form or reports successful sign-in from a fill receipt. See [the staging proposal](../../docs/adr/0042-staging-hosted-owner-extension-transport.md) and [website-passkey design](../../docs/architecture/website-passkeys.md).
+
+The staging distribution publishes `gbb-trusted-receiver-v<package-version>-<eight-character-source>.zip` and a matching `.receipt.json`. The original `gbb-trusted-receiver.zip` and `.receipt.json` URLs remain aliases for the current build. Both receipts retain resource/ZIP integrity hashes and include the package version and full source revision. Chrome's numeric `manifest.version` remains separate from the human-readable `version_name`, which the popup displays as **Installed build**. Compare that build with the published receipt before reuse. An unpacked extension does not update automatically: replace its folder with the verified current archive, press **Reload** in `chrome://extensions`, then perform fresh six-digit connection setup because its temporary identity was discarded. These stamps identify source and bytes; they are not attestation or proof of a clean checkout.
+
+The focused checks are `bun test packages/browser-receiver/test/hosted-pairing.test.ts packages/browser-receiver/test/hosted-artifact.test.ts packages/browser-receiver/test/hosted-extension.browser.test.ts packages/browser-receiver/test/extension-fill.test.ts packages/browser-receiver/test/extension-fields.browser.test.ts packages/browser-receiver/test/passkey-capabilities.test.ts`.
+
+The owner-signed TOTP profile accepts a validated Base32 seed or `otpauth://totp` URI and computes the current six- or eight-digit code inside the receiver. It rejects bare precomputed digits because that encrypted field carries no independently verifiable code-expiry metadata. The current counter deadline and signed five-second operation deadline both gate input, including after awaited browser checks. This restriction belongs to `ExtensionFillReceiver`; earlier upstream/legacy credential formats retain their separate contract.
+
+`E2E_VAULTWARDEN_URL=http://127.0.0.1:8088 bun test packages/mcp-plugin/test/pairing-unlock.outcome.test.ts` additionally exercises encrypted TOTP storage/sync for real disposable PBKDF2 and Argon2id accounts, source-side item approval and sealing, receiver-local RFC code generation, scoped MCP metadata-only results, idempotent retry and source lock. The broker and journal in that test are explicit local fixtures; it does not qualify a deployed Grok Bot host, browser observation exclusion or real website sign-in. Seed/code comparisons use boolean-only assertions.
+
 The public npm package `@salir/grokbot-bitwarden-extension` ships `extension/manifest.json` and `extension/background.js`. That service worker loads with a browser global and does not read vault data. This workspace package remains the local sealed receiver.
 
 Restricted MV3 receiver with a functional **local sealed profile** and the earlier named synthetic capability proof for the [extension-owned credential boundary](../../docs/spec/13-extension-autofill-profile.md). It executes the pinned Agent Access v0.11.0 classical codec in a real Chromium service worker, receives an encrypted synthetic item and exposes only opaque grant metadata. It is not a production receiver, stock Bitwarden extension integration or native Grok Bot installation. The local sealed profile uses independently provisioned random material; the public-fixture profile remains a separate proof with no fallback from sealed mode.
@@ -89,3 +103,57 @@ The local peer labels decisions `explicit-owner-fixture`. This is scripted proto
 ## Test execution and timings
 
 DOM browser cases have independent names and fresh tabs, explicit completion witnesses and per-case counter deltas. Real MV3/frame/layout/security proof remains in browser/security/chaos lanes; managed receiver refusal and metadata matrices retain their encrypted authority fixtures. Use `bun run test:browser`, `bun run test:security`, `bun run test:chaos` or the complete `bun run test`; `.output/test-performance/` reports every result above 100 ms.
+
+## Trusted-agent browser qualification
+
+`TrustedExtensionFillReceiver` is an explicit ordinary-browser profile: the owner trusts the agent's browser runtime and destination website. It verifies source signatures and recipient ciphertext, pins connection/source/receiver epochs, consumes operations once, computes TOTP locally and returns only fixed status/roles. It shares selected-input validation with the stricter protected-host receiver without supplying fake quarantine evidence. The installable staging artifact now selects this named trusted profile; production and native protected activation retain their separate requirements.
+
+Opaque field handles bind the actual DOM objects and one-time operation. The initial local profile supports same-origin ancestor chains and open shadow roots; cross-origin and opaque frames refuse. Values stay in private extension messages, never discovery metadata or MCP replies. The destination page and privileged browser operator can observe inserted values.
+
+```mermaid
+flowchart LR
+  O[Owner browser source] -->|Signed ciphertext| R[Trusted receiver]
+  C[Chrome document identity] --> F[One-time field selection]
+  R -->|Private values| F
+  F -->|Native setter| P[Approved page]
+  R -->|Status and roles| M[MCP coordinator]
+```
+
+Run `bun run test:docker-vault` for real Vaultwarden sync, two Docker Chrome profiles, actual input and independent website acceptance. The command needs the immutable images documented in [the qualification decision](../../docs/adr/0041-trusted-agent-browser-docker-qualification.md) already present locally. It uses private test facades and scripted owner approval, not deployed Grok/relay wiring. For existing component browser suites alone, run `bun scripts/docker-chromium.ts packages/browser-receiver/test/extension-fields.browser.test.ts packages/browser-receiver/test/hosted-extension.browser.test.ts`. Both runners honor `TMPDIR` and remove only owned containers/scratch.
+
+## Hosted staging transport and focused qualification
+
+```mermaid
+flowchart LR
+  P["Owner page: account choice and Allow fill or active allowance"] -->|"Signed recipient ciphertext"| H["Staging hosted control plane"]
+  H -->|"Signed recipient ciphertext"| R["MV3 hosted receiver"]
+  G["Grok Bot"] -->|"Opaque discovery and selection handles"| H
+  R -->|"Local immutable field selection"| W["HTTPS destination"]
+  R -->|"Fixed outcome and roles"| H
+```
+
+The receiving browser's private key remains transient. Pairing is distinct from current source authority: the hosted control plane supplies the source identity, and source generation/receiver epoch fences prevent old deliveries from reviving access. The owner remembers only public receipt/pin metadata for the exact key and epoch. The trusted control plane retains the raw invitation solely for retry until use, expiry or reset; retries do not renew it. Receiver replacement cannot enroll from a standing unlocked vault. For this trusted hosted profile, local Allow fill or an active owner-granted allowance authorizes input while Bitwarden remains unlocked. Earlier decision-only allowances require the owner to enable them again once after upgrading. Automatic-use requests and their informational notifications do not grant or extend access. The browser discovers bounded metadata without values, selectors, labels, item names or vault IDs; the agent commits explicit handles instead of passing arbitrary selectors. Same-origin nested frames and open shadow roots are supported; unsupported cross-origin/opaque targets and changed document/form/element/type/action refuse.
+
+Run each seam independently:
+
+- `bun test packages/browser-receiver/test/hosted-artifact.test.ts packages/browser-receiver/test/hosted-extension.browser.test.ts` for build/load/popup identity.
+- `bun test packages/browser-receiver/test/hosted-browser.test.ts packages/browser-receiver/test/hosted-channel.test.ts` for controlled browser/channel contracts.
+- `bun test packages/browser-receiver/test/discovery.browser.outcome.test.ts packages/browser-receiver/test/extension-fields.browser.test.ts` for actual named layout/frame fixtures.
+- `bun test packages/browser-receiver/test/hosted-transport.browser.test.ts` for the actual artifact with a local WebSocket authority fixture.
+- `bun run test:docker-hosted` for the real disposable vault, two Docker Chrome profiles, actual owner page and local Worker/DO/MCP path.
+
+A green fixture layout/input test does not qualify its mocked backend, a real public website, production Grok identity or physical-phone push. The [full matrix](../../docs/architecture/testing-strategy.md#hosted-delivery-tests-run-the-smallest-relevant-slice-first) separates those evidence levels. The trusted profile permits destination scripts and privileged agent browser tools to observe inserted values; it must not be presented as protected DOM secrecy. Lost input acknowledgement is `input_unknown`, with no automatic replay.
+
+### Stable-mounted Docker development loop
+
+Run `bun run dev:receiver` for the opt-in development supervisor. It watches receiver/common sources, rebuilds the stable `.output/receiver-dev/extension` directory and reloads the same running Docker browser/target. Enter rebuilds manually; `q`, `stop`, EOF or a signal stops it. A reload obtains fresh worker identity and requires a fresh six-digit code ceremony to enroll the new key. The extension mount remains for iteration; shutdown removes the owned browser/container and temporary Chrome profile. This is a debugging convenience, not a persistent vault source or a substitute for fresh owner consent.
+
+Use `bun test scripts/test/dev-hosted-extension.test.ts` for its controlled lifecycle contract, and `GBB_DOCKER_DEV_SESSION=1 bun test scripts/test/dev-hosted-extension.browser.integration.test.ts` for the provisioned Docker/browser reload case. The dedicated `test:docker-vault` and `test:docker-hosted` commands remain temporary, owned qualification journeys. Use only disposable accounts/pages in the hot loop.
+
+The [single-code enrollment refinement](../../docs/adr/0043-single-code-enrollment-and-shared-connection-status.md) explicitly trusts Grok Bot and the hosted control plane to select the first receiving browser. Grant/receipt binding proves consistency within that trust model; it is not extension/host attestation or independent protection against a malicious agent/service. `confirmation_required` means a new code is needed, currently by Disconnect and reconnecting Bitwarden, not an instruction to compare fingerprints. Destination origin binding remains exact even when the owner selects a login through its [Base domain saved URI rule](../../docs/adr/0044-saved-uri-policy-for-owner-selected-logins.md). The owner selects per-fill Allow or an allowance for the trusted hosted profile; a selected item without TOTP cannot borrow one from another item. The account-list tool exposes only opaque account handles, available-field roles and default Account 1/Account 2 aliases, with non-secret labels shared only by explicit owner choice. This does not weaken the protected native profile’s independent per-release consent requirements.
+
+The hosted receiver uses the owner-approved square Grok Bot artwork for Chrome's extension manager, toolbar and popup. The PNG is covered by the same source-bound artifact receipt as the code; no extra browser permission is needed. The canonical display name is Grok Bot Bitwarden Receiver. Artifact tests verify the logo hash and declarations; real Chrome tests verify popup image loading and creation of a fresh public identity after worker loss.
+
+The popup centers its bounded body and shrinks with Chrome's available content width. Real Chrome layout assertions cover equal heading/card insets and no body overflow at 320 and 440 pixels, including the narrow case that previously overflowed the minimum body width.
+
+Chrome may show an unpaired or disconnected Manifest V3 worker as inactive. Opening the popup wakes its runtime listener. While connected, the existing channel exchanges a ping every 20 seconds, within Chrome's documented WebSocket activity window. Worker termination still clears its in-memory identity and requires fresh pairing; neither an idle label nor a developer-tools attachment proves connection health. See [Chrome's lifecycle documentation](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle/).

@@ -9,5 +9,6 @@ Canonical JSON Schema (Draft 2020-12) definitions extracted from [`docs/spec/06-
 - [`search-bitwarden-items.schema.json`](./search-bitwarden-items.schema.json) — `SearchBitwardenItems` Stage 1 metadata discovery (`ADR-014`, `FR-28`, `SEC-20`)
 - [`request-bitwarden-logins.schema.json`](./request-bitwarden-logins.schema.json) — `RequestBitwardenLogins` Stage 2 approval request (`§6.4`)
 - [`fill-credential.schema.json`](./fill-credential.schema.json) — `FillCredential` dispatch contract (`§6.5`)
+- [`extension-fill-request.schema.json`](./extension-fill-request.schema.json) — Separately scoped `bitwarden_fill_request` input and bounded input-state output; the default public companion does not advertise this unactivated host integration.
 
 Every schema is verified against `@salir/gbb-common` constants (`ERROR_CODES`, `NEXT_ACTIONS`, `ID_PREFIXES`) in `packages/common/test/schemas.test.ts` on every `mise run check`.

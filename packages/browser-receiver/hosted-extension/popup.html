@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Grok Bot Bitwarden Receiver</title>
+    <link rel="icon" type="image/png" href="icon.png" />
+    <link rel="stylesheet" href="popup.css" />
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <img src="icon.png" width="32" height="32" alt="" />
+          <p class="eyebrow">Grok Bot · Bitwarden</p>
+        </div>
+        <h1>Your browser receiver</h1>
+        <p class="hint">Installed build <output id="installed-build"></output></p>
+        <p class="intro">
+          A public identity for this browser. Your vault stays on your own device.
+        </p>
+      </header>
+      <section class="status" aria-labelledby="status-title">
+        <span class="status-dot" aria-hidden="true"></span>
+        <div>
+          <h2 id="status-title">Pair this browser</h2>
+          <p id="status-description">
+            Grok Bot completes browser setup after your six-digit confirmation.
+          </p>
+        </div>
+      </section>
+      <section class="identity" aria-labelledby="connect-title">
+        <h2 id="connect-title">Connect to your access page</h2>
+        <form id="connect-form">
+          <label for="invitation">Browser invitation</label>
+          <input
+            id="invitation"
+            type="text"
+            required
+            maxlength="80"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="e.…"
+          />
+          <button id="connect" type="submit">Connect browser</button>
+        </form>
+      </section>
+      <section class="identity" aria-labelledby="identity-title">
+        <h2 id="identity-title">Connection details</h2>
+        <details>
+          <summary>Public connection identity</summary>
+          <label for="fingerprint">SHA-256 receiver and session fingerprint</label>
+          <output id="fingerprint" class="fingerprint">Preparing public identity…</output>
+          <label for="enrollment-offer">Public setup data · contains no private key</label>
+          <textarea id="enrollment-offer" readonly spellcheck="false" rows="6"></textarea>
+        </details>
+        <button id="reset" type="button" disabled>Reset connection</button>
+        <p class="hint">
+          A reset requires a fresh six-digit confirmation. Private keys remain in temporary
+          extension memory and disappear when its worker restarts.
+        </p>
+      </section>
+      <p id="status" class="feedback" role="status" aria-live="polite">Preparing receiver…</p>
+      <p class="hint">
+        The extension can access HTTPS pages. Your browser and the website can access filled fields.
+        Secrets stay out of our tool replies; this does not isolate them from the trusted browser
+        runtime.
+      </p>
+      <footer>
+        <a href="https://gbb.salir.one" target="_blank" rel="noopener noreferrer"
+          >Open setup page <span class="sr-only">(opens a new tab)</span
+          ><span aria-hidden="true">↗</span></a
+        >
+      </footer>
+    </main>
+  </body>
+</html>

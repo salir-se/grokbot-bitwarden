@@ -1,0 +1,119 @@
+{
+  "opening": {
+    "product_identification": "Fictional app (explicitly labeled)",
+    "future_outcome": "Configure and test quiet hours",
+    "preview": "Planned expected state only; no real product footage",
+    "entry_bridge": "From labeled illustration to notification settings in the fictional workspace"
+  },
+  "navigation": [
+    {
+      "scene_id": "SC01",
+      "entry_state": "illustration",
+      "exit_state": "illustration",
+      "bridge_from_previous": "Opening",
+      "actions": []
+    },
+    {
+      "scene_id": "SC02",
+      "entry_state": "illustration",
+      "exit_state": "quiet_hours_saved",
+      "bridge_from_previous": "Explicit transition from illustration to fictional settings",
+      "actions": [
+        {
+          "from": "illustration",
+          "to": "notification_settings",
+          "instruction": "Open notification settings in fictional workspace",
+          "evidence_ids": [
+            "E2"
+          ]
+        },
+        {
+          "from": "notification_settings",
+          "to": "quiet_hours_saved",
+          "instruction": "Set 22:00–07:00 and save",
+          "evidence_ids": [
+            "E2"
+          ]
+        }
+      ]
+    },
+    {
+      "scene_id": "SC03",
+      "entry_state": "quiet_hours_saved",
+      "exit_state": "expected_priority_comparison",
+      "bridge_from_previous": "Explain expected behavior after save",
+      "actions": [
+        {
+          "from": "quiet_hours_saved",
+          "to": "expected_priority_comparison",
+          "instruction": "Show labeled expected-state diagram; not observed output",
+          "evidence_ids": [
+            "E1",
+            "E2"
+          ]
+        }
+      ]
+    },
+    {
+      "scene_id": "SC04",
+      "entry_state": "expected_priority_comparison",
+      "exit_state": "practice_instruction",
+      "bridge_from_previous": "Generalize expected outcome into safe practice",
+      "actions": [
+        {
+          "from": "expected_priority_comparison",
+          "to": "practice_instruction",
+          "instruction": "Display written practice instruction",
+          "evidence_ids": [
+            "E2"
+          ]
+        }
+      ]
+    }
+  ],
+  "optional_branches": [],
+  "milestones": [],
+  "milestone_exception": "No real completion in the fictional script-only example.",
+  "completion": {
+    "scene_id": "SC03",
+    "proof": "Expected comparison only, not captured",
+    "evidence_ids": [
+      "E1",
+      "E2"
+    ],
+    "next_use": "Try both priorities in a safe demo"
+  },
+  "series": {
+    "index": null,
+    "prerequisites": []
+  },
+  "review_policy": {
+    "strategy": "individual",
+    "publication": "not_automatic_per_video_revision",
+    "scenario_reviewer": "Synthetic example only",
+    "independence": "fixture_not_real_review"
+  },
+  "voice_plan": {
+    "draft": "local if available",
+    "final": "not generated in script fixture",
+    "pronunciation_guide": "not applicable to fictional silent fixture",
+    "retime_on_voice_change": true
+  },
+  "music_plan": {
+    "mode": "none",
+    "rationale": "Fictional script fixture; no soundtrack planned.",
+    "discovery": "Synthetic example only; no real soundtrack inventory.",
+    "track": null,
+    "reuse_exception": null,
+    "vocal_exception": null,
+    "series_style_reference": "",
+    "series_style_match": null,
+    "style_exception": null,
+    "speech_priority": true,
+    "ducking": "",
+    "fades": "",
+    "loops": "",
+    "silence": "",
+    "retime_on_voice_or_edit_change": true
+  }
+}

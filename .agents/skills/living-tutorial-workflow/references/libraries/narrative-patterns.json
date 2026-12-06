@@ -1,0 +1,116 @@
+[
+  {
+    "id": "outcome_first",
+    "when": "A concrete, valuable result is instantly legible",
+    "structure": "result → meaning → shortest valid path → proof",
+    "avoid": "reveal spoils the central question"
+  },
+  {
+    "id": "problem_solution",
+    "when": "Viewer urgently needs a practical answer",
+    "structure": "problem → solution → verify → optional extension",
+    "avoid": "artificial delay"
+  },
+  {
+    "id": "transformation",
+    "when": "Meaningful before/after contrast",
+    "structure": "before → intervention → after → implication",
+    "avoid": "unsupported comparison"
+  },
+  {
+    "id": "mystery",
+    "when": "A genuine, relevant knowledge gap",
+    "structure": "question → clues → discovery → implication",
+    "avoid": "withholding critical instructions"
+  },
+  {
+    "id": "experiment",
+    "when": "A falsifiable hypothesis and comparable test",
+    "structure": "hypothesis → setup → observation → interpretation",
+    "avoid": "cherry-picked or unfair conditions"
+  },
+  {
+    "id": "guided_journey",
+    "when": "Multiple dependent milestones",
+    "structure": "goal → milestone → next constraint → result",
+    "avoid": "step list without causality"
+  },
+  {
+    "id": "kishotenketsu",
+    "when": "Interesting contrast without necessary conflict",
+    "structure": "introduction → development → turn → integration",
+    "avoid": "forced twist"
+  },
+  {
+    "id": "myth_correction",
+    "when": "A real misconception or explicitly hypothetical assumption",
+    "structure": "assumption → contradiction → evidence → reframing",
+    "avoid": "strawman"
+  },
+  {
+    "id": "case_study",
+    "when": "A documented case or labeled illustrative scenario",
+    "structure": "situation → decision → outcome → lesson",
+    "avoid": "invented real customer"
+  },
+  {
+    "id": "parallel_stories",
+    "when": "Two relevant comparable approaches",
+    "structure": "A and B → shared criterion → comparison → conclusion",
+    "avoid": "unfair comparison"
+  },
+  {
+    "id": "slice_of_life",
+    "when": "Everyday human value is visible",
+    "structure": "routine → small change → new routine",
+    "avoid": "generic anecdote"
+  },
+  {
+    "id": "reverse_engineering",
+    "when": "Mechanism behind an appealing result matters",
+    "structure": "result → dissection → reconstruction → verification",
+    "avoid": "missing prerequisites"
+  },
+  {
+    "id": "failure_recovery",
+    "when": "Authentic or labeled reproducible failure",
+    "structure": "symptom → evidence → cause → repair → check",
+    "avoid": "contrived failure"
+  },
+  {
+    "id": "worked_example",
+    "when": "Learning a repeatable procedure",
+    "structure": "task → model → explanation → independent variation",
+    "avoid": "copying without transfer"
+  },
+  {
+    "id": "engineering_story",
+    "when": "Real design tradeoff or rationale",
+    "structure": "constraint → alternatives → decision → consequences",
+    "avoid": "invented developer intent"
+  },
+  {
+    "id": "what_if",
+    "when": "A new capability enables a plausible scenario",
+    "structure": "possibility → conditions → demonstration → implications",
+    "avoid": "overpromising"
+  },
+  {
+    "id": "quiet_observation",
+    "when": "Small but meaningful everyday discovery",
+    "structure": "observe → notice → explain → useful result",
+    "avoid": "lack of progression"
+  },
+  {
+    "id": "decision_tree",
+    "when": "Viewer needs to choose between legitimate options",
+    "structure": "situation → criteria → alternatives → choice → verification",
+    "avoid": "too many branches"
+  },
+  {
+    "id": "progressive_mastery",
+    "when": "Multiple learning levels or course",
+    "structure": "simple success → variation → new constraint → mastery",
+    "avoid": "repetition without new value"
+  }
+]

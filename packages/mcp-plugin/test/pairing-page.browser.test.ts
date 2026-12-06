@@ -3,8 +3,12 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { renderSVG } from "uqr";
+
 import { launchChromium } from "../../fill-executor/src/chromium-pipe.ts";
+import { notificationAsset } from "../src/notification-assets.ts";
 import { accessPage, pairingAsset } from "../src/pairing-page.ts";
+import { tokenResponseFor } from "./fixtures/unlock-token.ts";
 
 /**
  * Real-browser smoke test: the actual access page HTML, script, style and
@@ -23,6 +27,8 @@ import { accessPage, pairingAsset } from "../src/pairing-page.ts";
 
 const PAGE_PATH = "/pair/s.smokesmokesmokesmokesmoke";
 const SOCKET_PATH = `${PAGE_PATH}/ws`;
+const INVITATION_CODE = "abcdefghijklmnopqrstuv";
+const INVITATION_QR_PATH = `/pair/qr/join/${INVITATION_CODE}.svg`;
 
 // The page's timing constants, read from the socket source so the waits track the
 // real values instead of a copy that can drift.
@@ -43,6 +49,8 @@ type StandInRoomState =
 
 /** Every socket connection, socket message, and request the stand-in server has seen. */
 const relay: {
+  accountRevision: number;
+  tokenReply: Record<string, unknown> | null;
   connections: number;
   messages: string[];
   sockets: Array<{ close(): void; send(message: string): void }>;
@@ -51,15 +59,23 @@ const relay: {
   state: StandInRoomState;
   /** The masked label the room was given, or null before the first unlock report. */
   account: string | null;
+  challenge: { id: string; code: string | null; expiresAt: number } | null;
+  deferDisconnect: boolean;
+  completeDisconnect(): void;
   /** Sends the current state message to every open copy, as the real room broadcasts. */
   broadcastState(): void;
 } = {
+  accountRevision: 0,
+  tokenReply: null,
   connections: 0,
   messages: [],
   sockets: [],
   requests: [],
   state: "opened",
   account: null,
+  challenge: null,
+  deferDisconnect: false,
+  completeDisconnect: () => {},
   broadcastState: () => {},
 };
 
@@ -114,16 +130,28 @@ let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
  */
 function startPageServer(): ReturnType<typeof Bun.serve> {
   let active: ReturnType<typeof Bun.serve>;
+  // The stand-in keeps unlock reports scoped to each real socket, like the room.
+  const unlockedSockets = new Set<object>();
   /** The fresh state message the real room sends on join and answers every poll with. */
   const stateMessage = () => ({
     type: "state",
+    accountRevision: relay.accountRevision,
     openPages: 1,
-    handoffSvgPath: "",
-    handoffExpiresInMs: 120_000,
+    handoffSvgPath: INVITATION_QR_PATH,
+    handoffExpiresInMs: 30_000,
+    pairingExpiresInMs:
+      relay.state === "active" || relay.state === "suspended" || relay.state === "revoked"
+        ? null
+        : 600_000,
+    terminalReason: null,
     state: relay.state,
     account: relay.state === "opened" ? null : relay.account,
-    challenge: null,
-    boundAt: null,
+    challenge:
+      relay.challenge && ["opened", "unlocked", "awaiting_confirmation"].includes(relay.state)
+        ? { ...relay.challenge, expiresInMs: Math.max(0, relay.challenge.expiresAt - Date.now()) }
+        : null,
+    boundAt:
+      relay.state === "active" || relay.state === "suspended" ? new Date().toISOString() : null,
     policy: null,
     mode: "ask_every_time",
     requests: [],
@@ -131,6 +159,14 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
   relay.broadcastState = () => {
     const message = JSON.stringify(stateMessage());
     for (const socket of relay.sockets) socket.send(message);
+  };
+  relay.completeDisconnect = () => {
+    unlockedSockets.clear();
+    relay.accountRevision += 1;
+    relay.state = "opened";
+    relay.account = null;
+    relay.challenge = null;
+    relay.broadcastState();
   };
   active = Bun.serve({
     port: 0,
@@ -144,19 +180,34 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         return new Response("websocket upgrade refused", { status: 501 });
       }
       if (path === "/vault/identity/accounts/prelogin/password") {
-        return new Response(JSON.stringify(PRELOGIN_REPLY), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
+        return new Response(
+          JSON.stringify(relay.tokenReply ? { kdf: 0, kdfIterations: 5_000 } : PRELOGIN_REPLY),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
       }
       if (path === "/vault/identity/connect/token") {
-        return new Response(JSON.stringify(WRONG_CREDENTIALS_BODY), {
-          status: 400,
+        return new Response(JSON.stringify(relay.tokenReply ?? WRONG_CREDENTIALS_BODY), {
+          status: relay.tokenReply ? 200 : 400,
           headers: { "content-type": "application/json" },
         });
       }
+      if (path === "/vault/api/sync") return Response.json({ ciphers: [] });
+      if (path === INVITATION_QR_PATH)
+        return new Response(renderSVG("https://example.com/synthetic-ui-review"), {
+          headers: { "content-type": "image/svg+xml" },
+        });
       if (path === PAGE_PATH) return accessPage();
-      const asset = pairingAsset(path);
+      if (path === `${PAGE_PATH}/notifications`)
+        return Response.json({
+          available: false,
+          enabled: false,
+          publicKey: "",
+          accountRevision: relay.accountRevision,
+        });
+      const asset = pairingAsset(path) ?? notificationAsset(path);
       if (asset) return asset;
       return new Response("not part of this smoke", { status: 404 });
     },
@@ -174,19 +225,42 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         // unlock report marks the session unlocked with the masked label, and a lock
         // report returns unlocked or waiting sessions to opened and suspends an
         // active one.
-        let parsed: { type?: string; account?: { label?: string } };
+        let parsed: { type?: string; accountRevision?: number; account?: { label?: string } };
         try {
-          parsed = JSON.parse(text) as { type?: string; account?: { label?: string } };
+          parsed = JSON.parse(text) as {
+            type?: string;
+            accountRevision?: number;
+            account?: { label?: string };
+          };
         } catch {
           return;
         }
+        if ((parsed.accountRevision ?? 0) !== relay.accountRevision) return;
         if (parsed.type === "poll") {
           ws.send(JSON.stringify(stateMessage()));
         } else if (parsed.type === "unlocked") {
-          relay.state = "unlocked";
+          unlockedSockets.add(ws);
+          relay.state =
+            relay.state === "suspended"
+              ? "active"
+              : relay.challenge && relay.challenge.expiresAt > Date.now()
+                ? "awaiting_confirmation"
+                : "unlocked";
           relay.account = parsed.account?.label ?? null;
           relay.broadcastState();
+        } else if (parsed.type === "bind") {
+          relay.state = "awaiting_confirmation";
+          relay.challenge = {
+            id: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url"),
+            code: "123456",
+            expiresAt: Date.now() + 120_000,
+          };
+          relay.broadcastState();
+        } else if (parsed.type === "account.disconnect") {
+          if (!relay.deferDisconnect) relay.completeDisconnect();
         } else if (parsed.type === "lock") {
+          unlockedSockets.delete(ws);
+          if (unlockedSockets.size > 0) return relay.broadcastState();
           if (relay.state === "unlocked" || relay.state === "awaiting_confirmation") {
             relay.state = "opened";
           } else if (relay.state === "active") {
@@ -196,7 +270,13 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         }
       },
       close(ws) {
+        unlockedSockets.delete(ws);
         relay.sockets = relay.sockets.filter((socket) => socket !== ws);
+        if (unlockedSockets.size === 0) {
+          if (relay.state === "active") relay.state = "suspended";
+          else if (relay.state === "unlocked" || relay.state === "awaiting_confirmation")
+            relay.state = "opened";
+        }
       },
     },
   });
@@ -240,6 +320,7 @@ beforeAll(async () => {
   relay.requests = [];
   relay.state = "opened";
   relay.account = null;
+  relay.challenge = null;
   server = startPageServer();
 });
 
@@ -289,9 +370,9 @@ describe("the access page in the pinned browser", () => {
         5_000,
       );
 
-      // And: the unlock form is present with the Lock button hidden
+      // And: the unlock form is present with the Disconnect button hidden
       const formPresent = await evaluate(
-        "({ href: location.href, form: !!document.getElementById('unlock-form'), region: !!document.getElementById('unlock-region'), email: !!document.getElementById('unlock-email'), password: !!document.getElementById('unlock-password'), lockHidden: document.getElementById('lock')?.hidden === true, status: document.getElementById('unlock-status')?.textContent ?? '' })",
+        "({ href: location.href, form: !!document.getElementById('unlock-form'), region: !!document.getElementById('unlock-region'), email: !!document.getElementById('unlock-email'), password: !!document.getElementById('unlock-password'), lockHidden: document.getElementById('disconnect')?.hidden === true, status: document.getElementById('unlock-status')?.textContent ?? '' })",
       );
       expect((formPresent.result?.value as { form: boolean }).form).toBe(true);
       expect((formPresent.result?.value as { lockHidden: boolean }).lockHidden).toBe(true);
@@ -313,16 +394,20 @@ describe("the access page in the pinned browser", () => {
 
       // And: the page keeps its liveness poll alive over one full interval with no
       // uncaught error — a broken timer would stop after the very first poll
-      const remaining = POLL_MS + 2_000 - (Date.now() - loadStartedAt);
-      if (remaining > 0) await Bun.sleep(remaining);
-      const pollCount = relay.messages.slice(messagesBefore).filter((message) => {
-        try {
-          return (JSON.parse(message) as { type?: string }).type === "poll";
-        } catch {
-          return false;
-        }
-      }).length;
-      expect(pollCount).toBeGreaterThanOrEqual(2);
+      const pollCount = () =>
+        relay.messages.slice(messagesBefore).filter((message) => {
+          try {
+            return (JSON.parse(message) as { type?: string }).type === "poll";
+          } catch {
+            return false;
+          }
+        }).length;
+      await waitFor(
+        "the second real liveness poll",
+        () => pollCount() >= 2,
+        Math.max(0, POLL_MS + 2_000 - (Date.now() - loadStartedAt)),
+      );
+      expect(pollCount()).toBeGreaterThanOrEqual(2);
       const afterPolls = await evaluate(
         "({ errors: window.__pageErrors, rejections: window.__unhandledRejections })",
       );
@@ -391,146 +476,311 @@ describe("the access page in the pinned browser", () => {
   );
 
   test.skipIf(!CHROMIUM)(
-    "renders nothing whose hidden is set, including the unlock form once the room reports the vault unlocked",
+    "login exposes Disconnect and access controls, and Disconnect returns to a reusable login card",
     async () => {
-      // Given: the same stand-in room answering every poll with its fresh state, and a
-      // fresh page target with the error collectors installed before load
+      // Given: the real page, real derivation worker and a synthetic vault sign-in.
       const active = await ensureBrowser();
-      const origin = `http://127.0.0.1:${server!.port}`;
       relay.state = "opened";
       relay.account = null;
+      relay.tokenReply = await tokenResponseFor("browser-test-master", "owner@example.com");
       const connectionsBefore = relay.connections;
       const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
-      const { sessionId } = await active.call("Target.attachToTarget", {
-        targetId,
-        flatten: true,
-      });
+      const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
       await active.call("Page.enable", {}, sessionId);
       await active.call(
         "Page.addScriptToEvaluateOnNewDocument",
         { source: COLLECTORS_SOURCE },
         sessionId,
       );
-      await active.call("Page.navigate", { url: `${origin}${PAGE_PATH}` }, sessionId);
-
       const evaluate = async (expression: string) =>
-        (await active.call(
-          "Runtime.evaluate",
-          { expression, returnByValue: true, awaitPromise: true },
+        (await active.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId))
+          .result.value;
+      const visible = async (id: string) =>
+        (await evaluate(`document.getElementById('${id}').getClientRects().length > 0`)) as boolean;
+      const capture = async (state: string) => {
+        if (process.env.UI_VERIFY !== "1") return;
+        const output = join(import.meta.dir, "../../../.output/ui-review");
+        await mkdir(output, { recursive: true });
+        for (const [name, width, height] of [
+          ["desktop", 1440, 1000],
+          ["mobile", 390, 844],
+        ] as const) {
+          await active.call(
+            "Emulation.setDeviceMetricsOverride",
+            { width, height, deviceScaleFactor: 1, mobile: name === "mobile" },
+            sessionId,
+          );
+          expect(await evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
+          const { cssContentSize } = await active.call("Page.getLayoutMetrics", {}, sessionId);
+          const shot = await active.call(
+            "Page.captureScreenshot",
+            {
+              format: "png",
+              captureBeyondViewport: true,
+              clip: { x: 0, y: 0, width, height: Math.ceil(cssContentSize.height), scale: 1 },
+            },
+            sessionId,
+          );
+          await writeFile(
+            join(output, `account-${state}-${name}.png`),
+            Buffer.from(shot.data, "base64"),
+          );
+        }
+        await active.call(
+          "Emulation.setDeviceMetricsOverride",
+          { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false },
           sessionId,
-        )) as { result?: { value?: unknown } };
+        );
+      };
+      try {
+        await active.call(
+          "Page.navigate",
+          { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
+          sessionId,
+        );
+        await waitFor("the login page socket", () => relay.connections > connectionsBefore, 5_000);
 
-      // One element read the way the browser really renders it: its hidden flag, its
-      // computed display, and the boxes layout gave it.
-      const rendered = (id: string) =>
-        `(() => { const el = document.getElementById('${id}'); return el === null ? null : { hidden: el.hidden, display: getComputedStyle(el).display, boxes: el.getClientRects().length }; })()`;
-      const readElement = async (id: string) =>
-        (await evaluate(rendered(id))).result?.value as {
-          hidden: boolean;
-          display: string;
-          boxes: number;
-        };
+        const fonts = await active.call(
+          "Runtime.evaluate",
+          {
+            awaitPromise: true,
+            returnByValue: true,
+            expression: `(async () => { await document.fonts.ready; await Promise.all(['400 16px "Roboto Condensed"', '700 16px "Roboto Condensed"', '500 16px "Roboto Slab"'].map(face => document.fonts.load(face))); return [...document.fonts].map(face => ({family: face.family, status: face.status})); })()`,
+          },
+          sessionId,
+        );
+        expect(fonts.result.value).toHaveLength(3);
+        expect(
+          fonts.result.value.every((font: { status: string }) => font.status === "loaded"),
+        ).toBe(true);
 
-      // Then: the page's socket reaches the server
-      await waitFor(
-        "the sweep page's socket to connect",
-        () => relay.connections > connectionsBefore,
-        5_000,
-      );
+        // Then: support is offered as a readable yellow coffee button with the same destination.
+        const coffee = await evaluate(
+          `(() => {const a=document.querySelector('a.coffee-button');if(!a)return null;const style=getComputedStyle(a);return {background:style.backgroundColor,color:style.color,height:a.getBoundingClientRect().height,href:a.href};})()`,
+        );
+        expect(coffee).toMatchObject({
+          background: "rgb(255, 221, 0)",
+          color: "rgb(0, 0, 0)",
+          href: "https://buymeacoffee.com/salir",
+        });
+        expect(coffee.height).toBeGreaterThanOrEqual(44);
 
-      // When: every element the page hides — by markup or through its own render code —
-      // is checked as the browser lays it out
-      const sweepIds = [
-        "unlock-code-row",
-        "challenge",
-        "durations",
-        "until-warning",
-        "allowance",
-        "stop-allowance",
-        "approve",
-        "renew",
-        "lock",
-      ];
+        // And: the current QR invitation can be copied without revealing the page address.
+        await active.call("Browser.grantPermissions", {
+          origin: `http://127.0.0.1:${server!.port}`,
+          permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+        });
+        await active.call("Page.bringToFront", {}, sessionId);
+        await waitFor(
+          "the current invitation",
+          async () => await evaluate("!document.getElementById('copy-invitation').disabled"),
+          5000,
+        );
+        await active.call(
+          "Runtime.evaluate",
+          {
+            expression: "document.getElementById('copy-invitation').click()",
+            userGesture: true,
+          },
+          sessionId,
+        );
+        await waitFor(
+          "copy feedback",
+          async () =>
+            await evaluate(
+              "document.getElementById('invitation-status').textContent === 'Invitation copied'",
+            ),
+          5000,
+        );
+        const copied = await active.call(
+          "Runtime.evaluate",
+          {
+            expression: `navigator.clipboard.readText().then(value => value === location.origin + '/pair/join/${INVITATION_CODE}')`,
+            awaitPromise: true,
+            returnByValue: true,
+          },
+          sessionId,
+        );
+        expect(copied.result.value).toBe(true);
+        const firstSeconds = await evaluate(
+          "parseInt(document.getElementById('handoff-countdown').textContent)",
+        );
+        expect(firstSeconds).toBeGreaterThan(0);
+        expect(firstSeconds).toBeLessThanOrEqual(30);
+        await waitFor(
+          "the invitation countdown to advance",
+          async () =>
+            (await evaluate("parseInt(document.getElementById('handoff-countdown').textContent)")) <
+            firstSeconds,
+          2000,
+        );
+        expect(await visible("pairing-window")).toBe(true);
 
-      // Then: each is really not rendered: computed display none and zero layout boxes —
-      // no author display rule may beat the hidden attribute anywhere on this page
-      for (const id of sweepIds) {
-        const state = await readElement(id);
-        expect(state.hidden, id).toBe(true);
-        expect(state.display, id).toBe("none");
-        expect(state.boxes, id).toBe(0);
+        // Then: the initial card offers login, without connection or access controls.
+        expect(await visible("unlock-form")).toBe(true);
+        for (const id of [
+          "approvals",
+          "session",
+          "disconnect",
+          "unlock-code-row",
+          "challenge",
+          "renew",
+          "durations",
+          "until-warning",
+          "allowance",
+          "stop-allowance",
+        ])
+          expect(await visible(id), id).toBe(false);
+        expect(
+          await evaluate(
+            "document.getElementById('approve') === null && document.getElementById('lock') === null",
+          ),
+        ).toBe(true);
+
+        await capture("login");
+        // When: another copy reports connected metadata without unlocking this browser.
+        relay.state = "active";
+        relay.broadcastState();
+        await waitFor("the shared connected card", () => visible("disconnect"), 5000);
+        expect(await visible("unlock-form")).toBe(false);
+        expect(await visible("approvals")).toBe(true);
+        relay.state = "opened";
+        relay.broadcastState();
+        await waitFor("the unconnected card", () => visible("unlock-form"), 5000);
+
+        for (let cycle = 0; cycle < 2; cycle += 1) {
+          const bindCount = relay.messages.filter(
+            (text) => JSON.parse(text).type === "bind",
+          ).length;
+          // When: the owner logs in on this same page.
+          await evaluate(
+            `(() => { document.getElementById('unlock-email').value = 'owner@example.com'; document.getElementById('unlock-password').value = 'browser-test-master'; document.getElementById('unlock-form').dispatchEvent(new Event('submit', {bubbles:true,cancelable:true})); })()`,
+          );
+          await waitFor(
+            "the locally connected card",
+            async () => await visible("disconnect"),
+            5_000,
+          );
+
+          // Then: login is gone; Disconnect and access controls are visible, with automatic inline verification.
+          expect(await visible("unlock-form")).toBe(false);
+          expect(await visible("approvals")).toBe(true);
+          expect(await evaluate("document.getElementById('unlock-heading').textContent")).toBe(
+            "Bitwarden connected",
+          );
+          expect(await evaluate("document.getElementById('unlock-password').value")).toBe("");
+          const alignment = await evaluate(`(() => {
+            const card = document.getElementById('unlock').getBoundingClientRect();
+            const button = document.getElementById('disconnect').getBoundingClientRect();
+            return {status:getComputedStyle(document.getElementById('unlock-status')).textAlign,
+              binding:getComputedStyle(document.getElementById('session')).textAlign,
+              centered:Math.abs((button.left+button.right-card.left-card.right)/2)<1};
+          })()`);
+          expect(alignment).toEqual({ status: "center", binding: "center", centered: true });
+          await waitFor(
+            "automatic first-pairing confirmation",
+            async () => await visible("challenge"),
+            5_000,
+          );
+          expect(relay.messages.filter((text) => JSON.parse(text).type === "bind").length).toBe(
+            bindCount + 1,
+          );
+          expect(await evaluate("document.getElementById('challenge-code').textContent")).toBe(
+            "123-456",
+          );
+          relay.state = "active";
+          relay.broadcastState();
+          await waitFor(
+            "the old confirmation to disappear",
+            async () => !(await visible("challenge")),
+            5_000,
+          );
+
+          if (cycle === 0) await capture("connected");
+          // When: the owner disconnects during a transport outage on the first cycle.
+          if (cycle === 0) {
+            relay.sockets.at(-1)!.close();
+            await waitFor(
+              "the disconnected transport",
+              async () =>
+                (await evaluate("document.getElementById('connection').textContent")) ===
+                "Reconnecting",
+              5_000,
+            );
+          }
+          const oldRevision = relay.accountRevision;
+          expect(
+            await evaluate(
+              `(() => { document.getElementById('disconnect').click(); return {form:document.getElementById('unlock-form').hidden,access:document.getElementById('approvals').hidden,disconnect:document.getElementById('disconnect').hidden}; })()`,
+            ),
+          ).toEqual({ form: false, access: true, disconnect: true });
+          await waitFor(
+            "the shared account reset",
+            () => relay.accountRevision === oldRevision + 1,
+            5_000,
+          );
+          await waitFor(
+            "the reset snapshot",
+            async () =>
+              (await evaluate("document.getElementById('binding').textContent")) ===
+              "Not connected to Bitwarden yet",
+            5_000,
+          );
+
+          if (cycle === 0) await capture("disconnected");
+          // Then: the old snapshot cannot bring back the connected card or access controls.
+          relay.sockets.at(-1)!.send(
+            JSON.stringify({
+              type: "state",
+              accountRevision: oldRevision,
+              state: "active",
+              account: "old***@example.com",
+            }),
+          );
+          await Bun.sleep(20);
+          expect(await visible("unlock-form")).toBe(true);
+          expect(await visible("approvals")).toBe(false);
+        }
+        // When: the server expires the unfinished pairing after the last disconnect.
+        relay.sockets.at(-1)!.send(
+          JSON.stringify({
+            type: "state",
+            accountRevision: relay.accountRevision,
+            state: "revoked",
+            terminalReason: "pairing_expired",
+            pairingExpiresInMs: 0,
+            account: null,
+            challenge: null,
+            policy: null,
+            requests: [],
+            mode: "ask_every_time",
+            openPages: 0,
+            handoffSvgPath: "",
+            handoffExpiresInMs: 0,
+            boundAt: null,
+          }),
+        );
+
+        // Then: the page becomes inert and asks for a fresh pairing link.
+        await waitFor("the pairing expiry notice", () => visible("page-ended"), 5000);
+        expect(await evaluate("document.getElementById('page-ended').textContent")).toBe(
+          "Pairing time expired. Ask Grok Bot for a new link.",
+        );
+        expect(await visible("unlock")).toBe(false);
+        expect(await visible("handoff-panel")).toBe(false);
+        expect(await evaluate("document.getElementById('copy-invitation').disabled")).toBe(true);
+        expect(
+          await evaluate(
+            "({errors:window.__pageErrors,rejections:window.__unhandledRejections,violations:window.__cspViolations})",
+          ),
+        ).toEqual({ errors: [], rejections: [], violations: [] });
+      } finally {
+        relay.tokenReply = null;
+        relay.state = "opened";
+        await active.call("Target.closeTarget", { targetId });
       }
-
-      // When: the room broadcasts that the vault was unlocked in this browser, the way
-      // the real room answers the page's unlock report
-      relay.state = "unlocked";
-      relay.account = "jo***@example.com";
-      relay.broadcastState();
-
-      // Then: the unlock form and its Unlock button hide through the page's own render
-      // path and are really not rendered, and only the Lock button remains
-      await waitFor(
-        "the unlock form to hide after the unlocked broadcast",
-        async () => (await readElement("unlock-form")).hidden === true,
-        5_000,
-      );
-      for (const id of ["unlock-form", "unlock-button"]) {
-        const state = await readElement(id);
-        expect(state.hidden, id).toBe(true);
-        expect(state.display, id).toBe("none");
-        expect(state.boxes, id).toBe(0);
-      }
-      const lock = await readElement("lock");
-      expect(lock.hidden).toBe(false);
-      expect(lock.boxes).toBeGreaterThan(0);
-      const binding = await evaluate("document.getElementById('binding')?.textContent ?? ''");
-      expect(binding.result?.value).toBe("Bitwarden unlocked as jo***@example.com");
-
-      // And: when the room moves on to active, the Approve button hides through the same
-      // path and is really not rendered, and the form stays gone
-      relay.state = "active";
-      relay.broadcastState();
-      await waitFor(
-        "the Approve button to hide after the active broadcast",
-        async () => (await readElement("approve")).hidden === true,
-        5_000,
-      );
-      const approve = await readElement("approve");
-      expect(approve.display).toBe("none");
-      expect(approve.boxes).toBe(0);
-      expect((await readElement("unlock-form")).boxes).toBe(0);
-
-      // When: the Lock button is pressed, and the stand-in room falls back as the real
-      // room does (an active session suspends)
-      await evaluate("document.getElementById('lock').click()");
-      await waitFor(
-        "the Lock button to hide after the lock fallback",
-        async () => (await readElement("lock")).hidden === true,
-        5_000,
-      );
-      const lockedLock = await readElement("lock");
-      expect(lockedLock.display).toBe("none");
-      expect(lockedLock.boxes).toBe(0);
-
-      // And: when the room reports the session revoked, the whole unlock section hides
-      relay.state = "revoked";
-      relay.broadcastState();
-      await waitFor(
-        "the unlock section to hide on the revoke broadcast",
-        async () => (await readElement("unlock")).hidden === true,
-        5_000,
-      );
-      const section = await readElement("unlock");
-      expect(section.display).toBe("none");
-      expect(section.boxes).toBe(0);
-
-      // And: none of it produced an uncaught error or a content-security-policy violation
-      const final = await evaluate(
-        "({ errors: window.__pageErrors, rejections: window.__unhandledRejections, violations: window.__cspViolations })",
-      );
-      expect(final.result?.value).toEqual({ errors: [], rejections: [], violations: [] });
     },
-    60_000,
+    30_000,
   );
 
   test.skipIf(!CHROMIUM)(
@@ -691,7 +941,9 @@ describe("the access page in the pinned browser", () => {
       // Then: the page still connects, with no uncaught error and no policy violation
       await waitFor(
         "the refused-storage page's socket to connect",
-        () => relay.connections > throwing.connectionsBefore,
+        async () =>
+          relay.connections > throwing.connectionsBefore &&
+          (await readState(throwing.sessionId)).result?.value?.connection === "Connected",
         5_000,
       );
       const throwingState = (await readState(throwing.sessionId)).result?.value;
@@ -709,7 +961,9 @@ describe("the access page in the pinned browser", () => {
       // Then: the page still connects there too, equally clean
       await waitFor(
         "the no-IndexedDB page's socket to connect",
-        () => relay.connections > absent.connectionsBefore,
+        async () =>
+          relay.connections > absent.connectionsBefore &&
+          (await readState(absent.sessionId)).result?.value?.connection === "Connected",
         5_000,
       );
       const absentState = (await readState(absent.sessionId)).result?.value;
@@ -722,3 +976,308 @@ describe("the access page in the pinned browser", () => {
     60_000,
   );
 });
+
+test.skipIf(!CHROMIUM)(
+  "two real tabs share Connected and global Disconnect without giving the passive tab vault custody",
+  async () => {
+    // Given: actual app assets and controller crypto run in two Chrome tabs; a
+    // loopback stand-in supplies room broadcasts and synthetic Bitwarden responses.
+    const active = await ensureBrowser();
+    relay.state = "opened";
+    relay.account = null;
+    relay.challenge = null;
+    relay.tokenReply = await tokenResponseFor("copy-synthetic-master", "copy@example.invalid");
+    const targets: string[] = [];
+    const instrument = `${COLLECTORS_SOURCE}
+      window.__custody = {vaultRequests:0,workers:0,unlockReports:0};
+      const originalFetch = window.fetch;
+      window.fetch = function(input, init) {
+        const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+        if(path.startsWith('/vault/')) window.__custody.vaultRequests++;
+        return originalFetch.call(this,input,init);
+      };
+      window.Worker = new Proxy(window.Worker,{construct(target,args){window.__custody.workers++;return Reflect.construct(target,args);}});
+      const originalSend = WebSocket.prototype.send;
+      WebSocket.prototype.send = function(data) {
+        try { if(JSON.parse(data).type === 'unlocked') window.__custody.unlockReports++; } catch {}
+        return originalSend.call(this,data);
+      };
+    `;
+    const open = async () => {
+      const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
+      targets.push(targetId);
+      const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
+      await active.call("Page.enable", {}, sessionId);
+      await active.call("Page.addScriptToEvaluateOnNewDocument", { source: instrument }, sessionId);
+      await active.call(
+        "Page.navigate",
+        { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
+        sessionId,
+      );
+      const evaluate = async (expression: string) =>
+        (
+          await active.call(
+            "Runtime.evaluate",
+            { expression, returnByValue: true, awaitPromise: true },
+            sessionId,
+          )
+        ).result.value;
+      await waitFor(
+        "copy transport connected",
+        () => evaluate("document.getElementById('connection')?.textContent==='Connected'"),
+        5000,
+      );
+      return evaluate;
+    };
+    const connected = (evaluate: Awaited<ReturnType<typeof open>>) =>
+      evaluate(`document.getElementById('unlock-heading').textContent==='Bitwarden connected' &&
+        document.getElementById('unlock-form').hidden && !document.getElementById('disconnect').hidden`);
+    const login = (evaluate: Awaited<ReturnType<typeof open>>) =>
+      evaluate(`!document.getElementById('unlock-form').hidden &&
+        document.getElementById('disconnect').hidden && document.getElementById('approvals').hidden`);
+    try {
+      const source = await open();
+      const passive = await open();
+      for (const disconnectFrom of [passive, source]) {
+        // When: only the source tab signs in and the room broadcasts its unlock.
+        await source(`document.getElementById('unlock-email').value='copy@example.invalid';
+          document.getElementById('unlock-password').value='copy-synthetic-master';
+          document.getElementById('unlock-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));`);
+        await waitFor(
+          "both copies connected",
+          async () => (await connected(source)) && (await connected(passive)),
+          5000,
+        );
+        relay.state = "active";
+        relay.broadcastState();
+        await waitFor(
+          "both bound copies connected",
+          async () => (await connected(source)) && (await connected(passive)),
+          5000,
+        );
+
+        // Then: shared status never derives keys, authenticates or announces an
+        // unlock in the passive tab; its message explicitly states local custody.
+        expect(await passive("window.__custody")).toEqual({
+          vaultRequests: 0,
+          workers: 0,
+          unlockReports: 0,
+        });
+        expect(
+          await passive(
+            "document.getElementById('unlock-status').textContent.includes('This page holds no vault keys.')",
+          ),
+        ).toBe(true);
+        expect(
+          await source(
+            "window.__custody.vaultRequests>=3 && window.__custody.workers>0 && window.__custody.unlockReports>0",
+          ),
+        ).toBe(true);
+
+        // And: backgrounding the passive tab withdraws only its own authority.
+        const messagesBeforeHide = relay.messages.length;
+        await passive(
+          "window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));",
+        );
+        await waitFor(
+          "passive lock handled",
+          async () =>
+            relay.messages
+              .slice(messagesBeforeHide)
+              .some((message) => JSON.parse(message).type === "lock") &&
+            (await connected(source)) &&
+            (await connected(passive)),
+          5000,
+        );
+        expect(relay.state).toBe("active");
+
+        // When: either tab disconnects while an old active snapshot is still in flight.
+        relay.deferDisconnect = true;
+        expect(
+          await disconnectFrom(
+            "document.getElementById('disconnect').click();!document.getElementById('unlock-form').hidden && document.getElementById('disconnect').hidden",
+          ),
+        ).toBe(true);
+        relay.broadcastState();
+        await Bun.sleep(100);
+        expect(await login(disconnectFrom)).toBe(true);
+        relay.completeDisconnect();
+        relay.deferDisconnect = false;
+
+        // Then: the revision reset returns both tabs to login, without unlock echoes.
+        await waitFor(
+          "both copies reset",
+          async () => (await login(source)) && (await login(passive)),
+          5000,
+        );
+        expect(await passive("window.__custody")).toEqual({
+          vaultRequests: 0,
+          workers: 0,
+          unlockReports: 0,
+        });
+      }
+      for (const evaluate of [source, passive]) {
+        expect(
+          await evaluate(
+            "({errors:window.__pageErrors,rejections:window.__unhandledRejections,violations:window.__cspViolations})",
+          ),
+        ).toEqual({ errors: [], rejections: [], violations: [] });
+      }
+    } finally {
+      relay.deferDisconnect = false;
+      relay.tokenReply = null;
+      relay.state = "opened";
+      for (const targetId of targets) await active.call("Target.closeTarget", { targetId });
+    }
+  },
+  30_000,
+);
+
+test.skipIf(!CHROMIUM)(
+  "phone confirmation survives pagehide, foreground and a real reload without retaining vault access",
+  async () => {
+    // Given: the real phone-width page unlocks a synthetic vault and shows one expiring code.
+    const active = await ensureBrowser();
+    const origin = `http://127.0.0.1:${server!.port}`;
+    relay.state = "opened";
+    relay.account = null;
+    relay.challenge = null;
+    relay.tokenReply = await tokenResponseFor("mobile-synthetic-master", "mobile@example.invalid");
+    const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
+    const evaluate = async (expression: string) =>
+      (
+        await active.call(
+          "Runtime.evaluate",
+          { expression, returnByValue: true, awaitPromise: true },
+          sessionId,
+        )
+      ).result.value;
+    const visible = (id: string) =>
+      evaluate(`!!document.getElementById('${id}')?.getClientRects().length`);
+    try {
+      await active.call("Page.enable", {}, sessionId);
+      await active.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        { source: COLLECTORS_SOURCE },
+        sessionId,
+      );
+      await active.call(
+        "Emulation.setDeviceMetricsOverride",
+        { width: 390, height: 844, deviceScaleFactor: 1, mobile: true },
+        sessionId,
+      );
+      await active.call("Browser.grantPermissions", {
+        origin,
+        permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+      });
+      await active.call("Page.navigate", { url: origin + PAGE_PATH }, sessionId);
+      await waitFor(
+        "mobile page connected",
+        async () =>
+          await evaluate("document.getElementById('connection').textContent==='Connected'"),
+        5000,
+      );
+      await evaluate(
+        "document.getElementById('unlock-email').value='mobile@example.invalid';document.getElementById('unlock-password').value='mobile-synthetic-master';document.getElementById('unlock-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));",
+      );
+      await waitFor("mobile confirmation", async () => await visible("challenge"), 5000);
+      const originalId = relay.challenge!.id;
+      const originalExpiry = relay.challenge!.expiresAt;
+      const binds = relay.messages.filter((text) => JSON.parse(text).type === "bind").length;
+      expect(
+        await evaluate("document.getElementById('challenge-code').textContent==='123-456'"),
+      ).toBe(true);
+      expect(
+        await evaluate(
+          "document.getElementById('copy-confirmation-code').getBoundingClientRect().bottom<=innerHeight",
+        ),
+      ).toBe(true);
+      expect(await evaluate("!document.getElementById('handoff-panel').open")).toBe(true);
+
+      // When: the owner explicitly copies the code, backgrounds the page and returns.
+      await active.call("Page.bringToFront", {}, sessionId);
+      await active.call(
+        "Runtime.evaluate",
+        {
+          expression: "document.getElementById('copy-confirmation-code').click()",
+          userGesture: true,
+        },
+        sessionId,
+      );
+      await waitFor(
+        "confirmation copied",
+        async () =>
+          await evaluate(
+            "document.getElementById('confirmation-status').textContent.includes('copied')",
+          ),
+        5000,
+      );
+      expect(await evaluate("navigator.clipboard.readText().then(value=>value==='123456')")).toBe(
+        true,
+      );
+      await evaluate("window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));");
+      await waitFor(
+        "pagehide locks the vault",
+        async () => relay.state === "opened" && (await visible("unlock-form")),
+        5000,
+      );
+      await evaluate(
+        "window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));document.dispatchEvent(new Event('visibilitychange'));",
+      );
+      expect(await visible("challenge")).toBe(true);
+      expect(await visible("approvals")).toBe(false);
+      expect(relay.challenge!.id === originalId).toBe(true);
+      expect(relay.challenge!.expiresAt).toBe(originalExpiry);
+
+      // And: the server loses its volatile display copy before the browser actually reloads.
+      relay.challenge!.code = null;
+      const vaultRequestsBefore = relay.requests.filter((request) =>
+        request.path.startsWith("/vault/"),
+      ).length;
+      await active.call("Page.reload", { ignoreCache: true }, sessionId);
+      await waitFor(
+        "same code restored after reload",
+        async () =>
+          (await visible("challenge")) &&
+          (await evaluate("document.getElementById('challenge-code').textContent==='123-456'")),
+        5000,
+      );
+
+      // Then: only the tab's matching expiring code is restored; vault access stays locked.
+      expect(await visible("unlock-form")).toBe(true);
+      expect(await visible("approvals")).toBe(false);
+      expect(await visible("disconnect")).toBe(false);
+      expect(await evaluate("document.getElementById('unlock-password').value===''")).toBe(true);
+      expect(
+        await evaluate(
+          "Object.values(sessionStorage).every(value=>!value.includes('mobile-synthetic-master')&&!value.includes('mobile@example.invalid'))",
+        ),
+      ).toBe(true);
+      expect(relay.requests.filter((request) => request.path.startsWith("/vault/")).length).toBe(
+        vaultRequestsBefore,
+      );
+      expect(relay.messages.filter((text) => JSON.parse(text).type === "bind").length).toBe(binds);
+      expect(relay.challenge!.expiresAt).toBe(originalExpiry);
+      expect(await evaluate("document.documentElement.scrollWidth<=innerWidth")).toBe(true);
+      expect(
+        await evaluate(
+          "window.__cspViolations.length+window.__pageErrors.length+window.__unhandledRejections.length",
+        ),
+      ).toBe(0);
+
+      // And: confirmation of a locked source remains paired but suspended and removes the code.
+      relay.state = "suspended";
+      relay.challenge = null;
+      relay.broadcastState();
+      await waitFor("confirmation consumed", async () => !(await visible("challenge")), 5000);
+      expect(await visible("unlock-form")).toBe(true);
+    } finally {
+      await active.call("Target.closeTarget", { targetId });
+      relay.tokenReply = null;
+      relay.state = "opened";
+      relay.challenge = null;
+    }
+  },
+  25_000,
+);

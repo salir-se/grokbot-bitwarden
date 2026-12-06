@@ -26,6 +26,7 @@ import {
 } from "./enc-string.ts";
 import { BitwardenCryptoError } from "./errors.ts";
 import { stretchMasterKey } from "./kdf.ts";
+import type { BitwardenUriRule } from "./uri-match.ts";
 import { wipeBytes } from "./wipe.ts";
 
 /** The unlocked vault keys; the caller owns and wipes them. */
@@ -43,6 +44,7 @@ export interface BitwardenCipherFields {
   readonly totp: string | null;
   readonly notes: string | null;
   readonly uris: readonly string[];
+  readonly uriRules: readonly BitwardenUriRule[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -158,12 +160,25 @@ export async function decryptCipherFields(
 
   const login = isRecord(cipher.login) ? cipher.login : {};
   const uris: string[] = [];
+  const uriRules: BitwardenUriRule[] = [];
   if (Array.isArray(login.uris)) {
     for (const entry of login.uris) {
       if (isRecord(entry)) {
         const uri = await decryptField(entry.uri, userKey);
         if (uri !== null) {
+          const match = entry.match ?? null;
+          if (
+            match !== null &&
+            match !== 0 &&
+            match !== 1 &&
+            match !== 2 &&
+            match !== 3 &&
+            match !== 4 &&
+            match !== 5
+          )
+            throw new BitwardenCryptoError("CIPHER_UNSUPPORTED");
           uris.push(uri);
+          uriRules.push({ uri, match });
         }
       }
     }
@@ -176,5 +191,6 @@ export async function decryptCipherFields(
     totp: await decryptField(login.totp, userKey),
     notes: await decryptField(cipher.notes, userKey),
     uris,
+    uriRules,
   };
 }

@@ -1,0 +1,54 @@
+{
+  "media_path": "",
+  "media_sha256": "",
+  "reviewer": "",
+  "frame_scan": {
+    "method": "",
+    "decoded_frames": 0,
+    "analyzed_frames": 0,
+    "flags_reviewed": false
+  },
+  "boundary_scene_ids": [],
+  "full_playback": {
+    "completed": false,
+    "speed": 1,
+    "evidence": ""
+  },
+  "audio": {
+    "has_speech": true,
+    "independent_review": false,
+    "voice_id": "",
+    "timing_voice_id": "",
+    "timeline_sha256": "",
+    "caption_sha256": "",
+    "evidence": ""
+  },
+  "revision": {
+    "number": 1,
+    "changed_scene_ids": [],
+    "rechecked_scene_ids": []
+  },
+  "handoff": {
+    "status": "reviewed",
+    "path_verified": false,
+    "publication_authorized": false
+  },
+  "findings": [],
+  "music_review": {
+    "mode": null,
+    "media_sha256": "",
+    "track_sha256": null,
+    "full_mix_reviewed": false,
+    "no_music_confirmed": null,
+    "rights_verified": null,
+    "series_fit_verified": null,
+    "fades_smooth": null,
+    "loops_unobtrusive": null,
+    "no_distracting_vocals": null,
+    "speech_dominant": null,
+    "ducking_verified": null,
+    "voice_id": null,
+    "timeline_sha256": null,
+    "evidence": ""
+  }
+}

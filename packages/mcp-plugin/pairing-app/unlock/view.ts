@@ -23,8 +23,8 @@ export interface UnlockFormView {
   /** Whether the one-time code row is visible, and what it asks for. */
   readonly showCode: boolean;
   readonly codeLabel: CodeLabel | null;
-  /** Whether the Lock Bitwarden button is visible. */
-  readonly showLock: boolean;
+  /** Whether the Disconnect button is visible. */
+  readonly showDisconnect: boolean;
   /** The controller's fixed message for the status line, or null. */
   readonly message: string | null;
 }
@@ -38,11 +38,23 @@ export function unlockFormView(roomState: RoomState, status: UnlockStatus): Unlo
       busy: false,
       showCode: false,
       codeLabel: null,
-      showLock: false,
+      showDisconnect: false,
       message: null,
     };
   }
-  // The vault is unlocked in this browser: only the Lock button remains.
+  // Local key custody supplies the masked account status immediately.
+  if (status.phase === "unlocked") {
+    return {
+      showSection: true,
+      showForm: false,
+      busy: false,
+      showCode: false,
+      codeLabel: null,
+      showDisconnect: true,
+      message: status.message,
+    };
+  }
+  // Connection status belongs to the room; custody still belongs to the source page.
   if (roomState === "unlocked" || roomState === "awaiting_confirmation" || roomState === "active") {
     return {
       showSection: true,
@@ -50,8 +62,9 @@ export function unlockFormView(roomState: RoomState, status: UnlockStatus): Unlo
       busy: false,
       showCode: false,
       codeLabel: null,
-      showLock: true,
-      message: status.message,
+      showDisconnect: true,
+      message:
+        "Bitwarden is connected through another open access page. This page holds no vault keys.",
     };
   }
   // opened and suspended show the form again; suspended explains that unlocking
@@ -68,7 +81,7 @@ export function unlockFormView(roomState: RoomState, status: UnlockStatus): Unlo
           : status.secondFactor === "email"
             ? "E-mail code"
             : "Authenticator code",
-      showLock: false,
+      showDisconnect: false,
       message: status.message,
     };
   }
@@ -78,7 +91,7 @@ export function unlockFormView(roomState: RoomState, status: UnlockStatus): Unlo
     busy: status.phase === "signing_in" || status.phase === "unlocking",
     showCode: false,
     codeLabel: null,
-    showLock: false,
+    showDisconnect: false,
     message: status.message,
   };
 }

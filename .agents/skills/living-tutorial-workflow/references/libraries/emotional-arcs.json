@@ -1,0 +1,65 @@
+[
+  {
+    "id": "relief",
+    "initial": "frustration",
+    "target": "relief",
+    "mechanism": "routine removed or reduced",
+    "rule": "Choose only if grounded in a credible audience state and event; no guaranteed response."
+  },
+  {
+    "id": "discovery",
+    "initial": "curiosity",
+    "target": "insight",
+    "mechanism": "sequence of earned revelations",
+    "rule": "Choose only if grounded in a credible audience state and event; no guaranteed response."
+  },
+  {
+    "id": "confidence",
+    "initial": "uncertainty",
+    "target": "agency",
+    "mechanism": "visible control and success",
+    "rule": "Choose only if grounded in a credible audience state and event; no guaranteed response."
+  },
+  {
+    "id": "wonder",
+    "initial": "neutrality",
+    "target": "admiration",
+    "mechanism": "unusual but verified outcome",
+    "rule": "Choose only if grounded in a credible audience state and event; no guaranteed response."
+  },
+  {
+    "id": "playful",
+    "initial": "familiarity",
+    "target": "delight",
+    "mechanism": "relevant playful contrasts",
+    "rule": "Choose only if grounded in a credible audience state and event; no guaranteed response."
+  },
+  {
+    "id": "trust",
+    "initial": "skepticism",
+    "target": "trust",
+    "mechanism": "transparent proof and boundaries",
+    "rule": "Choose only if grounded in a credible audience state and event; no guaranteed response."
+  },
+  {
+    "id": "aspiration",
+    "initial": "constraint",
+    "target": "possibility",
+    "mechanism": "newly feasible task",
+    "rule": "Choose only if grounded in a credible audience state and event; no guaranteed response."
+  },
+  {
+    "id": "quiet_satisfaction",
+    "initial": "neutrality",
+    "target": "satisfaction",
+    "mechanism": "clear, calm completion",
+    "rule": "Choose only if grounded in a credible audience state and event; no guaranteed response."
+  },
+  {
+    "id": "intellectual_catharsis",
+    "initial": "confusion",
+    "target": "clarity and release",
+    "mechanism": "coherent explanation of a real difficult problem",
+    "rule": "Choose only if grounded in a credible audience state and event; no guaranteed response."
+  }
+]

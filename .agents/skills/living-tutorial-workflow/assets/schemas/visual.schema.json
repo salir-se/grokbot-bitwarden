@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "shots": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "attention": {
+            "type": "object",
+            "properties": {
+              "novice": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "expert": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              }
+            },
+            "required": [
+              "novice",
+              "expert"
+            ],
+            "additionalProperties": true
+          },
+          "visual_value": {
+            "type": "string",
+            "minLength": 1
+          },
+          "cue": {
+            "type": "string"
+          },
+          "lead_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "hold_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "accessibility": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "scene_id",
+          "shots",
+          "attention",
+          "visual_value",
+          "cue",
+          "lead_seconds",
+          "hold_seconds",
+          "evidence_ids",
+          "accessibility"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "scenes"
+  ],
+  "additionalProperties": true
+}

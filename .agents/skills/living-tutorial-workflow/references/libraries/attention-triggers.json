@@ -1,0 +1,56 @@
+{
+  "levels": {
+    "1": "ambient",
+    "2": "listening",
+    "3": "glance",
+    "4": "watching",
+    "5": "following"
+  },
+  "cycle": [
+    "cue",
+    "switch",
+    "reveal",
+    "observe",
+    "interpret",
+    "release"
+  ],
+  "triggers": [
+    {
+      "id": "surprise",
+      "example": "The result was the opposite of what we expected."
+    },
+    {
+      "id": "contrast",
+      "example": "The difference is easiest to see side by side."
+    },
+    {
+      "id": "anomaly",
+      "example": "Notice the one status that did not change."
+    },
+    {
+      "id": "prediction",
+      "example": "Which request do you expect to succeed?"
+    },
+    {
+      "id": "experiment",
+      "example": "Watch the two runs as they finish."
+    },
+    {
+      "id": "proof",
+      "example": "The confirmation will tell us whether it actually worked."
+    },
+    {
+      "id": "detail",
+      "example": "The important part is the final field."
+    },
+    {
+      "id": "reveal",
+      "example": "Here is the completed workflow."
+    },
+    {
+      "id": "warning",
+      "example": "This is the setting that matters before you continue."
+    }
+  ],
+  "timing": "Lead and hold are adjustable estimates; sync actual instruction with action; interpret aloud."
+}

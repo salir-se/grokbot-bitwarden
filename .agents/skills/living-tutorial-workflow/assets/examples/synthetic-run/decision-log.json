@@ -1,0 +1,22 @@
+{
+  "decisions": [
+    {
+      "id": "D1",
+      "stage": "07",
+      "choice": "S1",
+      "alternatives": [
+        "S2",
+        "S3"
+      ],
+      "rationale": "Human relevance without fake experiment.",
+      "evidence_ids": [
+        "E1"
+      ],
+      "assumptions": [
+        "fictional case"
+      ],
+      "confidence": "illustrative",
+      "reversible": true
+    }
+  ]
+}

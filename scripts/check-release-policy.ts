@@ -1,5 +1,5 @@
 export const RELEASE_SCHEMA =
-  "https://raw.githubusercontent.com/googleapis/release-please/v17.6.0/schemas/config.json";
+  "https://raw.githubusercontent.com/googleapis/release-please/v17.12.0/schemas/config.json";
 export const CANDIDATE_PATTERN = /^0\.1\.0-rc\.([1-9][0-9]*)$/;
 export type ReleasePolicyResult =
   | { ok: true; candidate: string }
