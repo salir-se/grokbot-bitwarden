@@ -63,7 +63,12 @@ export interface HostedDeliveryHooks {
     allowanceRevision?: number,
   ): Promise<{ id: string; expires_at_ms: number } | null>;
   automateRequest?(connection: string, id: string, allowanceRevision: number): Promise<void>;
-  decideRequest(connection: string, id: string, decision: "approve" | "denied"): Promise<void>;
+  /** "expired" withdraws an undecided owner request whose hosted operation already ended. */
+  decideRequest(
+    connection: string,
+    id: string,
+    decision: "approve" | "denied" | "expired",
+  ): Promise<void>;
 }
 interface Receiver extends HostedReceiverInfo {
   socketId: string;
@@ -276,6 +281,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     }
   }
   readonly #retiredRecords = new WeakSet<RecordState>();
+  readonly #withdrawn = new WeakSet<Operation>();
   readonly #retiring = new Set<string>();
   readonly #enrollmentQueue = new Map<string, Promise<unknown>>();
 
@@ -684,6 +690,22 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         }
       : null;
     const source = this.#sourceSocket(record) ? record.source!.value : null;
+    // An operation that ended without an owner decision (expired, refused, needs_account,
+    // source or receiver loss) must not keep its owner request pending: it would still count
+    // against the room's pending and hourly request limits. The room ignores requests that are
+    // no longer pending, so repeating this after hibernation changes nothing.
+    for (const operation of record.operations)
+      if (
+        terminal(operation.state) &&
+        operation.state !== "denied" &&
+        operation.requestId &&
+        !this.#withdrawn.has(operation)
+      ) {
+        this.#withdrawn.add(operation);
+        void this.hooks
+          .decideRequest(record.connection, operation.requestId, "expired")
+          .catch(() => {});
+      }
     const requests: HostedFillIntent[] = record.operations
       .filter((operation) => !terminal(operation.state) && !operation.creating)
       .map((operation) => ({

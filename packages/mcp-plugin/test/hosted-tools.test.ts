@@ -147,3 +147,36 @@ test("account tool exposes only bounded choices and fill accepts an immutable op
   expect(refused.isError).toBe(true);
   expect(JSON.stringify(refused)).not.toContain("PRIVATE_CANARY");
 });
+
+test("a missing or malformed hub answer tells the agent the same call is safe to repeat", async () => {
+  // Given: a hub that answers a fill poll with nothing usable.
+  const silent: HostedDeliveryPort = {
+    ...port,
+    async fill() {
+      return null as any;
+    },
+  };
+
+  // When: the agent polls its fill with an idempotency key, and an adapter is missing entirely.
+  const poll = await executeHostedTool(
+    "bitwarden_browser_fill",
+    {
+      connection,
+      website: "https://example.com",
+      mode: "password",
+      idempotency_key: crypto.randomUUID(),
+    },
+    silent,
+  );
+  const missing = await executeHostedTool("bitwarden_browser_pair", { connection }, null);
+
+  // Then: the idempotent poll may be repeated, while a deployment without the hub may not.
+  expect(poll.structuredContent).toEqual({
+    ok: false,
+    error: { code: "HOSTED_RESPONSE_REFUSED", isSafeToRetry: true },
+  });
+  expect(missing.structuredContent).toEqual({
+    ok: false,
+    error: { code: "HOSTED_UNAVAILABLE", isSafeToRetry: false },
+  });
+});
