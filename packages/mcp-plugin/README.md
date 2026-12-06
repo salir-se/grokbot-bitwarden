@@ -180,6 +180,26 @@ Notification configuration is `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` and 
 
 Page source liveness is reconciled from current-revision unlocked socket attachments, distinct from passive admitted views. Passive lock/close cannot suspend another source; losing the last source suspends even with other views open. Hibernation retains legitimate live markers, missing/stale markers fail closed, and status is a snapshot rather than a reservation for later requests.
 
+## Developer notification probe
+
+Enable notifications on the admitted, paired access page first. Ask Grok Bot for that connection's current opaque `connection` handle from its pairing result, rather than copying the private access-page URL. To send a real request through the deployed room's Web Push sender:
+
+```bash
+bun scripts/test-notification.ts --connection 'c.<handle>'
+```
+
+The default endpoint is `https://gbb.salir.one/mcp`; `--endpoint http://127.0.0.1:8787/mcp` targets an already running local Worker. Custom endpoints require HTTPS except loopback HTTP. No developer VAPID credentials or admission cookies are needed or accepted by the script.
+
+This creates one clearly labelled **decision-only** request for `https://example.com`, using `bitwarden_request_login`. It never invokes a fill tool or reads vault contents. All subscribed admitted copies of that connection may receive it. Under Ask mode it requests a decision; under an owner-enabled allowance the push is informational. You can Deny the test or leave it to its original three-minute expiry. Normal request quotas apply; use a disposable test connection where possible. No automatic retry is made because a failed response may follow successful request creation.
+
+The JSON result reports request state and `notificationDelivery: "not_verified"`. Success means only that the server accepted the request; disabled subscriptions or a provider failure may prevent a notification. Check the physical device for receipt and tap through separately. The script does not change notification permission, subscriptions, approvals or allowance settings. It cannot notify an arbitrary website or an unpaired page.
+
+Regression coverage runs notification settings through the **public Worker**, including stale-permission/subscription reconciliation, Disable, repeat cleanup and admission/origin/revision refusals. The script's composed HTTP/CLI test uses a real room and a captured push port; it does not contact a live push provider. Stale room mappings self-heal on the next settings reconciliation after the routing fix.
+
+```bash
+bun test packages/mcp-plugin/test/notifications.test.ts packages/mcp-plugin/test/pairing-notifications.test.ts scripts/test/test-notification.test.ts
+```
+
 ## Staging hosted owner/receiver path
 
 ```mermaid

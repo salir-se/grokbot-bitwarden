@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { wireNotificationWorker } from "../pairing-app/notification-worker.ts";
 import { wireNotifications } from "../pairing-app/notifications.ts";
 import { resumeDestination, wireResumePage } from "../pairing-app/resume.ts";
+import mcpWorker from "../src/index.ts";
 
 const token = "abcdefghijklmnopqrstuv";
 const path = `/pair/s.${token}`;
@@ -28,6 +29,8 @@ function clientHarness(
     permission?: NotificationPermission;
     device?: ReturnType<typeof notificationDevice>;
     stalledSetup?: "registration" | "subscription lookup" | "subscription";
+    publicRouting?: boolean;
+    serverEnabled?: boolean;
   } = {},
 ) {
   class Element {
@@ -50,7 +53,7 @@ function clientHarness(
   let stateListener: (state: "active" | "opened" | "suspended" | "revoked") => void = () => {};
   let resetListener = () => {};
   let revision = 0;
-  let enabled = false;
+  let enabled = options.serverEnabled ?? false;
   const device = options.device ?? notificationDevice(options.permission);
   let unsubscribes = 0;
   let registrations = 0;
@@ -169,6 +172,22 @@ function clientHarness(
       return Response.json({ available: true, enabled, publicKey, accountRevision: revision });
     },
   } as unknown as Window;
+  if (options.publicRouting) {
+    const roomFetch = browser.fetch;
+    browser.fetch = (input, init) =>
+      mcpWorker.fetch(new Request(new URL(String(input), browser.location.origin), init), {
+        PAIRING_SESSIONS: {
+          idFromName: () => "access-pages",
+          get: () => ({
+            fetch: async (request) =>
+              roomFetch(request.url, {
+                method: request.method,
+                ...(request.method === "GET" ? {} : { body: await request.text() }),
+              }),
+          }),
+        },
+      });
+  }
   if (options.unsupported) Reflect.deleteProperty(browser, "Notification");
   wireNotifications(
     {
@@ -217,6 +236,51 @@ function clientHarness(
     click: () => elements.get("notification-button")!.listeners.get("click")?.(),
   };
 }
+
+for (const permission of ["denied", "granted"] as const)
+  test(`public notification reconciliation clears stale settings with ${permission} permission`, async () => {
+    // Given: the server remembers notifications but this browser no longer has a usable subscription.
+    const h = clientHarness({ publicRouting: true, serverEnabled: true, permission });
+
+    // When: the bound page reconciles through the public Worker.
+    h.state("active");
+    await settle();
+    await settle();
+
+    // Then: stale room settings are removed and Retry setup is no longer needed.
+    expect(h.requests.map((request) => request.method)).toEqual(["GET", "DELETE"]);
+    expect(h.elements.get("notification-button")!.textContent).toBe("Enable notifications");
+    expect(h.elements.get("notification-status")!.textContent).toBe(
+      permission === "denied"
+        ? "Notifications are blocked in browser settings."
+        : "Enable notifications to hear when a request needs your decision.",
+    );
+    expect(h.prompts()).toBe(0);
+  });
+
+test("Disable finishes browser and room cleanup through the public Worker", async () => {
+  // Given: notifications are enabled for a bound page and its current browser subscription.
+  const h = clientHarness({
+    publicRouting: true,
+    serverEnabled: true,
+    device: notificationDevice("granted", true),
+  });
+  h.state("active");
+  await settle();
+
+  // When: the owner disables notifications through the public Worker.
+  await h.click();
+  await settle();
+
+  // Then: room cleanup completes and the browser subscription is removed without a retry loop.
+  expect(h.requests.map((request) => request.method)).toEqual(["GET", "DELETE"]);
+  expect(h.unsubscribes()).toBe(1);
+  expect(h.device.subscribed).toBe(false);
+  expect(h.elements.get("notification-button")!.textContent).toBe("Enable notifications");
+  expect(h.elements.get("notification-status")!.textContent).toBe(
+    "Notifications are disabled for this browser or installed app.",
+  );
+});
 
 test("notifications require a bound page and an explicit opt-in, sending only subscription fields", async () => {
   // Given: a bound owner page whose browser has not granted notification permission.

@@ -539,6 +539,9 @@ As a Vault Owner, I choose whether this browser should notify me after pairing. 
 
 - AC-43.9 Given I already enabled notifications in this browser profile or installed app, When a later connection completes binding with permission still granted and its existing subscription present, Then it registers that room automatically without prompting or creating another subscription. With opt-out or missing/revoked permission/subscription, it requires explicit Enable. Reset/revocation cannot register stale rooms or restore vault access, but a fresh verified binding may reuse the remembered preference.
 
+- AC-43.10 Given a stale enabled room mapping and missing browser permission or subscription, When the page reconciles through the public Worker, Then its authorized DELETE reaches the room, clears the mapping and renders blocked/disabled feedback without an endless Retry setup loop. Explicit Disable completes cleanup, repeat deletion is safe, and foreign, unadmitted and stale-revision mutations remain refused.
+- AC-43.11 Given an existing paired connection with notification opt-in, When a developer sends a labelled test through the normal MCP decision-request path, Then the real room sender uses its current subscriptions and intent resolver under normal quotas and expiry. Manual mode asks for a decision; an owner-enabled allowance produces informational activity. No test endpoint bypasses admission or consent, no credential is looked up or released, and CLI output distinguishes accepted requests from unverified provider/device delivery.
+
 ## US-44 Qualify real vault-to-browser delivery in disposable Docker browsers [M]
 
 As a maintainer, I can repeat the credential path using a real encrypted vault and the actual extension before enabling it for Grok Bot. The agent browser is trusted; our MCP replies contain no credential values.

@@ -1,5 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 
+import { sendTestNotification } from "../../../scripts/test-notification.ts";
+import mcpWorker from "../src/index.ts";
 import {
   PAIRING_INTERNAL_HEADER,
   PAIRING_ORIGIN,
@@ -144,8 +146,15 @@ async function fixture(
     return { path, socket, connection: attempt.connection };
   };
   const page = await createPage();
+  const publicRequest = (request: Request) =>
+    mcpWorker.fetch(request, {
+      PAIRING_SESSIONS: {
+        idFromName: () => "access-pages",
+        get: () => ({ fetch: (request) => room.handle(request) }),
+      },
+    });
   const request = (method: string, body?: unknown, customHeaders?: Record<string, string>) =>
-    room.handle(
+    publicRequest(
       new Request(PAIRING_ORIGIN + page.path + "/notifications", {
         method,
         headers: customHeaders ?? headers(),
@@ -162,6 +171,7 @@ async function fixture(
     jobs,
     headers,
     request,
+    publicRequest,
     createPage,
     advance: (amount: number) => {
       now += amount;
@@ -230,6 +240,112 @@ test("notification mutations reject malformed, oversized, foreign and stale requ
     accountRevision: 0,
   });
   expect(f.delivered).toHaveLength(0);
+});
+
+test("the developer script reaches the real request and push path in both approval modes", async () => {
+  // Given: an admitted bound page enabled notifications through the public Worker.
+  const pushes: Array<{ intent: string; informational: boolean }> = [];
+  const f = await fixture({
+    send: async (_subscription, intent, _ttl, current, metadata) => {
+      expect(current!()).toBe(true);
+      pushes.push({ intent, informational: metadata?.informational === true });
+      return "accepted";
+    },
+  });
+  await f.subscribe();
+  const fetcher = (url: string, init: RequestInit) => f.publicRequest(new Request(url, init));
+
+  // When: the same script creates a manual test request, then one under an owner-enabled allowance.
+  expect(await sendTestNotification(f.page.connection, undefined, fetcher)).toEqual({
+    requestState: "pending",
+    notificationDelivery: "not_verified",
+  });
+  await f.send({ type: "policy.set", mode: "allow_all_until_disconnect" });
+  expect(await sendTestNotification(f.page.connection, undefined, fetcher)).toEqual({
+    requestState: "auto_approved",
+    notificationDelivery: "not_verified",
+  });
+
+  // Then: real room push intents target this page and only automatic activity is informational.
+  expect(pushes.map((push) => push.informational)).toEqual([false, true]);
+  for (const push of pushes) {
+    const destination = (await (await f.resolve(push.intent)).json()) as {
+      path: string;
+      requestId: string;
+    };
+    expect(destination.path).toBe(f.page.path);
+    expect(destination.requestId).toMatch(/^r\.[A-Za-z0-9_-]{22}$/);
+    expect((await f.resolve(push.intent, false)).status).toBe(403);
+  }
+
+  // And: disabling notifications prevents further push, while a decision-only request can still exist.
+  await f.request("DELETE", { accountRevision: 0 });
+  await sendTestNotification(f.page.connection, undefined, fetcher);
+  expect(pushes).toHaveLength(2);
+});
+
+test("the developer CLI creates a request over HTTP without printing private handles", async () => {
+  // Given: a real local HTTP Worker entrypoint routes to a bound room with notification opt-in.
+  const f = await fixture();
+  await f.subscribe();
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: f.publicRequest });
+  try {
+    // When: the actual CLI sends one request over its loopback development endpoint.
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "scripts/test-notification.ts",
+        "--connection",
+        f.page.connection,
+        "--endpoint",
+        server.url.origin + "/mcp",
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const output = await new Response(child.stdout).text();
+    const error = await new Response(child.stderr).text();
+
+    // Then: a real room notification is dispatched and only bounded acceptance metadata is printed.
+    expect(await child.exited).toBe(0);
+    expect(error).toBe("");
+    expect(JSON.parse(output)).toEqual({
+      requestState: "pending",
+      notificationDelivery: "not_verified",
+    });
+    expect(output.includes(f.page.connection)).toBe(false);
+    expect(output.includes(f.page.path)).toBe(false);
+    expect(f.delivered).toHaveLength(1);
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("public DELETE preserves admission, origin and revision checks before clearing stale settings", async () => {
+  // Given: a bound browser has a notification subscription remembered by the room.
+  const f = await fixture();
+  await f.subscribe();
+
+  // When: strangers, foreign origins and stale account revisions attempt cleanup through the Worker.
+  expect((await f.request("DELETE", { accountRevision: 0 }, {})).status).toBe(403);
+  expect(
+    (
+      await f.request(
+        "DELETE",
+        { accountRevision: 0 },
+        { ...f.headers(), origin: "https://foreign.invalid" },
+      )
+    ).status,
+  ).toBe(403);
+  expect((await f.request("DELETE", { accountRevision: 1 })).status).toBe(409);
+  expect(((await (await f.request("GET")).json()) as { enabled: boolean }).enabled).toBe(true);
+
+  // Then: only the current admitted browser can remove its mapping, and repeated cleanup is safe.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await f.request("DELETE", { accountRevision: 0 });
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { enabled: boolean }).enabled).toBe(false);
+  }
+  expect((await f.request("PATCH")).headers.get("allow")).toBe("GET, POST, DELETE");
 });
 
 test("unconfigured or unbound rooms cannot register notifications", async () => {

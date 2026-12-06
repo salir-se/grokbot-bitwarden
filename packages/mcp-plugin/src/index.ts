@@ -516,7 +516,7 @@ export default {
       }
 
       if (url.pathname === "/pair" || url.pathname.startsWith("/pair/")) {
-        if (request.method !== "GET" && request.method !== "POST") {
+        if (!["GET", "POST", "DELETE"].includes(request.method)) {
           return jsonWithSecurityHeaders(
             {
               ok: false,
@@ -527,7 +527,7 @@ export default {
               },
             },
             405,
-            { allow: "GET, POST" },
+            { allow: "GET, POST, DELETE" },
           );
         }
         return await fetchPairing(request, env);
