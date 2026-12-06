@@ -1031,7 +1031,9 @@ export class PairingRoom {
         exactFields(body, ["action", "connection", "website"]) &&
         parseWebsite(body.website) === body.website
       ) {
-        return privateJson(await this.#hosted.accounts(body.connection, body.website as string));
+        const result = await this.#hosted.accounts(body.connection, body.website as string);
+        await this.#armAlarm();
+        return privateJson(result);
       }
       if (body.action === "fill") {
         const { action, ...command } = body;

@@ -819,6 +819,28 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       record.invitation = null;
       changed = true;
     }
+    // The receiver acknowledges its own key automatically once the code is accepted. One that
+    // has not done so when the code's enrollment window closes never will: release it so the
+    // agent sees confirmation_required (a fresh code) instead of waiting_confirmation forever.
+    const enrollment = record.receiver?.enrollment;
+    if (
+      record.receiver &&
+      !record.receiver.receiver_confirmed &&
+      enrollment &&
+      now >= enrollment.expires_at_ms
+    ) {
+      const socket = this.#receiver(record);
+      this.#send(socket, {
+        channel: HOSTED_CHANNEL,
+        kind: "revoke",
+        accountRevision: record.revision,
+      });
+      socket?.close(1000, "Enrollment expired");
+      record.receiver = null;
+      this.#retireSource(record);
+      record.discoveries = [];
+      changed = true;
+    }
     const discoveries = record.discoveries.filter(
       (candidate) => now < candidate.discovery.expires_at_ms,
     );
@@ -853,6 +875,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       return await this.#serializeEnrollment(connection, async (): Promise<HostedPairResult> => {
         const record = await this.#record(connection);
         if (!record || !this.#valid(record)) return { state: "unavailable" };
+        await this.#sync(record);
         if (record.receiver)
           return {
             state: this.#paired(record) ? "paired" : "waiting_confirmation",
@@ -1017,7 +1040,12 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         return;
       }
       if (command.kind === "receiver.confirm") {
-        if (command.fingerprint !== record.receiver!.fingerprint) return;
+        const enrollment = record.receiver!.enrollment;
+        if (
+          command.fingerprint !== record.receiver!.fingerprint ||
+          (enrollment && this.now() >= enrollment.expires_at_ms)
+        )
+          return;
         record.receiver = { ...record.receiver!, receiver_confirmed: true };
         await this.#save(record);
         if (this.#valid(record) && this.#receiver(record) === socket) this.#contexts(record);
