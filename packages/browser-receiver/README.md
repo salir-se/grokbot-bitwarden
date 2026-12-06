@@ -154,4 +154,6 @@ The [single-code enrollment refinement](../../docs/adr/0043-single-code-enrollme
 
 The hosted receiver uses the owner-approved square Grok Bot artwork for Chrome's extension manager, toolbar and popup. The PNG is covered by the same source-bound artifact receipt as the code; no extra browser permission is needed. The canonical display name is Grok Bot Bitwarden Receiver. Artifact tests verify the logo hash and declarations; real Chrome tests verify popup image loading and creation of a fresh public identity after worker loss.
 
+The popup centers its bounded body and shrinks with Chrome's available content width. Real Chrome layout assertions cover equal heading/card insets and no body overflow at 320 and 440 pixels, including the narrow case that previously overflowed the minimum body width.
+
 Chrome may show an unpaired or disconnected Manifest V3 worker as inactive. Opening the popup wakes its runtime listener. While connected, the existing channel exchanges a ping every 20 seconds, within Chrome's documented WebSocket activity window. Worker termination still clears its in-memory identity and requires fresh pairing; neither an idle label nor a developer-tools attachment proves connection health. See [Chrome's lifecycle documentation](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle/).

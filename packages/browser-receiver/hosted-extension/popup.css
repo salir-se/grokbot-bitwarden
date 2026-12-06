@@ -10,9 +10,9 @@
   box-sizing: border-box;
 }
 body {
-  margin: 0;
-  min-width: 340px;
-  max-width: 440px;
+  margin: 0 auto;
+  width: 380px;
+  max-width: 100%;
 }
 main {
   padding: 24px;

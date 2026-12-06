@@ -101,6 +101,42 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
     }
     expect(ready).toBe(true);
 
+    // Given: Chrome gives the popup a narrow or wide content area.
+    for (const width of [320, 440]) {
+      // When: the popup lays out its heading and connection cards.
+      const geometry = await call(
+        "Runtime.evaluate",
+        {
+          expression: `(() => {
+            document.documentElement.style.width = '${width}px';
+            const root = document.documentElement.getBoundingClientRect();
+            const body = document.body.getBoundingClientRect();
+            return {
+              fits: body.left >= root.left && body.right <= root.right,
+              insets: [...document.querySelectorAll('main > header, .status, .identity')].map(element => {
+                const bounds = element.getBoundingClientRect();
+                return { left: bounds.left - root.left, right: root.right - bounds.right };
+              })
+            };
+          })()`,
+          returnByValue: true,
+        },
+        popupSession.sessionId,
+      );
+
+      // Then: both sides have equal breathing room and no card extends past the page.
+      expect(geometry.result.value.fits).toBe(true);
+      for (const inset of geometry.result.value.insets) {
+        expect(inset.left).toBeGreaterThanOrEqual(24);
+        expect(Math.abs(inset.left - inset.right)).toBeLessThan(1);
+      }
+    }
+    await call(
+      "Runtime.evaluate",
+      { expression: "document.documentElement.style.removeProperty('width')" },
+      popupSession.sessionId,
+    );
+
     // And: the popup exposes the installed build so the agent can compare it with the published receipt.
     const installed = await call(
       "Runtime.evaluate",

@@ -291,3 +291,5 @@ The access page groups device controls in the right column: QR invitation first,
 The fixed English install page may use smaller pinned font derivatives at its existing CSS weights, while retaining original licensed assets and source/output provenance. Access-page typography remains unchanged. Critical landing fonts have a 90 KB total byte budget and must preserve the reviewed desktop/mobile appearance.
 
 The unpacked hosted receiver must be recognizable in Chrome with the approved Grok Bot artwork and canonical Grok Bot Bitwarden Receiver name across extension manager, toolbar and popup. Its branded PNG is included in artifact integrity receipts without adding permissions. Normal unpaired/disconnected worker idling is supported; connected transport uses its existing 20-second heartbeat, and worker loss requires fresh pairing instead of persisting secret keys.
+
+The receiver popup must keep equal left and right insets for its heading and cards, including when Chrome constrains its content area to 320 pixels. Content must wrap within the available width rather than overflow a minimum body width.

@@ -632,6 +632,7 @@ As the owner and agent, we can compare the installed build with the intended sta
 
 - **AC-52.2**: Given the unpacked hosted extension, when Chrome displays its manager, toolbar or popup, then it uses the approved square logo and canonical receiver name; the PNG hash is covered by the artifact receipt, and the popup loads it without additional permissions.
 - **AC-52.3**: Given an idle or restarted worker, when its own popup requests setup data, then it wakes and returns a fresh public identity after worker loss; connected transport keeps its existing 20-second ping rather than keeping disconnected workers permanently active.
+- **AC-52.4**: Given a 320- or 440-pixel popup content area, when the heading and connection cards render, then left and right insets are equal and at least 24 pixels, and the body stays within the page bounds.
 
 ## US-53: Read and navigate the landing page accessibly
 
