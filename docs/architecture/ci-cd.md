@@ -12,7 +12,7 @@ Every workflow name starts with its phase, so the Actions tab lists them in pipe
 | **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; a draft GitHub Release on tags |
 | **Release · 2b Publish npm** | `npm-release.yml` | Push of a stable `vX.Y.Z` tag, manual recovery | Three public npm packages, published with OIDC |
 | **Deploy · Cloudflare Workers** | `deploy.yml` | Manual only | A credential-free dry run, or publication of the exact verified Worker bundles |
-| **Shared · Verify source** | `verify-source.yml` | Called by 2a and 2b | `bun run verify` at the exact release source |
+| **Shared · Verify source** | `verify-source.yml` | Called by 2a and 2b | `bun run verify` at the exact release source, with the same Chrome, Docker Chrome, Vaultwarden and Agent Access fixtures `ci.yml` gives each layer |
 
 ## How a change travels
 

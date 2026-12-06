@@ -86,6 +86,19 @@ test("the npm job publishes the smoke-tested tarball with OIDC and no stored tok
     readFileSync(join(root, ".github/workflows/verify-source.yml"), "utf8"),
   ) as Workflow;
   expect(shared.jobs.verify?.steps?.some((step) => step.run === "bun run verify")).toBe(true);
+  // And: the shared gate provisions every fixture ci.yml gives the layers `bun run verify` runs.
+  const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+  const sharedYaml = readFileSync(join(root, ".github/workflows/verify-source.yml"), "utf8");
+  for (const fixture of [
+    "uses: ./.github/actions/setup-cft",
+    "DOCKER_CHROMIUM_IMAGE",
+    "docker compose -f infra/compose.local.yaml up -d --wait",
+    "E2E_VAULTWARDEN_URL=http://127.0.0.1:8088",
+    "a05b35bcc2cb9c87bc32c2ffaf83a1e8f29ac32590e609621f92e8b94d86e368",
+  ]) {
+    expect(ci).toContain(fixture);
+    expect(sharedYaml).toContain(fixture);
+  }
   expect(JSON.stringify(workflow)).not.toMatch(
     /wrangler deploy|git tag|credential_provider_bitwarden/,
   );
