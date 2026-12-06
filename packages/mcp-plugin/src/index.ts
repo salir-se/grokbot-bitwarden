@@ -1,4 +1,6 @@
 import type { HostedDeliveryPort } from "@salir/gbb-common/browser";
+
+import { fetchAdmin } from "./admin.ts";
 /**
  * @salir/gbb-mcp-plugin
  * Track 2 Public Streamable HTTP MCP Companion hosted on Cloudflare Workers (ADR-013, ADR-028).
@@ -6,7 +8,6 @@ import type { HostedDeliveryPort } from "@salir/gbb-common/browser";
  * serves authenticated owner-scoped metadata projections, and never handles plaintext passwords,
  * TOTP seeds, or BW_SESSION keys.
  */
-
 import { authenticateMcpRequest, buildProtectedResourceMetadata } from "./auth.ts";
 import type { McpPluginEnv } from "./metadata-port.ts";
 import {
@@ -15,6 +16,7 @@ import {
   type LoginRequestView,
   PAIRING_CLIENT_HEADER,
   PAIRING_INTERNAL_HEADER,
+  PAIRING_NAMESPACE_NAME,
   PAIRING_ORIGIN,
   PAIRING_SESSION_STATES,
   type PairingAttemptView,
@@ -154,7 +156,6 @@ export type {
 } from "./tools.ts";
 
 const ALLOWED_MCP_CLIENTS = new Set<string>(["grokbot", "cursor", "local-dev"]);
-const PAIRING_NAMESPACE_NAME = "access-pages";
 
 /** One relay per isolate: its best-effort rate-limit windows live in memory only. */
 const vaultRelay = createVaultRelay();
@@ -514,6 +515,9 @@ export default {
           pairingSession: pairingSessionPort(env),
         });
       }
+
+      if (url.pathname === "/admin" || url.pathname.startsWith("/admin/"))
+        return await fetchAdmin(request, env);
 
       if (url.pathname === "/pair" || url.pathname.startsWith("/pair/")) {
         if (!["GET", "POST", "DELETE"].includes(request.method)) {

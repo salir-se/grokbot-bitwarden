@@ -98,6 +98,8 @@ test("the deployment sends every forwarded path to the Worker before the static 
   // Then: each reaches the Worker first, because the static file handler only serves GET and POST
   for (const path of [
     "/mcp",
+    "/admin",
+    "/admin/notifications/test",
     "/pair/b.example",
     "/pair/s.example/ws",
     "/vault/identity/accounts/prelogin/password",

@@ -673,3 +673,23 @@ describe("mcp:doctor preflight diagnostics", () => {
     expect(parsed.checks).toHaveLength(4);
   });
 });
+
+test("doctor diagnostics redact the dedicated operator admin credential", async () => {
+  // Given: the operator's environment contains its admin token.
+  const token = "synthetic-admin-" + "a".repeat(32);
+
+  // When: an endpoint probe accidentally includes that value in an error.
+  const report = await runMcpDoctor(
+    { endpoint: "https://gbb.salir.one/mcp" },
+    {
+      repoRoot: REPO_ROOT,
+      env: { MCP_ADMIN_TOKEN: token },
+      probeEndpoint: async () => {
+        throw new Error("probe failed: " + token);
+      },
+    },
+  );
+
+  // Then: the printable diagnostic report cannot expose the operator capability.
+  expect(JSON.stringify(report)).not.toContain(token);
+});
