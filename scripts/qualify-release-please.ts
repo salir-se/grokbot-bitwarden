@@ -12,7 +12,7 @@ export async function qualifyReleasePlease(
   const { parser } = require("release-please/build/src/bin/release-please.js");
   const Ajv = require("ajv");
   const addFormats = require("ajv-formats");
-  assert.equal(release.VERSION, "17.6.0");
+  assert.equal(release.VERSION, "17.12.0");
   const config = await Bun.file(resolve(project, ".release-please-config.json")).json();
   const manifest = await Bun.file(resolve(project, ".release-please-manifest.json")).json();
   const packageJson = await Bun.file(resolve(project, "package.json")).text();

@@ -275,3 +275,9 @@ Grok Bot can discover the count of eligible accounts for one website, their temp
 Extension downloads include numeric version and short commit in their filename. The popup displays the installed build; the setup prompt identifies the exact download and tells Grok Bot how to reload an updated unpacked extension. Stable URLs remain compatibility aliases.
 
 On 2026-12-06 the owner reported successful real Docker Hub authentication through Grok Bot using username, password and TOTP. This is owner-reported manual evidence, distinct from automated disposable Vaultwarden/Chrome fixtures and from physical phone push or security-audit evidence.
+
+## Landing accessibility and production assets
+
+The approved landing design keeps small hero labels at a contrast ratio of at least 4.5:1 and gives the wordmark link an accessible name matching its visible Grok Bot / Bitwarden label. A same-origin favicon is explicitly declared and also served at /favicon.ico, including implicit browser requests. The minified client selects production React; development diagnostics must not ship.
+
+Release evidence includes clean-profile desktop and mobile Lighthouse runs against the public landing page, separate from credential-flow and physical-phone qualification. Browser extensions and retained user storage must not contaminate these reports. Scores and throttling conditions are recorded rather than inferred from a desktop viewport or one user's extension-enabled run.

@@ -618,6 +618,12 @@ Extension downloads include numeric version and short commit in their filename. 
 
 On 2026-12-06 the owner reported successful real Docker Hub authentication through Grok Bot using username, password and TOTP. This is owner-reported manual evidence, distinct from automated disposable Vaultwarden/Chrome fixtures and from physical phone push or security-audit evidence.
 
+## Landing accessibility and production assets
+
+The approved landing design keeps small hero labels at a contrast ratio of at least 4.5:1 and gives the wordmark link an accessible name matching its visible Grok Bot / Bitwarden label. A same-origin favicon is explicitly declared and also served at /favicon.ico, including implicit browser requests. The minified client selects production React; development diagnostics must not ship.
+
+Release evidence includes clean-profile desktop and mobile Lighthouse runs against the public landing page, separate from credential-flow and physical-phone qualification. Browser extensions and retained user storage must not contaminate these reports. Scores and throttling conditions are recorded rather than inferred from a desktop viewport or one user's extension-enabled run.
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -1660,6 +1666,16 @@ As Grok Bot, I can ask which eligible accounts exist for one website and request
 As the owner and agent, we can compare the installed build with the intended staging download.
 
 - **AC-52.1**: Given a published build, when downloading and opening the popup, then archive filename, receipt, setup prompt and installed version identify the same numeric version and source commit; stable aliases contain identical bytes and an unpacked update requires explicit reload.
+
+## US-53: Read and navigate the landing page accessibly
+
+As a visitor, I can read the connection labels, address the brand link through speech or assistive technology, and load a small production client without missing browser assets.
+
+- **AC-53.1**: Given desktop and mobile widths, when the small hero labels render, then their foreground/background contrast is at least 4.5:1.
+- **AC-53.2**: Given the visible Grok Bot / Bitwarden wordmark, when Chrome exposes the link to assistive technology, then its accessible name matches that visible text.
+- **AC-53.3**: Given a fresh browser, when it follows the declared icon or requests /favicon.ico, then it receives a complete image rather than a 404 HTML fallback.
+- **AC-53.4**: Given the shipped minified client, when inspected and hydrated, then it uses production React without development diagnostics and retains functional copy controls.
+- **AC-53.5**: Given fresh profiles without extensions or retained page storage, when desktop and mobile Lighthouse audits run, then these four regressions are absent and the actual scores, configuration and source build are retained.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 

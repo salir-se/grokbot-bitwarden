@@ -59,6 +59,7 @@ beforeAll(async () => {
             if (path === "/") return new Response(Bun.file(join(directory, "index.html")));
             if (
               path === "/brand.png" ||
+              path === "/favicon.ico" ||
               path === "/install.js" ||
               /^\/fonts\/[a-z0-9.-]+\.woff2$/.test(path)
             )
@@ -217,6 +218,34 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
         sessionId,
       );
       await ready(sessionId);
+      // Then: speech controls can address the wordmark using exactly its visible text.
+      const { root: document } = await browser!.call("DOM.getDocument", {}, sessionId);
+      const { nodeId } = await browser!.call(
+        "DOM.querySelector",
+        { nodeId: document.nodeId, selector: "a.wordmark" },
+        sessionId,
+      );
+      const { nodes: accessible } = await browser!.call(
+        "Accessibility.getPartialAXTree",
+        { nodeId },
+        sessionId,
+      );
+      expect(accessible.find((node: any) => node.role?.value === "link")?.name?.value).toBe(
+        "Grok Bot / Bitwarden",
+      );
+
+      // And: the small hero labels remain readable against the actual blue surface.
+      const contrast = await evaluate(
+        sessionId,
+        `(()=>{
+        const luminance=color=>color.match(/[\\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+        const background=luminance(getComputedStyle(document.querySelector('.connection-welcome')).backgroundColor);
+        return Array.from(document.querySelectorAll('.hero .eyebrow,.route-end>span:last-child,.route-link>span')).map(node=>{const foreground=luminance(getComputedStyle(node).color);return (Math.max(foreground,background)+.05)/(Math.min(foreground,background)+.05)});
+      })()`,
+      );
+      expect(contrast.length).toBe(4);
+      expect(contrast.every((ratio: number) => ratio >= 4.5)).toBe(true);
+
       if (deployed)
         expect(
           await evaluate(

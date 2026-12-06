@@ -100,7 +100,7 @@ export function InstallPage({
       </a>
       <div className="connection-welcome">
         <nav className="masthead" aria-label="Page navigation">
-          <a className="wordmark" href={SITE_ORIGIN} aria-label="Grok Bot and Bitwarden">
+          <a className="wordmark" href={SITE_ORIGIN} aria-label="Grok Bot / Bitwarden">
             <span className="brand-signature" aria-hidden="true">
               <span className="brand-mark">
                 <GrokMark />

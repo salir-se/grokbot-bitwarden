@@ -65,7 +65,7 @@ jobs:
           import { join } from "node:path";
           const FAILURES = {
             INPUT: "workflow inputs failed validation (candidate, source SHA, repository or dry-run flag)",
-            TOOL: "the installed release-please is missing or is not the pinned 17.6.0",
+            TOOL: "the installed release-please is missing or is not the pinned 17.12.0",
             GITHUB_API: "a GitHub API read failed (main ref or .release-please-manifest.json)",
             STALE_SOURCE: "main moved after this run started; the newer run proposes instead",
             MANIFEST: ".release-please-manifest.json is not {} or a single 0.1.0-rc.N entry",
@@ -96,7 +96,7 @@ jobs:
                 !["true", "false"].includes(dryRun)) fail("INPUT");
             // 2. Confirm the pinned tool.
             const version = await Bun.file(join(directory, "node_modules/release-please/package.json")).json().catch(() => fail("TOOL"));
-            if (version.version !== "17.6.0") fail("TOOL");
+            if (version.version !== "17.12.0") fail("TOOL");
             // 3. main must still point at the source this run qualified.
             const api = (path, accept) => fetch(`https://api.github.com/repos/${repository}/${path}`, {
               headers: { Authorization: `Bearer ${token}`, Accept: accept, "X-GitHub-Api-Version": "2022-11-28" },
@@ -168,7 +168,7 @@ jobs:
           import hashlib, os, pathlib, re, stat, sys
           try:
               root = pathlib.Path(sys.argv[1])
-              expected = {"package.json": "e831f8311bb2ac656eb28e6236d16b1f5ffed1629c9b959e60b965230f3aaa31", "bun.lock": "302c62fd830cfd1908fac84997bf3de8523bef2d23f315c17807bb864f366d60"}
+              expected = {"package.json": "9770687c37464486650e451f138dbb81c249703baea8bb269d9b53dcac7e2a7f", "bun.lock": "bf9f47627099dc6e7a0067a79bdfdabf5ec1932fb348251a626ca37cd85eb96c"}
               match = re.fullmatch(r"0\.1\.0-rc\.([1-9][0-9]*)", os.environ.get("RELEASE_CANDIDATE", ""))
               if not re.fullmatch(r"[0-9a-f]{40}", os.environ.get("SOURCE_SHA", "")) or not match or int(match[1]) > 9007199254740991:
                   raise ValueError()

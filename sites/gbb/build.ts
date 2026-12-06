@@ -1,6 +1,7 @@
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { ACCESS_ICON_192_BASE64 } from "../../packages/mcp-plugin/src/access-icons.ts";
 import { COFFEE_BUTTON_STYLE } from "../../packages/mcp-plugin/src/coffee-button.ts";
 import { PAGE_BRAND_PNG } from "../../packages/mcp-plugin/src/page-brand.ts";
 import {
@@ -165,6 +166,7 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
     minify: true,
     format: "esm",
     define: {
+      "process.env.NODE_ENV": JSON.stringify("production"),
       GBB_BUILD_SHA: JSON.stringify(revision),
       GBB_SITE_STAGING: JSON.stringify(options.staging === true),
     },
@@ -178,6 +180,7 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${PAGE_TITLE}</title>
+  <link rel="icon" href="/favicon.ico" sizes="192x192">
   <meta name="description" content="${description}">
   <link rel="canonical" href="${SITE_ORIGIN}/">
   <meta name="robots" content="index,follow,max-image-preview:large">
@@ -222,6 +225,18 @@ export async function writeSite(
   for (const font of PAGE_FONTS) await writeFile(join(outDir, "fonts", font.file), font.bytes);
   await writeFile(join(outDir, "fonts", "NOTICE.txt"), PAGE_FONT_NOTICE);
   await writeFile(join(outDir, "brand.png"), Buffer.from(PAGE_BRAND_PNG, "base64"));
+  // ICO wraps our existing project PNG so implicit browser requests also receive a real icon.
+  const icon = Buffer.from(ACCESS_ICON_192_BASE64, "base64");
+  const favicon = Buffer.alloc(22 + icon.length);
+  favicon.writeUInt16LE(1, 2);
+  favicon.writeUInt16LE(1, 4);
+  favicon[6] = favicon[7] = 192;
+  favicon.writeUInt16LE(1, 10);
+  favicon.writeUInt16LE(32, 12);
+  favicon.writeUInt32LE(icon.length, 14);
+  favicon.writeUInt32LE(22, 18);
+  icon.copy(favicon, 22);
+  await writeFile(join(outDir, "favicon.ico"), favicon);
   await writeFile(join(outDir, "index.html"), pages.html);
   await writeFile(join(outDir, "404.html"), pages.html);
   await writeFile(join(outDir, "install.js"), pages.script);

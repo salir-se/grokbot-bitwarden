@@ -234,7 +234,7 @@ test("approved connection branding identifies both sides without overstating the
   // When: they read the landing introduction and connection diagram.
   for (const site of [production, staging]) {
     // Then: the supplied mark replaces the placeholder and both devices have readable labels.
-    expect(site.html).toContain('aria-label="Grok Bot and Bitwarden"');
+    expect(site.html).toContain('aria-label="Grok Bot / Bitwarden"');
     expect(site.html).toContain('href="/brand.png"');
     expect(site.html).not.toContain("data:image/png;base64,");
     expect(site.html).toContain('class="connection-route"');
@@ -309,6 +309,36 @@ test("staging publishes versioned receiver files and copies their exact build UR
     expect(await Bun.file(join(directory, "downloads", `${archive}.receipt.json`)).exists()).toBe(
       false,
     );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("landing ships a usable favicon and a production client without development diagnostics", async () => {
+  // Given: the default landing build and a fresh static output directory.
+  const site = await buildSite("e".repeat(40));
+  const directory = await mkdtemp(join(tmpdir(), "gbb-landing-quality-"));
+  try {
+    // When: a browser receives the page and follows its favicon link.
+    await writeSite(site, directory);
+    expect(site.script.includes("Download the React DevTools")).toBe(false);
+    expect(site.html.includes('<link rel="icon" href="/favicon.ico"')).toBe(true);
+    const icon = Buffer.from(await Bun.file(join(directory, "favicon.ico")).arrayBuffer());
+
+    // Then: the icon is a complete ICO containing a PNG, not a missing-page HTML response.
+    expect(icon.readUInt16LE(0)).toBe(0);
+    expect(icon.readUInt16LE(2)).toBe(1);
+    expect(icon.readUInt16LE(4)).toBe(1);
+    expect(icon.readUInt32LE(18)).toBe(22);
+    expect(icon.readUInt32LE(14)).toBe(icon.length - 22);
+    expect(icon.subarray(22, 30).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(icon[6]).toBe(icon.readUInt32BE(38));
+    expect(icon[7]).toBe(icon.readUInt32BE(42));
+
+    // And: minification also selects React's production implementation and keeps its byte budget.
+    expect(site.script).not.toContain("Download the React DevTools");
+    expect(site.script).not.toContain("react_stack_bottom_frame");
+    expect(Buffer.byteLength(site.script)).toBeLessThan(250000);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

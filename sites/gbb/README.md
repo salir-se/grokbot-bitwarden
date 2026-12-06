@@ -90,3 +90,17 @@ The receipt includes `version`, full `source_sha`, `zip_filename`, `receipt_file
 Before filling, the prompt asks `bitwarden_browser_accounts` for the connection and website, chooses only its opaque `account_handle` using safe labels and available-field metadata, and passes that handle to fill. Ambiguous accounts require owner selection rather than a random choice. This metadata list excludes credential values; optional non-secret account labels require owner opt-in. An active owner-granted allowance permits automatic input while the vault remains unlocked; otherwise local Allow fill is required. Automatic-use requests are read-only and notifications are informational. Earlier decision-only allowances must be enabled again once after upgrading.
 
 Focused distribution checks: `bun test sites/gbb/package-receiver.integration.test.ts sites/gbb/smoke.test.tsx packages/browser-receiver/test/hosted-artifact.test.ts`. The receiver's real Chrome popup regression additionally verifies the visible installed build.
+
+### Landing quality checks
+
+The landing bundle explicitly selects production React while APP_ENV continues to select product capabilities independently. Small hero text meets at least 4.5:1 contrast, the wordmark's accessible name matches its visible text, and /favicon.ico wraps the existing project icon as a real PNG-backed ICO. Build smoke tests check the favicon and development-code/byte-budget regressions; real Chrome visual tests check the accessible name, computed contrast and working copy buttons at desktop and mobile widths.
+
+For a clean public-page audit, use Lighthouse 13.5.0 with a newly launched Chrome profile, no extensions and no --port connection to your personal browser. Keep desktop and mobile reports separate; mobile uses Lighthouse's default mobile throttling, while desktop uses --preset=desktop. For example, with Chrome installed:
+
+```bash
+mkdir -p .output/lighthouse
+bunx lighthouse@13.5.0 https://gbb.salir.one/ --preset=desktop --chrome-flags="--headless --disable-extensions" --output=json --output=html --output-path=.output/lighthouse/desktop
+bunx lighthouse@13.5.0 https://gbb.salir.one/ --chrome-flags="--headless --disable-extensions" --output=json --output=html --output-path=.output/lighthouse/mobile
+```
+
+These reports are synthetic public-landing evidence. They do not open an access page, read a vault, establish physical-phone usability or replace the credential security tests. Avoid production changes based on extension-injected JavaScript warnings from a personal-profile audit.

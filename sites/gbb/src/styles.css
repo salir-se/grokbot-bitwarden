@@ -168,7 +168,7 @@ p {
   margin: 0 0 1rem;
 }
 .hero .eyebrow {
-  color: #d2e3ff;
+  color: #fff;
 }
 .hero-copy {
   max-width: 39rem;
@@ -196,7 +196,7 @@ p {
 }
 .route-end > span:last-child {
   font-size: 0.78rem;
-  color: #d4e4ff;
+  color: #fff;
 }
 .route-node {
   display: grid;
@@ -230,7 +230,7 @@ p {
 }
 .route-link > span {
   display: block;
-  color: #d4e4ff;
+  color: #fff;
   font-size: 0.69rem;
   letter-spacing: 0.025em;
 }
