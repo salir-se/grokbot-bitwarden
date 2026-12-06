@@ -77,7 +77,7 @@ This delivery channel does not replace the vault relay's separate trust boundary
 - **Explicit trust**: The agent browser and website can observe inserted values. Installing this profile does not satisfy protected native secrecy requirements.
 - **More owner interaction**: Each fill needs local consent or a current fill allowance; legacy decision allowances cannot skip it. Changed receiver identity requires a fresh code ceremony, never silent enrollment from an already unlocked vault.
 - **Ephemeral availability**: Lock, pagehide, reset, disconnect, transport loss and source suspension fence pending matching/encryption and revoke signing authority. New unlock creates a new generation.
-- **Compatibility limits**: Unsupported frame boundaries, changed forms/elements and expired selections require new discovery rather than a weaker fallback.
+- **Compatibility limits**: Unsupported frame boundaries, changed forms/elements and expired selections require new discovery rather than a weaker fallback. The receiver also requires an explicit POST form on the same origin, untransformed visible ancestors and a focused active tab, and refuses `number` inputs for TOTP; the [receiver limits table](../../packages/browser-receiver/README.md#which-fields-the-hosted-receiver-can-fill) explains each.
 
 ### Neutral Consequences
 
