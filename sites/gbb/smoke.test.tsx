@@ -6,6 +6,7 @@ import { join } from "node:path";
 import manifest from "../../package.json";
 import receiverManifest from "../../packages/browser-receiver/package.json";
 import { PAGE_FONTS } from "../../packages/mcp-plugin/src/page-fonts.ts";
+import LANDING_FONTS from "./assets/fonts.json";
 import { buildSite, writeSite } from "./build.ts";
 import {
   CLI_COMMANDS,
@@ -353,11 +354,20 @@ test("critical fonts are discovered before styles and the displayed logo stays s
     // When: a fresh browser reads the head and the generated asset directory.
     await writeSite(site, directory);
     // Then: each critical font is preloaded with the same cross-origin mode as CSS font requests.
-    for (const font of PAGE_FONTS) {
+    let criticalFontBytes = 0;
+    for (const font of LANDING_FONTS) {
       const preload = `<link rel="preload" href="/fonts/${font.file}" as="font" type="font/woff2" crossorigin>`;
       expect(site.html.includes(preload)).toBe(true);
       expect(site.html.indexOf(preload)).toBeLessThan(site.html.indexOf("<style>"));
+      const bytes = await Bun.file(join(directory, "fonts", font.file)).arrayBuffer();
+      criticalFontBytes += bytes.byteLength;
+      expect(Buffer.from(bytes).subarray(0, 4).toString()).toBe("wOF2");
+      expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")).toBe(font.sha256);
+      const source = PAGE_FONTS.find((source) => source.file === font.source_file)!;
+      expect(source.family).toBe(font.family);
+      expect(source.sha256).toBe(font.source_sha256);
     }
+    expect(criticalFontBytes).toBeLessThan(90000);
     // And: the display variant keeps the full square while the original PNG remains unchanged.
     expect(site.html.includes('href="/brand-256.webp"')).toBe(true);
     const logo = await Bun.file(join(directory, "brand-256.webp")).arrayBuffer();

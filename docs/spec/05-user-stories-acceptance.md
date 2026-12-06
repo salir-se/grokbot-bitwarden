@@ -637,7 +637,7 @@ As a visitor, I can read the connection labels, address the brand link through s
 - **AC-53.1**: Given desktop and mobile widths, when the small hero labels render, then their foreground/background contrast is at least 4.5:1.
 - **AC-53.2**: Given the visible Grok Bot / Bitwarden wordmark, when Chrome exposes the link to assistive technology, then its accessible name matches that visible text.
 - **AC-53.3**: Given a fresh browser, when it follows the declared icon or requests /favicon.ico, then it receives a complete image rather than a 404 HTML fallback.
-- **AC-53.4**: Given the shipped minified client, when inspected and hydrated, then it contains only the small copy enhancement without development diagnostics and retains functional copy controls.
+- **AC-53.4**: Given the shipped minified client, when inspected and loaded, then it contains only the small copy enhancement without development diagnostics and retains functional copy controls.
 - **AC-53.5**: Given fresh profiles without extensions or retained page storage, when desktop and mobile Lighthouse audits run, then these four regressions are absent and the actual scores, configuration and source build are retained.
 
 ## US-54: Load the landing page without avoidable browser work
@@ -645,6 +645,8 @@ As a visitor, I can read the connection labels, address the brand link through s
 - **AC-54.1**: Given a fresh profile and unchanged desktop/mobile Lighthouse settings, when three consecutive audits of each profile run, then every category scores 100 and every report is retained.
 - **AC-54.2**: Given the approved typography/artwork, when the landing loads, then its three fonts are discovered before styles and a small full-square display logo is served while the original PNG/font bytes remain unchanged.
 - **AC-54.3**: Given build-specific setup text, when Copy is pressed, then the entire displayed prompt is copied exactly; clipboard refusal shows fixed feedback and focuses the preview, without shipping React hydration.
+
+- **AC-54.4**: Active landing font files total less than 90 KB; their family, selected weight and input/output hashes are recorded. Original fonts and notices remain available, and desktop/mobile visual checks pass against reviewed baselines.
 
 ## US-55: Keep connection preferences visible and device controls together
 

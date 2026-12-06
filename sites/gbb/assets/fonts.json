@@ -1,0 +1,29 @@
+[
+  {
+    "file": "slab-c0ecd6351c49.woff2",
+    "family": "Roboto Slab",
+    "weight": "550",
+    "sha256": "c0ecd6351c499d2b579031a15648e9a1b368897a4af1a3e4ba1e32235592ec9e",
+    "source_file": "slab-7a19020d95dc.woff2",
+    "source_sha256": "7a19020d95dc4022909597b40723daac13483f3c56c19cc0c6b2ee9d37712ba9",
+    "unicodes": "U+0000-00FF,U+2000-206F,U+20AC"
+  },
+  {
+    "file": "text-d9fbfcd02a1e.woff2",
+    "family": "Roboto Condensed",
+    "weight": "400",
+    "sha256": "d9fbfcd02a1e88a060e62e78cd1f172a58aecf898c3e5a24f929a4e87ddd7e4b",
+    "source_file": "text-40b519e3ef6d.woff2",
+    "source_sha256": "40b519e3ef6dc6fded607112410b26a4ce78e9a434923c2c46b05f3d475741d6",
+    "unicodes": "U+0000-00FF,U+2000-206F,U+20AC"
+  },
+  {
+    "file": "text-bold-033d8db8d09c.woff2",
+    "family": "Roboto Condensed",
+    "weight": "700",
+    "sha256": "033d8db8d09cf1169960f9afce707eacfa2615bbe6aa7d7c9de7c7b308ad4296",
+    "source_file": "text-bold-9d3c9c06b96c.woff2",
+    "source_sha256": "9d3c9c06b96cafbb1f706d456a6a9670ea10e9852c678cf5ddbce8c2d123bc7b",
+    "unicodes": "U+0000-00FF,U+2000-206F,U+20AC"
+  }
+]

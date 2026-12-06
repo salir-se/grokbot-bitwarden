@@ -15,9 +15,14 @@ export const PAGE_FONT_NOTICE = [
   ...data.licenses.map((license) => `${license.source}\n${license.text}`),
 ].join("\n\n");
 
-export function pageFontCss(prefix: string): string {
-  return PAGE_FONTS.map(
-    (font) =>
-      `@font-face { font-family: "${font.family}"; src: url("${prefix}/${font.file}") format("woff2"); font-weight: ${font.weight}; font-style: normal; font-display: swap; }`,
-  ).join("\n");
+export function pageFontCss(
+  prefix: string,
+  fonts: readonly { file: string; family: string; weight: string }[] = PAGE_FONTS,
+): string {
+  return fonts
+    .map(
+      (font) =>
+        `@font-face { font-family: "${font.family}"; src: url("${prefix}/${font.file}") format("woff2"); font-weight: ${font.weight}; font-style: normal; font-display: swap; }`,
+    )
+    .join("\n");
 }

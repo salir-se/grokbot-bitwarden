@@ -10,6 +10,7 @@ import {
   pageFontCss,
 } from "../../packages/mcp-plugin/src/page-fonts.ts";
 import { buildLabel } from "../../packages/mcp-plugin/src/public-build.ts";
+import LANDING_FONTS from "./assets/fonts.json";
 import { packageReceiver } from "./package-receiver.ts";
 import {
   CLI_COMMANDS,
@@ -190,8 +191,8 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   <meta name="twitter:description" content="${description}">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Facts for answer engines">
   <script type="application/ld+json">${jsonForHtml(structuredData(options.staging, setupPrompt))}</script>
-  ${PAGE_FONTS.map((font) => `<link rel="preload" href="/fonts/${font.file}" as="font" type="font/woff2" crossorigin>`).join("\n  ")}
-  <style>${pageFontCss("/fonts")}
+  ${LANDING_FONTS.map((font) => `<link rel="preload" href="/fonts/${font.file}" as="font" type="font/woff2" crossorigin>`).join("\n  ")}
+  <style>${pageFontCss("/fonts", LANDING_FONTS)}
 ${css}
 ${COFFEE_BUTTON_STYLE}</style>
 </head>
@@ -219,7 +220,17 @@ export async function writeSite(
   await mkdir(outDir, { recursive: true });
   await mkdir(join(outDir, "fonts"), { recursive: true });
   for (const font of PAGE_FONTS) await writeFile(join(outDir, "fonts", font.file), font.bytes);
-  await writeFile(join(outDir, "fonts", "NOTICE.txt"), PAGE_FONT_NOTICE);
+  for (const font of LANDING_FONTS)
+    await writeFile(
+      join(outDir, "fonts", font.file),
+      new Uint8Array(await Bun.file(join(rootDir, "assets/fonts", font.file)).arrayBuffer()),
+    );
+  await writeFile(
+    join(outDir, "fonts", "NOTICE.txt"),
+    PAGE_FONT_NOTICE +
+      "\n\nLanding variants (FontTools 4.61.1; heading weight 550):\n" +
+      JSON.stringify(LANDING_FONTS, null, 2),
+  );
   await writeFile(join(outDir, "brand.png"), Buffer.from(PAGE_BRAND_PNG, "base64"));
   await writeFile(
     join(outDir, "brand-256.webp"),
