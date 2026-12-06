@@ -1,0 +1,20 @@
+{
+  "selected_id": "S1",
+  "fallback_id": "S2",
+  "selection_rationale": "The human boundary provides a natural story and clear instructional payoff; no need to claim an experiment was run.",
+  "comparative_scores": [],
+  "rejected": [
+    {
+      "id": "S2",
+      "reason": "Would require actual comparable execution."
+    },
+    {
+      "id": "S3",
+      "reason": "Less human-centered for this example."
+    }
+  ],
+  "assumptions": [
+    "Qualitative selection only."
+  ],
+  "memory_status": "no history supplied"
+}

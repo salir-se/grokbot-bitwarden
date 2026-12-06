@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "central_idea": {
+      "type": "string",
+      "minLength": 1
+    },
+    "central_question": {
+      "type": "string",
+      "minLength": 1
+    },
+    "pattern": {
+      "type": "string",
+      "minLength": 1
+    },
+    "engine": {
+      "type": "string",
+      "minLength": 1
+    },
+    "initial_state": {
+      "type": "string",
+      "minLength": 1
+    },
+    "final_state": {
+      "type": "string",
+      "minLength": 1
+    },
+    "promises": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "beats": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "brand_associations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "share_trigger": {
+      "type": "string",
+      "minLength": 1
+    },
+    "closure": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "central_idea",
+    "central_question",
+    "pattern",
+    "engine",
+    "initial_state",
+    "final_state",
+    "promises",
+    "beats",
+    "brand_associations",
+    "share_trigger",
+    "closure"
+  ],
+  "additionalProperties": true
+}

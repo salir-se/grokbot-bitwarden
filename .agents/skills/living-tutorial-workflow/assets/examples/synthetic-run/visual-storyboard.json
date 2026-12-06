@@ -1,0 +1,76 @@
+{
+  "scenes": [
+    {
+      "scene_id": "SC01",
+      "shots": [
+        "establishing"
+      ],
+      "attention": {
+        "novice": 2,
+        "expert": 2
+      },
+      "visual_value": "Illustrative evening setting and labeled fictional app.",
+      "cue": "",
+      "lead_seconds": 0,
+      "hold_seconds": 2,
+      "evidence_ids": [
+        "E1",
+        "E2"
+      ],
+      "accessibility": "Spoken meaning, accurate captions and written companion planned."
+    },
+    {
+      "scene_id": "SC02",
+      "shots": [
+        "action",
+        "reaction"
+      ],
+      "attention": {
+        "novice": 5,
+        "expert": 2
+      },
+      "visual_value": "Planned screen: notification settings and time range; save state.",
+      "cue": "",
+      "lead_seconds": 0,
+      "hold_seconds": 2,
+      "evidence_ids": [],
+      "accessibility": "Spoken meaning, accurate captions and written companion planned."
+    },
+    {
+      "scene_id": "SC03",
+      "shots": [
+        "comparison",
+        "static_hold"
+      ],
+      "attention": {
+        "novice": 4,
+        "expert": 3
+      },
+      "visual_value": "Labeled expected-state diagram: routine held vs urgent delivered; no footage claimed.",
+      "cue": "Here is the distinction to look for.",
+      "lead_seconds": 3,
+      "hold_seconds": 4,
+      "evidence_ids": [
+        "E1",
+        "E2"
+      ],
+      "accessibility": "Spoken meaning, accurate captions and written companion planned."
+    },
+    {
+      "scene_id": "SC04",
+      "shots": [
+        "static_hold"
+      ],
+      "attention": {
+        "novice": 2,
+        "expert": 2
+      },
+      "visual_value": "Static written practice instruction.",
+      "cue": "",
+      "lead_seconds": 0,
+      "hold_seconds": 2,
+      "evidence_ids": [],
+      "accessibility": "Spoken meaning, accurate captions and written companion planned."
+    }
+  ]
+}

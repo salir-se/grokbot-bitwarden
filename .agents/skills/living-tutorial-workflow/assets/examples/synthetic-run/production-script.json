@@ -1,0 +1,81 @@
+{
+  "language": "en",
+  "title": "Quiet hours without missing urgent messages",
+  "duration_seconds": 70,
+  "timeline": [
+    {
+      "scene_id": "SC01",
+      "start": 0,
+      "end": 16,
+      "narration": "You want a quiet evening, but turning every notification off can feel like the wrong compromise. In this fictional example, quiet hours give routine messages a different rule from urgent ones.",
+      "visual": "Illustrative evening setting and labeled fictional app.",
+      "claim_ids": [
+        "C1",
+        "C2"
+      ],
+      "evidence_ids": [
+        "E1",
+        "E2"
+      ],
+      "technique_ids": [
+        "recognition"
+      ],
+      "cue_at": null,
+      "event_at": null,
+      "hold_seconds": 2
+    },
+    {
+      "scene_id": "SC02",
+      "start": 16,
+      "end": 33,
+      "narration": "In notification settings, set quiet hours from ten at night to seven in the morning, then save. The schedule is an example; choose the hours that fit your own routine.",
+      "visual": "Planned screen: notification settings and time range; save state.",
+      "claim_ids": [],
+      "evidence_ids": [],
+      "technique_ids": [
+        "worked_example"
+      ],
+      "cue_at": null,
+      "event_at": null,
+      "hold_seconds": 2
+    },
+    {
+      "scene_id": "SC03",
+      "start": 33,
+      "end": 53,
+      "narration": "Here is the distinction to look for. A routine message should wait during quiet hours, while a message marked urgent should still arrive. These are the expected states in our example, not a recorded test result.",
+      "visual": "Labeled expected-state diagram: routine held vs urgent delivered; no footage claimed.",
+      "claim_ids": [
+        "C1",
+        "C2"
+      ],
+      "evidence_ids": [
+        "E1",
+        "E2"
+      ],
+      "technique_ids": [
+        "visual_attention_trigger",
+        "contrast"
+      ],
+      "cue_at": 33,
+      "event_at": 36,
+      "hold_seconds": 4
+    },
+    {
+      "scene_id": "SC04",
+      "start": 53,
+      "end": 70,
+      "narration": "The point is not to turn everything off. It is to decide what can wait. Try your own schedule in a safe demo and check both priority classes before relying on it.",
+      "visual": "Static written practice instruction.",
+      "claim_ids": [],
+      "evidence_ids": [],
+      "technique_ids": [
+        "practice_handoff",
+        "quotable_insight"
+      ],
+      "cue_at": null,
+      "event_at": null,
+      "hold_seconds": 2
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "project_revision": "synthetic-v1",
+  "environment": "fictional demo",
+  "tools": [],
+  "restrictions": [
+    "No actual tool execution"
+  ],
+  "search_log": [
+    "Synthetic fixture; no repository inspected."
+  ]
+}

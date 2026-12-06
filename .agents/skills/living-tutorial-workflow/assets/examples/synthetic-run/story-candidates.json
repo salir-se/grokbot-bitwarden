@@ -1,0 +1,52 @@
+{
+  "candidates": [
+    {
+      "id": "S1",
+      "title": "Quiet hours without missing urgent messages",
+      "premise": "A quiet evening with a deliberate urgent exception",
+      "angle": "human boundary",
+      "pattern": "slice_of_life",
+      "emotion": "relief",
+      "central_question": "Can routine notifications wait while urgent ones remain reachable?",
+      "evidence_ids": [
+        "E1",
+        "E2"
+      ],
+      "proof_plan": "Show configured rule and two expected notification states in fictional sandbox.",
+      "risk": "Actual behavior not tested; label demo hypothetical until verified.",
+      "share_trigger": "Useful distinction between quiet time and priority."
+    },
+    {
+      "id": "S2",
+      "title": "Which notification arrives at 11 pm?",
+      "premise": "Compare two priority classes",
+      "angle": "prediction",
+      "pattern": "experiment",
+      "emotion": "curiosity",
+      "central_question": "Which message bypasses quiet hours?",
+      "evidence_ids": [
+        "E1",
+        "E2"
+      ],
+      "proof_plan": "Show configured rule and two expected notification states in fictional sandbox.",
+      "risk": "Actual behavior not tested; label demo hypothetical until verified.",
+      "share_trigger": "Useful distinction between quiet time and priority."
+    },
+    {
+      "id": "S3",
+      "title": "Why mute-all is not the same as quiet hours",
+      "premise": "Explain priority vs availability",
+      "angle": "mental model",
+      "pattern": "quiet_observation",
+      "emotion": "clarity",
+      "central_question": "What is the difference between blocking all notifications and scheduling nonurgent alerts?",
+      "evidence_ids": [
+        "E1",
+        "E2"
+      ],
+      "proof_plan": "Show configured rule and two expected notification states in fictional sandbox.",
+      "risk": "Actual behavior not tested; label demo hypothetical until verified.",
+      "share_trigger": "Useful distinction between quiet time and priority."
+    }
+  ]
+}

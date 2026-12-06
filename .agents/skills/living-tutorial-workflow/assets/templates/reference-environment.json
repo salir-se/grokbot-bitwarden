@@ -1,0 +1,20 @@
+{
+  "environment": "unknown",
+  "project_revision": "unknown",
+  "observed_at": null,
+  "entry_points": [],
+  "account_alias": null,
+  "role": null,
+  "permissions": [],
+  "plan": null,
+  "entitlements": [],
+  "feature_flags": [],
+  "locale": null,
+  "fixture": null,
+  "providers_models": [],
+  "commercial_terms": [],
+  "external_effects": [],
+  "viewer_differences": [],
+  "evidence_ids": [],
+  "limitations": ["Resolve from project evidence; never record credentials."]
+}

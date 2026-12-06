@@ -1,0 +1,93 @@
+{
+  "run_id": "replace-me",
+  "feature": "replace-me",
+  "mode": "video",
+  "status": "in_progress",
+  "revision": 1,
+  "project_revision": "unknown",
+  "stages": [
+    {
+      "id": "01",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "02",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "03",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "04",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "05",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "06",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "07",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "08",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "09",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "10",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "11",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "12",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "13",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "14",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "15",
+      "status": "pending",
+      "artifacts": []
+    },
+    {
+      "id": "16",
+      "status": "pending",
+      "artifacts": []
+    }
+  ],
+  "blockers": [],
+  "assumptions": [],
+  "synthetic": false
+}

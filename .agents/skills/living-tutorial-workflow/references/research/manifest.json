@@ -1,0 +1,218 @@
+[
+  {
+    "source": "Software Tutorial Video Design.pdf",
+    "sha256": "d20036645c55577002def5f984435e76b4fbeed1ee92a6c572392a5c6906cda6",
+    "original_bytes": 2168279,
+    "pages": 37,
+    "markdown": "software-tutorial-video-design/README.md",
+    "page_start_lines": {
+      "1": 5,
+      "2": 19,
+      "3": 33,
+      "4": 47,
+      "5": 66,
+      "6": 83,
+      "7": 103,
+      "8": 115,
+      "9": 157,
+      "10": 173,
+      "11": 193,
+      "12": 221,
+      "13": 238,
+      "14": 257,
+      "15": 282,
+      "16": 301,
+      "17": 314,
+      "18": 332,
+      "19": 349,
+      "20": 361,
+      "21": 375,
+      "22": 391,
+      "23": 407,
+      "24": 419,
+      "25": 432,
+      "26": 453,
+      "27": 478,
+      "28": 503,
+      "29": 536,
+      "30": 584,
+      "31": 626,
+      "32": 669,
+      "33": 711,
+      "34": 752,
+      "35": 791,
+      "36": 819,
+      "37": 846
+    },
+    "figures": [
+      {
+        "page": 4,
+        "file": "images/b2b-reach-benchmarks.webp",
+        "description": "Question-framed tutorials outperform feature releases: B2B video view concentration, developer learning mediums and view benchmarks",
+        "width": 1388,
+        "height": 1701
+      },
+      {
+        "page": 8,
+        "file": "images/multimedia-principles-and-tradeoffs.webp",
+        "description": "Multimedia learning effect sizes and music/playback-speed cognitive trade-offs",
+        "width": 1038,
+        "height": 1701
+      },
+      {
+        "page": 18,
+        "file": "images/engagement-and-runtime.webp",
+        "description": "B2B video engagement by length, post-video problem attempts and interactive demo branching/device engagement",
+        "width": 1015,
+        "height": 1701
+      },
+      {
+        "page": 22,
+        "file": "images/screen-capture-layout.webp",
+        "description": "Screen capture layout: pre-scaled UI, element-framed zoom, cursor cues, presenter and caption safe zone",
+        "width": 1396,
+        "height": 761
+      }
+    ],
+    "markdown_bytes": 93923,
+    "image_bytes": 462744
+  },
+  {
+    "source": "An Evidence-Based Playbook for Software Tutorial Videos.pdf",
+    "sha256": "ee80a432cecb5acedeee8cfea1413f0e57d9eecf908d5f567184580d74837278",
+    "original_bytes": 123022,
+    "pages": 16,
+    "markdown": "evidence-based-playbook/README.md",
+    "page_start_lines": {
+      "1": 5,
+      "2": 27,
+      "3": 57,
+      "4": 84,
+      "5": 123,
+      "6": 164,
+      "7": 192,
+      "8": 226,
+      "9": 270,
+      "10": 311,
+      "11": 346,
+      "12": 382,
+      "13": 415,
+      "14": 447,
+      "15": 471,
+      "16": 493
+    },
+    "figures": [],
+    "markdown_bytes": 38765,
+    "image_bytes": 0
+  },
+  {
+    "source": "Best Video Tutorial Books.pdf",
+    "sha256": "3c975b4855ee0f15955362b39852d49ccb5e13471b841be76a532d7494cabb26",
+    "original_bytes": 627468,
+    "pages": 13,
+    "markdown": "best-video-tutorial-books/README.md",
+    "page_start_lines": {
+      "1": 5,
+      "2": 70,
+      "3": 138,
+      "4": 191,
+      "5": 244,
+      "6": 305,
+      "7": 375,
+      "8": 441,
+      "9": 515,
+      "10": 581,
+      "11": 639,
+      "12": 730,
+      "13": 785
+    },
+    "figures": [
+      {
+        "page": 1,
+        "file": "images/composition-model-part-1.webp",
+        "description": "Composition model: audience and learning objective \u2192 decompose content \u2192 select medium \u2192 construct narrative \u2192 storyboard and plan shots",
+        "width": 1297,
+        "height": 399
+      },
+      {
+        "page": 2,
+        "file": "images/composition-model-part-2.webp",
+        "description": "Composition model continued: record individual scenes \u2192 edit and validate learning experience",
+        "width": 1297,
+        "height": 164
+      },
+      {
+        "page": 3,
+        "file": "images/traditional-vs-outcome-first.webp",
+        "description": "Traditional tutorial versus Great Demo! outcome-first sequence",
+        "width": 1297,
+        "height": 640
+      },
+      {
+        "page": 4,
+        "file": "images/learning-dimensions.webp",
+        "description": "Physical readability, cognitive understanding and affective motivation intersect in effective learning",
+        "width": 1297,
+        "height": 809
+      },
+      {
+        "page": 5,
+        "file": "images/cognitive-load.webp",
+        "description": "High extraneous load versus controlled cognitive load in software UI",
+        "width": 1297,
+        "height": 563
+      },
+      {
+        "page": 5,
+        "file": "images/action-mapping-part-1.webp",
+        "description": "Action mapping: business objective, required behavior, performance barrier, intervention and practice",
+        "width": 1297,
+        "height": 505
+      },
+      {
+        "page": 6,
+        "file": "images/action-mapping-part-2.webp",
+        "description": "Action mapping continued: practice activity and essential information",
+        "width": 1297,
+        "height": 142
+      },
+      {
+        "page": 7,
+        "file": "images/shot-grammar.webp",
+        "description": "Six shot types: establishing, focus, detail, action, reaction and comparison",
+        "width": 1297,
+        "height": 726
+      },
+      {
+        "page": 8,
+        "file": "images/composition-layers-part-1.webp",
+        "description": "Composition layers L1 purpose, L2 narrative, L3 scene composition",
+        "width": 1297,
+        "height": 392
+      },
+      {
+        "page": 9,
+        "file": "images/composition-layers-part-2.webp",
+        "description": "Composition layers L4 shot composition, L5 cognitive optimization, L6 knowledge transfer",
+        "width": 1297,
+        "height": 353
+      },
+      {
+        "page": 11,
+        "file": "images/tutorial-timeline.webp",
+        "description": "120-second Salir example, seven timeline segments with descriptions",
+        "width": 1297,
+        "height": 802
+      },
+      {
+        "page": 13,
+        "file": "images/resulting-architecture.webp",
+        "description": "Architecture from user persona and JTBD to learning effectiveness validation",
+        "width": 1297,
+        "height": 613
+      }
+    ],
+    "markdown_bytes": 33931,
+    "image_bytes": 180724
+  }
+]

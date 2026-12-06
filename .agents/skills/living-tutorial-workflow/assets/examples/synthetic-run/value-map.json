@@ -1,0 +1,16 @@
+{
+  "opportunities": [
+    {
+      "before": "Routine alerts during rest",
+      "after": "Routine alerts held; urgent alerts still allowed",
+      "human_value": "Rest while retaining an urgent path",
+      "emotion": "relief",
+      "evidence_ids": [
+        "E1"
+      ],
+      "caveats": [
+        "No quantified benefit or real user result."
+      ]
+    }
+  ]
+}

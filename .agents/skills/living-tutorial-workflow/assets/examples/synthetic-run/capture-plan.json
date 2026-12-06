@@ -1,0 +1,69 @@
+{
+  "environment": "fictional sandbox, not available",
+  "fixture": "two simulated notification priorities",
+  "preflight": [
+    "Use demo only",
+    "Disable external notification delivery"
+  ],
+  "shots": [
+    {
+      "scene_id": "SC01",
+      "precondition": "Fictional fixture",
+      "action": "Illustrative evening setting and labeled fictional app.",
+      "expected_state": "as described in storyboard",
+      "actual_state": null,
+      "evidence_ids": [
+        "E2"
+      ],
+      "tool": null,
+      "output_path": null,
+      "status": "planned"
+    },
+    {
+      "scene_id": "SC02",
+      "precondition": "Fictional fixture",
+      "action": "Planned screen: notification settings and time range; save state.",
+      "expected_state": "as described in storyboard",
+      "actual_state": null,
+      "evidence_ids": [
+        "E2"
+      ],
+      "tool": null,
+      "output_path": null,
+      "status": "planned"
+    },
+    {
+      "scene_id": "SC03",
+      "precondition": "Fictional fixture",
+      "action": "Labeled expected-state diagram: routine held vs urgent delivered; no footage claimed.",
+      "expected_state": "as described in storyboard",
+      "actual_state": null,
+      "evidence_ids": [
+        "E2"
+      ],
+      "tool": null,
+      "output_path": null,
+      "status": "planned"
+    },
+    {
+      "scene_id": "SC04",
+      "precondition": "Fictional fixture",
+      "action": "Static written practice instruction.",
+      "expected_state": "as described in storyboard",
+      "actual_state": null,
+      "evidence_ids": [
+        "E2"
+      ],
+      "tool": null,
+      "output_path": null,
+      "status": "planned"
+    }
+  ],
+  "redaction": [
+    "No real accounts or recipients"
+  ],
+  "reset_plan": "Reset fictional fixture between takes",
+  "blockers": [
+    "No real project or capture tooling; script-only example."
+  ]
+}

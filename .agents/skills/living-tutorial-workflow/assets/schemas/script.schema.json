@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "language": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "duration_seconds": {
+      "type": "number",
+      "minimum": 0
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end": {
+            "type": "number",
+            "minimum": 0
+          },
+          "narration": {
+            "type": "string",
+            "minLength": 1
+          },
+          "visual": {
+            "type": "string",
+            "minLength": 1
+          },
+          "claim_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "technique_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "cue_at": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "event_at": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "hold_seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "scene_id",
+          "start",
+          "end",
+          "narration",
+          "visual",
+          "claim_ids",
+          "evidence_ids",
+          "technique_ids",
+          "cue_at",
+          "event_at",
+          "hold_seconds"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "language",
+    "title",
+    "duration_seconds",
+    "timeline"
+  ],
+  "additionalProperties": true
+}

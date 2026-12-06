@@ -1,0 +1,134 @@
+{
+  "run_id": "synthetic-001",
+  "feature": "Quiet hours",
+  "mode": "script",
+  "status": "script_ready",
+  "revision": 1,
+  "project_revision": "synthetic-v1",
+  "stages": [
+    {
+      "id": "01",
+      "status": "passed",
+      "artifacts": [
+        "feature-facts.json",
+        "evidence.json",
+        "capabilities.json",
+        "reference-environment.json"
+      ]
+    },
+    {
+      "id": "02",
+      "status": "passed",
+      "artifacts": [
+        "audience-profile.json",
+        "production-profile.json"
+      ]
+    },
+    {
+      "id": "03",
+      "status": "passed",
+      "artifacts": [
+        "value-map.json"
+      ]
+    },
+    {
+      "id": "04",
+      "status": "passed",
+      "artifacts": [
+        "distribution-brief.json"
+      ]
+    },
+    {
+      "id": "05",
+      "status": "passed",
+      "artifacts": [
+        "emotional-design.json"
+      ]
+    },
+    {
+      "id": "06",
+      "status": "passed",
+      "artifacts": [
+        "story-candidates.json"
+      ]
+    },
+    {
+      "id": "07",
+      "status": "passed",
+      "artifacts": [
+        "creative-brief.json"
+      ]
+    },
+    {
+      "id": "08",
+      "status": "passed",
+      "artifacts": [
+        "narrative-contract.json"
+      ]
+    },
+    {
+      "id": "09",
+      "status": "passed",
+      "artifacts": [
+        "scene-graph.json"
+      ]
+    },
+    {
+      "id": "10",
+      "status": "passed",
+      "artifacts": [
+        "technique-plan.json"
+      ]
+    },
+    {
+      "id": "11",
+      "status": "passed",
+      "artifacts": [
+        "audio-script.json"
+      ]
+    },
+    {
+      "id": "12",
+      "status": "passed",
+      "artifacts": [
+        "visual-storyboard.json"
+      ]
+    },
+    {
+      "id": "13",
+      "status": "passed",
+      "artifacts": [
+        "production-script.json",
+        "capture-plan.json",
+        "distribution-package.json",
+        "experience-plan.json"
+      ]
+    },
+    {
+      "id": "14",
+      "status": "passed",
+      "artifacts": [
+        "validation-report.json"
+      ]
+    },
+    {
+      "id": "15",
+      "status": "passed",
+      "artifacts": [
+        "diversity-review.json",
+        "creative-fingerprint.json"
+      ]
+    },
+    {
+      "id": "16",
+      "status": "deferred",
+      "artifacts": []
+    }
+  ],
+  "blockers": [],
+  "assumptions": [
+    "Entirely fictional; not product evidence.",
+    "Stage 16 deferred; no actual publication."
+  ],
+  "synthetic": true
+}
