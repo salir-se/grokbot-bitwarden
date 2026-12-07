@@ -42,7 +42,7 @@ An extension manifest name or Chrome extension ID alone is **never** cryptograph
 ### Recovery Procedure
 1. **Fence immediately:** Keep `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED=false` or revoke the impacted connection (`RB-KILL-01`).
 2. **Quarantine the browser profile:** Terminate the managed Chromium session so any tampered extension worker cannot execute.
-3. **Verify binary & ZIP checksums:** Compare `gbb-controller`, `gbb-authority`, and `gbb-browser-receiver-mv3.zip` against signed release checksums (`CHECKSUMS.sha256`).
+3. **Verify binary & ZIP checksums:** Download the release assets for your architecture (for example `gbb-controller-linux-x64`, `gbb-authority-linux-x64` and `gbb-browser-receiver-mv3.zip`) together with `CHECKSUMS.sha256` into one folder, then run `sha256sum --check --ignore-missing CHECKSUMS.sha256` there. Every file name in the checksum list is a release asset name.
 4. **Re-provision clean artifacts** and require fresh owner pairing before re-enabling.
 
 ---
