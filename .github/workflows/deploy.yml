@@ -13,8 +13,9 @@
 # service binding needs the companion. The site is published to staging only (gbb.salir.one).
 #
 # dry-run and promote never install, build, test or run the repository: the only repository file they
-# check out and run is the reviewed, standard-library-only promotion verifier
-# (scripts/ci/promotion-verifier.py), taken from this workflow's own commit with no stored token.
+# check out and run is the reviewed promotion verifier (scripts/ci/promotion-verifier.ts), taken from
+# this workflow's own commit with no stored token. It imports only node: built-ins and runs on the Bun
+# version pinned in the isolated tool directory, with package auto-install and .env loading off.
 # Never bundles, dependencies or other repository code. Both jobs share their steps through YAML
 # anchors (&promotion_*). Runbooks: docs/runbooks/verified-worker-promotion.md,
 # docs/runbooks/RB-RELAY-01.md
@@ -113,6 +114,7 @@ jobs:
           [tools]
           node = "26.14.0"
           "npm:wrangler" = "4.170.0"
+          bun = "1.4.5"
           TOML
           printf 'MISE_TRUSTED_CONFIG_PATHS=%s\n' "$RUNNER_TEMP/gbb-toolchain" >> "$GITHUB_ENV"
       - &promotion_download
@@ -120,20 +122,29 @@ jobs:
         with:
           name: workers-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/worker-artifact
-      # Only the one reviewed, standard-library-only verifier file is materialized, from this
-      # workflow's own commit; no token is stored and nothing else from the repository runs.
+      # Pinned Node, Wrangler and Bun come only from the workflow-written tool directory.
+      - &promotion_tools
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          working_directory: ${{ runner.temp }}/gbb-toolchain
+          cache: false
+          env: false
+      # Only the one reviewed verifier file is materialized, from this workflow's own commit;
+      # no token is stored and nothing else from the repository runs.
       - &promotion_verifier_checkout
         name: Check out only the reviewed promotion verifier from this workflow's commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: /scripts/ci/promotion-verifier.py
+          sparse-checkout: /scripts/ci/promotion-verifier.ts
           sparse-checkout-cone-mode: false
           # actions/checkout only accepts paths under the workspace, which these jobs leave empty.
           path: gbb-promotion-verifier
       - &promotion_verify
         name: Verify fixed artifact and generate trusted deployment configuration
+        # The tool directory selects the pinned Bun through mise and holds no package.json, bunfig or .env.
+        working-directory: ${{ runner.temp }}/gbb-toolchain
         env:
           ARTIFACT_DIR: ${{ runner.temp }}/worker-artifact
           CONFIG_DIR: ${{ runner.temp }}/gbb-config
@@ -149,14 +160,8 @@ jobs:
           CF_KV_ID: ${{ env.CF_KV_ID }}
           CF_PRESENCE_AUDIENCE: ${{ env.CF_PRESENCE_AUDIENCE }}
           CF_PRESENCE_CONTROLLERS: ${{ env.CF_PRESENCE_CONTROLLERS }}
-        # -I: isolated mode ignores PYTHON* variables, user site-packages and the script directory.
-        run: python3 -I "$GITHUB_WORKSPACE/gbb-promotion-verifier/scripts/ci/promotion-verifier.py"
-      - &promotion_tools
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          working_directory: ${{ runner.temp }}/gbb-toolchain
-          cache: false
-          env: false
+        # --no-install: never fetch packages from npm; --no-env-file: never load a .env file.
+        run: bun --no-install --no-env-file "$GITHUB_WORKSPACE/gbb-promotion-verifier/scripts/ci/promotion-verifier.ts"
       - name: Credentialless no-bundle dry-run
         if: ${{ inputs.dry_run }}
         working-directory: ${{ runner.temp }}/gbb-toolchain
@@ -210,9 +215,9 @@ jobs:
             --header "Accept: application/vnd.github+json" \
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/environments/$TARGET_ENV" \
             > "$RUNNER_TEMP/gbb-config/protection.json"
+      - *promotion_tools
       - *promotion_verifier_checkout
       - *promotion_verify
-      - *promotion_tools
       - name: Publish only verified bundles from protected main
         if: ${{ !inputs.dry_run }}
         working-directory: ${{ runner.temp }}/gbb-toolchain

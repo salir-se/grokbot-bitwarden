@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { promotionVerifier } from "./promotion-verifier.ts";
+import { promotionVerifierCommand } from "./promotion-verifier.ts";
 
 const sourceSha = "a".repeat(40);
 const digest = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -72,6 +72,7 @@ test("fresh promotion setup selects pinned tools from the actual execution direc
       const tools = JSON.parse(out);
       expect(tools.node[0].version).toBe("26.14.0");
       expect(tools["npm:wrangler"][0].version).toBe("4.170.0");
+      expect(tools.bun[0].version).toBe("1.4.5");
       const action = steps.find((step: any) => step.uses?.startsWith("jdx/mise-action@"));
       expect(action.with.mise_toml).toBeUndefined();
       expect(action.with.env).toBe(false);
@@ -283,8 +284,8 @@ for (const mode of [
         f.env.SOURCE_REF = "refs/heads/unreviewed";
       }
 
-      // When: the exact Python code used by the fresh promotion job validates the downloaded files
-      const result = Bun.spawn(["python3", "-c", await promotionVerifier()], {
+      // When: the exact verifier the fresh promotion job runs validates the downloaded files
+      const result = Bun.spawn(promotionVerifierCommand, {
         env: f.env,
         stdout: "pipe",
         stderr: "pipe",
@@ -415,32 +416,43 @@ test("keeps default verification outside protected environments and gives only p
   );
   expect(tokenSteps).toEqual([publish.steps.at(-1)!]);
   const shared = (job: typeof publish) =>
-    job.steps.find((step) => step.run?.includes("promotion-verifier.py"));
+    job.steps.find((step) => step.run?.includes("promotion-verifier.ts"));
   expect(shared(dryRun!)).toBeDefined();
   expect(shared(dryRun!)).toEqual(shared(publish));
   expect(publish.env!.CF_PRESENCE_AUDIENCE).toBe("${{ vars.PRESENCE_AUDIENCE }}");
   expect(publish.env!.CF_PRESENCE_CONTROLLERS).toBe("${{ vars.PRESENCE_CONTROLLERS }}");
 });
 
-test("promotion runs only the reviewed verifier file from the workflow's own commit", async () => {
+test("promotion runs only the reviewed verifier file from the workflow's own commit with pinned Bun", async () => {
   // Given: the dry-run and promote jobs of the actual deploy workflow
   const text = await readFile(
     new URL("../../.github/workflows/deploy.yml", import.meta.url),
     "utf8",
   );
   const workflow = Bun.YAML.parse(text) as any;
-  const verifier = "scripts/ci/promotion-verifier.py";
+  const verifier = "scripts/ci/promotion-verifier.ts";
+  const pinnedBun = /^bun = "([^"]+)"$/m.exec(
+    await readFile(new URL("../../.mise.toml", import.meta.url), "utf8"),
+  )![1];
 
   for (const name of ["dry-run", "promote"]) {
-    const steps: Array<{ uses?: string; with?: Record<string, unknown>; run?: string }> =
-      workflow.jobs[name].steps;
+    const steps: Array<{
+      uses?: string;
+      with?: Record<string, unknown>;
+      run?: string;
+      "working-directory"?: string;
+    }> = workflow.jobs[name].steps;
 
-    // When: the repository checkouts and commands of the job are listed
+    // When: the job's tool setup, repository checkouts and commands are listed
+    const toolsIndex = steps.findIndex((step) => step.uses?.startsWith("jdx/mise-action@"));
     const checkouts = steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
-    const commands = steps.map((step) => step.run ?? "").join("\n");
     const verifyIndex = steps.findIndex((step) => step.run?.includes(verifier));
+    const commands = steps.map((step) => step.run ?? "").join("\n");
 
-    // Then: the only checkout is that one file, at the workflow's own commit, without a stored token
+    // Then: the isolated toolchain pins the repository's exact Bun version next to Node and Wrangler
+    expect(steps[0]!.run).toContain(`bun = "${pinnedBun}"`);
+
+    // And: the only checkout is that one file, at the workflow's own commit, without a stored token
     expect(checkouts).toHaveLength(1);
     expect(checkouts[0]!.uses).toBe("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1");
     expect(checkouts[0]!.with).toEqual({
@@ -451,22 +463,44 @@ test("promotion runs only the reviewed verifier file from the workflow's own com
       path: "gbb-promotion-verifier",
     });
 
-    // And: the checkout comes right before the verifier, which runs isolated from the environment
-    expect(steps.indexOf(checkouts[0]!)).toBe(verifyIndex - 1);
-    expect(steps[verifyIndex]!.run!.trim()).toBe(
-      `python3 -I "$GITHUB_WORKSPACE/gbb-promotion-verifier/${verifier}"`,
-    );
+    // And: tools are installed first, then the file is checked out, verified, and Wrangler runs last
+    expect(toolsIndex).toBeGreaterThan(0);
+    expect(steps.indexOf(checkouts[0]!)).toBe(toolsIndex + 1);
+    expect(verifyIndex).toBe(toolsIndex + 2);
+    expect(steps.at(-1)!.run).toContain("wrangler deploy");
 
-    // And: no other repository code, shared setup, dependency install or task runner is used
+    // And: Bun runs it from the tool directory without auto-installing packages or loading a .env file
+    expect(steps[verifyIndex]!.run!.trim()).toBe(
+      `bun --no-install --no-env-file "$GITHUB_WORKSPACE/gbb-promotion-verifier/${verifier}"`,
+    );
+    expect(steps[verifyIndex]!["working-directory"]).toBe("${{ runner.temp }}/gbb-toolchain");
+
+    // And: no other repository code, shared setup, dependency install or package runner is used
     expect(JSON.stringify(steps)).not.toContain("setup-bun-workspace");
-    expect(commands).not.toMatch(/^\s*(bun|bunx|mise|npm|npx|pnpm|yarn)\s/m);
-    expect(commands.match(/promotion-verifier\.py/g)).toHaveLength(1);
+    expect(commands).not.toMatch(
+      /\bbunx\b|\bbun (install|add|run|x)\b|^\s*(npm|npx|pnpm|yarn|mise)\s/m,
+    );
+    expect(commands.match(/promotion-verifier\.ts/g)).toHaveLength(1);
   }
 
-  // And: the workflow no longer carries a second, inline copy of the verifier
+  // And: the workflow carries no inline verifier and no Python at all
   expect(text).not.toContain("BEGIN_PROMOTION_VERIFIER");
-  expect(text).not.toContain("shell: python");
-  expect(text).not.toContain("def require(");
+  expect(text).not.toMatch(/python/i);
+});
+
+test("the promotion verifier imports only Node built-ins, so Bun never resolves or installs a package", async () => {
+  // Given: the reviewed verifier file the deploy jobs check out on their own
+  const code = await readFile(new URL("../ci/promotion-verifier.ts", import.meta.url), "utf8");
+
+  // When: every static and dynamic import it makes is listed
+  const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(code);
+
+  // Then: each one is a `node:` built-in, never an npm package, repository module or relative path
+  expect(imports.length).toBeGreaterThan(0);
+  for (const { path } of imports) expect(path).toMatch(/^node:[a-z/_]+$/);
+
+  // And: it does not reach for a package any other way
+  expect(code).not.toMatch(/\brequire\(\s*["'`]|\bimport\(/);
 });
 
 for (const scenario of [
@@ -625,7 +659,7 @@ for (const mode of [
           '{"controllerA":{},"controllerA":' + JSON.stringify(root) + "}";
 
       // When: the actual trusted workflow verifier constructs publication configuration
-      const child = Bun.spawn(["python3", "-c", await promotionVerifier()], {
+      const child = Bun.spawn(promotionVerifierCommand, {
         env: f.env,
         stdout: "pipe",
         stderr: "pipe",
@@ -649,3 +683,131 @@ for (const mode of [
       await rm(f.root, { recursive: true, force: true });
     }
   });
+
+const protectionWith = (reviewers: string) =>
+  `{"protection_rules":[{"type":"required_reviewers","prevent_self_review":true,"reviewers":${reviewers}}]}`;
+
+for (const scenario of [
+  {
+    name: "an integer written as 2.0 for the manifest version",
+    accepted: false,
+    manifest: (text: string) => text.replace('"version":2', '"version":2.0'),
+  },
+  {
+    name: "a duplicate manifest key",
+    accepted: false,
+    manifest: (text: string) => text.replace('{"version":2', '{"version":2,"version":2'),
+  },
+  {
+    name: "a manifest with one UTF-8 byte-order mark",
+    accepted: true,
+    manifest: (text: string) => `﻿${text}`,
+  },
+  {
+    name: "a manifest with two UTF-8 byte-order marks",
+    accepted: false,
+    manifest: (text: string) => `﻿﻿${text}`,
+  },
+  { name: "reviewers listed by id", accepted: true, protection: protectionWith('[{"id":1}]') },
+  { name: "an empty reviewer list", accepted: false, protection: protectionWith("[]") },
+  // NaN counts as a non-empty value, exactly as in the earlier Python verifier this file replaces.
+  { name: "a NaN reviewer value", accepted: true, protection: protectionWith("NaN") },
+  {
+    name: "an integer longer than 4300 digits",
+    accepted: false,
+    protection: protectionWith("9".repeat(4301)),
+  },
+  {
+    name: "an audience with a custom port",
+    accepted: true,
+    audience: "https://relay.example.test:8443",
+  },
+  {
+    name: "an audience spelling out the default port",
+    accepted: false,
+    audience: "https://relay.example.test:443",
+  },
+  {
+    name: "a public key without base64 padding",
+    accepted: false,
+    publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+  },
+] as const)
+  test(`promotion ${scenario.accepted ? "accepts" : "refuses"} ${scenario.name}`, async () => {
+    // Given: a valid publication request whose one input is changed as the scenario describes
+    const f = await fixture();
+    try {
+      if ("manifest" in scenario) {
+        const text = scenario.manifest(JSON.stringify(f.manifest));
+        await writeFile(join(f.artifact, "manifest.json"), text);
+        f.env.EXPECTED_MANIFEST_SHA256 = f.env.CALLER_MANIFEST_SHA256 = digest(text);
+      }
+      f.env.DRY_RUN = "false";
+      f.env.CF_ACCOUNT_ID = "1".repeat(32);
+      f.env.CF_D1_ID = "11111111-1111-1111-1111-111111111111";
+      f.env.CF_KV_ID = "2".repeat(32);
+      f.env.CF_PRESENCE_AUDIENCE =
+        "audience" in scenario ? scenario.audience : "https://relay.example.test";
+      f.env.CF_PRESENCE_CONTROLLERS = JSON.stringify({
+        controllerA: {
+          public_key:
+            "publicKey" in scenario
+              ? scenario.publicKey
+              : "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+          cert_sha256: "a".repeat(64),
+          users: ["tenantA:owner"],
+        },
+      });
+      await writeFile(
+        join(f.output, "protection.json"),
+        "protection" in scenario ? scenario.protection : protectionWith('[{"id":1}]'),
+      );
+
+      // When: the actual verifier checks the request
+      const child = Bun.spawn(promotionVerifierCommand, {
+        env: f.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [, stderr, status] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+
+      // Then: it decides exactly as the reviewed rules say, with only the generic refusal message
+      expect(status).toBe(scenario.accepted ? 0 : 1);
+      expect(stderr).toBe(scenario.accepted ? "" : "Promotion validation failed\n");
+    } finally {
+      // And: the temporary artifact is removed
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
+test("promotion appends its one-line result to the job summary when the runner provides one", async () => {
+  // Given: a valid dry-run and a job summary file that already has content
+  const f = await fixture();
+  const summary = join(f.root, "summary.md");
+  await writeFile(summary, "earlier\n");
+  try {
+    // When: the actual verifier accepts the artifact
+    const child = Bun.spawn(promotionVerifierCommand, {
+      env: { ...f.env, GITHUB_STEP_SUMMARY: summary },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, , status] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+
+    // Then: the same line goes to the log and is appended after the existing summary
+    expect(status).toBe(0);
+    expect(stdout).toStartWith(`Verified source ${sourceSha}; manifest `);
+    expect(await readFile(summary, "utf8")).toBe(`earlier\n${stdout}`);
+  } finally {
+    // And: the temporary artifact is removed
+    await rm(f.root, { recursive: true, force: true });
+  }
+});

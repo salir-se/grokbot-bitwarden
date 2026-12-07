@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { buildInstallSiteArtifact, workerManifest } from "../build-worker-artifacts.ts";
-import { promotionVerifier } from "./promotion-verifier.ts";
+import { promotionVerifierCommand } from "./promotion-verifier.ts";
 
 const root = resolve(import.meta.dir, "../..");
 const sourceSha = "c".repeat(40);
@@ -106,8 +106,8 @@ test("the workflow verifier accepts the real site inventory with the manifest th
     const manifest = workerManifest(sourceSha, [...files, site.file], site.assets);
     await writeFile(join(artifact, "manifest.json"), manifest);
 
-    // When: the exact Python verifier from the deployment workflow checks it for staging
-    const child = Bun.spawn(["python3", "-c", await promotionVerifier()], {
+    // When: the exact verifier the deployment workflow runs checks it for staging
+    const child = Bun.spawn(promotionVerifierCommand, {
       stdout: "pipe",
       stderr: "pipe",
       env: {
