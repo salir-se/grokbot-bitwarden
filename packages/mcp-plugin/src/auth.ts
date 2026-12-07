@@ -1,3 +1,5 @@
+import { isPlainRecord } from "@salir/gbb-common";
+
 import type { McpPluginEnv, TrustedNativeContext } from "./metadata-port.ts";
 
 export const MCP_COMPANION_SCOPES = ["companion:status:read", "companion:wait:cancel"] as const;
@@ -78,11 +80,9 @@ interface JwksCacheEntry {
 
 const jwksCache = new Map<string, JwksCacheEntry>();
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+const isPlainObject = isPlainRecord;
 
-function isLoopbackHost(hostname: string): boolean {
+export function isLoopbackHost(hostname: string): boolean {
   return (
     hostname === "127.0.0.1" ||
     hostname === "::1" ||

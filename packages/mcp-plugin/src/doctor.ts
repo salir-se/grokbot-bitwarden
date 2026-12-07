@@ -2,13 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { redactLeakedTokens } from "@salir/gbb-common";
+import { isPlainRecord, redactLeakedTokens } from "@salir/gbb-common";
 
 import {
   type PluginBundleValidationResult,
   validatePluginBundle,
 } from "../../../scripts/check-plugin-bundle.ts";
+import { isLoopbackHost } from "./auth.ts";
 import { configuredPublicOrigin } from "./public-origin.ts";
+import { isForbiddenNativeToolName } from "./tools.ts";
 
 export const SUPPORTED_DOCTOR_PROTOCOL_VERSIONS = new Set<string>([
   "2025-03-26",
@@ -16,16 +18,6 @@ export const SUPPORTED_DOCTOR_PROTOCOL_VERSIONS = new Set<string>([
   "2026-07-28",
 ]);
 
-const FORBIDDEN_NATIVE_TOOL_NAMES = new Set<string>([
-  "RequestBitwardenLogins",
-  "FillCredential",
-  "RequestBitwardenSaveLogin",
-  "SearchBitwardenItems",
-  "RequestBitwardenConnect",
-  "SetBitwardenPreference",
-]);
-
-const LOOPBACK_HOSTS = new Set<string>(["127.0.0.1", "::1", "[::1]", "localhost"]);
 const ALLOWED_LOCAL_BIND_HOSTS = new Set<string>(["127.0.0.1", "::1", "[::1]"]);
 const SENSITIVE_QUERY_KEYS = new Set<string>([
   "token",
@@ -110,9 +102,7 @@ export type ParsedDoctorCli =
   | { readonly ok: true; readonly options: McpDoctorOptions }
   | { readonly ok: false; readonly message: string; readonly exitCode: 0 | 2 };
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+const isPlainObject = isPlainRecord;
 
 function scrubDiagnosticText(
   text: string,
@@ -236,7 +226,7 @@ export function resolveProbeTargets(
     }
   }
 
-  const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  const isLoopback = isLoopbackHost(parsed.hostname.toLowerCase());
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
     return {
       ok: false,
@@ -624,7 +614,7 @@ function validateToolEntry(tool: unknown, index: number, failures: string[]): vo
   const name = typeof tool.name === "string" ? tool.name : `index_${index}`;
   if (typeof tool.name !== "string" || tool.name.length === 0) {
     failures.push(`tools/list[${index}] missing string name.`);
-  } else if (FORBIDDEN_NATIVE_TOOL_NAMES.has(tool.name)) {
+  } else if (isForbiddenNativeToolName(tool.name)) {
     failures.push(`tools/list exposes forbidden Track 1 native tool "${tool.name}".`);
   }
 
