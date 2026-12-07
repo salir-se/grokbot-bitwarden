@@ -140,3 +140,41 @@ test("pull requests that change any checked Markdown run the Docs lane", () => {
   // And: ordinary source changes do not trigger it
   expect(matchesDocs("packages/ap-relay/src/index.ts")).toBe(false);
 });
+
+test("every tracked file that a CI gate reads selects the code lanes", () => {
+  // Given: the path filter and every file the repository tracks
+  const ci = workflows.find(({ file }) => file === "ci.yml")!.parsed;
+  const filterStep = steps(ci.jobs.changes).find((step) => step.id === "filter");
+  const filters = Bun.YAML.parse(filterStep.with.filters) as { docs: string[]; code: string[] };
+  const matches = (patterns: string[], path: string) =>
+    patterns.some((pattern) => new Bun.Glob(pattern).match(path));
+  const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: root })
+    .stdout.toString()
+    .trim()
+    .split("\n");
+  // Files no CI lane reads: agent skill content Bun ignores, review routing, the Dependabot
+  // schedule, local MCP client settings and the license text.
+  const ungated = [
+    ".agents/**",
+    ".github/CODEOWNERS",
+    ".github/dependabot.yml",
+    ".mcp.json",
+    "LICENSE",
+  ];
+
+  // When: a pull request changes one of them alone
+  const skipped = tracked.filter(
+    (path) =>
+      !matches(ungated, path) && !matches(filters.code, path) && !matches(filters.docs, path),
+  );
+
+  // Then: it runs the lanes that check it instead of skipping every lane
+  expect(skipped).toEqual([]);
+  // And: the install site and its Worker in particular run the full test lanes
+  for (const path of [
+    "sites/gbb/src/InstallPage.tsx",
+    "sites/gbb/src/worker.ts",
+    "sites/gbb/build.ts",
+  ])
+    expect(`${path}: ${matches(filters.code, path)}`).toBe(`${path}: true`);
+});
