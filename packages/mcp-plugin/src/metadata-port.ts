@@ -2,6 +2,7 @@ import { redactLeakedTokens } from "@salir/gbb-common";
 
 import type { TokenVerifier } from "./auth.ts";
 import type { ExtensionFillPort } from "./extension-fill.ts";
+import type { PublicOriginEnv } from "./public-origin.ts";
 import type { PushEnv } from "./push.ts";
 
 export interface TrustedNativeContext {
@@ -138,7 +139,7 @@ export interface PairingSessionNamespace {
   get(id: never): { fetch(request: Request): Promise<Response> };
 }
 
-export interface McpPluginEnv extends PushEnv {
+export interface McpPluginEnv extends PushEnv, PublicOriginEnv {
   readonly MCP_ADMIN_TOKEN?: string;
   readonly APP_ENV?: string;
   readonly MCP_OAUTH_ISSUER?: string;

@@ -92,9 +92,18 @@ OAuth application registration is a separate concern: the platform supports seve
    cloudflared tunnel --url http://127.0.0.1:8787
    ```
 
+   Pairing links, QR codes and the page redirect must open through the tunnel, where the browser reaches this Worker, rather than on `127.0.0.1`. Restart the Worker from step 2 with the tunnel's address as its public access-page origin:
+
+   ```bash
+   wrangler dev --config packages/mcp-plugin/wrangler.toml --ip 127.0.0.1 --port 8787 \
+     --var PUBLIC_ORIGIN:https://<generated-tunnel-host>
+   ```
+
+   `PUBLIC_ORIGIN` must be a bare `https://` origin without a path; an invalid value makes every `/pair` route answer `503 PAIRING_UNAVAILABLE` instead of issuing links to a wrong host. Unset, the Worker names the host each request arrived at, always over `https://` except on loopback. A deployed Worker on workers.dev or a custom domain therefore needs no setting; set it only to pin one address. The [companion README](../packages/mcp-plugin/README.md#public-access-page-origin) describes the rules.
+
 5. In Grok Bot desktop, open **Connect apps → Add a custom connector**. Name it `Bitwarden companion dev`, choose **Remote HTTPS**, and enter `https://<generated-tunnel-host>/mcp`. Leave authentication fields unset for this current non-secret demonstration endpoint, then choose **Add plugin**. Follow any team-policy approval required by the platform.
 6. Confirm tool discovery: unauthenticated `tools/list` returns the seven public tools (`bitwarden_pairing_guide`, `bitwarden_pairing_confirm`, `bitwarden_pairing_status`, `bitwarden_request_login`, `bitwarden_request_result`, `bitwarden_connection_status`, `bitwarden_scrub_text`), and `bitwarden_connection_status` still returns caller-supplied guidance, not a live vault status. Then ask the Bot for a **Bitwarden check-in**: it calls `bitwarden_pairing_guide`, which returns a QR image, a link to the secret access page that expires in three minutes if it is not opened, and the opaque `connection` handle. Open the link on a phone or in another browser outside Grok Bot; the page address is a secret and the Bot must not repeat it in chat. On the page, unlock Bitwarden, read the six-digit code to the Bot, which confirms it with `bitwarden_pairing_confirm`. Check Developer mode → View logs if discovery fails.
-7. Remove the development connector and stop the tunnel and Worker when finished. If its URL changes, update or recreate the connector.
+7. Remove the development connector and stop the tunnel and Worker when finished. If its URL changes, update or recreate the connector and restart the Worker with the new `PUBLIC_ORIGIN`.
 
 For a cloud-hosted Bot, a laptop's `127.0.0.1` is not a route to that laptop. The [official tunneling guide](https://docs.grok.com/grok/connectors/custom-mcp-tunneling) explains the public-URL approach. An organization with approved private networking may use its supported network route instead; that is outside this walkthrough. A Grok Bot **Command** connector executes on the Bot's computer, not on the developer's laptop. Interactive cards require remote HTTP according to [Grok Bot's MCP support reference](https://docs.grok.com/grok-bot/mcp).
 

@@ -68,7 +68,7 @@ There are two ways to run Grok Bot × Bitwarden. Both give you the same journey 
 |                            | **Hosted by us**             | **Self-hosted**                                  |
 | -------------------------- | ---------------------------- | ------------------------------------------------ |
 | Who runs the companion     | We do, at `gbb.salir.one`    | You, on your own Cloudflare account              |
-| Status                     | ✅ Available                 | 🚧 Pairing links not configurable yet            |
+| Status                     | ✅ Available                 | ✅ Available                                     |
 | Setup time                 | About two minutes            | About 15 minutes                                 |
 | You need                   | A Grok Bot account           | A Grok Bot account, a Cloudflare account, `mise` |
 | Access page code you trust | Ours, served from our domain | Yours, built from source you reviewed            |
@@ -94,9 +94,6 @@ Then choose **Add plugin** and ask Grok Bot: _"Do a Bitwarden check-in."_
 
 ### Option 2: Self-hosted
 
-> [!WARNING]
-> **Not ready end to end yet.** The companion deploys and its tools answer, but the address of the access page is still fixed to `gbb.salir.one`. A self-hosted companion therefore hands out pairing links and QR codes that open our domain, where its sessions do not exist. Until the address becomes configurable, use option 1 for the full journey.
-
 Run the companion on your own Cloudflare account, so your access page is built from source you control and nothing passes through our servers. It is one Cloudflare Worker with one Durable Object, and the free plan is enough for personal use.
 
 ```bash
@@ -110,11 +107,20 @@ cd packages/mcp-plugin && wrangler deploy
 
 `wrangler deploy` prints your Worker address, for example `https://grokbot-bitwarden-mcp-plugin.<your-subdomain>.workers.dev`. You can also attach your own domain in Cloudflare. In Grok Bot, add a custom connector exactly as in option 1, but set the server URL to **your address followed by `/mcp`**. Then ask for a Bitwarden check-in.
 
-To try it without deploying, run the Worker on your laptop and expose it through a tunnel:
+Pairing links, QR codes and the access page open on your own address. By default the companion uses the address each request arrived at, always over `https://`. To pin one address, for example your own domain when the workers.dev address also stays on, set the optional `PUBLIC_ORIGIN` variable to a bare origin, with no path, query or trailing text:
 
 ```bash
-wrangler dev --config packages/mcp-plugin/wrangler.toml --ip 127.0.0.1 --port 8787
-cloudflared tunnel --url http://127.0.0.1:8787   # add https://<tunnel-host>/mcp in Grok Bot
+wrangler deploy --var PUBLIC_ORIGIN:https://vault.example.com
+```
+
+You can also put it in `packages/mcp-plugin/wrangler.toml` under `[vars]`. An invalid value turns pairing links off rather than pointing them at the wrong host, and `bun run mcp:doctor` names the problem. The hosted deployment needs no setting: it uses `https://gbb.salir.one`, the address its requests arrive at.
+
+To try it without deploying, run the Worker on your laptop and expose it through a tunnel. Start the tunnel first, then pass its address to the Worker so links open through the tunnel:
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:8787   # prints https://<tunnel-host>
+wrangler dev --config packages/mcp-plugin/wrangler.toml --ip 127.0.0.1 --port 8787 \
+  --var PUBLIC_ORIGIN:https://<tunnel-host>      # add https://<tunnel-host>/mcp in Grok Bot
 ```
 
 The [connection guide](docs/grokbot-connection-guide.md) covers health checks, troubleshooting and what each hosted piece does. The website-filling preview needs extra components and secrets, which the [companion README](packages/mcp-plugin/README.md) describes.
@@ -141,16 +147,16 @@ This is an independent project. Automated tests show that it behaves as specifie
 
 The first release candidate, `v0.1.0-rc.1`, is being prepared.
 
-| Capability                                                                       | Status                                              |
-| -------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Check-in, unlock on your own page, six-digit pairing, per-login Approve / Deny   | ✅ Available                                        |
-| Approval modes (every time, 10 min, 1 h, 1 day, until disconnect) and Disconnect | ✅ Available                                        |
-| Filling approved logins into websites through a dedicated Chrome receiver        | 🧪 Preview                                          |
-| Self-hosting the companion on your own Cloudflare account                        | 🚧 Deploys; pairing links still fixed to our domain |
-| Self-hosted Bitwarden / Vaultwarden servers                                      | 🗓️ Planned                                          |
-| Single sign-on accounts, organisation items, passkeys                            | 🗓️ Planned                                          |
-| Persistent access through a local CLI on your own machine                        | 🗓️ Planned                                          |
-| Grok Bot marketplace listing                                                     | 🗓️ Not submitted                                    |
+| Capability                                                                       | Status           |
+| -------------------------------------------------------------------------------- | ---------------- |
+| Check-in, unlock on your own page, six-digit pairing, per-login Approve / Deny   | ✅ Available     |
+| Approval modes (every time, 10 min, 1 h, 1 day, until disconnect) and Disconnect | ✅ Available     |
+| Filling approved logins into websites through a dedicated Chrome receiver        | 🧪 Preview       |
+| Self-hosting the companion on your own Cloudflare account                        | ✅ Available     |
+| Self-hosted Bitwarden / Vaultwarden servers                                      | 🗓️ Planned       |
+| Single sign-on accounts, organisation items, passkeys                            | 🗓️ Planned       |
+| Persistent access through a local CLI on your own machine                        | 🗓️ Planned       |
+| Grok Bot marketplace listing                                                     | 🗓️ Not submitted |
 
 In the available version, approving a login records your decision but does not type anything into a website, so you still sign in yourself. Website filling is in preview: approved logins are encrypted straight to a small Chrome extension, which fills them in. Details, limits and the trust assumptions are in the [product requirements](docs/spec/03-prd.md) and the [hosted delivery decision](docs/adr/0042-staging-hosted-owner-extension-transport.md).
 
