@@ -113,7 +113,7 @@ Pairing links, QR codes and the access page open on your own address. By default
 wrangler deploy --var PUBLIC_ORIGIN:https://vault.example.com
 ```
 
-You can also put it in `packages/mcp-plugin/wrangler.toml` under `[vars]`. An invalid value turns pairing links off rather than pointing them at the wrong host, and `bun run mcp:doctor` names the problem. The hosted deployment needs no setting: it uses `https://gbb.salir.one`, the address its requests arrive at.
+You can also put it in `packages/mcp-plugin/wrangler.toml` under `[vars]`. An invalid value turns pairing links off rather than pointing them at the wrong host, and `PUBLIC_ORIGIN=<value> bun run mcp:doctor` names the problem before you deploy. The hosted deployment needs no setting: it uses `https://gbb.salir.one`, the address its requests arrive at.
 
 To try it without deploying, run the Worker on your laptop and expose it through a tunnel. Start the tunnel first, then pass its address to the Worker so links open through the tunnel:
 
