@@ -48,7 +48,7 @@ The v4 target remains a proposed first-party integration. The functional local p
 Extracted and structured via the `adr-architect` skill:
 - [ADR Index, Technology Radar & Dependency Graph](adr/README.md)
 - `ADR-001` through `ADR-009` (Proposed — explicit ADRs + triggered architecture ADRs for self-hosted `ap-relay`, browser CDP isolation, and `CredentialProvider` abstraction)
-- The [proposed connection-gateway decision](adr/0015-authenticated-relay-connection-gateways.md) was delivered by [merged relay PR #11](https://github.com/salir-se/grokbot-bitwarden/pull/11); its acceptance status remains Proposed.
+- The [connection-gateway decision](adr/0015-authenticated-relay-connection-gateways.md) is Accepted: it was delivered by [merged relay PR #11](https://github.com/salir-se/grokbot-bitwarden/pull/11).
 - [ADR-016 — Extension-backed approved-item target](adr/0016-extension-backed-approved-item-autofill.md) is Proposed: user-requested direction, unapproved production activation. On acceptance it supersedes only affected clauses in immutable Accepted ADRs.
 - `ADR-010` through `ADR-014` (Accepted — Bun + TypeScript monorepo via `mise`, local-first single-laptop execution, GitHub Actions CI/CD + `lefthook`, Cloudflare-first production infrastructure, and two-stage metadata discovery vs. permission-gated secret release)
 
@@ -76,6 +76,43 @@ Generated via the `well-architected` skill across all 6 cloud-agnostic pillars (
 - [03 — Cost Optimization & Sustainability Review](well-architected/03-cost-and-sustainability.md) (`WA-COST-01..06`, `WA-SUS-01..05`)
 
 Historical brainstorming, audits and Well-Architected reports preserve evidence from their original scope. Read them with the current [extension profile](spec/13-extension-autofill-profile.md); prior F1/CDP findings and passing foundation checks do not certify the new receiver, fresh human approval or production capability.
+
+## 6. Guides & Operator Runbooks
+
+- [Connecting Grok Bot to This Project](grokbot-connection-guide.md) — how an owner connects Grok Bot to the deployed companion and runs the access-page journey.
+- Runbooks (`docs/runbooks/`):
+  - [Capability & Support Matrix](runbooks/capability-support-matrix.md)
+  - [Operator GA & Deployment Execution Checklists](runbooks/operator-ga-checklists.md)
+  - [Track 2 Companion Deployment & Grok Bot Verification](runbooks/track2-companion-deployment-and-grok-verification.md)
+  - [Verified Worker promotion and migration prerequisites](runbooks/verified-worker-promotion.md)
+  - [Extension Receiver, Key Bootstrap & Emergency-Stop Recovery](runbooks/extension-and-key-bootstrap-recovery.md)
+  - [RB-CANARY-01 — Canary scrubber hit and burned token response](runbooks/RB-CANARY-01.md)
+  - [RB-DESYNC-01 — Noise desync, epoch mismatch and lost submission recovery](runbooks/RB-DESYNC-01.md)
+  - [RB-KILL-01 — Emergency stop, global kill switch and revoke spike response](runbooks/RB-KILL-01.md)
+  - [RB-KMS-01 — KMS key failure, rotation, D1 restore and revocation fencing](runbooks/RB-KMS-01.md)
+  - [RB-RELAY-01 — Relay availability, presence, Tail Worker and retention Cron](runbooks/RB-RELAY-01.md)
+
+## 7. Package & Tooling READMEs
+
+Each workspace package documents its responsibilities, a C4 overview and how it is tested.
+
+| Path | What it is |
+| --- | --- |
+| [`packages/ap-relay`](../packages/ap-relay/README.md) | Cloudflare Worker relay for the Track 1 native provider |
+| [`packages/browser-receiver`](../packages/browser-receiver/README.md) | Restricted MV3 extension receiver: hosted enrollment artifact and protected input |
+| [`packages/common`](../packages/common/README.md) | Shared domain primitives, metadata storage and security controls |
+| [`packages/e2e-tests`](../packages/e2e-tests/README.md) | End-to-end, real-vault, browser-fill and security-canary harness |
+| [`packages/fake-user-client`](../packages/fake-user-client/README.md) | Deterministic fake Bitwarden user client fixtures for tests |
+| [`packages/fill-executor`](../packages/fill-executor/README.md) | Local opaque host controller and Browser Host |
+| [`packages/key-authority`](../packages/key-authority/README.md) | Local development key authority for the sealed receiver profile |
+| [`packages/login-lab`](../packages/login-lab/README.md) | Local sign-in pages and security trap fixtures |
+| [`packages/mcp-plugin`](../packages/mcp-plugin/README.md) | Track 2 MCP companion and access page on Cloudflare Workers |
+| [`plugins/grok-bitwarden`](../plugins/grok-bitwarden/README.md) | Companion plugin bundle |
+| [`packaging/public-cli`](../packaging/public-cli/README.md) | Public command-line package |
+| [`packaging/adr-0022`](../packaging/adr-0022/README.md) | Standalone runtime release qualification and packaging materials |
+| [`schemas`](../schemas/README.md) | Canonical tool-contract JSON Schemas |
+| [`sites/gbb`](../sites/gbb/README.md) | Install site |
+| [`tools/release-please`](../tools/release-please/README.md) | Locked release automation tool |
 
 ## Grok Bot companion integration planning
 
