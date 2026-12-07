@@ -22,6 +22,8 @@ An owner who wants availability without an open page installs the project's loca
 
 Persistent means available while that process is running, online and authorized to access an unlocked vault. Device sleep, process exit, vault lock, lost connectivity or revocation makes it unavailable. Persistent availability does not create permanent credential grants, remove fresh per-release approval or permit storage of a master password in the cloud. Source recovery must establish a current generation; old grants never revive merely because the CLI restarts.
 
+The owner resumed this mode on 2026-12-07 as a decision-only MVP behind the default-off `local_cli_source` flag; [the persistent CLI decision](../adr/0050-persistent-local-cli-access-source.md) records the handoff, approval modes and reconnect window. Handoff uses a one-time 30-second **CLI handoff code** shown on the unlocked page and typed into `grokbot-bitwarden connect`; the page is fenced when the server accepts it. The CLI then offers the page's approval modes in its terminal, sends a heartbeat every 1500 ms, resumes without a new unlock after a drop shorter than one minute, and needs a fresh unlock after a longer one. **Use this page instead** fences the CLI and returns control to the page. None of this is implemented yet.
+
 Only one source mode controls a connection at a time in the initial design. Switching between page and CLI requires an explicit owner action, old-source fencing and fresh source binding. A second tab cannot silently take ownership or extend the first tab's session. Multiple isolated native operation contexts remain a product requirement; they do not imply multiple concurrent source owners.
 
 ## Where the code and secrets live

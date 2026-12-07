@@ -43,6 +43,7 @@ Verify these controls using GitHub Settings or `gh api` before promoting or tagg
 - [x] **Register feature-flag tracking issues:**
   - `credential_provider_bitwarden`: [#24](https://github.com/salir-se/grokbot-bitwarden/issues/24), with the [registration and graduation checklist](../reference/feature-flags/credential-provider-bitwarden.md).
   - `allow_item_name_discovery`: [#26](https://github.com/salir-se/grokbot-bitwarden/issues/26), with the [registration and graduation checklist](../reference/feature-flags/allow-item-name-discovery.md).
+- [ ] **Open the `local_cli_source` tracking issue** before any code reads the flag, then link it from its [registration and graduation checklist](../reference/feature-flags/local-cli-source.md).
 
 ---
 

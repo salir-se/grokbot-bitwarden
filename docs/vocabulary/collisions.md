@@ -16,6 +16,8 @@ Quick lookup for overloaded or easily confused terms across `grokbot-bitwarden`.
 | **BitWarden** | Incorrect capitalization (violates Bitwarden Brand Guidelines) | **Bitwarden** (capital B, lowercase w) | [`11-gap-analysis-and-research.md`](../spec/11-gap-analysis-and-research.md) (G-13) |
 | **skip** | A test asserting a guard, fallback, or refusal | **Refusal/guard test** (never counts as an **Outcome Test**) | [testing-strategy.md](../architecture/testing-strategy.md) |
 | **env** | (1) Runtime location (`local`, `ci`); (2) Target resource profile (`local`, `staging`, `production`) | **`APP_ENV`** vs. **`CONFIG_PROFILE`** | [infra-and-testing.md](./infra-and-testing.md) |
+| **handoff** | (1) 30-second browser invitation that admits another browser to the access page (`handoffCode` in the room); (2) one-time code that moves the source from the page to the local CLI | **Browser invitation** vs. **CLI handoff code** | [product-and-tracks.md](./product-and-tracks.md#primary-access-source-modes) |
+| **lease** | (1) Server-observed source liveness (five seconds after the last accepted heartbeat); (2) proposed source-signed live lease checked by the receiver (BSA-05); (3) receiver live-use leases of ADR-020 | **Source lease** vs. **source-signed live lease** vs. **receiver live lease** | [product-and-tracks.md](./product-and-tracks.md#primary-access-source-modes) |
 
 **CDP control is not credential transport:** the host controller may use private CDP for trusted metadata/extension-worker operations; credential values and password typing stay in the restricted receiver. An opaque host Grant is not a host credential cache. See the [extension profile](../spec/13-extension-autofill-profile.md).
 
