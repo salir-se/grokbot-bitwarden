@@ -159,7 +159,7 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   const sitemap = site.sitemap;
 
   // Then: the page is the canonical install URL and names one clear topic
-  expect(html).toContain("<title>Install Grok Bot Bitwarden in Grok Bot</title>");
+  expect(html).toContain("<title>Connect Grok Bot to Bitwarden</title>");
   expect(html).toContain(`<link rel="canonical" href="${SITE_ORIGIN}/">`);
   expect(html).toContain('name="description"');
   expect(html).toContain('property="og:title"');

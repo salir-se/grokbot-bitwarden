@@ -352,7 +352,7 @@ As a maintainer, I publish three public packages from smoke-tested tarballs: `@s
 
 As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the Track 2 companion to Grok Bot at `https://gbb.salir.one/mcp`. I can also copy `bunx @salir/grokbot-bitwarden-cli`, which installs that package and runs it on my own machine. The page tells me that neither path reads a Bitwarden vault.
 
-- AC-30.1 Given the install page is built, When its HTML is read, Then the canonical URL is `https://gbb.salir.one/`, and the page includes a description, an Open Graph title, HowTo data, and FAQ data.
+- AC-30.1 Given the install page is built, When its HTML is read, Then the canonical URL is `https://gbb.salir.one/`, the title is Connect Grok Bot to Bitwarden, and the page includes a description, an Open Graph title, HowTo data, and FAQ data.
 - AC-30.2 Given the Grok Bot copy block, When it is read, Then its server URL is `https://gbb.salir.one/mcp` and it states that the connector does not read a Bitwarden vault.
 - AC-30.3 Given the CLI copy block, When it is read, Then the command is `bunx @salir/grokbot-bitwarden-cli`, the page states that Bun installs that package and runs it, the expected stdout is `grokbot-bitwarden-cli 0.1.0`, and the command does not unlock Bitwarden.
 - AC-30.4 Given `/llms.txt`, When an answer engine reads it, Then it repeats the connector URL, the CLI command, and the statement that the companion does not read a Bitwarden vault.

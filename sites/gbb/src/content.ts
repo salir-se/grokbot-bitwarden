@@ -5,7 +5,7 @@ import receiverManifest from "../../../packages/browser-receiver/package.json";
 export const SITE_ORIGIN = "https://gbb.salir.one";
 export const SOURCE_URL = "https://github.com/salir-se/grokbot-bitwarden";
 export const MCP_URL = "https://gbb.salir.one/mcp";
-export const PAGE_TITLE = "Install Grok Bot Bitwarden in Grok Bot";
+export const PAGE_TITLE = "Connect Grok Bot to Bitwarden";
 export const PAGE_DESCRIPTION =
   "Copy a setup prompt into Grok Bot, connect the companion and control approvals on your own access page. Read how browser-local unlock works, what you must trust and why the planned local CLI may suit longer tasks. Website autofill and persistent CLI access are not available in this build.";
 /** Link previews (X, Teams, Slack, messengers) show this whole; true for both builds. */
