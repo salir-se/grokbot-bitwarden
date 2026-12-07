@@ -4,7 +4,7 @@
 **Status**: Proposed
 **Technology Radar**: TRIAL
 **Supersedes**: None
-**Superseded by**: None
+**Superseded by**: In part by Proposed [ADR-051](0051-staged-npm-publication-for-every-release-tag.md): the hosted job now stages every release tag, candidates included, for maintainer approval instead of publishing a stable tag directly
 
 ## Context and Problem Statement
 

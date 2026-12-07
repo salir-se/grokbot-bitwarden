@@ -33,7 +33,7 @@ Keep Cloudflare build/verification separate from credentialed promotion, and app
 
 A stable version, a different version window or automated release creation requires an explicit reviewed policy revision with tests, not a human version override. No feature flag is added by this policy.
 
-The public Track 2 companion has a separate [npm trusted publishing](npm-trusted-publishing.md) workflow, `.github/workflows/npm-release.yml`. A maintainer authorizes `salir-se/grokbot-bitwarden` and that workflow filename on npm. The workflow publishes the smoke-tested `@salir/grokbot-bitwarden` tarball when a human pushes a matching stable tag, or when a maintainer dispatches it for an existing tag, which is the step after [**Release · 0 Create tag**](#release-tags) for a stable version. This candidate workflow, Worker promotion, and `credential_provider_bitwarden` stay as they are.
+The public Track 2 companion has a separate [npm trusted publishing](npm-trusted-publishing.md) workflow, `.github/workflows/npm-release.yml`. A maintainer authorizes `salir-se/grokbot-bitwarden` and that workflow filename on npm. [**Release · 0 Create tag**](#release-tags) starts it at every new tag; it stages the three smoke-tested packages on npm (`next` for a candidate, `latest` for a stable version), and a maintainer approves them on npmjs.com with 2FA ([ADR-051](../adr/0051-staged-npm-publication-for-every-release-tag.md)). This candidate workflow, Worker promotion, and `credential_provider_bitwarden` stay as they are.
 
 ## Release tags
 
@@ -47,9 +47,9 @@ Release tags are created only by **Release · 0 Create tag** (`.github/workflows
    gh workflow run release-tag.yml --ref main -f ref=main -f dry_run=true
    gh workflow run release-tag.yml --ref main -f ref=main
    ```
-3. The run validates, creates the annotated tag `vX.Y.Z[-pre]` on the exact commit, and dispatches **Release · 2a Assemble binaries** at that tag. Watch that run.
+3. The run validates, creates the annotated tag `vX.Y.Z[-pre]` on the exact commit, and dispatches **Release · 2a Assemble binaries** and **Release · 2b Publish npm** at that tag. Watch both runs.
 4. Review the draft GitHub Release it creates. A prerelease tag gives a draft marked as a prerelease (tags on commits from before this workflow, such as `v0.1.0-rc.1`, get the older draft step, so tick *Set as a pre-release* by hand). Publishing the draft is a human decision.
-5. For a stable `vX.Y.Z` only, dispatch **Release · 2b Publish npm** with *Use workflow from* set to the tag and input `tag` set to the same tag: `gh workflow run npm-release.yml --ref vX.Y.Z -f tag=vX.Y.Z`. Running it on the tag keeps npm provenance. It is not automated because npm publication cannot be undone and npm's acceptance of a run started by the workflow token is unverified.
+5. Approve the three staged npm versions on npmjs.com under **Staged Packages**, with 2FA. Release · 2b stages them and never publishes directly, because npm publication cannot be undone ([runbook](npm-trusted-publishing.md#publish)).
 
 The policy code always comes from `main`: the workflow refuses to run from another branch and reads the tagged commit's manifests with Git instead of running its code. Only the `tag` job can write contents; it checks out nothing and calls the GitHub API only. One run at a time is allowed (`concurrency: release-tag`), and the job checks again that the tag is absent right before creating it.
 
