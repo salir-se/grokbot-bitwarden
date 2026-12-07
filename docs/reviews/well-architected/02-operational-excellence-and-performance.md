@@ -7,7 +7,7 @@
 **Reviewed Artifacts:**
 - `docs/spec/04-requirements.md`, `06-tool-contracts.md`, `07-architecture.md`, `09-test-plan.md`, `11-gap-analysis-and-research.md`
 - `docs/adr/README.md`, `0002`, `0007`, `0009`, `0010`, `0012`, `0013`, `0014`
-- `docs/architecture/database-migrations.md`, `docs/architecture-hosting-map.md`
+- `docs/architecture/database-migrations.md`, `docs/architecture/hosting-map.md`
 - `docs/analysis/grokbot-platform-integration-analysis.md`
 - `docs/archive/brainstorming/03-mvp-slicing-roadmap-and-decisions.md`
 

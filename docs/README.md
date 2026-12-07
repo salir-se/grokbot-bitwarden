@@ -6,7 +6,7 @@ All project documentation lives under `docs/`:
 - **[Website-passkey design](architecture/website-passkeys.md)** — Owner-side signing, trusted browser requests, proxy coexistence, and current unavailable capability.
 
 - **[Project Vocabulary Index](vocabulary/README.md)** — Canonical domain names, naming rules, topic shards (`docs/vocabulary/`), and collision map (adapted from `salir-se/salir`).
-- **[Architecture & Hosting Ownership Map](architecture-hosting-map.md)** — C4 Model Mermaid diagrams & ownership matrix showing where our code runs, who hosts each component (Cloudflare vs. SpaceXSI vs. User Device vs. Laptop), and secret boundaries.
+- **[Architecture & Hosting Ownership Map](architecture/hosting-map.md)** — C4 Model Mermaid diagrams & ownership matrix showing where our code runs, who hosts each component (Cloudflare vs. SpaceXSI vs. User Device vs. Laptop), and secret boundaries.
 - **[Security Audit & Design Verification Report](reviews/security-audit/design-and-foundation-verification.md)** — Boundary-driven security verification using `cloudflare/security-audit-skill` (4 confirmed foundation findings + 4 `needs_validation` runtime/cloud gates).
 - **[PR-Train Implementation Roadmap (`v0.1.0-rc.1`)](plan/pr-train-roadmap.md)** — Retained numbered delivery steps plus the new PR-08a capability proof; user-requested extension target, dependency graph and per-PR evidence gates, with native production approval still open.
 
@@ -79,7 +79,7 @@ The archived brainstorming, the audit and the Well-Architected reports preserve 
 
 ## 6. Guides & Operator Runbooks
 
-- [Connecting Grok Bot to This Project](grokbot-connection-guide.md) — how an owner connects Grok Bot to the deployed companion and runs the access-page journey.
+- [Connecting Grok Bot to This Project](guides/grokbot-connection-guide.md) — how an owner connects Grok Bot to the deployed companion and runs the access-page journey.
 - Runbooks (`docs/runbooks/`):
   - [Capability & Support Matrix](runbooks/capability-support-matrix.md)
   - [Operator GA & Deployment Execution Checklists](runbooks/operator-ga-checklists.md)

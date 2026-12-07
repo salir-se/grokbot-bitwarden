@@ -2,7 +2,7 @@
 
 **Primary user journey:** [browser-session temporary access, optional persistent local CLI](../architecture/browser-session-access.md). The owner selected this direction on 2026-12-03. It supersedes mandatory CLI/manual-token onboarding and the exclusively metadata-only future journey, while preserving the metadata-only companion as a limited profile. Browser vault-client compatibility, trusted two-sided account/receiver binding, fresh release approval and native browser isolation/continuation remain qualification obligations. Current runtime and deployment remain unchanged.
 
-Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-03. Owner: Oleksandr Kucherenko.
+Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-07. Owner: Oleksandr Kucherenko.
 Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](13-extension-autofill-profile.md#137-functional-local-sealed-profile). Bounded local protected-fill and managed-discovery evidence exists; production platform/key/approval, hosted fill and normal post-login continuation remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
 
 ## Hosted staging refinement

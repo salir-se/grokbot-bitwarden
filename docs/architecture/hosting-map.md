@@ -1,8 +1,8 @@
 # C4 Architecture & Hosting Ownership Map
 
-**Primary product entry:** [browser-session access and optional local CLI](architecture/browser-session-access.md). The owner webpage is the default vault client; the optional CLI supplies persistent availability. Cloudflare hosts the webpage/authenticated MCP and source-session routing, without vault-unlocking keys. The diagrams below describe the retained native destination/control-plane boundary. Browser source, account binding and native installation/continuation remain unqualified.
+**Primary product entry:** [browser-session access and optional local CLI](browser-session-access.md). The owner webpage is the default vault client; the optional CLI supplies persistent availability. Cloudflare hosts the webpage/authenticated MCP and source-session routing, without vault-unlocking keys. The diagrams below describe the retained native destination/control-plane boundary. Browser source, account binding and native installation/continuation remain unqualified.
 
-Date: 2026-12-02. **Proposed native target**, based on the [extension-backed approved-item profile](spec/13-extension-autofill-profile.md) and [proposed receiver boundary decision](adr/0016-extension-backed-approved-item-autofill.md). Native autofill is not implemented. Existing protocol, metadata repository, relay and non-secret companion foundations do not establish browser isolation or fresh human approval.
+Date: 2026-12-02. **Proposed native target**, based on the [extension-backed approved-item profile](../spec/13-extension-autofill-profile.md) and [proposed receiver boundary decision](../adr/0016-extension-backed-approved-item-autofill.md). Native autofill is not implemented. Existing protocol, metadata repository, relay and non-secret companion foundations do not establish browser isolation or fresh human approval.
 
 The restricted Extension Credential Receiver terminates Agent Access, decrypts one approved item, and performs input and cleanup inside the managed browser. The host Fill Controller (`packages/fill-executor`) carries only opaque operations and receipts. Its current secret-bearing `FillBackend` contract remains a legacy stub awaiting migration. Accepted foundation decisions retain their historical text; the proposed decision identifies the specific changes required before activation.
 
@@ -77,6 +77,57 @@ flowchart LR
 
 Web-compatible protocol and secret lifecycle must be proven in the actual receiver runtime. Current Bun helper success is not proof of MV3 compatibility. Receiver suspension/restart invalidates volatile keys and approved items; unknown cleanup quarantines the browser. Durable uncertain submission survives receiver loss and must still return `SUBMISSION_UNKNOWN` before suggesting another submission path.
 
+## C4 Level 3 — Trust Domains and Tool-Service Components
+
+The component view behind [spec chapter 7.1](../spec/07-architecture.md#71-components): which trust domain each component sits in, and what crosses between them.
+
+```mermaid
+flowchart LR
+  subgraph AG["Agent trust domain - untrusted for secrets"]
+    LLM[Agent / LLM]
+    SK[computerUse subagent]
+  end
+  subgraph CF["Cloudflare metadata and companion plane"]
+    TS["Tool Service - cursor.keychain"]
+    PR[CredentialProvider registry]
+    BP[BitwardenProvider]
+    CS[(Connection and encrypted key envelopes)]
+    GS[(Grant metadata and outbox)]
+    AU[(Audit Log)]
+    CARD[Card / Settings UI]
+    RELAY[[Blind WebSocket relay]]
+  end
+  subgraph HOST["Trusted host control plane"]
+    FC[Fill Controller]
+    BROKER[Browser Broker - observation exclusion]
+  end
+  subgraph BR["Managed browser - agent cannot access private profile/control"]
+    RX[Restricted Extension Credential Receiver]
+    MEM[(Transient approved items and raw mappings)]
+    PAGE[Bound page document and frame]
+  end
+  KMS[External key authority - bootstrap gated]
+  UC["Owner UserClient - vault unlock and fresh approval"]
+  VS[(Bitwarden server - US / EU / self-hosted)]
+  LLM --> TS
+  SK --> BROKER
+  TS --> PR --> BP
+  BP --> CS
+  BP --> GS
+  BP --> AU
+  CARD --> BP
+  BP <-->|Opaque operations and metadata| FC
+  FC <-->|Authenticated private commands and receipts| RX
+  FC --> BROKER
+  BROKER --> PAGE
+  RX <--> MEM
+  RX -->|Receiver internal fill and cleanup| PAGE
+  RX <-->|Noise ciphertext| RELAY
+  RELAY <-->|Noise ciphertext| UC
+  UC <--> VS
+  KMS -.->|Reviewed receiver only key delivery| RX
+```
+
 ## Local Development and Verification
 
 ```mermaid
@@ -111,4 +162,4 @@ Only existing fixtures and foundations are runnable today. The receiver/controll
 | Independent key / revocation authority | Separately controlled operator/platform authority | Wrapped material and fenced bootstrap; exact receiver binding still to prove |
 | FakeUserClient, login-lab, E2E | Development / CI | Synthetic canaries only |
 
-The [implementation roadmap](plan/pr-train-roadmap.md) starts with capability proof, then receiver transport and opaque controller migration, extension fill and broker exclusion, and real receiver canary/restart/revocation tests. Native activation stays off until platform, security and data-handling evidence closes the [release gates](spec/12-requirements-resolution.md).
+The [implementation roadmap](../plan/pr-train-roadmap.md) starts with capability proof, then receiver transport and opaque controller migration, extension fill and broker exclusion, and real receiver canary/restart/revocation tests. Native activation stays off until platform, security and data-handling evidence closes the [release gates](../spec/12-requirements-resolution.md).

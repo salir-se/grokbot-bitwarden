@@ -106,7 +106,7 @@ Secure pairing must occur through a separately qualified trusted UI/channel. Pai
 - [Pinned six-repository source and license review](../analysis/grok-integration-reference-review.md).
 - [MCP authorization, 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).
 - [Current MCP protocol implementation](../../packages/mcp-plugin/src/protocol.ts) and [guidance-only tools](../../packages/mcp-plugin/src/tools.ts).
-- [Current companion connection guide](../grokbot-connection-guide.md).
+- [Current companion connection guide](../guides/grokbot-connection-guide.md).
 - [Production activation gates](../spec/12-requirements-resolution.md).
 
 ---

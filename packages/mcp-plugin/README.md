@@ -2,7 +2,7 @@
 
 Track 2 **Streamable HTTP MCP Companion** hosted on **Cloudflare Workers** ([`ADR-013`](../../docs/adr/0013-cloudflare-first-production-infrastructure.md), [`ADR-028`](../../docs/adr/0028-authenticated-grok-companion-integration.md), [`docs/architecture/grok-companion-integration.md`](../../docs/architecture/grok-companion-integration.md)).
 
-Add the Worker's HTTPS `/mcp` URL (or install the thin package in `plugins/grok-bitwarden/`) for Grok Bot or Cursor. See the [connection guide](../../docs/grokbot-connection-guide.md) for setup, hosting, publication, and the Track 1 native-provider boundary.
+Add the Worker's HTTPS `/mcp` URL (or install the thin package in `plugins/grok-bitwarden/`) for Grok Bot or Cursor. See the [connection guide](../../docs/guides/grokbot-connection-guide.md) for setup, hosting, publication, and the Track 1 native-provider boundary.
 
 ## Responsibilities
 
