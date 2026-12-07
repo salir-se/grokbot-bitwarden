@@ -661,3 +661,10 @@ As a visitor, I can read the connection labels, address the brand link through s
 - **AC-55.1**: Given desktop width, when Stay informed is visible, then it shares the QR card's column and follows it vertically; at phone width both follow primary approval/vault controls without overflow.
 - **AC-55.2**: Given a new local Bitwarden connection, when unlock succeeds, then When Grok Bot should ask opens; a subsequent manual collapse remains until another connection begins.
 - **AC-55.3**: Given kuro.name.alex@example.com, when its display label is generated, then it is ku***ex@example.com; short names remain more heavily masked without overlapping fragments, and every label stays within 80 characters.
+
+## US-56: Pair with a self-hosted companion on its own address
+
+- **AC-56.1**: Given a companion deployed without `PUBLIC_ORIGIN`, when Grok Bot requests a pairing link through the deployment's workers.dev or custom-domain address, then the link, its QR image and the redirect to the page address all name that address over `https://`; the hosted deployment keeps naming `https://gbb.salir.one`.
+- **AC-56.2**: Given `PUBLIC_ORIGIN` set to a bare https origin, when a link is issued, scanned, opened or handed off to another browser through any host of that deployment, then the link, both QR codes and the redirect name the configured origin, and the page socket accepts only that origin.
+- **AC-56.3**: Given `PUBLIC_ORIGIN` with plain http on a public host, a path, query, fragment, user info or no scheme, when pairing or an operator test notification is requested, then no link is issued and access-page routes answer `503 PAIRING_UNAVAILABLE`, and the doctor, run with the same value exported, reports the variable.
+- **AC-56.4**: Given a local Worker behind an HTTPS tunnel started with `PUBLIC_ORIGIN` set to the tunnel address, when the owner opens the pairing link, then the page opens through the tunnel and the full unlock, six-digit pairing and Approve/Deny journey works there.

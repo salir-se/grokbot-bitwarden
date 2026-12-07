@@ -272,6 +272,22 @@ describe("mcp:doctor preflight diagnostics", () => {
     );
   });
 
+  test("fails env_config when the access-page origin is not a bare https origin", async () => {
+    // Given: a self-hosting operator who set the public origin with a path, and one who set it correctly
+    const report = (value: string) =>
+      runMcpDoctor({}, { repoRoot: REPO_ROOT, env: { PUBLIC_ORIGIN: value } });
+
+    // When: the doctor checks both configurations
+    const invalid = await report("https://vault.example.com/pair");
+    const valid = await report("https://vault.example.com");
+
+    // Then: only the invalid origin fails, with the variable named so the operator can fix it
+    const invalidCheck = invalid.checks.find((c) => c.name === "env_config");
+    expect(invalidCheck?.status).toBe("fail");
+    expect(invalidCheck?.summary).toContain("PUBLIC_ORIGIN");
+    expect(valid.checks.find((c) => c.name === "env_config")?.status).toBe("warn");
+  });
+
   test("fails plugin_bundle and worker_config on broken bundle, missing/invalid wrangler.toml, or bad entrypoint", async () => {
     // Given: broken temporary repo fixtures for manifest, wrangler.toml, and worker entrypoint
     const repoBadEntry = createTempRepoFixture();

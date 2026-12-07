@@ -28,6 +28,7 @@ import { renderSVG } from "uqr";
 import { HostedDeliveryHub } from "./hosted-delivery.ts";
 import { notificationAsset, resumePage } from "./notification-assets.ts";
 import { ACCESS_PAGE_HEADERS, accessPage, noticePage, pairingAsset } from "./pairing-page.ts";
+import { HOSTED_PUBLIC_ORIGIN, type PublicOriginEnv } from "./public-origin.ts";
 import {
   createPushPort,
   type PairingPushPort,
@@ -55,7 +56,12 @@ export const PAIRING_NAMESPACE_NAME = "access-pages";
 export const RATE_WINDOW_MS = 60_000;
 export const MAX_BOOTSTRAPS_PER_CLIENT_MINUTE = 20;
 export const MAX_LIVE_BOOTSTRAPS = 500;
-export const PAIRING_ORIGIN = "https://gbb.salir.one";
+/**
+ * The fixed base of the Worker's internal room commands, which never leave the Worker and name
+ * no public address. Links, QR codes and redirects use the origin of the request the room
+ * receives instead; the Worker delivers every public request on the deployment's public origin.
+ */
+export const PAIRING_ORIGIN = HOSTED_PUBLIC_ORIGIN;
 /** Carries the caller address Cloudflare reports from the Worker to the room. */
 export const PAIRING_CLIENT_HEADER = "x-pairing-client";
 /**
@@ -1511,7 +1517,7 @@ export class PairingRoom {
     current.count += 1;
     await this.#save();
 
-    const pageUrl = `${PAIRING_ORIGIN}/pair/${link}`;
+    const pageUrl = `${new URL(request.url).origin}/pair/${link}`;
     return Response.json(
       {
         pageUrl,
@@ -1547,17 +1553,18 @@ export class PairingRoom {
         ? plainText(410, "This pairing link has expired.")
         : noticePage(410, "This pairing link has expired", ASK_FOR_NEW_LINK);
     }
-    if (record.sessionId !== null) return this.#redirect(record.sessionId);
-    if (wantsCode) return svg(renderSVG(`${PAIRING_ORIGIN}/pair/${link}`, { ecc: "M", border: 2 }));
-    return this.#claim(record, now);
+    const origin = new URL(request.url).origin;
+    if (record.sessionId !== null) return this.#redirect(origin, record.sessionId);
+    if (wantsCode) return svg(renderSVG(`${origin}/pair/${link}`, { ecc: "M", border: 2 }));
+    return this.#claim(origin, record, now);
   }
 
   /** The first open turns the link into one page address with its first handoff code. */
-  async #claim(record: BootstrapRecord, now: number): Promise<Response> {
+  async #claim(origin: string, record: BootstrapRecord, now: number): Promise<Response> {
     const cookie = token(this.#random);
     const browserHash = await sha256Hex(cookie);
     // Hashing yields: another request may already have reserved this pairing attempt.
-    if (record.sessionId !== null) return this.#redirect(record.sessionId);
+    if (record.sessionId !== null) return this.#redirect(origin, record.sessionId);
     if (this.#now() > record.expiresAt)
       return noticePage(410, "This pairing link has expired", ASK_FOR_NEW_LINK);
     const sessionId = `s.${token(this.#random)}`;
@@ -1587,7 +1594,7 @@ export class PairingRoom {
     await this.#expireDue();
     return this.#ended(sessionId)
       ? this.#disconnected(this.#state.sessions[sessionId])
-      : this.#redirect(sessionId, cookie);
+      : this.#redirect(origin, sessionId, cookie);
   }
 
   async #join(
@@ -1598,6 +1605,7 @@ export class PairingRoom {
     now: number,
   ): Promise<Response> {
     if (request.method !== "GET") return plainText(405, "Use GET.", { allow: "GET" });
+    const origin = new URL(request.url).origin;
     const sessionId = Object.entries(state.sessions).find(
       ([, session]) => session.handoffCode === code && now < session.handoffExpiresAt,
     )?.[0];
@@ -1605,11 +1613,13 @@ export class PairingRoom {
     const session = state.sessions[sessionId]!;
     if (session.state === "revoked") return this.#codeChanged(wantsCode);
     if (wantsCode) {
-      return svg(renderSVG(`${PAIRING_ORIGIN}/pair/join/${code}`, { ecc: "M", border: 2 }));
+      return svg(renderSVG(`${origin}/pair/join/${code}`, { ecc: "M", border: 2 }));
     }
     if (await this.#browserAdmitted(request, sessionId)) {
       await this.#expireDue();
-      return this.#ended(sessionId) ? this.#disconnected(session) : this.#redirect(sessionId);
+      return this.#ended(sessionId)
+        ? this.#disconnected(session)
+        : this.#redirect(origin, sessionId);
     }
     const cookie = token(this.#random);
     const browserHash = await sha256Hex(cookie);
@@ -1630,7 +1640,7 @@ export class PairingRoom {
     await this.#expireDue();
     if (this.#ended(sessionId)) return this.#disconnected(session);
     this.#broadcast(sessionId, this.#now());
-    return this.#redirect(sessionId, cookie);
+    return this.#redirect(origin, sessionId, cookie);
   }
 
   async #openSocket(sessionId: string, now: number, browserHash: string): Promise<Response> {
@@ -1906,7 +1916,8 @@ export class PairingRoom {
       if (session.state === "revoked" || !this.#liveSession(id, this.#now())) continue;
       if (!(await this.#browserAdmitted(request, id))) continue;
       await this.#expireDue();
-      if (!this.#ended(id) && this.#liveSession(id, this.#now())) return this.#redirect(id);
+      if (!this.#ended(id) && this.#liveSession(id, this.#now()))
+        return this.#redirect(new URL(request.url).origin, id);
     }
     return resumePage();
   }
@@ -2512,11 +2523,11 @@ export class PairingRoom {
     );
   }
 
-  #redirect(sessionId: string, browserToken?: string): Response {
+  #redirect(origin: string, sessionId: string, browserToken?: string): Response {
     return new Response(null, {
       status: 302,
       headers: {
-        location: `${PAIRING_ORIGIN}/pair/${sessionId}`,
+        location: `${origin}/pair/${sessionId}`,
         ...(browserToken
           ? {
               "set-cookie": `${browserCookieName(sessionId)}=${browserToken}; Path=/; Secure; HttpOnly; SameSite=Lax`,
@@ -2553,7 +2564,10 @@ declare const WebSocketPair: { new (): { 0: PairingSocket; 1: PairingSocket } };
 export class PairingSessionDurableObject {
   readonly #room: PairingRoom;
 
-  constructor(context: PairingObjectContext, env?: PushEnv & { readonly APP_ENV?: string }) {
+  constructor(
+    context: PairingObjectContext,
+    env?: PushEnv & PublicOriginEnv & { readonly APP_ENV?: string },
+  ) {
     const push = createPushPort(env ?? {});
     this.#room = new PairingRoom(
       {

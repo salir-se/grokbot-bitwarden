@@ -36,11 +36,24 @@ The staging trusted-browser profile is active only when `APP_ENV=staging`. It ad
 - `GET /health` — Public non-secret health metadata (`service: "mcp-plugin"`, `secretHandling: "none"`).
 - `GET /.well-known/oauth-protected-resource` — RFC 9728 OAuth protected-resource metadata (`configured`, `resource`, `authorization_servers`, `scopes_supported`).
 - `POST /mcp` — Streamable HTTP JSON-RPC 2.0 MCP endpoint negotiating `2025-03-26` (default), `2025-06-18`, and `2026-07-28`, returning `instructions`, `structuredContent`, and tool `annotations`.
-- `/pair/...` — Browser-admitted access page sessions ([ADR-032](../../docs/adr/0032-anonymous-session-and-bitwarden-passkey-control.md)), the binding ceremony ([ADR-035](../../docs/adr/0035-two-sided-binding-confirmation-code.md)), and owner-verified requests and approval modes ([ADR-037](../../docs/adr/0037-owner-verified-login-requests-and-approval-modes.md)): `POST /pair/bootstrap` issues one three-minute link with its `connection` handle, the link redirects to a secret page address, and that page keeps a hibernating WebSocket and a 30-second handoff code for other browsers. `POST /pair/internal/confirm`, `POST /pair/internal/status`, `POST /pair/internal/request-login`, and `POST /pair/internal/request-result` are the Worker's internal commands and answer only with the internal header, which the Worker strips from every public request. Without the `PAIRING_SESSIONS` binding every `/pair` route answers `503 PAIRING_UNAVAILABLE`. `GET /pair/kdf-worker.js` serves the page's key-derivation worker under the page's strict headers.
+- `/pair/...` — Browser-admitted access page sessions ([ADR-032](../../docs/adr/0032-anonymous-session-and-bitwarden-passkey-control.md)), the binding ceremony ([ADR-035](../../docs/adr/0035-two-sided-binding-confirmation-code.md)), and owner-verified requests and approval modes ([ADR-037](../../docs/adr/0037-owner-verified-login-requests-and-approval-modes.md)): `POST /pair/bootstrap` issues one three-minute link with its `connection` handle, the link redirects to a secret page address, and that page keeps a hibernating WebSocket and a 30-second handoff code for other browsers. `POST /pair/internal/confirm`, `POST /pair/internal/status`, `POST /pair/internal/request-login`, and `POST /pair/internal/request-result` are the Worker's internal commands and answer only with the internal header, which the Worker strips from every public request. Without the `PAIRING_SESSIONS` binding, or with an invalid `PUBLIC_ORIGIN`, every `/pair` route answers `503 PAIRING_UNAVAILABLE` and the pairing guide offers no link. `GET /pair/kdf-worker.js` serves the page's key-derivation worker under the page's strict headers.
 - `GET/POST/DELETE /pair/<session>/notifications` — Private admitted-browser settings for a completed binding, with same-origin mutation Origin and account revision checks. POST accepts only endpoint and p256dh/auth subscription keys; successful responses are `{available,enabled,publicKey,accountRevision}` and failures are fixed.
 - `GET /pair/notifications/resolve/<intent>` — Admitted-browser resolution of a current pending decision; no raw session address is carried in the push.
 - `GET /pair/resume` — Neutral PWA launch; redirects to the most recent live admitted room from cookies or serves explicit current bootstrap/invitation paste. `GET /pair/sw.js`, `/pair/manifest.webmanifest`, `/pair/icon.svg`, `/pair/resume.js` and `/pair/resume.css` serve same-origin no-store assets without vault interception.
 - `/vault/identity/<path>` and `/vault/api/<path>` — The narrow vault relay (`ADR-034`): `POST /vault/identity/accounts/prelogin/password`, `POST /vault/identity/connect/token`, and `GET /vault/api/sync`, each with the required `x-vault-region: us|eu` header, forwarded to the Bitwarden Cloud hosts of that region and to nothing else. Every other relay path or method answers `404 NOT_FOUND` before any upstream call; a body over 64 KiB answers `413`, a body on the sync route answers a fixed `400`, an unreachable upstream answers a fixed `502`, and exhausted per-address limits answer `429` with `retry-after`. On `gbb.salir.one` these routes reach the Worker through the install host, which forwards `/vault/identity/*` and `/vault/api/*` to it (`sites/gbb/src/worker.ts`).
+
+## Public access-page origin
+
+Pairing links, both QR codes (the pairing link and the 30-second handoff code) and the redirect to the secret page address name one origin, and the page's WebSocket and notification-settings same-origin checks accept only that origin. `src/public-origin.ts` resolves it per request:
+
+- **`PUBLIC_ORIGIN` set:** that value is used whichever host the request arrived at. It must be a bare `https://` origin (plain `http://` only for `localhost`, `127.0.0.1` or `[::1]`) with no user info, path, query or fragment; a single trailing `/` is accepted. Any other value fails closed: `/pair` answers `503 PAIRING_UNAVAILABLE`, the guide issues no link, `/admin/notifications/test` answers `503`, and the doctor reports the variable when run with the same value exported (`PUBLIC_ORIGIN=<value> bun run mcp:doctor`; it reads the shell environment, not Wrangler `[vars]`).
+- **`PUBLIC_ORIGIN` unset or empty (default):** the host the request arrived at on Cloudflare, always as `https://`; only loopback keeps plain `http://` for `wrangler dev`. The hosted deployment relies on this: `gbb.salir.one` forwards `/mcp` and `/pair/*` through its service binding with the original URL (`sites/gbb/src/worker.ts`), so its links stay on `https://gbb.salir.one`.
+
+The Worker delivers every public `/pair` request to the room on the resolved origin, and issues the pairing guide's bootstrap on the origin of the `/mcp` request itself. Client-supplied headers never choose the origin. The Worker's internal room commands keep the fixed `PAIRING_ORIGIN` base, because they never leave the Worker and name no public address. Set the variable with `wrangler deploy --var PUBLIC_ORIGIN:https://vault.example.com`, under `[vars]` in `wrangler.toml`, or, behind a tunnel, `wrangler dev ... --var PUBLIC_ORIGIN:https://<tunnel-host>`. When `WEB_PUSH_SUBJECT` is unset, a configured public `PUBLIC_ORIGIN` also becomes the VAPID contact subject; otherwise it stays `https://gbb.salir.one`.
+
+```bash
+bun test packages/mcp-plugin/test/public-origin.test.ts
+```
 
 ## Companion MCP Tools
 
@@ -80,6 +93,7 @@ flowchart TB
     PROTO["[Component] JSON-RPC & Negotiation\n(protocol.ts)"]:::comp
     TOOLS["[Component] Schema Guard, Idempotency & Tools\n(tools.ts, metadata-port.ts)"]:::comp
     PAIR["[Component] Access page sessions\npairing-room.ts, pairing-page.ts"]:::comp
+    ORIGIN["[Component] Public access-page origin\npublic-origin.ts - PUBLIC_ORIGIN or route host"]:::comp
     PUSH["[Component] Encrypted opaque notification sender\npush.ts"]:::comp
     KDF["[Component] Page key-derivation worker\nkdf-worker.ts served asset"]:::comp
     RELAY["[Component] Narrow vault relay\nvault-relay.ts"]:::comp
@@ -91,7 +105,8 @@ flowchart TB
   OWNER <-->|"HTTPS pages and WebSocket polls"| HTTP
   OWNER <-->|"Master-key derivation in the page worker\n(Argon2id via hash-wasm, wasm-unsafe-eval)"| KDF
   OWNER <-->|"Three allow-listed vault calls"| RELAY
-  HTTP --> PAIR
+  HTTP -->|"Resolve link origin"| ORIGIN
+  HTTP -->|"Requests on the public origin"| PAIR
   PAIR -->|"Pending intent only"| PUSH
   PUSH -->|"Encrypted opaque intent"| PUSH_PROVIDER
   PUSH_PROVIDER -->|"Generic notification"| SW
@@ -202,7 +217,7 @@ bun test packages/mcp-plugin/test/notifications.test.ts packages/mcp-plugin/test
 
 ## Operator notification API
 
-`POST /admin/notifications/test` resolves a canonical private access-page URL inside the room. Send `Authorization: Bearer <MCP_ADMIN_TOKEN>` and JSON `{ "pageUrl": "https://gbb.salir.one/pair/s.<session>" }`. The target must already be bound, unexpired and opted in from an admitted browser; suspended bindings may receive the normal pending test. No submitted URL is fetched. The dedicated operator token protects every `/admin/*` route before lookup; it is separate from MCP OAuth and must never reach browser code, Grok Bot, logs or URLs. [The operator privilege boundary](../../docs/adr/0048-token-protected-notification-diagnostics.md) explains the design.
+`POST /admin/notifications/test` resolves a canonical private access-page URL inside the room. Send `Authorization: Bearer <MCP_ADMIN_TOKEN>` and JSON `{ "pageUrl": "https://gbb.salir.one/pair/s.<session>" }`; a self-hosted deployment names a page on its own public origin, and a page on any other origin answers `400`. The target must already be bound, unexpired and opted in from an admitted browser; suspended bindings may receive the normal pending test. No submitted URL is fetched. The dedicated operator token protects every `/admin/*` route before lookup; it is separate from MCP OAuth and must never reach browser code, Grok Bot, logs or URLs. [The operator privilege boundary](../../docs/adr/0048-token-protected-notification-diagnostics.md) explains the design.
 
 To use the simple REST probe, load the operator token into `MCP_ADMIN_TOKEN` through the selected environment's existing secret process, run this command, paste one private page URL at its stdin prompt and press Ctrl-D. Keep the token and URL out of command arguments and shell history:
 
@@ -210,7 +225,7 @@ To use the simple REST probe, load the operator token into `MCP_ADMIN_TOKEN` thr
 bun scripts/test-admin-notification.ts
 ```
 
-Use `--endpoint http://127.0.0.1:8787/admin/notifications/test` for a local Worker; other custom endpoints require HTTPS. The probe makes one request with a ten-second deadline, refuses redirects and does not retry. The response is HTTP 202 with `{requestState, notificationDelivery:"not_verified"}`. This establishes request acceptance only, not provider acceptance or physical-device receipt.
+Use `--endpoint http://127.0.0.1:8787/admin/notifications/test` for a local Worker; other custom endpoints require HTTPS. The page URL must be on the endpoint's own origin, so a self-hosted operator passes `--endpoint https://<your-origin>/admin/notifications/test`. The probe makes one request with a ten-second deadline, refuses redirects and does not retry. The response is HTTP 202 with `{requestState, notificationDelivery:"not_verified"}`. This establishes request acceptance only, not provider acceptance or physical-device receipt.
 
 The test uses the same labelled `https://example.com` decision-only request as the connection-handle probe above. All opted-in admitted copies may receive it; owner allowances inform, suspended sources ask, and no credentials are read or filled. Three pending requests, twenty per hour and the original three-minute lifetime remain enforced. Deny the diagnostic or let it expire; prefer disposable connections. Inspect the page before retrying an uncertain response.
 

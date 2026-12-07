@@ -8,6 +8,7 @@ import {
   type PluginBundleValidationResult,
   validatePluginBundle,
 } from "../../../scripts/check-plugin-bundle.ts";
+import { configuredPublicOrigin } from "./public-origin.ts";
 
 export const SUPPORTED_DOCTOR_PROTOCOL_VERSIONS = new Set<string>([
   "2025-03-26",
@@ -519,6 +520,12 @@ function checkEnvConfigStep(
     }
 
     oauthConfigured = problems.length === 0;
+  }
+
+  if (configuredPublicOrigin(env) === null) {
+    problems.push(
+      "PUBLIC_ORIGIN must be a bare https: origin (http: only on loopback) without userinfo, path, query or fragment.",
+    );
   }
 
   const localAdapterEnabled = env.MCP_LOCAL_ADAPTER_ENABLED === "true";

@@ -110,3 +110,26 @@ test("admin probe input and response failures stay bounded and private", async (
     }),
   ).rejects.toThrow("TEST_NOTIFICATION_FAILED");
 });
+
+test("a self-hosted operator probes a page on the same origin as the admin endpoint", async () => {
+  // Given: a self-hosted companion whose access pages and admin API share one origin
+  const endpoint = "https://vault.example.com/admin/notifications/test";
+  const ownPage = "https://vault.example.com/pair/s." + "a".repeat(22);
+  const posted: string[] = [];
+  const fetcher = async (url: string) => {
+    posted.push(url);
+    return Response.json(
+      { requestState: "pending", notificationDelivery: "not_verified" },
+      { status: 202 },
+    );
+  };
+
+  // When: the operator names a page on that origin, then one on the hosted domain
+  const result = await sendAdminTestNotification(ownPage, token, endpoint, fetcher);
+  const foreign = sendAdminTestNotification(pageUrl, token, endpoint, fetcher);
+
+  // Then: only the page on the endpoint's own origin is sent, so no link leaves for another host
+  expect(result.notificationDelivery).toBe("not_verified");
+  await expect(foreign).rejects.toThrow("TEST_NOTIFICATION_INPUT");
+  expect(posted).toEqual([endpoint]);
+});

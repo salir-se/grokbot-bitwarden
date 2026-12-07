@@ -3,11 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import {
-  PAIRING_CLIENT_HEADER,
-  PAIRING_ORIGIN,
-  type PairingAttemptView,
-} from "../src/pairing-room.ts";
+import { PAIRING_CLIENT_HEADER, type PairingAttemptView } from "../src/pairing-room.ts";
 
 /**
  * Runs the configured Worker in local workerd, so the Durable Object's hibernation calls,
@@ -235,7 +231,10 @@ describe("access page sessions in the Cloudflare runtime", () => {
     const joined = await fetch(`${origin}/pair/join/${code}`, { redirect: "manual" });
     expect(joined.status).toBe(302);
     const secondBrowserCookie = claimCookie(joined);
-    expect(joined.headers.get("location")).toBe(`${PAIRING_ORIGIN}${path}`);
+    // The handoff leads to this deployment's own origin, where the session exists.
+    expect(attempt.pageUrl).toStartWith(`${origin}/pair/b.`);
+    expect(claimed.headers.get("location")).toBe(`${origin}${path}`);
+    expect(joined.headers.get("location")).toBe(`${origin}${path}`);
     expect(image.headers.get("content-type")).toBe("image/svg+xml");
 
     // And: the page and its script reach a real browser with the strict headers
@@ -297,7 +296,9 @@ describe("access page sessions in the Cloudflare runtime", () => {
     const claimed = await fetch(`${origin}${new URL(guidePayload.pageUrl).pathname}`, {
       redirect: "manual",
     });
-    const path = new URL(claimed.headers.get("location")!.replace(PAIRING_ORIGIN, origin)).pathname;
+    expect(guidePayload.pageUrl).toStartWith(`${origin}/pair/b.`);
+    expect(claimed.headers.get("location")).toStartWith(`${origin}/pair/s.`);
+    const path = new URL(claimed.headers.get("location")!).pathname;
     const cookie = claimCookie(claimed);
 
     // When: two copies of the page open live sockets
@@ -474,7 +475,9 @@ describe("access page sessions in the Cloudflare runtime", () => {
     const claimed = await fetch(`${origin}${new URL(guidePayload.pageUrl).pathname}`, {
       redirect: "manual",
     });
-    const path = new URL(claimed.headers.get("location")!.replace(PAIRING_ORIGIN, origin)).pathname;
+    expect(guidePayload.pageUrl).toStartWith(`${origin}/pair/b.`);
+    expect(claimed.headers.get("location")).toStartWith(`${origin}/pair/s.`);
+    const path = new URL(claimed.headers.get("location")!).pathname;
     const cookie = claimCookie(claimed);
 
     const queue = (socket: WebSocket, label: string): Promise<Record<string, unknown>>[] => {

@@ -9,6 +9,7 @@ import {
   PAIRING_ORIGIN,
 } from "./pairing-room.ts";
 import { SECURITY_RESPONSE_HEADERS } from "./protocol.ts";
+import { resolvePublicOrigin } from "./public-origin.ts";
 
 const TOKEN = /^[A-Za-z0-9_-]{32,256}$/;
 
@@ -50,7 +51,9 @@ export async function fetchAdmin(request: Request, env?: McpPluginEnv): Promise<
     typeof body.pageUrl !== "string"
   )
     return reply(400, "ADMIN_INVALID_REQUEST");
-  const prefix = PAIRING_ORIGIN + "/pair/";
+  const origin = resolvePublicOrigin(env, request.url);
+  if (origin === null) return reply(503, "ADMIN_UNAVAILABLE");
+  const prefix = origin + "/pair/";
   const sessionId = body.pageUrl.slice(prefix.length);
   if (!body.pageUrl.startsWith(prefix) || !/^s\.[A-Za-z0-9_-]{16,128}$/.test(sessionId))
     return reply(400, "ADMIN_INVALID_REQUEST");
@@ -58,6 +61,7 @@ export async function fetchAdmin(request: Request, env?: McpPluginEnv): Promise<
   if (!sessions) return reply(503, "ADMIN_UNAVAILABLE");
 
   // Construct a clean internal request: external credentials, cookies and privilege headers stop here.
+  // The fixed base never leaves the Worker; the room resolves the session by id alone.
   const response = await sessions.get(sessions.idFromName(PAIRING_NAMESPACE_NAME) as never).fetch(
     new Request(PAIRING_ORIGIN + "/pair/internal/test-notification", {
       method: "POST",
