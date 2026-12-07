@@ -1,224 +1,187 @@
-# Grok Bot × Bitwarden (`grokbot-bitwarden`)
+<div align="center">
 
-**Primary journey — the access page is implemented and deployed; the local CLI source and credential delivery are not:** open our access-control webpage, unlock Bitwarden, confirm the same Grok Bot connection from both sides and leave the page connected while access is needed. The page owns vault unlocking; Cloudflare hosts the webpage/authenticated MCP and routes sealed items. Closing/disconnecting withdraws access, with bounded lease expiry after abrupt loss. For availability without an open page, explicitly select a local CLI on a trusted device. No CLI, container or copied pairing token is required by the default design. Fresh per-release approval and the restricted browser receiver remain required; the current public MCP supplies guidance, pairing links, the access page and owner request decisions, and never a credential. Start with [the primary user journey and architecture](docs/architecture/browser-session-access.md) and [the proposed decision](docs/adr/0029-browser-session-primary-and-local-cli-access.md).
+<img src="sites/gbb/assets/brand-256.webp" alt="Grok Bot Bitwarden" width="128" height="128">
+
+# Grok Bot × Bitwarden
+
+**Your agent. Your vault. Your say.**
+
+Let Grok Bot use your Bitwarden logins without ever showing it a password.
+You approve every login from a page on your own phone or computer, and you can cut access off with one tap.
 
 [![CI](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/ci.yml/badge.svg)](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/ci.yml)
 [![E2E](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/e2e.yml/badge.svg)](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/e2e.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Zero-plaintext-to-LLM, per-login human-approved Bitwarden credential access for Grok Bot** — built on the open [Bitwarden Agent Access Protocol v0](https://github.com/bitwarden/agent-access), a **100% Bun + TypeScript** local-first monorepo, and **Cloudflare-first** edge infrastructure.
+[**Install in Grok Bot**](https://gbb.salir.one) · [How it works](#how-it-works) · [Security](#security-model) · [Status](#project-status) · [Docs](docs/README.md)
+
+</div>
 
 ---
 
-## Why This Project Exists
+## Why
 
-Grok Bot users who store logins in **Bitwarden** (including **Free accounts, EU cloud, self-hosted / Vaultwarden servers, and shared organization vaults**) have no native, approval-gated way to let agents sign into websites without pasting passwords into chat or duplicating them into Grok Bot Vault.
+AI agents are getting good at doing real work on the web, but most of that work starts with a sign-in. Today you either paste a password into the chat, copy your logins into yet another vault, or give the agent your whole password manager. None of those leave you in control.
 
-This repository provides:
+Grok Bot × Bitwarden keeps your vault where it belongs. Your vault is unlocked only on a page you own, the agent asks before every login it needs, and you see and decide every request.
 
-- **Engineering specification (DRAFT v4)**, an Architecture Decision Record registry, a 6-pillar Well-Architected Framework review mapped to Cloudflare, a boundary-driven security audit, a 12-PR implementation roadmap, C4 hosting maps, and org-wide security/testing/migration standards.
-- **Reusable, Apache-2.0 Bun + TypeScript monorepo** designed to run end-to-end on a single developer laptop (with zero cloud accounts) and deploy cleanly to Cloudflare Workers, Durable Objects, D1, and KV.
+## How it works
 
-### Delivery Tracks & Current Status
+1. **Connect.** Add the companion to Grok Bot as a custom connector. The [install page](https://gbb.salir.one) gives you a prompt to paste, and Grok Bot does the setup for you.
+2. **Check in.** Ask Grok Bot for a _Bitwarden check-in_. It shows a QR code and a link that expires in three minutes. Open it on your phone or another browser outside Grok Bot.
+3. **Unlock on your device.** Unlock Bitwarden on that access page. Your master password and vault keys stay in that browser's memory. They are never stored, never logged and never sent to Grok Bot.
+4. **Confirm with a code.** Read the six-digit code from your page to Grok Bot. The connection only binds when both sides confirm the same code.
+5. **Approve each login.** Every login Grok Bot asks for shows up on your page, and you **Approve** or **Deny** it. You can also allow requests for ten minutes, an hour, a day or until you disconnect.
+6. **Disconnect any time.** Press **Disconnect** or close the page, and access ends.
 
-| Track                                     | Scope                                                                                                                                                                                                                          | Hosting                                                                                  | Status                                                                                                                                                                                                                                                        |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Track 1 — First-Party Native Provider** | Native `bitwarden` provider in `cursor.keychain`, hardened `ap-relay` (Cloudflare Durable Objects), and host-side Fill Controller plus restricted browser Extension Credential Receiver (`ADR-001..009`, `ADR-013`, `ADR-014`) | Cloudflare Edge (`ap-relay` + D1/KV), isolated host controller, managed receiver browser | **Local receiver/controller, protected fill and managed discovery implemented; hosted provider remains gated** — Production activation requires SpaceXSI & Security Gates A–C; see [`12-requirements-resolution.md`](docs/spec/12-requirements-resolution.md) |
-| **Track 2 — Public MCP Companion Plugin** | Streamable HTTP MCP endpoint for non-secret guidance, diagnostic redaction, pairing links, and the secret access page; plugin packaging built for publication and interactive cards remain planned                             | Cloudflare Workers, or local Wrangler behind an HTTPS tunnel                             | **MCP endpoint and access page implemented; Grok Bot connection not yet verified.** No marketplace listing has been submitted, and no OAuth service or native autofill is supplied; the distributable plugin bundle is packaged for npm publication.          |
+```mermaid
+sequenceDiagram
+  actor You
+  participant Page as Your access page
+  participant Grok as Grok Bot
+  participant Companion as Companion (Cloudflare)
+  Grok->>Companion: Bitwarden check-in
+  Companion-->>Grok: QR code and three-minute link
+  You->>Page: Open link and unlock Bitwarden
+  You->>Grok: Read the six-digit code
+  Grok->>Companion: Confirm code
+  Grok->>Companion: Request a login for https://example.com
+  Companion->>Page: Show the request
+  You->>Page: Approve or Deny
+  Companion-->>Grok: Decision only, never the password
+```
 
----
+## Features
 
-## How Grok Bot Finds This Application
+- **No passwords in the chat.** Grok Bot only learns your decisions and opaque handles. It never receives a password, a TOTP seed or a Bitwarden item ID.
+- **You approve every login.** You decide each request on your own access page. Approval modes let you approve a batch for a fixed time instead.
+- **Unlock stays on your device.** Your vault is decrypted in your browser's memory and wiped when you lock, disconnect or close the page.
+- **Two-sided pairing.** A six-digit code confirmed on both sides binds exactly one Grok Bot connection to your page.
+- **One-tap kill switch.** Disconnect clears the account, the approvals and every allowance. Losing the connection suspends access automatically.
+- **Works with Bitwarden Cloud.** US and EU regions, with authenticator-app or e-mail two-step login.
+- **Open source and auditable.** Apache-2.0, permissive dependencies only, and the full specification and decision records are in this repository.
 
-**Add the Track 2 MCP server by its HTTPS URL.** Grok Bot does not discover this repository automatically, and uploading a source archive does not register a connector or install the native Bitwarden provider.
+## Get started
 
-| Goal                                                      | What to run or register                                                                                   | Current boundary                                                                                                                                                                |
-| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Try the companion during development                      | Local MCP Worker + public HTTPS tunnel; enter `<tunnel-url>/mcp` in Grok Bot's custom connector dialog    | Synthetic, non-secret inputs only; no marketplace submission needed for this route                                                                                              |
-| Share a stable companion endpoint                         | Host `packages/mcp-plugin` on Cloudflare Workers; users add its HTTPS `/mcp` URL                          | Deployment is operator-managed; this repository supplies no live service URL                                                                                                    |
-| Appear in public app search                               | Submit an MCP server URL or public plugin repository for marketplace review                               | Separate publication step; no approved listing or install link exists for this project                                                                                          |
-| Fill browser logins without exposing secrets to the model | Track 1: Cloudflare relay + restricted extension receiver + host controller + platform-native integration | **Local qualification implemented; hosted integration unavailable:** platform ownership and verified security gates remain required; public MCP grants no native browser access |
+There are two ways to run Grok Bot × Bitwarden. Both give you the same journey and the same approval rules. They differ in who runs the server and whose code your access page loads.
 
-The proposed [authenticated companion integration](docs/architecture/grok-companion-integration.md) and [implementation plan](docs/plan/pr14-grok-companion-integration.md) add versioned packaging, owner authentication and safe live metadata. They are planning documents; the current public endpoint remains non-secret and delivers no credential, and OAuth/chat confirmations grant no Bitwarden release approval.
+|                            | **Hosted by us**             | **Self-hosted**                                  |
+| -------------------------- | ---------------------------- | ------------------------------------------------ |
+| Who runs the companion     | We do, at `gbb.salir.one`    | You, on your own Cloudflare account              |
+| Status                     | ✅ Available                 | 🚧 Pairing links not configurable yet            |
+| Setup time                 | About two minutes            | About 15 minutes                                 |
+| You need                   | A Grok Bot account           | A Grok Bot account, a Cloudflare account, `mise` |
+| Access page code you trust | Ours, served from our domain | Yours, built from source you reviewed            |
+| Updates                    | Automatic                    | You choose when to redeploy                      |
+| Best for                   | Trying it out, personal use  | Teams, auditors, anyone who wants full control   |
 
-See the [connection and local-development guide](docs/grokbot-connection-guide.md) for exact steps, hosting responsibilities, discovery checks, and registration requirements. The platform documents [custom connectors](https://docs.grok.com/grok-bot/computer-and-apps) separately from [marketplace submission](https://grok.com/marketplace/submit-a-plugin).
+Either way you need a Bitwarden Cloud account in the US or EU region. Team policy in Grok Bot may require an admin to approve custom connectors.
 
-### Try the Non-Secret Companion Locally
+### Option 1: Hosted by us
 
-After the [development setup below](#local-development-quick-start-single-laptop-zero-cloud-required), start these in separate terminals:
+**The easy way:** open **[gbb.salir.one](https://gbb.salir.one)**, copy the setup prompt and paste it into Grok Bot.
+
+**By hand:** in Grok Bot open **Connect apps → Add a custom connector** and use:
+
+| Setting        | Value                       |
+| -------------- | --------------------------- |
+| Name           | Grok Bot Bitwarden          |
+| Type           | Remote HTTPS                |
+| Server URL     | `https://gbb.salir.one/mcp` |
+| Authentication | leave empty                 |
+
+Then choose **Add plugin** and ask Grok Bot: _"Do a Bitwarden check-in."_
+
+### Option 2: Self-hosted
+
+> [!WARNING]
+> **Not ready end to end yet.** The companion deploys and its tools answer, but the address of the access page is still fixed to `gbb.salir.one`. A self-hosted companion therefore hands out pairing links and QR codes that open our domain, where its sessions do not exist. Until the address becomes configurable, use option 1 for the full journey.
+
+Run the companion on your own Cloudflare account, so your access page is built from source you control and nothing passes through our servers. It is one Cloudflare Worker with one Durable Object, and the free plan is enough for personal use.
+
+```bash
+git clone https://github.com/salir-se/grokbot-bitwarden.git
+cd grokbot-bitwarden
+mise trust .mise.toml && mise install   # pinned Bun and Wrangler
+bun install --frozen-lockfile
+wrangler login
+cd packages/mcp-plugin && wrangler deploy
+```
+
+`wrangler deploy` prints your Worker address, for example `https://grokbot-bitwarden-mcp-plugin.<your-subdomain>.workers.dev`. You can also attach your own domain in Cloudflare. In Grok Bot, add a custom connector exactly as in option 1, but set the server URL to **your address followed by `/mcp`**. Then ask for a Bitwarden check-in.
+
+To try it without deploying, run the Worker on your laptop and expose it through a tunnel:
 
 ```bash
 wrangler dev --config packages/mcp-plugin/wrangler.toml --ip 127.0.0.1 --port 8787
+cloudflared tunnel --url http://127.0.0.1:8787   # add https://<tunnel-host>/mcp in Grok Bot
 ```
+
+The [connection guide](docs/grokbot-connection-guide.md) covers health checks, troubleshooting and what each hosted piece does. The website-filling preview needs extra components and secrets, which the [companion README](packages/mcp-plugin/README.md) describes.
+
+Self-hosting this project is not the same as using a self-hosted Bitwarden or Vaultwarden _server_. The access page currently connects only to Bitwarden Cloud, US or EU, whichever way you run the companion.
+
+## Security model
+
+Security is the product, so here is the honest version.
+
+**What stays on your device:** your master password, your vault keys and your decrypted vault. They live only in the memory of your access page.
+
+**What Grok Bot sees:** the approval decision, connection status and opaque handles. It never sees a password, a TOTP code or seed, or a Bitwarden item ID. These rules are written down as [requirements](docs/spec/04-requirements.md) and tested on every change.
+
+**What you still trust:**
+
+- **The page code you load.** The access page is JavaScript from whoever runs the companion: us when hosted, you when self-hosted. Review the source before you use it with a real vault.
+- **The relay.** It forwards your encrypted vault traffic to Bitwarden Cloud. It handles session tokens and encrypted responses, and it must not store or log them.
+- **Anyone with the page address.** The access page lives at a secret address. Whoever holds that address can open the page, so treat it like a key.
+
+This is an independent project. Automated tests show that it behaves as specified, but they are not an independent security audit. Read [SECURITY.md](SECURITY.md) to report a vulnerability privately.
+
+## Project status
+
+The first release candidate, `v0.1.0-rc.1`, is being prepared.
+
+| Capability                                                                       | Status                                              |
+| -------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Check-in, unlock on your own page, six-digit pairing, per-login Approve / Deny   | ✅ Available                                        |
+| Approval modes (every time, 10 min, 1 h, 1 day, until disconnect) and Disconnect | ✅ Available                                        |
+| Filling approved logins into websites through a dedicated Chrome receiver        | 🧪 Preview                                          |
+| Self-hosting the companion on your own Cloudflare account                        | 🚧 Deploys; pairing links still fixed to our domain |
+| Self-hosted Bitwarden / Vaultwarden servers                                      | 🗓️ Planned                                          |
+| Single sign-on accounts, organisation items, passkeys                            | 🗓️ Planned                                          |
+| Persistent access through a local CLI on your own machine                        | 🗓️ Planned                                          |
+| Grok Bot marketplace listing                                                     | 🗓️ Not submitted                                    |
+
+In the available version, approving a login records your decision but does not type anything into a website, so you still sign in yourself. Website filling is in preview: approved logins are encrypted straight to a small Chrome extension, which fills them in. Details, limits and the trust assumptions are in the [product requirements](docs/spec/03-prd.md) and the [hosted delivery decision](docs/adr/0042-staging-hosted-owner-extension-transport.md).
+
+## For developers
+
+The project is a Bun + TypeScript monorepo that deploys to Cloudflare Workers and Durable Objects. It runs on a single laptop with no cloud account. [`mise`](https://mise.jdx.dev/) installs the pinned toolchain.
 
 ```bash
-# Install cloudflared separately; this temporary tunnel exposes only the companion Worker.
-cloudflared tunnel --url http://127.0.0.1:8787
-```
-
-In Grok Bot desktop, open **Connect apps → Add a custom connector**, enter a name, choose **Remote HTTPS**, and enter `https://<generated-tunnel-host>/mcp`. Choose **Add plugin**, then check the three companion tools are available. Team policy may require admin approval. Keep both terminals running; update the connector when the tunnel URL changes.
-
-The current endpoint has no authentication or live vault connection. Use only synthetic diagnostic text; do not send credentials, pairing tokens, or real logs containing secrets. A tunnel provides reachability, not authentication. Run `bitwarden_connection_status` to inspect guidance; it does not query an actual connection.
-
-Native Bitwarden Settings entries, a secure pairing card, item discovery, and automatic browser fill remain **target behavior**, subject to [platform access and security activation gates](docs/spec/12-requirements-resolution.md). The earlier native setup walkthrough was a proposal, not an available installation path.
-
-Local qualification separately includes opted-in discovery through our own versioned managed peer: the restricted receiver retains raw IDs, an independent authority enforces consent/quota, and compiled local roles select an opaque item and fill the matching HTTPS fixture after a one-shot explicit fixture decision. Stock discovery and real Bitwarden human-approval assurance remain unavailable; production stays off. This adds no tool to the public companion or native Grok Bot installation path. See the [local discovery evidence and limits](docs/plan/pr10-discovery-module-handoff.md).
-
----
-
-## High-Level Architecture (C4 System Context)
-
-```mermaid
-flowchart TB
-  classDef person fill:#08427B,stroke:#052E56,color:#FFFFFF
-  classDef our_sys fill:#1168BD,stroke:#0B4884,color:#FFFFFF
-  classDef ext_sys fill:#999999,stroke:#6B6B6B,color:#FFFFFF
-
-  OWNER["[Person] Vault Owner\nApproves each login in Bitwarden, manages Settings"]:::person
-  AGENT["[External System] Grok Bot Agent (LLM + computerUse)\nHosted by SpaceXSI; sees opaque bwg_ grant IDs only"]:::ext_sys
-  OUR_SYS["[Software System] grokbot-bitwarden\nTARGET: Cloudflare relay + restricted receiver + opaque host controller + Track 2 MCP"]:::our_sys
-  BW_CLIENT["[External System] Bitwarden UserClient (aac listen + bw)\nRuns on User Device; unlocks vault & prompts human"]:::ext_sys
-  BW_VAULT["[External System] Bitwarden Vault Server\nUS / EU Cloud or User Self-Hosted"]:::ext_sys
-  TARGET["[External System] Target Sign-In Website\nHTTPS login form in Managed Chromium"]:::ext_sys
-
-  OWNER -->|"Pairs once & reviews audit (HTTPS)"| OUR_SYS
-  OWNER -->|"Approves/denies each login"| BW_CLIENT
-  AGENT -->|"Tool calls (entry_id only)"| OUR_SYS
-  OUR_SYS <-->|"Noise_NNpsk2 E2E ciphertext (WSS)"| BW_CLIENT
-  BW_CLIENT <-->|"Encrypted vault sync"| BW_VAULT
-  OUR_SYS -->|"Receiver inserts approved item and submits"| TARGET
-```
-
-The diagram describes the proposed native target, not working autofill. Reference findings and verification limits are in [the static analysis](docs/analysis/extension-autofill-reference-analysis.md).
-
-See [docs/architecture-hosting-map.md](docs/architecture-hosting-map.md) for the full **C4 Level 1–3 + Local-First Deployment** diagrams and hosting ownership matrix.
-
----
-
-## Core Security Invariants
-
-- **Zero plaintext to the model (`SEC-1`, `INV-1`):** Usernames, passwords, TOTP seeds/codes, pairing tokens, and Bitwarden item IDs never appear in tool results, LLM transcripts, logs, metrics, DB rows, or audit records.
-- **Fresh human approval (`SEC-2`, `INV-5`):** Every new item release requires an explicit human decision in Bitwarden; an already released item may serve the same origin-bound workflow only within its original TTL.
-- **Browser isolation:** The proposed receiver owns decryption and input; the host controller carries opaque commands and receipts. Private worker control, browser files, screenshots, DOM and extension storage must be inaccessible to the agent. This replaces host plaintext fill as the target; see [the extension profile](docs/spec/13-extension-autofill-profile.md) and [proposed architecture decision](docs/adr/0016-extension-backed-approved-item-autofill.md). These capabilities remain unverified.
-- **Ephemeral memory-only secrets (`INV-3`, `ADR-010`):** In the target receiver, approved items live in transient memory for a default 300 s, maximum 900 s absolute TTL, with best-effort buffer wiping and DOM cleanup or browser quarantine. JavaScript wiping does not guarantee removal of all heap copies.
-- **Exact-origin + eTLD+1 binding (`SEC-6`, `SEC-7`):** `https://` only, exact active-tab origin verification before typing, and `submitted` is never conflated with `signed in`.
-- **Permissive-license supply chain (`WA-SEC-06`):** Strictly Apache-2.0 / MIT / BSD dependencies (zero GPL/AGPL/LGPL), enforced on every commit and PR by `scripts/check-licenses.ts`.
-
----
-
-## Local Development Quick Start (Single Laptop, Zero Cloud Required)
-
-Prerequisites: [`mise`](https://mise.jdx.dev/) automatically installs and activates the toolchain (`bun`, `wrangler`, OpenTofu `1.12.6`, `lefthook`, `sops`, `age`, Gitleaks 8.30.1 and TruffleHog 3.100.1) from [`.mise.toml`](.mise.toml) on folder enter/trust. Direct **`bun` (`package.json` scripts)** is the primary task runner. Docker is **not** required for default development — only for the optional self-hosted Vaultwarden E2E container.
-
-```bash
-# 1. Clone and trust the project toolchain (mise installs pinned bun, wrangler, opentofu, lefthook, sops, age)
-git clone git@github.com:salir-se/grokbot-bitwarden.git
+git clone https://github.com/salir-se/grokbot-bitwarden.git
 cd grokbot-bitwarden
 mise trust .mise.toml && mise install
-
-# 2. Install workspace dependencies and Git hooks
 bun install --frozen-lockfile
 mise run hooks:install
-
-# 3. Run the full quality & security gate locally (~200 ms: fmt, typecheck, test --coverage >= 85%, pele Mermaid/docs, licenses, SOPS)
-bun run verify
+bun run verify   # format, types, tests with coverage, docs, licenses, secrets
 ```
 
-### Optional Real-Vault E2E (Local Self-Hosted Vaultwarden)
+Where to go next:
 
-```bash
-# Start a disposable local Bitwarden-compatible Vaultwarden server (~20 MB RAM, 127.0.0.1:8088)
-mise run dev:e2e
+- **[Documentation hub](docs/README.md)** has the specification, architecture, decision records and runbooks.
+- **[Architecture and hosting map](docs/architecture-hosting-map.md)** gives C4 diagrams of every component and where it runs.
+- **[Packages](packages/)**: each package has its own README with its responsibilities, an architecture diagram and how it is tested.
+- **[Release candidates](docs/architecture/release-candidates.md)** describes how releases are proposed, assembled and published.
 
-# Run the E2E suite against it
-bun run test:e2e
+## Contributing
 
-# Tear down the E2E container
-mise run dev:down
-```
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) first. Tests come first and are written in Given / When / Then style, coverage stays at 85% or more, and `bun run verify` must pass locally before you open a pull request. Use [Conventional Commits](https://www.conventionalcommits.org/) so the changelog builds itself.
 
-### Encrypted Operator Secrets (`mise` + `sops` + `age`)
+Found a security issue? Do not open a public issue: follow [SECURITY.md](SECURITY.md).
 
-Operator infrastructure secrets (Cloudflare API tokens, the npm token, the OpenTofu state passphrase) use the age key in git-ignored `.secrets/age.key` and encrypted JSON files at the repository root (`.env.global.enc.json`, `.env.staging.enc.json`, `.env.production.enc.json`, `.env.ci.enc.json`). See [`secrets/README.md`](secrets/README.md) and [`docs/architecture/environment-and-secrets.md`](docs/architecture/environment-and-secrets.md).
+## License
 
----
+[Apache License 2.0](LICENSE).
 
-## Tech Stack
-
-| Concern                                        | Choice                                                                                    | Notes                                                                                                                                                                                                                                                                                                                                |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Runtime, Formatter, Typecheck, Test, Audit** | **100% Native Bun (`1.4.5`)**                                                             | `bun fmt`, `bun check`, `bun test`, `bun audit` configured via [`.bunfig.toml`](.bunfig.toml) — zero Biome, Prettier, or `tsc`                                                                                                                                                                                                       |
-| **Toolchain Guarantee**                        | **`mise`** ([`.mise.toml`](.mise.toml))                                                   | Auto-installs pinned `bun`, `wrangler`, OpenTofu `1.12.6`, `lefthook`, `sops`, `age` on folder enter and in CI (`jdx/mise-action`); primary task automation lives in `package.json` `scripts`                                                                                                                                        |
-| **Git Hooks**                                  | **`lefthook`** ([`.lefthook.yml`](.lefthook.yml))                                         | Parallel `pre-commit` (`~40 ms`) and `pre-push` quality & security gates                                                                                                                                                                                                                                                             |
-| **Primary Cloud Infra**                        | **Cloudflare** ([`ADR-013`](docs/adr/0013-cloudflare-first-production-infrastructure.md)) | Workers, Durable Objects (WebSocket Hibernation), D1 (SQLite), KV, Workers Observability + optional Axiom OTLP                                                                                                                                                                                                                       |
-| **Browser E2E**                                | **Flashwright** + local **Vaultwarden**                                                   | Fast Chromium CDP E2E against `login-lab` and disposable self-hosted test vaults                                                                                                                                                                                                                                                     |
-| **CI/CD & Releases**                           | **GitHub Actions** + **`release-please`**                                                 | Path-filtered PR CI for pull requests to `main` or a stacked `train/*` branch ([`ci.yml`](.github/workflows/ci.yml)), E2E ([`e2e.yml`](.github/workflows/e2e.yml)), draft RC proposals & `CHANGELOG.md` ([`release.yml`](.github/workflows/release.yml)); publication remains gated. See the [CI/CD map](docs/architecture/ci-cd.md) |
-
----
-
-## Repository Layout
-
-```text
-.
-├── AGENTS.md                  # Engineering principles, TDD/BDD, coverage & working agreements
-├── CONTRIBUTING.md            # Local setup, Conventional Commits & PR checklist
-├── SECURITY.md                # Private vulnerability reporting & security architecture
-├── .bunfig.toml               # Native Bun formatter, test coverage floor (>= 85%) & runtime config
-├── .env.example               # Configuration registry index (.env.example.d/*.env)
-├── .github/workflows/         # SHA-pinned CI, Vaultwarden E2E, Cloudflare deploy & release-please
-├── .lefthook.yml              # Pre-commit & pre-push automated gates (direct bun calls)
-├── .mise.toml                 # Pinned toolchain & non-Bun infra tasks (mise)
-├── .sops.yaml                 # SOPS + age encryption rules for root *.enc.json
-├── docs/                      # Full documentation hub (specs, ADRs, Well-Architected, audit, PR-train)
-├── infra/                     # OpenTofu Cloudflare tokens and local Vaultwarden E2E compose file
-├── migrations/                # Rollback-safe Cloudflare D1 / SQLite migrations (0001_initial_schema.sql)
-├── packages/
-│   ├── ap-relay/              # Cloudflare Workers + Durable Objects WebSocket Hibernation relay
-│   ├── common/                # Shared ULIDs, ErrorCode, SecretBytes, token redactor, schema tests
-│   ├── e2e-tests/             # E2E, SQLite migration & canary test suite
-│   ├── fill-executor/         # Host controller contracts (runtime migration to opaque receiver pending)
-│   └── mcp-plugin/            # Track 2 Cloudflare Workers Streamable HTTP MCP companion
-├── schemas/                   # Canonical Draft 2020-12 JSON Schemas for tool contracts
-├── scripts/                   # Docs/pele Mermaid validator, permissive-license audit, SOPS guard
-├── secrets/                   # Encrypted operator JSON secrets & non-secret template
-└── sites/                     # Public install page source (gbb.salir.one), root workspace member
-```
-
-Every package in `packages/*` ships its own `README.md` with responsibilities, C4 architecture diagram, and test commands (enforced automatically in CI).
-
----
-
-## Documentation Hub
-
-- **[Documentation Index](docs/README.md)** — Complete map of all specifications, ADRs, and reviews
-- **[Project Vocabulary](docs/vocabulary.md)** — Canonical naming authority, topic shards, and collision map
-- **[C4 Architecture & Hosting Map](docs/architecture-hosting-map.md)** — L1–L3 + Local-First Deployment diagrams
-- **[Engineering & Security Standards](docs/architecture/security-principles.md)** — OWASP ASVS 5.0 / CASA Tier 2, 190-principle catalogue, environment config, secrets runbook, D1/SQLite migrations, and testing strategy
-- **[Specification Pack (DRAFT v3)](docs/spec/README.md)** — PRD, requirements (`FR`/`NFR`/`SEC`), user stories, JSON Schema tool contracts, architecture, test plan, gap analysis, and requirements resolution ([single-file v3](docs/bitwarden-grokbot-spec.md))
-- **[Architecture Decision Records (`ADR-001..014`)](docs/adr/README.md)** — Technology Radar, Y-statements, and dependency graph
-- **[Well-Architected 6-Pillar Review (Cloudflare-Mapped)](docs/well-architected/README.md)** — 43 design gaps mapped to Cloudflare Workers/DO/D1/KV and cross-pillar trade-offs
-- **[Security Audit & Design Verification](docs/security-audit/design-and-foundation-verification.md)** — Boundary-driven verification via `cloudflare/security-audit-skill`
-- **[PR-Train Implementation Roadmap (`v0.1.0-rc.1`)](docs/plan/pr-train-roadmap.md)** — Approved 4-wave, 12-PR build plan with dependency graph
-
----
-
-## Contributing & Releases
-
-Install Git hooks with `mise run hooks:install`. Normal commits privately format changed staged blobs while preserving unstaged edits, then run both offline secret scanners on the final added/modified staged file blobs. Normal pushes scan outgoing historical blobs/messages before the full quality gate, including new branches and merges. Both hooks stop before later checks if formatting or scanning fails. Missing/erroring scanners block; no credential verification or update check runs. Hook output includes only fixed status/counts. See [recovery, public fixture allowances and the external-development-only TruffleHog license exception](docs/architecture/environment-and-secrets.md#offline-secret-scanning-in-git-hooks). Application dependency licensing remains permissive-only.
-
-Release automation currently prepares **draft `0.1.0-rc.N` proposals only**. It publishes no tags, GitHub Releases or binary/extension assets. GitHub still disallows bot-created PRs; this change does not enable that setting. Follow the [candidate operator runbook](docs/architecture/release-candidates.md) for exact qualification, permissions and remaining publication gates. The [isolated external release tool](tools/release-please/README.md) is not imported or shipped with the application; its existing automation license boundary does not broaden the app dependency gate.
-
-The public Track 2 companion has a separate [npm trusted publishing](docs/architecture/npm-trusted-publishing.md) workflow. A GitHub-hosted job publishes the smoke-tested `@salir/grokbot-bitwarden-mcp`, `@salir/grokbot-bitwarden-extension`, and `@salir/grokbot-bitwarden-cli` tarballs with OpenID Connect after a maintainer pushes a stable tag. That workflow reads no stored npm token. Worker promotion and `credential_provider_bitwarden` stay on their existing gates.
-
-1. Follow **Conventional Commits** (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `test:`) so `release-please` identifies release-worthy changes and builds `CHANGELOG.md` within the reviewed RC window.
-2. Every new workspace package under `packages/*` must include a `README.md` (responsibilities, C4 Mermaid diagram, test commands) and follow [`docs/architecture/testing-strategy.md`](docs/architecture/testing-strategy.md).
-3. All dependencies must use permissive open-source licenses (Apache-2.0, MIT, BSD).
-4. **Security issues:** Never open a public issue with real credentials or exploitable vulnerabilities; report privately to the repository maintainers (or Bitwarden via `bitwarden/agent-access` `SECURITY.md` for upstream protocol flaws).
-
----
-
-## License & Trademark Notice
-
-Licensed under the **[Apache License 2.0](LICENSE)**.
-
-_Bitwarden is a trademark or registered trademark of Bitwarden, Inc. in the United States and/or other countries. This project is an independent open-source integration specification and toolkit compatible with the open Bitwarden Agent Access protocol and is not officially affiliated with or endorsed by Bitwarden, Inc. or SpaceXSI._
+_Bitwarden is a trademark or registered trademark of Bitwarden, Inc. in the United States and/or other countries. This is an independent open-source project, compatible with the open [Bitwarden Agent Access protocol](https://github.com/bitwarden/agent-access), and is not affiliated with or endorsed by Bitwarden, Inc. or SpaceXSI._
