@@ -4,6 +4,8 @@
  * owner kill-switch enforcement for PresenceBindingDurableObject (M3b / GCI-09).
  */
 
+import { canonicalJsonStringify, isPlainRecord } from "@salir/gbb-common";
+
 export const MAX_REQUEST_HISTORY = 1024;
 export const MAX_IDEMPOTENCY_HISTORY = 1024;
 export const LOOP_WINDOW_MS = 60_000;
@@ -224,10 +226,6 @@ const KEY_BACKOFF_SCOPES = "backoffScopes";
 
 const REQUEST_ID_RE = /^[a-zA-Z0-9_.:-]{1,128}$/;
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function defaultKillSwitch(): KillSwitchState {
   return { active: false, reason: null, activatedAt: null, activatedBy: null };
 }
@@ -255,24 +253,7 @@ async function deleteKey(storage: GuardStorage, key: string): Promise<void> {
   }
 }
 
-export function canonicalizeJsonValue(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => (item === undefined ? "null" : canonicalizeJsonValue(item))).join(",")}]`;
-  }
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const entries: string[] = [];
-  for (const key of keys) {
-    const val = obj[key];
-    if (val !== undefined) {
-      entries.push(`${JSON.stringify(key)}:${canonicalizeJsonValue(val)}`);
-    }
-  }
-  return `{${entries.join(",")}}`;
-}
+export const canonicalizeJsonValue = canonicalJsonStringify;
 
 export async function canonicalRequestFingerprint(intent: RequestIntent): Promise<string> {
   const canonicalPayload = {

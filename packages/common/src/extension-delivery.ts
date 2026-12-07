@@ -8,8 +8,9 @@ import {
   verifyMetadata,
 } from "./bootstrap.ts";
 import { type FillTarget, parseFillTarget } from "./fill.ts";
-import { isCanonicalUuid } from "./ids.ts";
+import { isCanonicalUuid, isConnectionHandle, isRequestHandle } from "./ids.ts";
 import { SecretBytes } from "./secret.ts";
+import { requireExactFields } from "./validators.ts";
 
 export const MAX_EXTENSION_DELIVERY_MS = 5_000;
 export const MAX_EXTENSION_ITEM_BYTES = 8_192;
@@ -114,16 +115,7 @@ function refused(): never {
 }
 
 function record(raw: unknown, fields: readonly string[]): Record<string, unknown> {
-  if (
-    !raw ||
-    typeof raw !== "object" ||
-    Array.isArray(raw) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) ||
-    Object.keys(raw).length !== fields.length ||
-    fields.some((field) => !Object.hasOwn(raw, field))
-  )
-    refused();
-  return raw as Record<string, unknown>;
+  return requireExactFields(raw, fields, refused);
 }
 
 /** Parse a frozen operation description, independently of any model-supplied field hints. */
@@ -145,10 +137,8 @@ export function parseExtensionFillBinding(raw: unknown): ExtensionFillBinding {
     if (
       value.version !== 1 ||
       value.purpose !== "extension_fill" ||
-      typeof value.connection !== "string" ||
-      !/^c\.[0-9a-z]{22}$/.test(value.connection) ||
-      typeof value.request_id !== "string" ||
-      !/^r\.[A-Za-z0-9_-]{22}$/.test(value.request_id) ||
+      !isConnectionHandle(value.connection) ||
+      !isRequestHandle(value.request_id) ||
       !isCanonicalUuid(value.source_generation) ||
       !isCanonicalUuid(value.receiver_epoch) ||
       !isCanonicalUuid(value.operation_id) ||

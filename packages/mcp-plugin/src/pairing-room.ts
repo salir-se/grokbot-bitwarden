@@ -2,15 +2,12 @@ import {
   ALLOWANCE_DURATION_NAMES,
   type AllowanceDuration,
   approvalModeOf,
+  CONNECTION_HANDLE_RE,
   decideApproval,
   DEFAULT_APPROVAL_POLICY,
   endAllOnDisconnect,
   grantTimedAllowance,
   grantUntilDisconnect,
-  mergeApprovalPolicies,
-  stopAllowance,
-} from "@salir/gbb-common";
-import {
   HOSTED_CHANNEL,
   HOSTED_MAX_FRAME_BYTES,
   HOSTED_RECEIVER_PATH,
@@ -19,10 +16,14 @@ import {
   type HostedFillAllowance,
   type HostedFillCommand,
   isCanonicalUuid,
+  isPlainRecord,
+  mergeApprovalPolicies,
   parseFieldSelection,
   parseHostedEnrollmentGrant,
   parseHostedOwnerCommand,
-} from "@salir/gbb-common/browser";
+  REQUEST_HANDLE_RE,
+  stopAllowance,
+} from "@salir/gbb-common";
 import { renderSVG } from "uqr";
 
 import { HostedDeliveryHub } from "./hosted-delivery.ts";
@@ -272,13 +273,13 @@ const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
  * be mistaken for a page address, which draws from a different alphabet.
  */
 const HANDLE_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
-const HANDLE_RE = /^c\.[0-9a-z]{22}$/;
+const HANDLE_RE = CONNECTION_HANDLE_RE;
 /** A display label is plain short text the page provides; it never holds keys or tokens. */
 const ACCOUNT_LABEL_RE = /^(?!$)[^\x00-\x1f\x7f]{1,80}$/;
 /** Six digits, or the same six digits as the page displays them: two groups of three with a dash. */
 const CONFIRMATION_CODE_RE = /^[0-9]{3}-?[0-9]{3}$/;
 /** A request handle is as unguessable as the page address; guessing learns nothing. */
-const REQUEST_ID_RE = /^r\.[A-Za-z0-9_-]{22}$/;
+const REQUEST_ID_RE = REQUEST_HANDLE_RE;
 /** A login names an https origin only: no user info, path, query, or fragment. */
 const WEBSITE_MAX_LENGTH = 2048;
 const REASON_MAX_LENGTH = 200;
@@ -318,9 +319,7 @@ const LINK_NOT_VALID = "This page link is not valid";
 const ASK_FOR_NEW_LINK = "Ask Grok Bot for a new pairing link.";
 const DISCONNECTED_HEADING = "This access page was disconnected";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+const isRecord = isPlainRecord;
 
 function exactFields(value: unknown, fields: string[]): value is Record<string, unknown> {
   return (

@@ -3,6 +3,7 @@ import {
   extensionReceiverFingerprint,
   type ExtensionReceiverOffer,
   isCanonicalUuid,
+  isConnectionHandle,
   parseExtensionFillBinding,
 } from "@salir/gbb-common/browser";
 
@@ -62,8 +63,7 @@ export class HostedPairing {
       typeof source.source_signing_key !== "string" ||
       !/^[A-Za-z0-9+/]{43}=$/.test(source.source_signing_key) ||
       btoa(atob(source.source_signing_key)) !== source.source_signing_key ||
-      typeof source.connection !== "string" ||
-      !/^c\.[0-9a-z]{22}$/.test(source.connection) ||
+      !isConnectionHandle(source.connection) ||
       !isCanonicalUuid(source.source_generation) ||
       !broker ||
       typeof broker.enter !== "function"

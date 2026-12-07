@@ -1,9 +1,15 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  canonicalJsonStringify,
   createConnectionId,
   createGrantId,
   createItemRef,
+  isConnectionHandle,
+  isHex64,
+  isPlainRecord,
+  isRequestHandle,
+  requireExactFields,
   sanitizeDiscoveryItemName,
   validateFillCredentialInput,
   validateRequestBitwardenLoginsInput,
@@ -291,5 +297,54 @@ describe("sanitizeDiscoveryItemName (NV-03, ADR-014, SEC-20)", () => {
     expect(cleaned).toBe("Acme Admin Portal");
     expect(truncated.length).toBe(120);
     expect(truncated).toBe("A".repeat(120));
+  });
+});
+
+describe("shared handle, record, and canonical JSON primitives", () => {
+  test("validates opaque connection handles, request handles, and lowercase 64-hex digests", () => {
+    // Given: valid and malformed connection handles, request handles, and SHA-256 hex strings
+    const validConnection = `c.${"a0".repeat(11)}`;
+    const validRequest = `r.${"Ab_-09".repeat(3)}abcd`;
+    const validHex = "0123456789abcdef".repeat(4);
+
+    // When: each identifier validator evaluates valid and invalid values
+    // Then: only exact canonical formats are accepted
+    expect(isConnectionHandle(validConnection)).toBe(true);
+    expect(isConnectionHandle("c.UPPERCASE012345678901")).toBe(false);
+    expect(isConnectionHandle(123)).toBe(false);
+
+    expect(isRequestHandle(validRequest)).toBe(true);
+    expect(isRequestHandle("r.short")).toBe(false);
+    expect(isRequestHandle(null)).toBe(false);
+
+    expect(isHex64(validHex)).toBe(true);
+    expect(isHex64(validHex.toUpperCase())).toBe(false);
+    expect(isHex64("abcd")).toBe(false);
+  });
+
+  test("enforces exact own data fields and deterministic canonical JSON serialization", () => {
+    // Given: a plain object with exact fields, an object with an accessor property, and nested unsorted JSON
+    const valid = { a: 1, b: 2 };
+    const withGetter = Object.defineProperty({ a: 1 }, "b", { get: () => 2, enumerable: true });
+    const fail = (): never => {
+      throw new Error("BAD_RECORD");
+    };
+
+    // When: the record and canonical JSON helpers run
+    const checked = requireExactFields(valid, ["a", "b"], fail);
+    const canonical = canonicalJsonStringify({
+      z: 1,
+      a: [undefined, { d: 2, c: 3, ignored: undefined }],
+    });
+
+    // Then: valid plain records pass, accessors/extra keys/non-plain objects fail, and JSON keys are sorted deterministically
+    expect(isPlainRecord(valid)).toBe(true);
+    expect(isPlainRecord([])).toBe(false);
+    expect(isPlainRecord(null)).toBe(false);
+    expect(checked).toBe(valid);
+    expect(() => requireExactFields(withGetter, ["a", "b"], fail)).toThrow("BAD_RECORD");
+    expect(() => requireExactFields({ a: 1 }, ["a", "b"], fail)).toThrow("BAD_RECORD");
+    expect(() => requireExactFields(new Date(), [], fail)).toThrow("BAD_RECORD");
+    expect(canonical).toBe('{"a":[null,{"c":3,"d":2}],"z":1}');
   });
 });

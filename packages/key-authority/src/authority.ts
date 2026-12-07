@@ -35,7 +35,7 @@ import {
   type SignedPreparedFill,
   signMetadata,
   verifyMetadata,
-} from "@salir/gbb-common/browser";
+} from "@salir/gbb-common";
 
 import requireMigration from "../migrations/0001-independent-ledger.sql" with { type: "text" };
 import fillWitnessMigration from "../migrations/0002-fill-witness.sql" with { type: "text" };

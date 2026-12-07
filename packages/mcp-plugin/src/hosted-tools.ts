@@ -3,12 +3,13 @@ import {
   type HostedDeliveryPort,
   type HostedFillCommand,
   isCanonicalUuid,
+  isConnectionHandle,
   normalizeHttpsOrigin,
   parseFieldDiscovery,
   parseFieldSelection,
   parseHostedAccountsResult,
   parseHostedFillOutcome,
-} from "@salir/gbb-common/browser";
+} from "@salir/gbb-common";
 
 import type { McpToolCallResult, McpToolDefinition } from "./tools.ts";
 
@@ -213,8 +214,7 @@ export async function executeHostedTool(
   const site = typeof args.website === "string" ? normalizeHttpsOrigin(args.website) : null;
   if (
     !exact(args, needed, fill ? ["reason", "selection", "account_handle"] : []) ||
-    typeof args.connection !== "string" ||
-    !/^c\.[0-9a-z]{22}$/.test(args.connection) ||
+    !isConnectionHandle(args.connection) ||
     ((fill || fields || accounts) && (!site?.ok || site.origin !== args.website))
   )
     return failure("INVALID_ARGUMENT");

@@ -1,4 +1,4 @@
-import type { HostedDeliveryPort } from "@salir/gbb-common/browser";
+import type { HostedDeliveryPort } from "@salir/gbb-common";
 
 import { fetchAdmin } from "./admin.ts";
 /**

@@ -3,13 +3,15 @@ import {
   extensionReceiverFingerprint,
   hashBytes,
   isCanonicalUuid,
+  isConnectionHandle,
+  isRequestHandle,
   metadataBytes,
   normalizeHttpsOrigin,
   parseExtensionFillBinding,
   parseExtensionReceiverOffer,
   parseSignedExtensionDelivery,
   verifyMetadata,
-} from "@salir/gbb-common/browser";
+} from "@salir/gbb-common";
 
 import {
   type FieldRole,
@@ -123,10 +125,8 @@ interface PendingDiscovery {
 }
 const INDEX = "hosted-delivery:index";
 const key = (connection: string) => `hosted-delivery:${connection}`;
-const connectionId = (value: unknown): value is string =>
-  typeof value === "string" && /^c\.[0-9a-z]{22}$/.test(value);
-const requestId = (value: unknown): value is string =>
-  typeof value === "string" && /^r\.[A-Za-z0-9_-]{22}$/.test(value);
+const connectionId = isConnectionHandle;
+const requestId = isRequestHandle;
 const integer = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
 const roles = ["username", "password", "totp"] as const;
