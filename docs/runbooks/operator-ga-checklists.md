@@ -74,7 +74,7 @@ Execute only after all repo-local gates and `PR-11`/`PR-12`/`PR-13`/`PR-14` arti
   actionlint
   ```
 - [ ] **Verify release assembly & ADR-0022 qualification artifacts:**
-  - Confirm multi-arch target inventories (`linux-x64`, `linux-arm64`), `gbb-browser-receiver-mv3.zip`, `grok-bitwarden-plugin.zip`, SPDX/CycloneDX SBOMs, `THIRD_PARTY_NOTICES.txt`, official ICU 78.3 correspondence, relink retention bundle, `CHECKSUMS.sha256`, and `provenance.intoto.jsonl` are generated and verified.
+  - Confirm multi-arch target inventories (`linux-x64`, `linux-arm64`), `gbb-browser-receiver-mv3.zip`, `grok-bitwarden-plugin.zip`, SPDX/CycloneDX SBOMs, `THIRD_PARTY_NOTICES.txt`, official ICU 78.3 correspondence, relink retention bundle, `CHECKSUMS.sha256`, and `provenance.intoto.jsonl` are generated and verified, and that the release page publishes them packaged as described in [release asset names](../architecture/release-candidates.md#release-asset-names).
   - Confirm `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED` remains `"false"` by default in released artifacts unless Gates A–C are explicitly closed.
 - [ ] **Verify Cloudflare Workers promotion (`deploy.yml`):**
   - Dispatch `dry_run=true` on exact `main` SHA, verify `manifest_sha256`, then dispatch `dry_run=false` for `staging` and `production` after required reviewer approval.

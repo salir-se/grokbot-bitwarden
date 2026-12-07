@@ -106,7 +106,21 @@ release-please opens no new candidate PR while an earlier merged candidate PR st
 
 ### Release asset names
 
-The draft release uploads the assembled bundle as one flat folder. Each file name is its asset name: the binaries carry their architecture (`gbb-controller-linux-x64`, `gbb-authority-linux-arm64`, …), and the ADR-0022 records keep their own names. GitHub needs asset names to be unique within a release. The `v0.1.0-rc.1` assembly showed why the flat folder matters: it uploaded `linux-x64/gbb-controller` and `linux-arm64/gbb-controller` under one name and stopped before the x64 binaries arrived. The merge now refuses a duplicate name. `CHECKSUMS.sha256` and the provenance subjects use the same flat names, so `sha256sum --check --ignore-missing CHECKSUMS.sha256` verifies a folder of downloaded assets as it is.
+The release page publishes one file per audience, not every build output. The merge (`scripts/ci/merge-release-bundle.ts`) still writes the full flat bundle, about 25 files with unique names, and that bundle stays the retained evidence (workflow artifacts `release-assembly-*` and `adr-0022-retention-bundle-*`). Then `scripts/ci/package-release-assets.ts` packages it into the seven published files:
+
+| File | Contents |
+| --- | --- |
+| `gbb-<version>-linux-x64.zip` | Folder `gbb-<version>-linux-x64/` with `gbb-controller` and `gbb-authority` (mode 0755), `LICENSE`, `THIRD_PARTY_NOTICES.txt` |
+| `gbb-<version>-linux-arm64.zip` | The same for arm64 |
+| `gbb-browser-receiver-<version>.zip` | The browser extension, unchanged from the build |
+| `grok-bitwarden-plugin-<version>.zip` | The Grok Bot companion plugin, unchanged from the build |
+| `gbb-<version>-compliance.zip` | Every other bundle file: SBOMs, artifact inventories, the ADR-0022 runtime-source and relink records, and the bundle's own `CHECKSUMS.sha256` and provenance |
+| `gbb-<version>.intoto.jsonl` | Provenance with the bundle's build parameters; its subjects are the five ZIPs |
+| `SHA256SUMS` | Checksums of the six files above; `sha256sum --check --ignore-missing SHA256SUMS` verifies a download folder as it is |
+
+Every archive is a ZIP because it opens on every operating system without extra tools. The ZIPs come from the same reproducible writer as the extension (`scripts/deterministic-zip.ts`: sorted entries, fixed timestamps), so packaging the same bundle twice gives identical bytes. The title (`Grok Bot Bitwarden v<version>`) and Markdown notes come from `scripts/ci/release-notes.ts`: a release-candidate warning, this version's `CHANGELOG.md` section, a downloads table and the verify command. A version with no changelog section stops the draft. GitHub adds its own "Source code" archives to every release; no workflow can remove them.
+
+Unique names still matter: the `v0.1.0-rc.1` assembly uploaded `linux-x64/gbb-controller` and `linux-arm64/gbb-controller` under one name and stopped before the x64 binaries arrived. The merge refuses a duplicate name, and every published name carries its version and, where it differs, its architecture.
 
 ## Failure codes
 
