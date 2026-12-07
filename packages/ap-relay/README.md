@@ -10,23 +10,40 @@ The wire reference is [upstream v0.11.0 commit `3b000d1`](https://github.com/bit
 
 Only opaque payloads are forwarded. No Noise keys, credentials, payloads, or raw frames are logged or persisted. An offline destination receives the stock protocol's silent-drop behavior. Binary WebSocket frames, unsupported messages and rendezvous requests are rejected; PSK-token pairing does not require relay rendezvous operations.
 
-## Architecture overview
+## Architecture overview (C4 component view)
 
 ```mermaid
 flowchart LR
-  C["UserClient / RemoteClient"] --> W["Worker: /ws + /health + /control/presence"]
-  W --> G["Connection gateway DO\nOne hibernating socket"]
-  G --> IP["IP admission DO\nShared caps + counters"]
-  G --> S["Sender fingerprint DO\nVerified membership + rate"]
-  S --> D["Destination fingerprint DO\nAt most five registrations"]
-  T["Trusted controller\nmTLS + Ed25519 + pre-stream checks"] --> W
-  W --> B["Connection binding DO\nLease + revocation + fatigue/loop guard"]
+  classDef comp fill:#85BBF0,stroke:#5D82A8,color:#000000
+  classDef cont fill:#438DD5,stroke:#2E6295,color:#FFFFFF
+  classDef ext fill:#999999,stroke:#6B6B6B,color:#FFFFFF
+  C["[System] UserClient / RemoteClient\nReleased Agent Access v0 peers"]:::ext
+  T["[System] Trusted controller\nmTLS + Ed25519 + pre-stream checks"]:::ext
+  subgraph RELAY["Container: packages/ap-relay (Cloudflare Worker + Durable Objects)"]
+    W["[Component] worker.ts\n/ws, /health, /control/presence, daily Cron"]:::comp
+    G["[Component] ConnectionGatewayDurableObject\nOne hibernating socket per connection"]:::comp
+    IP["[Component] PeerRelayDurableObject (ip:…)\nShared IP caps + counters"]:::comp
+    S["[Component] PeerRelayDurableObject (sender)\nVerified membership + rate"]:::comp
+    D["[Component] PeerRelayDurableObject (destination)\nAt most five registrations"]:::comp
+    B["[Component] PresenceBindingDurableObject\nLease + revocation + fatigue/loop guard"]:::comp
+    R["[Component] Recipient gateway\nConnectionGatewayDurableObject"]:::comp
+  end
+  P["[System] Recipient peer"]:::ext
+  DB[("[Container] D1\nRetention batches")]:::cont
+  KV[("[Container] KV\nJob health only")]:::cont
+  C --> W
+  T --> W
+  W --> G
+  G --> IP
+  G --> S
+  S --> D
+  W --> B
   S --> B
   B --> D
-  D --> R["Recipient gateway DO"]
-  R --> P["Recipient peer"]
-  Q["Daily scheduled handler"] --> DB["D1 retention batch"]
-  Q --> KV["KV job health only"]
+  D --> R
+  R --> P
+  W --> DB
+  W --> KV
 ```
 
 The extra gateway preserves the released shared URL because identity is unknown at upgrade time; the socket cannot migrate to its fingerprint coordinator afterward. Fingerprint coordinators retain the accepted `idFromName(fingerprint)` topology. See [the gateway design and trade-offs](../../docs/adr/0015-authenticated-relay-connection-gateways.md). Binding-only routes cannot be reached through the public Worker. This internal boundary trusts deployed Cloudflare code and does not survive account-admin code replacement by itself.

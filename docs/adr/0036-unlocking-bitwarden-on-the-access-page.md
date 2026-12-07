@@ -4,7 +4,7 @@
 **Status**: Accepted (owner approved the page unlock on 2026-12-04)
 **Technology Radar**: TRIAL
 **Supersedes**: The single forward-looking clause of [ADR-035](0035-two-sided-binding-confirmation-code.md) that kept the page's unlock an unwired integration point ("the page script exposes `notifyBitwardenUnlocked(label)` internally with no button wired to it... the page says plainly that Bitwarden unlock is not available"). The binding ceremony itself is unchanged: unlocking is still exactly the precondition for Approve, and nothing about confirmation, release approval or the page address as control moves.
-**Superseded by**: None
+**Superseded by**: In part by Proposed [ADR-040](0040-mobile-confirmation-and-opt-in-web-push.md) for pending-code invalidation on source lock or last source close; no acceptance implied.
 
 ## Context and Problem Statement
 

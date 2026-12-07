@@ -1,5 +1,40 @@
 # `@salir/gbb-browser-receiver`
 
+## Responsibilities
+
+- Build two MV3 artifacts: the local sealed receiver (`build.ts`, `src/worker.ts`, `src/receiver.ts`) and the separate trusted hosted receiver (`build-hosted.ts`, `src/hosted-worker.ts`, `hosted-extension/`).
+- Own credentials inside the extension: decrypt owner-sealed items, keep them in transient buffers and fill only owner-selected fields (`src/extension-fill.ts`, `src/trusted-extension-fill.ts`, `src/trusted-fields.ts`, DOM engine and content scripts).
+- Return only metadata to hosts and agents: opaque grants, roles, fixed outcomes and bounded discovery results (`src/discovery.ts`, `src/managed-discovery.ts`).
+
+## Architecture overview (C4 component view)
+
+```mermaid
+flowchart LR
+  classDef comp fill:#85BBF0,stroke:#5D82A8,color:#000000
+  classDef cont fill:#438DD5,stroke:#2E6295,color:#FFFFFF
+  classDef ext fill:#999999,stroke:#6B6B6B,color:#FFFFFF
+  OWNER["[Container] Owner access page\npackages/mcp-plugin"]:::ext
+  HOST["[Container] Local host or hosted control plane\nfill-executor Browser Host / mcp-plugin"]:::ext
+  RELAY["[Container] Relay\npackages/ap-relay"]:::ext
+  subgraph EXT["Container: packages/browser-receiver (MV3 extension)"]
+    W["[Component] Receiver worker\nreceiver.ts / hosted-worker.ts, transient items"]:::comp
+    PAIR["[Component] Hosted pairing and channel\nhosted-pairing.ts, hosted-channel.ts"]:::comp
+    FILL["[Component] Fill receivers\nextension-fill.ts, trusted-extension-fill.ts"]:::comp
+    DOM["[Component] Field selection and DOM engine\ntrusted-fields.ts, dom-engine.ts, content scripts"]:::comp
+    DISC["[Component] Discovery\ndiscovery.ts, managed-discovery.ts"]:::comp
+  end
+  PAGE["[System] Approved HTTPS page"]:::ext
+  OWNER -->|"Signed recipient ciphertext"| HOST
+  HOST -->|"Fixed command facade or signed ciphertext"| W
+  W <-->|"Noise ciphertext"| RELAY
+  W --> PAIR
+  W --> FILL
+  W --> DISC
+  FILL --> DOM
+  DOM -->|"Owner-selected fields only"| PAGE
+  W -->|"Opaque grants, roles and outcomes"| HOST
+```
+
 ## Hosted enrollment artifact and protected input components
 
 Run `bun run build:hosted-extension` from the repository root to build the separate `trusted-hosted-receiver-v1` artifact under `.output/hosted-extension/`. The staging install page explicitly opts into publishing its ZIP and resource-hash receipt; default site packaging stays separate. The MV3 artifact uses `tabs`, `webNavigation` and HTTPS content scripts for actual browser identity and field targeting, plus a fixed-origin hosted WebSocket. Successful owner/Grok six-digit code acceptance authorizes one receiver enrollment for 120 seconds from acceptance. The popup takes its one-use invitation and automatically acknowledges its own epoch-bound key; the owner page validates and pins the code-derived receipt automatically. No manual fingerprint comparison or Approve browser action remains. It has no externally connectable or web-accessible command facade. Worker restart, reset or transport/revision fencing creates fresh recipient identity requiring a fresh code ceremony; source closure alone can preserve public pairing. Transport loss includes a half-open socket: the hub answers every 20-second ping, so 60 seconds of silence is treated as loss instead of leaving the popup on ready. A long session does not hit a frame or operation count that forces re-pairing; duplicate frames are suppressed in a window of recent ids, and one-use operation ids are forgotten once their five-second binding has expired. A backwards clock step permanently revokes the current source's fill authority, and the popup then reports the source as locked until the owner page opens a new source. Resource/ZIP hashes identify bytes and are not signed attestation or proof of marketplace/Grok installation.
@@ -52,7 +87,7 @@ Provisional proof resource bounds: 8,192-byte command JSON; 263,164-byte UTF-8 r
 
 Pinned `CredentialData` permits optional `username`, `password`, `totp`, `uri`, `notes`, `credentialId` and `domain` ([source](https://github.com/bitwarden/agent-access/blob/3b000d15af71be5ddcf8893b099f3a66d386be9d/crates/ap-client/src/types.rs)). The proof validates those types, checks URI/domain against the requested registrable domain, retains only required username/password buffers and immediately drops unused notes/IDs/TOTP. Explicit wiping reduces lifetime without proving complete JavaScript heap erasure.
 
-## Build and test
+## How it is tested
 
 ```bash
 bun run packages/browser-receiver/build.ts

@@ -5,7 +5,7 @@
 **Revision**: DRAFT v4 alignment; extension direction requested, production activation unapproved.
 **Technology Radar**: ADOPT
 **Supersedes**: None
-**Superseded by**: None
+**Superseded by**: In part by Proposed [ADR-016](0016-extension-backed-approved-item-autofill.md) for affected credential-placement choices; no acceptance implied.
 
 ## Context and Problem Statement
 

@@ -1,8 +1,9 @@
 # ADR-041: Trusted agent browser and Docker credential-delivery qualification
 
-- Status: Proposed
-- Date: 2026-12-05
-- Scope: Receiver input, local qualification and explicit assurance limits
+**Date**: 2026-12-05
+**Status**: Proposed
+**Scope**: Receiver input, local qualification and explicit assurance limits
+**Superseded by**: None
 
 ## Context
 

@@ -2,15 +2,34 @@
 
 Local development key authority for the `local-sealed-v1` receiver profile. It owns randomized pairing material, recipient enrollment, signed HPKE capsules, five-second live-use leases and independent SQLite generation/revocation/pre-effect witnesses. It is not a production KMS, identity attestation service or fresh-human-approval mechanism. Production settings are refused.
 
+## Responsibilities
+
+- Own local pairing material, recipient enrollment, signed HPKE capsules and five-second live-use leases for the `local-sealed-v1` profile (`src/authority.ts`).
+- Keep an independent SQLite ledger of generations, revocations and pre-effect fill witnesses, separate from application storage.
+- Serve the controller over a private Unix HTTP socket and trusted management over inherited pipes, as a standalone binary (`src/cli.ts`, `build.ts`).
+
+## Architecture overview (C4 container view)
+
 ```mermaid
 flowchart LR
-  M["Independently trusted management process"] -->|"FD 3: bounded NDJSON"| A["Local authority daemon"]
+  classDef comp fill:#85BBF0,stroke:#5D82A8,color:#000000
+  classDef cont fill:#438DD5,stroke:#2E6295,color:#FFFFFF
+  classDef ext fill:#999999,stroke:#6B6B6B,color:#FFFFFF
+  M["[Person/System] Independently trusted management process"]:::ext
+  subgraph KA["packages/key-authority"]
+    A["[Container] Local authority daemon\nLocalKeyAuthority + CLI"]:::cont
+    L[("[Container] Independent SQLite ledger\nGenerations, sequences and terminal fences")]:::cont
+    R[("[Container] Private local root file\nSeparate from application D1/SQLite")]:::cont
+  end
+  C["[Container] Opaque host controller\npackages/fill-executor"]:::ext
+  E["[Container] Independently enrolled receiver\nNonextractable recipient private key"]:::ext
+  M -->|"FD 3: bounded NDJSON"| A
   A -->|"FD 4: management responses only"| M
-  C["Opaque host controller"] -->|"Private Unix HTTP socket"| A
-  A --> L["Independent SQLite ledger\nGenerations, sequences and terminal fences"]
-  A --> R["Private local root file\nSeparate from application D1/SQLite"]
+  C -->|"Private Unix HTTP socket"| A
+  A --> L
+  A --> R
   A -->|"Signed capsule and live lease"| C
-  C -->|"Ciphertext and signed metadata only"| E["Independently enrolled receiver\nNonextractable recipient private key"]
+  C -->|"Ciphertext and signed metadata only"| E
 ```
 
 `LocalKeyAuthority.open({directory, now?, cleanupAcknowledged?})` creates a private local state directory, `root.key` and `ledger.sqlite`. Existing state must remain private and readable; a missing/mismatched root or unsupported ledger cannot silently create a replacement. AES-256-GCM encrypts the signing/sealing private keys, receiver identity, PSK and Noise state at rest. The plaintext 32-byte root file is protected by directory/file permissions and belongs to the independent authority, never the application snapshot or controller. Root-file access, a same-UID attacker or root defeats this local boundary. Separate administrator/KMS policies, tamper-resistant rollback authority, secure real PSK ingress and deployed receiver attestation remain unavailable production gates.
@@ -58,7 +77,7 @@ bun run assemble:release
 
 Supported additive `BuildAuthorityOptions` are `target` (`"bun-linux-x64" | "bun-linux-arm64"`), `compileExecutablePath` (for custom relinked Bun 1.4.5 runtimes per [ADR-0022](../../docs/adr/0022-standalone-runtime-distribution-policy.md)), and `execArgv`. No source tree or system `bun` installation is required at runtime.
 
-## Verification
+## How it is tested
 
 ```bash
 bun test packages/key-authority
