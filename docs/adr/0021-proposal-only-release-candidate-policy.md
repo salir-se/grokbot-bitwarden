@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-02
 **Status**: Proposed — owner-requested preparation; no publication, permission change or native activation is authorized by implementation.
-**Superseded by**: None
+**Superseded by**: In part by Proposed [ADR-049](0049-validated-ci-release-tags.md), only for the clause that release automation never creates a tag; candidate proposals are unchanged.
 
 ## Context
 

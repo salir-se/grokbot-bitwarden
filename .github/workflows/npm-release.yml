@@ -2,7 +2,8 @@
 #
 #   tag (validate vX.Y.Z) ──> verify (Shared · Verify source) ──> npm (build, smoke, OIDC publish)
 #
-# Triggered by pushing a stable tag vX.Y.Z, or dispatched to recover an existing tag.
+# Triggered by pushing a stable tag vX.Y.Z, or dispatched for an existing tag (after Release · 0
+# Create tag, a maintainer dispatches it with "Use workflow from" set to the new stable tag).
 # The file name is part of the npm trusted-publisher grant: do not rename this file.
 # Runbook: docs/architecture/npm-trusted-publishing.md · Map: docs/architecture/ci-cd.md
 name: Release · 2b Publish npm
@@ -84,8 +85,9 @@ jobs:
         run: bun run smoke:public-packages
       - name: Publish to npm with OIDC
         env:
-          # Manual recovery builds an older tag; npm's automatic provenance identifies the dispatch commit.
-          NPM_CONFIG_PROVENANCE: "${{ github.event_name == 'push' }}"
+          # npm's provenance names the run's own commit, so it is on only when the run is on the
+          # published tag: a tag push, or a dispatch with "Use workflow from" set to that tag.
+          NPM_CONFIG_PROVENANCE: "${{ github.ref == format('refs/tags/{0}', needs.tag.outputs.tag) }}"
         run: |
           npm publish ".output/public-npm/mcp/package/salir-grokbot-bitwarden-mcp-$VERSION.tgz" --access public --tag latest
           npm publish ".output/public-npm/extension/package/salir-grokbot-bitwarden-extension-$VERSION.tgz" --access public --tag latest

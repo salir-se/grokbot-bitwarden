@@ -3,7 +3,8 @@
 #
 #   verify (Shared · Verify source) ──> gates ──> build × {linux-x64, linux-arm64} ──> assemble
 #
-# Triggered by pushing any v* tag (candidates included), or dispatched for a dry assembly.
+# Triggered by pushing any v* tag (candidates included), by Release · 0 Create tag dispatching it
+# at the tag it created, or dispatched for a dry assembly.
 # Map of every workflow: docs/architecture/ci-cd.md
 name: Release · 2a Assemble binaries
 
@@ -160,8 +161,11 @@ jobs:
           TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
         run: |
           merged="$RUNNER_TEMP/release-final"
+          # A tag with a SemVer prerelease part (v0.1.0-rc.1) stays a draft marked prerelease.
+          prerelease=()
+          if [[ "$TAG_NAME" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$TAG_NAME" \
-            --draft \
+            --draft "${prerelease[@]}" \
             --title "grokbot-bitwarden $TAG_NAME (ADR-0022 Qualification Assembly)" \
             --notes "Assembled multi-arch Linux x64/arm64 binaries, MV3 receiver ZIP, Grok Companion plugin ZIP, SPDX/CycloneDX SBOMs, notices, checksums, SLSA provenance, and ADR-0022 corresponding-source/relink retention records. Track 1 CREDENTIAL_PROVIDER_BITWARDEN_ENABLED remains default-off pending Gates A-C." \
             "$merged/linux-x64/gbb-controller#gbb-controller-linux-x64" \

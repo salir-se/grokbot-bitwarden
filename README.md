@@ -178,7 +178,7 @@ Where to go next:
 - **[Documentation hub](docs/README.md)** has the specification, architecture, decision records and runbooks.
 - **[Architecture and hosting map](docs/architecture/hosting-map.md)** gives C4 diagrams of every component and where it runs.
 - **[Packages](packages/)**: each package has its own README with its responsibilities, an architecture diagram and how it is tested.
-- **[Release candidates](docs/architecture/release-candidates.md)** describes how releases are proposed, assembled and published.
+- **[Release candidates](docs/architecture/release-candidates.md)** describes how releases are proposed, tagged, assembled and published.
 
 ## Contributing
 
