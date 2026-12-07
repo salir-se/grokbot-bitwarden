@@ -359,6 +359,7 @@ describe("access belongs to the copies that actually unlocked Bitwarden", () => 
     owner.pair.server.serializeAttachment(JSON.parse(JSON.stringify(owner.pair.server.attachment)));
     expect(Object.keys(owner.pair.server.attachment as object).sort()).toEqual([
       "browserHash",
+      "proofAt",
       "sessionId",
       "unlockedRevision",
     ]);
@@ -1019,6 +1020,8 @@ describe("login requests", () => {
 
     // When: the owner decides one millisecond inside the window, then a fresh request ages past it
     h.advance(REQUEST_TTL_MS - 1);
+    // The open page has kept its heartbeat; its latest poll keeps the source lease live.
+    await h.send(pair.server, { type: "poll" });
     await h.send(pair.server, { type: "request.decide", id, decision: "approve" });
     expect(h.lastState(pair.server).requests[0]!.state).toBe("approved");
 

@@ -3,6 +3,7 @@ import {
   type AllowanceDuration,
   approvalModeOf,
   decideApproval,
+  decideBitwardenRelease,
   DEFAULT_APPROVAL_POLICY,
   endAllOnDisconnect,
   grantTimedAllowance,
@@ -333,6 +334,7 @@ export class PairingRoom {
                 accountRevision: session.accountRevision ?? 0,
                 bound: this.#bound(session),
                 unlocked: this.#socketUnlocked(socket, session),
+                sourceLive: this.#sourceLive(id!, session, socket),
               };
             },
             connection: (connection) => {
@@ -384,20 +386,21 @@ export class PairingRoom {
             automateRequest: async (connection, id, allowanceRevision) => {
               const session = this.#sessionOf(connection);
               const record = session?.requests.find((record) => record.id === id);
+              const sessionId = Object.keys(this.#state.sessions).find(
+                (id) => this.#state.sessions[id] === session,
+              );
               if (
                 !session ||
+                !sessionId ||
                 !record?.hosted ||
                 record.state !== "pending" ||
                 this.#fillAllowance(session)?.revision !== allowanceRevision ||
                 this.#now() >= record.expiresAt ||
-                session.state !== "active"
+                this.#effectiveState(sessionId, session) !== "active"
               )
                 return;
               record.state = "auto_approved";
               await this.#save();
-              const sessionId = Object.keys(this.#state.sessions).find(
-                (id) => this.#state.sessions[id] === session,
-              );
               if (sessionId) {
                 this.#broadcast(sessionId, this.#now());
                 await this.#notify(sessionId, session, record, session.accountRevision ?? 0);
@@ -410,7 +413,8 @@ export class PairingRoom {
                 !session ||
                 !record ||
                 record.state !== "pending" ||
-                this.#now() >= record.expiresAt
+                this.#now() >= record.expiresAt ||
+                (decision === "approve" && this.#effectiveStateOf(session) !== "active")
               )
                 return;
               record.state =
@@ -447,6 +451,7 @@ export class PairingRoom {
       path === "/pair/app.js" ||
       path === "/pair/app.css" ||
       path === "/pair/kdf-worker.js" ||
+      path === "/pair/heartbeat-worker.js" ||
       path === "/pair/brand.png" ||
       path.startsWith("/pair/fonts/")
     ) {
@@ -725,6 +730,8 @@ export class PairingRoom {
     session.lastSeenAt = now;
     switch (parsed.type) {
       case "poll":
+        // The heartbeat: only an unlocked, non-passive copy proves the source is still there.
+        if (this.#socketUnlocked(socket, session)) this.#markProof(socket, now);
         if (!session.handoffCode || now >= session.handoffExpiresAt) {
           session.handoffCode = token(this.#random);
           session.handoffExpiresAt = now + HANDOFF_TTL_MS;
@@ -736,6 +743,8 @@ export class PairingRoom {
         return;
       case "unlocked": {
         this.#markUnlocked(socket, revision);
+        // The unlock report is the source's first proof, so a fresh unlock is never suspended.
+        this.#markProof(socket, now);
         if (session.state === "active" || session.state === "awaiting_confirmation") return;
         const resumeConfirmation =
           session.state === "opened" && this.#confirmationCurrent(session, now);
@@ -881,7 +890,9 @@ export class PairingRoom {
           request.state === "pending" &&
           now < request.expiresAt &&
           session.boundAt !== null &&
-          (parsed.decision === "denied" || this.#socketUnlocked(socket, session)) &&
+          (parsed.decision === "denied" ||
+            (this.#socketUnlocked(socket, session) &&
+              this.#sourceLive(sessionId, session, socket))) &&
           (session.state === "active" ||
             (session.state === "suspended" && parsed.decision === "denied"))
         ) {
@@ -1358,7 +1369,7 @@ export class PairingRoom {
     const session = Object.values(this.#state.sessions).find(
       (candidate) => candidate.connectionHandle === connection,
     );
-    return session?.state ?? "unknown";
+    return session ? this.#effectiveStateOf(session) : "unknown";
   }
 
   /** The session a connection handle names, or null; the handle is checked first. */
@@ -1627,11 +1638,14 @@ export class PairingRoom {
     const now = this.#now();
 
     const aged = sweepRequests(session, now);
+    // A stored active state counts only while the source lease is live (UL-03); a stale lease
+    // is treated exactly as a suspended connection, judged now rather than by an alarm.
+    const state = this.#effectiveState(sessionId, session);
     if (
       !this.#liveSession(sessionId, now) ||
-      (session.state !== "active" &&
+      (state !== "active" &&
         !(
-          session.state === "suspended" &&
+          state === "suspended" &&
           this.#bound(session) &&
           (hosted ||
             (this.#push &&
@@ -1643,7 +1657,7 @@ export class PairingRoom {
         ))
     ) {
       if (aged) await this.#save();
-      return { error: { code: "SESSION_NOT_ACTIVE", state: session.state } };
+      return { error: { code: "SESSION_NOT_ACTIVE", state } };
     }
     const pending = session.requests.filter((request) => request.state === "pending");
     const withinHour = session.requests.filter((request) => request.createdAt > now - RATE_HOUR_MS);
@@ -1659,16 +1673,16 @@ export class PairingRoom {
     const automatic = hosted && allowanceRevision !== undefined;
     if (
       automatic &&
-      (session.state !== "active" || this.#fillAllowance(session)?.revision !== allowanceRevision)
+      (state !== "active" || this.#fillAllowance(session)?.revision !== allowanceRevision)
     )
-      return { error: { code: "SESSION_NOT_ACTIVE", state: session.state } };
+      return { error: { code: "SESSION_NOT_ACTIVE", state } };
     const record: LoginRequestRecord = {
       id: `r.${token(this.#random)}`,
       website: origin,
       reason: cleanReason,
       state: automatic
         ? "auto_approved"
-        : hosted || session.state === "suspended" || decision.promptOwner
+        : hosted || state !== "active" || decision.promptOwner
           ? "pending"
           : "auto_approved",
       ...(hosted ? { hosted: true as const } : {}),
@@ -1754,7 +1768,11 @@ export class PairingRoom {
   #markUnlocked(socket: PairingSocket, revision: number | null): void {
     const attachment: unknown = socket.deserializeAttachment();
     if (isRecord(attachment))
-      socket.serializeAttachment({ ...attachment, unlockedRevision: revision });
+      socket.serializeAttachment({
+        ...attachment,
+        unlockedRevision: revision,
+        ...(revision === null ? { proofAt: null } : {}),
+      });
   }
 
   #socketUnlocked(socket: PairingSocket, session: SessionRecord): boolean {
@@ -1778,6 +1796,81 @@ export class PairingRoom {
       .some(
         (socket) => this.#attachment(socket) === sessionId && this.#socketUnlocked(socket, session),
       );
+  }
+
+  /** Records the server-received time of a source proof on the socket that sent it. */
+  #markProof(socket: PairingSocket, now: number): void {
+    const attachment: unknown = socket.deserializeAttachment();
+    if (isRecord(attachment)) socket.serializeAttachment({ ...attachment, proofAt: now });
+  }
+
+  /** Only called for sockets that `#socketUnlocked` has already read without error. */
+  #proofAt(socket: PairingSocket): number | null {
+    const attachment: unknown = socket.deserializeAttachment();
+    return isRecord(attachment) &&
+      typeof attachment.proofAt === "number" &&
+      Number.isFinite(attachment.proofAt)
+      ? attachment.proofAt
+      : null;
+  }
+
+  /**
+   * The source lease (UL-03 / CLI-10), judged at decision time by the shared access decision:
+   * the given socket, or else the unlocked copy with the freshest proof, is the one webpage
+   * source, and it is live while that proof is at most five seconds old on the server clock.
+   */
+  #sourceLive(sessionId: string, session: SessionRecord, socket?: PairingSocket): boolean {
+    const candidates = (
+      socket
+        ? [socket]
+        : this.#runtime.sockets().filter((candidate) => this.#attachment(candidate) === sessionId)
+    ).filter((candidate) => this.#socketUnlocked(candidate, session));
+    if (candidates.length === 0) return false;
+    const source = candidates.reduce((best, candidate) =>
+      (this.#proofAt(candidate) ?? -Infinity) > (this.#proofAt(best) ?? -Infinity)
+        ? candidate
+        : best,
+    );
+    const generation = session.accountRevision ?? 0;
+    return decideBitwardenRelease({
+      nowMs: this.#now(),
+      retained: {
+        connectionId: session.connectionHandle,
+        sourceMode: "webpage",
+        sourceGeneration: generation,
+        submitted: false,
+      },
+      mcpTokenPresent: false,
+      reconnected: false,
+      sources: [
+        {
+          mode: "webpage",
+          generation,
+          authoritative: true,
+          explicitlySelected: false,
+          closed: false,
+          locked: false,
+          unlockWithdrawn: false,
+          lastProofAtMs: this.#proofAt(source),
+          fenced: false,
+        },
+      ],
+      unlockProof: { kind: "live_source", current: true },
+    }).allowed;
+  }
+
+  /** The stored state, except that an active connection whose lease is stale reads suspended. */
+  #effectiveState(sessionId: string, session: SessionRecord): PairingSessionState {
+    return session.state === "active" && !this.#sourceLive(sessionId, session)
+      ? "suspended"
+      : session.state;
+  }
+
+  #effectiveStateOf(session: SessionRecord): PairingSessionState {
+    const id = Object.keys(this.#state.sessions).find(
+      (key) => this.#state.sessions[key] === session,
+    );
+    return id === undefined ? session.state : this.#effectiveState(id, session);
   }
 
   /** Source liveness, never a stored active flag, controls access after wake or withdrawal. */

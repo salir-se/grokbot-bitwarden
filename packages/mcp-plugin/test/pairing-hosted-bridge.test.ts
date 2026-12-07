@@ -503,6 +503,8 @@ test("committing hosted fill advances the room alarm to the short input lease", 
   await h.internal("fill", command);
   h.advance(60_000);
   await h.room.alarm();
+  // The open page keeps its heartbeat through that minute; its latest poll keeps the lease live.
+  await h.send(owner.socket, { type: "poll" });
   await h.send(owner.socket, {
     channel: HOSTED_CHANNEL,
     kind: "fill.ready",
@@ -520,6 +522,47 @@ test("committing hosted fill advances the room alarm to the short input lease", 
   h.advance(5_000);
   await h.room.alarm();
   expect(((await (await h.internal("fill", command)).json()) as any).state).toBe("refused");
+});
+
+test("hosted fill readiness is refused after the page lease expires and accepted after a fresh heartbeat", async () => {
+  // Given: a paired receiver, an open source and one undecided hosted request
+  const h = harness();
+  const owner = await h.owner();
+  const recipient = await h.receiver(owner.connection, owner.socket);
+  await h.source(owner.socket);
+  await h.discover(owner.connection, recipient.socket);
+  const command = {
+    connection: owner.connection,
+    website: WEBSITE,
+    mode: "password",
+    idempotency_key: crypto.randomUUID(),
+  };
+  await h.internal("fill", command);
+  await h.send(owner.socket, { type: "poll" });
+  const ready = {
+    channel: HOSTED_CHANNEL,
+    kind: "fill.ready",
+    accountRevision: 0,
+    operation_id: command.idempotency_key,
+  };
+
+  // When: the owner allows the fill 5001 ms after the page's last heartbeat
+  h.advance(5_001);
+  await h.send(owner.socket, ready);
+
+  // Then: the fill is still pending and real status shows suspended
+  expect(((await (await h.internal("fill", command)).json()) as any).state).toBe("pending");
+  const status = await h.request("/pair/internal/status", {
+    method: "POST",
+    headers: { [PAIRING_INTERNAL_HEADER]: "worker", "content-type": "application/json" },
+    body: JSON.stringify({ connection: owner.connection }),
+  });
+  expect(((await status.json()) as { state: string }).state).toBe("suspended");
+
+  // And: after a fresh heartbeat the same decision is accepted
+  await h.send(owner.socket, { type: "poll" });
+  await h.send(owner.socket, ready);
+  expect(((await (await h.internal("fill", command)).json()) as any).state).toBe("ready");
 });
 
 test("the real Durable Object enables hosted routes only in staging", async () => {
@@ -946,4 +989,53 @@ test("enabling hosted allowance turns an existing manual request into read-only 
       ).json()) as any
     ).state,
   ).toBe("ready");
+});
+
+test("enabling a hosted allowance while the page lease is stale auto-approves nothing", async () => {
+  // Given: a live source with one undecided hosted request
+  const h = harness();
+  const owner = await h.owner();
+  const receiver = await h.receiver(owner.connection, owner.socket);
+  await h.source(owner.socket);
+  await h.discover(owner.connection, receiver.socket);
+  await h.internal("fill", {
+    connection: owner.connection,
+    website: WEBSITE,
+    mode: "password",
+    idempotency_key: crypto.randomUUID(),
+  });
+
+  // When: the owner enables an allowance 5001 ms after the page's last heartbeat
+  h.advance(5_001);
+  await h.send(owner.socket, { type: "policy.set", mode: "allow_all_until_disconnect" });
+
+  // Then: the existing request is not turned into an automatic approval
+  const stored = Object.values(h.runtime.records.get("room").sessions)[0] as any;
+  expect(stored.requests[0].state).toBe("pending");
+});
+
+test("a hosted request made under an allowance while the lease is stale is never auto-approved", async () => {
+  // Given: a live source whose owner enabled an until-disconnect hosted allowance
+  const h = harness();
+  const owner = await h.owner();
+  const receiver = await h.receiver(owner.connection, owner.socket);
+  await h.source(owner.socket);
+  await h.send(owner.socket, { type: "policy.set", mode: "allow_all_until_disconnect" });
+  await h.discover(owner.connection, receiver.socket);
+
+  // When: Grok Bot asks for a fill 5001 ms after the page's last heartbeat
+  h.advance(5_001);
+  const outcome = (await (
+    await h.internal("fill", {
+      connection: owner.connection,
+      website: WEBSITE,
+      mode: "password",
+      idempotency_key: crypto.randomUUID(),
+    })
+  ).json()) as any;
+
+  // Then: nothing is approved automatically; the fill is not ready
+  const stored = Object.values(h.runtime.records.get("room").sessions)[0] as any;
+  expect(stored.requests.some((request: any) => request.state === "auto_approved")).toBe(false);
+  expect(outcome.state).not.toBe("ready");
 });

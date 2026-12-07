@@ -240,11 +240,12 @@ describe("anonymous access page", () => {
     expect(page.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
-  test("keeps its script, stylesheet, and derivation worker in separate files", () => {
+  test("keeps its script, stylesheet, and derivation worker in separate files", async () => {
     // Given: the page's three assets
     const script = pairingAsset("/pair/app.js");
     const style = pairingAsset("/pair/app.css");
     const worker = pairingAsset("/pair/kdf-worker.js");
+    const heartbeat = pairingAsset("/pair/heartbeat-worker.js");
 
     // When: a browser asks for them, and for a path that is not one of them
     const other = pairingAsset("/pair/s.unknownunknownunknownunknown");
@@ -260,6 +261,14 @@ describe("anonymous access page", () => {
       ACCESS_PAGE_HEADERS["content-security-policy"],
     );
     expect(worker?.headers.get("cache-control")).toBe("no-store");
+    // And: the heartbeat worker is served the same way, as a same-origin script
+    expect(heartbeat?.status).toBe(200);
+    expect(heartbeat?.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect(heartbeat?.headers.get("content-security-policy")).toBe(
+      ACCESS_PAGE_HEADERS["content-security-policy"],
+    );
+    expect(ACCESS_PAGE_HEADERS["content-security-policy"]).toContain("worker-src 'self'");
+    expect(await heartbeat?.text()).toContain('type: "tick"');
     expect(other).toBeNull();
     expect(() => new Function(ACCESS_PAGE_SCRIPT)).not.toThrow();
     expect(() => new Function(ACCESS_PAGE_KDF_WORKER_SCRIPT)).not.toThrow();

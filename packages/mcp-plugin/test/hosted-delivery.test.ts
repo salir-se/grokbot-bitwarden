@@ -54,6 +54,7 @@ async function fixture() {
     expires_at_ms: now + 120_000,
   };
   let unlocked = true;
+  let sourceLive = true;
   let requests = 0;
   let beforeCreate: (() => Promise<void>) | undefined;
   let beforePut: (() => Promise<void>) | undefined;
@@ -90,7 +91,7 @@ async function fixture() {
   const hooks: HostedDeliveryHooks = {
     owner: (socket) =>
       socket === owner && owner.readyState === 1
-        ? { connection: C, accountRevision: revision, bound, unlocked }
+        ? { connection: C, accountRevision: revision, bound, unlocked, sourceLive }
         : null,
     connection: (c) => (c === C ? { accountRevision: revision, bound } : null),
     enrollment: () => enrollment,
@@ -257,6 +258,9 @@ async function fixture() {
     unlock: () => {
       unlocked = true;
     },
+    setSourceLive: (value: boolean) => {
+      sourceLive = value;
+    },
     candidate,
     unbind: () => {
       bound = false;
@@ -362,6 +366,99 @@ async function delivering(f: Awaited<ReturnType<typeof fixture>>) {
   expect((await f.hub.fill(p.command)).state).toBe("delivering");
   return { ...p, delivery, deliver: f.last("deliver") };
 }
+
+test("a suspended source lease refuses the owner's fill readiness until a fresh heartbeat", async () => {
+  // Given: a pending hosted request on an unlocked, paired source
+  const f = await fixture();
+  const p = await f.pending();
+  expect(p.outcome.state).toBe("pending");
+
+  // When: the owner allows the fill while the room reports the source lease as stale
+  f.setSourceLive(false);
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+
+  // Then: nothing is approved and the request still waits
+  expect((await f.hub.fill(p.command)).state).toBe("pending");
+  expect(f.decisions).toEqual([]);
+
+  // And: once a fresh heartbeat makes the lease live, the same decision goes through
+  f.setSourceLive(true);
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+  expect((await f.hub.fill(p.command)).state).toBe("ready");
+});
+
+test("a suspended source lease refuses signed delivery to the receiver", async () => {
+  // Given: an operation waiting for the owner's signed ciphertext
+  const f = await fixture();
+  const p = await releasing(f);
+  const body = {
+    binding: p.prepare.binding,
+    recipient_public_key: f.offer.recipient_public_key,
+    sealed: { enc: "synthetic-enc", ciphertext: "synthetic-ciphertext-canary" },
+  };
+
+  // When: the source lease is stale as the delivery arrives
+  f.setSourceLive(false);
+  await f.ownerCommand({
+    kind: "source.delivery",
+    operation_id: p.command.idempotency_key,
+    delivery: { body, signature: signMetadata(f.signing, body) },
+  });
+
+  // Then: nothing is sent to the receiver and the operation is not delivering
+  expect(f.last("deliver")).toBeUndefined();
+  expect((await f.hub.fill(p.command)).state).not.toBe("delivering");
+});
+
+test("a source lease that lapses while the delivery is being saved refuses before anything is sent", async () => {
+  // Given: an operation waiting for the owner's signed ciphertext on a live source
+  const f = await fixture();
+  const p = await releasing(f);
+  const body = {
+    binding: p.prepare.binding,
+    recipient_public_key: f.offer.recipient_public_key,
+    sealed: { enc: "synthetic-enc", ciphertext: "synthetic-ciphertext-canary" },
+  };
+
+  // When: the lease runs out during the awaited storage write
+  f.beforePut(async () => {
+    f.setSourceLive(false);
+  });
+  await f.ownerCommand({
+    kind: "source.delivery",
+    operation_id: p.command.idempotency_key,
+    delivery: { body, signature: signMetadata(f.signing, body) },
+  });
+
+  // Then: the receiver never gets the ciphertext and the operation ends refused
+  expect(f.last("deliver")).toBeUndefined();
+  expect((await f.hub.fill(p.command)).state).toBe("refused");
+});
+
+test("a source lease that lapses while fill readiness is being saved refuses instead of leaving it ready", async () => {
+  // Given: a pending hosted request on a live, unlocked source
+  const f = await fixture();
+  const p = await f.pending();
+  expect(p.outcome.state).toBe("pending");
+
+  // When: the owner allows the fill and the lease runs out during the awaited storage write
+  f.beforePut(async () => {
+    f.setSourceLive(false);
+  });
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+
+  // Then: nothing is approved, the operation ends refused rather than ready, and the owner's
+  // request is withdrawn so no later approval can act on it
+  const withdrawn = [{ id: p.outcome.request_id, decision: "expired" }];
+  expect(f.decisions).toEqual(withdrawn);
+  expect((await f.hub.fill(p.command)).state).toBe("refused");
+
+  // And: a later readiness on a live lease cannot revive it
+  f.setSourceLive(true);
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+  expect(f.decisions).toEqual(withdrawn);
+  expect((await f.hub.fill(p.command)).state).toBe("refused");
+});
 
 test("owner context before binding does not prevent later admission", async () => {
   // Given: the admitted owner requests context before establishing the connection.

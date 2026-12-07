@@ -51,9 +51,14 @@ import {
 import type { PairingRuntime, PairingSocket } from "./pairing-room.ts";
 
 export interface HostedDeliveryHooks {
-  owner(
-    socket: PairingSocket,
-  ): { connection: string; accountRevision: number; bound: boolean; unlocked: boolean } | null;
+  owner(socket: PairingSocket): {
+    connection: string;
+    accountRevision: number;
+    bound: boolean;
+    unlocked: boolean;
+    /** The source lease is live: a proof from this source at most five seconds old (UL-03). */
+    sourceLive: boolean;
+  } | null;
   allowance?(connection: string): HostedFillAllowance | null;
   enrollment?(connection: string): HostedEnrollmentGrant | null;
   connection(connection: string): { accountRevision: number; bound: boolean } | null;
@@ -1515,6 +1520,12 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         return;
       }
       if (this.#sourceSocket(record) !== socket || !current.unlocked) return;
+      // Approval and signed release need a live source lease, checked now, not by an alarm.
+      if (
+        (command.kind === "fill.ready" || command.kind === "source.delivery") &&
+        !current.sourceLive
+      )
+        return;
       if (command.kind === "fill.ready") {
         if (
           operation.state !== "pending" ||
@@ -1529,6 +1540,14 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         operation.sourceGeneration = record.source!.value.generation;
         operation.receiverEpoch = record.receiver!.offer.receiver_epoch;
         await this.#save(record);
+        // Recheck the lease after the awaited save: nothing is approved yet, so a lapse refuses
+        // and the saved readiness is replaced by the terminal refusal.
+        if (this.#current(record, operation, "ready") && !this.hooks.owner(socket)?.sourceLive) {
+          this.#finish(operation, "refused");
+          await this.#save(record);
+          this.#contexts(record);
+          return;
+        }
         if (!this.#current(record, operation, "ready")) {
           await this.#sync(record);
           return;
@@ -1554,6 +1573,16 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         operation.state = "delivering";
         operation.rpcId = crypto.randomUUID();
         await this.#save(record);
+        // Recheck the lease after the awaited save: nothing has been sent yet, so a lapse refuses.
+        if (
+          this.#current(record, operation, "delivering") &&
+          !this.hooks.owner(socket)?.sourceLive
+        ) {
+          this.#finish(operation, "refused");
+          await this.#save(record);
+          this.#contexts(record);
+          return;
+        }
         if (!this.#current(record, operation, "delivering")) {
           await this.#sync(record);
           return;
