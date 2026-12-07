@@ -486,30 +486,39 @@ for (const scenario of [
     }
   });
 
-test("prepares required Chromium through the shared action only in the credentialless build", async () => {
-  // Given: browser-receiver integration requires the shared pinned Chrome fixture
+test("verifies the deployed source through the shared full gate before the credentialless build", async () => {
+  // Given: the shared verify workflow owns every fixture the full local gate needs
   const text = await readFile(
     new URL("../../.github/workflows/deploy.yml", import.meta.url),
     "utf8",
   );
   const workflow = Bun.YAML.parse(text) as {
-    jobs: Record<string, { steps: Array<{ uses?: string; run?: string; if?: string }> }>;
+    jobs: Record<
+      string,
+      {
+        uses?: string;
+        with?: Record<string, string>;
+        needs?: string | string[];
+        steps?: Array<{ uses?: string; run?: string }>;
+      }
+    >;
   };
-  const steps = workflow.jobs.build!.steps;
 
-  // When: the full verification job prepares browser tests and eventually exits
-  const setup = steps.findIndex((step) => step.uses === "./.github/actions/setup-cft");
-  const verify = steps.findIndex((step) => step.run?.includes("bun run verify"));
-  const cleanup = steps.findIndex(
-    (step) => step.if === "always()" && step.run?.includes('rm -rf -- "$CHROMIUM_FIXTURE_DIR"'),
-  );
+  // When: the deploy workflow verifies the source it is about to bundle
+  const verify = workflow.jobs.verify!;
+  const build = workflow.jobs.build!;
 
-  // Then: setup precedes verification, cleanup is unconditional and promotion never runs the browser
-  expect(setup).toBeGreaterThan(-1);
-  expect(verify).toBeGreaterThan(setup);
-  expect(cleanup).toBeGreaterThan(verify);
-  expect(text).not.toContain("chrome-for-testing-public/");
+  // Then: verification is the shared gate at the exact deployed commit
+  expect(verify.uses).toBe("./.github/workflows/verify-source.yml");
+  expect(verify.with?.ref).toBe("${{ github.sha }}");
+
+  // And: bundling waits for it and never runs a second, drifting copy of the gate or its fixtures
+  expect(build.needs).toBe("verify");
+  expect(build.steps!.some((step) => step.run?.includes("bun run verify"))).toBe(false);
+  expect(build.steps!.some((step) => step.run?.includes("bun audit"))).toBe(true);
+  expect(JSON.stringify(build)).not.toContain("setup-cft");
   expect(JSON.stringify(workflow.jobs.promote)).not.toContain("setup-cft");
+  expect(text).not.toContain("chrome-for-testing-public/");
 });
 
 for (const mode of [

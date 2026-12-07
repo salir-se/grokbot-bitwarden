@@ -1,7 +1,7 @@
 # Shared · Verify source — the full local gate (`bun run verify`) at an exact ref.
 #
-# Called by the tag-driven release workflows so they verify the tagged source the same way:
-#   release-assembly.yml (Release · 2a) and npm-release.yml (Release · 2b).
+# Called by the tag-driven release workflows and the Worker deploy so they verify source the same way:
+#   release-assembly.yml (Release · 2a), npm-release.yml (Release · 2b) and deploy.yml.
 # Runs with read-only permissions and no credentials.
 # Map of every workflow: docs/architecture/ci-cd.md
 name: Shared · Verify source
