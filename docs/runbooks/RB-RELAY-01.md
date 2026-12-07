@@ -45,7 +45,7 @@ The `ap-relay` Cloudflare Worker handles encrypted `Noise_NNpsk2` transport forw
 
 ### A. Recovering Relay Availability / Presence Degradations
 
-1. If a controller key/cert mismatch causes `403` denials on `/control/presence`, update `PRESENCE_CONTROLLERS` in the protected GitHub Environment (`staging` or `production`) and re-run verified Worker promotion ([`deploy.yml`](../../.github/workflows/deploy.yml)). Never put private keys in `PRESENCE_CONTROLLERS`.
+1. If a controller key/cert mismatch causes `403` denials on `/control/presence`, update `PRESENCE_CONTROLLERS` in the protected GitHub Environment (`staging` or `production`) and re-run verified Worker promotion ([`deploy.yml`](../../.github/workflows/deploy.yml)). Never put private keys in `PRESENCE_CONTROLLERS`. A `staging` re-run also republishes the install site at `https://gbb.salir.one` from the same source; that is expected.
 2. If WebSocket admission caps (`20` sockets/IP, `5` sockets/fingerprint) or IP rate limits (`60` connects/min, `600` msgs/min) are triggered by abuse, verify Cloudflare WAF/DDoS rules and DO alarm cleanup (`AUTH_TIMEOUT_MS = 5000 ms`).
 3. If `peer_heartbeat_missed` correlates with Cloudflare edge incidents, `UserClient` and `RemoteClient` reconnect automatically with exponential backoff (`1..60 s`) while `PeerStatus` reports `online: false` or unknown (`null` in `user_client_online`) without inventing false online states.
 
@@ -57,7 +57,7 @@ The `ap-relay` Cloudflare Worker handles encrypted `Noise_NNpsk2` transport forw
 
 ### C. Deploying and Attaching the Standalone Tail Worker
 
-To preserve the fixed 2-bundle promotion artifact (`ap-relay.mjs`, `mcp-plugin.mjs`) verified by `scripts/test/worker-promotion.test.ts`, `packages/ap-relay/src/tail-worker.ts` is deployed and attached independently as a Cloudflare Tail Consumer:
+To preserve the fixed promotion artifact (`ap-relay.mjs`, `mcp-plugin.mjs`, the staging install site's `install-site.mjs` and its hashed `install-assets/` inventory) verified by `scripts/test/worker-promotion.test.ts`, `packages/ap-relay/src/tail-worker.ts` is deployed and attached independently as a Cloudflare Tail Consumer:
 
 1. Deploy `packages/ap-relay/src/tail-worker.ts` as `grokbot-bitwarden-tail-<environment>` using a dedicated operator Wrangler config with `AXIOM_DATASET` and optional SOPS-decrypted `AXIOM_API_TOKEN` (`wrangler deploy --secrets-file`).
 2. Attach `grokbot-bitwarden-tail-<environment>` as the Tail Consumer on both `grokbot-bitwarden-ap-relay-<environment>` and `grokbot-bitwarden-mcp-plugin-<environment>`.

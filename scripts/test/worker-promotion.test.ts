@@ -84,6 +84,19 @@ test("fresh promotion setup selects pinned tools from the actual execution direc
   }
 }, 10000);
 
+/** Install-site assets in sorted path order, as the credentialless build records them. */
+const SITE_ASSETS = [
+  ["404.html", "<!doctype html><title>Not found</title>\n"],
+  ["fonts/text.woff2", "fixture-font"],
+  ["index.html", "<!doctype html><title>Install</title>\n"],
+] as const;
+
+async function writeManifest(artifact: string, manifest: unknown) {
+  const text = JSON.stringify(manifest) + "\n";
+  await writeFile(join(artifact, "manifest.json"), text);
+  return digest(text);
+}
+
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "gbb-promotion-"));
   const artifact = join(root, "artifact");
@@ -91,22 +104,27 @@ async function fixture() {
   await mkdir(artifact);
   await mkdir(output);
   const files = [];
-  for (const name of ["ap-relay.mjs", "mcp-plugin.mjs"]) {
+  for (const name of ["ap-relay.mjs", "mcp-plugin.mjs", "install-site.mjs"]) {
     const code = "export default { fetch() { return new Response('fixture'); } };\n";
     await writeFile(join(artifact, name), code);
     files.push({ name, size: Buffer.byteLength(code), sha256: digest(code) });
   }
-  const manifest =
-    JSON.stringify({ version: 1, sourceSha, wranglerVersion: "4.170.0", files }) + "\n";
-  await writeFile(join(artifact, "manifest.json"), manifest);
+  const assets: Array<{ path: string; size: number; sha256: string }> = [];
+  await mkdir(join(artifact, "install-assets", "fonts"), { recursive: true });
+  for (const [path, content] of SITE_ASSETS) {
+    await writeFile(join(artifact, "install-assets", path), content);
+    assets.push({ path, size: Buffer.byteLength(content), sha256: digest(content) });
+  }
+  const manifest = { version: 2, sourceSha, wranglerVersion: "4.170.0", files, assets };
+  const manifestDigest = await writeManifest(artifact, manifest);
   const env = {
     ...process.env,
     ARTIFACT_DIR: artifact,
     CONFIG_DIR: output,
     SOURCE_SHA: sourceSha,
-    EXPECTED_MANIFEST_SHA256: digest(manifest),
+    EXPECTED_MANIFEST_SHA256: manifestDigest,
     CALLER_SHA: sourceSha,
-    CALLER_MANIFEST_SHA256: digest(manifest),
+    CALLER_MANIFEST_SHA256: manifestDigest,
     DRY_RUN: "true",
     TARGET_ENV: "staging",
     SOURCE_REF: "refs/heads/main",
@@ -116,7 +134,14 @@ async function fixture() {
     CF_PRESENCE_AUDIENCE: "",
     CF_PRESENCE_CONTROLLERS: "",
   };
-  return { root, artifact, output, env };
+  return { root, artifact, output, env, manifest };
+}
+
+/** Rewrites the manifest and re-binds both reviewed digests, so only the changed rule can reject it. */
+async function rebind(f: Awaited<ReturnType<typeof fixture>>, manifest: unknown) {
+  const changed = await writeManifest(f.artifact, manifest);
+  f.env.EXPECTED_MANIFEST_SHA256 = changed;
+  f.env.CALLER_MANIFEST_SHA256 = changed;
 }
 
 for (const mode of [
@@ -138,10 +163,26 @@ for (const mode of [
   "escaped-entry",
   "duplicate-entry",
   "size-mismatch",
+  "production",
+  "previous-manifest",
+  "asset-missing",
+  "asset-extra",
+  "asset-hidden",
+  "asset-tampered",
+  "asset-symlink",
+  "asset-directory-symlink",
+  "asset-empty-directory",
+  "assets-not-directory",
+  "asset-traversal",
+  "asset-duplicate",
+  "asset-unsorted",
+  "asset-without-404",
 ] as const) {
-  test(`workflow-owned promotion verifier ${mode === "good" || mode === "publish" ? "accepts" : "rejects"} ${mode} artifacts`, async () => {
-    // Given: fixed Worker files and a manifest bound to one exact source revision
+  const accepted = mode === "good" || mode === "publish" || mode === "production";
+  test(`workflow-owned promotion verifier ${accepted ? "accepts" : "rejects"} ${mode} artifacts`, async () => {
+    // Given: fixed Worker files, an exact install-site asset inventory and a manifest bound to one source
     const f = await fixture();
+    const assets = join(f.artifact, "install-assets");
     try {
       if (mode === "publish" || mode === "unprotected" || mode === "wrong-caller") {
         f.env.DRY_RUN = "false";
@@ -168,14 +209,59 @@ for (const mode of [
       if (mode === "unsafe-account") f.env.CF_ACCOUNT_ID = "00000000000000000000000000000000";
       if (mode === "unsafe-kv") f.env.CF_KV_ID = "bad\nvalue";
       if (mode === "escaped-entry" || mode === "duplicate-entry" || mode === "size-mismatch") {
-        const manifest = JSON.parse(await readFile(join(f.artifact, "manifest.json"), "utf8"));
-        if (mode === "escaped-entry") manifest.files[0].name = "../ap-relay.mjs";
-        if (mode === "duplicate-entry") manifest.files[1] = manifest.files[0];
-        if (mode === "size-mismatch") manifest.files[0].size++;
-        const changed = JSON.stringify(manifest) + "\n";
-        await writeFile(join(f.artifact, "manifest.json"), changed);
-        f.env.EXPECTED_MANIFEST_SHA256 = digest(changed);
-        f.env.CALLER_MANIFEST_SHA256 = digest(changed);
+        const manifest = structuredClone(f.manifest);
+        if (mode === "escaped-entry") manifest.files[0]!.name = "../ap-relay.mjs";
+        if (mode === "duplicate-entry") manifest.files[1] = manifest.files[0]!;
+        if (mode === "size-mismatch") manifest.files[0]!.size++;
+        await rebind(f, manifest);
+      }
+      if (mode === "production") f.env.TARGET_ENV = "production";
+      if (mode === "previous-manifest") {
+        const { assets: _assets, ...previous } = f.manifest;
+        await rebind(f, { ...previous, version: 1 });
+      }
+      if (mode === "asset-missing") await rm(join(assets, "404.html"));
+      if (mode === "asset-extra") await writeFile(join(assets, "unreviewed.js"), "alert(1)");
+      if (mode === "asset-hidden") {
+        // A listed, correctly hashed control file is still refused by name alone.
+        await writeFile(join(assets, ".assetsignore"), "index.html\n");
+        const manifest = structuredClone(f.manifest);
+        manifest.assets.unshift({
+          path: ".assetsignore",
+          size: Buffer.byteLength("index.html\n"),
+          sha256: digest("index.html\n"),
+        });
+        await rebind(f, manifest);
+      }
+      if (mode === "asset-tampered") await writeFile(join(assets, "index.html"), "tampered");
+      if (mode === "asset-symlink") {
+        await rm(join(assets, "fonts", "text.woff2"));
+        await symlink("/etc/hosts", join(assets, "fonts", "text.woff2"));
+      }
+      if (mode === "asset-directory-symlink") {
+        const outside = join(f.root, "outside-fonts");
+        await mkdir(outside);
+        await writeFile(join(outside, "text.woff2"), "fixture-font");
+        await rm(join(assets, "fonts"), { recursive: true });
+        await symlink(outside, join(assets, "fonts"));
+      }
+      if (mode === "asset-empty-directory") await mkdir(join(assets, "unlisted"));
+      if (mode === "assets-not-directory") {
+        await rm(assets, { recursive: true });
+        await writeFile(assets, "not a directory");
+      }
+      if (mode === "asset-traversal" || mode === "asset-duplicate" || mode === "asset-unsorted") {
+        const manifest = structuredClone(f.manifest);
+        if (mode === "asset-traversal") manifest.assets[0]!.path = "../manifest.json";
+        if (mode === "asset-duplicate") manifest.assets.splice(1, 0, manifest.assets[0]!);
+        if (mode === "asset-unsorted") manifest.assets.reverse();
+        await rebind(f, manifest);
+      }
+      if (mode === "asset-without-404") {
+        await rm(join(assets, "404.html"));
+        const manifest = structuredClone(f.manifest);
+        manifest.assets = manifest.assets.filter((entry) => entry.path !== "404.html");
+        await rebind(f, manifest);
       }
       if (mode === "tampered") await writeFile(join(f.artifact, "ap-relay.mjs"), "tampered");
       if (mode === "wrong-sha") f.env.SOURCE_SHA = "b".repeat(40);
@@ -203,14 +289,19 @@ for (const mode of [
         stdout: "pipe",
         stderr: "pipe",
       });
-      const status = await result.exited;
+      const [summary, , status] = await Promise.all([
+        new Response(result.stdout).text(),
+        new Response(result.stderr).text(),
+        result.exited,
+      ]);
 
       // Then: only the verified artifact can produce workflow-controlled configs, without build hooks
-      expect(status).toBe(mode === "good" || mode === "publish" ? 0 : 1);
-      if (mode === "good" || mode === "publish") {
+      expect(status).toBe(accepted ? 0 : 1);
+      if (accepted) {
+        const target = mode === "production" ? "production" : "staging";
         const config = JSON.parse(await readFile(join(f.output, "ap-relay.json"), "utf8"));
         expect(config.vars.APP_ENV).toBe("production");
-        expect(config.name).toBe("grokbot-bitwarden-ap-relay-staging");
+        expect(config.name).toBe(`grokbot-bitwarden-ap-relay-${target}`);
         expect(config.build).toBeUndefined();
         expect(config.main).toBe(join(f.artifact, "ap-relay.mjs"));
         expect(config.d1_databases[0].database_id).toMatch(/^[a-f0-9-]+$/);
@@ -230,7 +321,7 @@ for (const mode of [
 
         // And: the companion config binds the access page Durable Object with its migration
         const companion = JSON.parse(await readFile(join(f.output, "mcp-plugin.json"), "utf8"));
-        expect(companion.name).toBe("grokbot-bitwarden-mcp-plugin-staging");
+        expect(companion.name).toBe(`grokbot-bitwarden-mcp-plugin-${target}`);
         expect(companion.main).toBe(join(f.artifact, "mcp-plugin.mjs"));
         expect(companion.durable_objects).toEqual({
           bindings: [{ name: "PAIRING_SESSIONS", class_name: "PairingSessionDurableObject" }],
@@ -239,6 +330,30 @@ for (const mode of [
           { tag: "v1-pairing-sessions", new_sqlite_classes: ["PairingSessionDurableObject"] },
         ]);
         expect(companion.d1_databases).toBeUndefined();
+
+        // And: the install site is configured only for staging, whose reviewed domain is gbb.salir.one
+        const site = Bun.file(join(f.output, "install-site.json"));
+        if (target === "production") {
+          expect(await site.exists()).toBe(false);
+          expect(summary).toContain("install site not published: staging only");
+        } else {
+          const settings = await site.json();
+          const reviewed = Bun.TOML.parse(
+            await readFile(new URL("../../sites/gbb/wrangler.toml", import.meta.url), "utf8"),
+          ) as Record<string, any>;
+          expect(settings).toEqual({
+            name: reviewed.name,
+            main: join(f.artifact, "install-site.mjs"),
+            account_id: "1".repeat(32),
+            compatibility_date: reviewed.compatibility_date,
+            workers_dev: reviewed.workers_dev,
+            assets: { ...reviewed.assets, directory: join(f.artifact, "install-assets") },
+            services: [{ binding: "MCP", service: companion.name }],
+            routes: reviewed.routes,
+          });
+          expect(reviewed.services).toEqual(settings.services);
+          expect(summary).toContain("install site grokbot-bitwarden-install-staging");
+        }
       }
     } finally {
       // And: no untrusted artifact or temporary configuration survives the scenario
@@ -282,7 +397,7 @@ test("keeps default verification outside protected environments and gives only p
   const dryCommands = dryRun!.steps
     .flatMap((step) => (step.run ?? "").split("\n"))
     .filter((line) => line.trim().startsWith("wrangler deploy"));
-  expect(dryCommands).toHaveLength(2);
+  expect(dryCommands).toHaveLength(3);
   for (const command of dryCommands) {
     expect(command).toContain("--dry-run");
     expect(command).toContain("--no-bundle");
@@ -304,6 +419,72 @@ test("keeps default verification outside protected environments and gives only p
   expect(publish.env!.CF_PRESENCE_AUDIENCE).toBe("${{ vars.PRESENCE_AUDIENCE }}");
   expect(publish.env!.CF_PRESENCE_CONTROLLERS).toBe("${{ vars.PRESENCE_CONTROLLERS }}");
 });
+
+for (const scenario of [
+  { job: "dry-run", target: "staging", strayConfig: false },
+  { job: "promote", target: "staging", strayConfig: false },
+  { job: "dry-run", target: "production", strayConfig: false },
+  { job: "promote", target: "production", strayConfig: false },
+  { job: "promote", target: "production", strayConfig: true },
+] as const)
+  test(`${scenario.job} deploys in dependency order for ${scenario.target}${scenario.strayConfig ? " and refuses a stray site config before publishing anything" : ""}`, async () => {
+    // Given: the actual final deployment step and a recording stand-in for the pinned Wrangler
+    const workflow = Bun.YAML.parse(
+      await readFile(new URL("../../.github/workflows/deploy.yml", import.meta.url), "utf8"),
+    ) as any;
+    const step = workflow.jobs[scenario.job].steps.at(-1);
+    expect(step.env.TARGET_ENV).toBe("${{ inputs.environment }}");
+    const runner = await mkdtemp(join(tmpdir(), "gbb-deploy-order-"));
+    const bin = join(runner, "bin");
+    const log = join(runner, "wrangler.log");
+    await mkdir(bin);
+    await mkdir(join(runner, "gbb-config"));
+    await writeFile(join(bin, "wrangler"), `#!/bin/sh\necho "$*" >> "${log}"\n`, { mode: 0o755 });
+    if (scenario.strayConfig)
+      await writeFile(join(runner, "gbb-config", "install-site.json"), "{}");
+    try {
+      // When: the step runs for the selected environment
+      const child = Bun.spawn(["bash", "-e", "-c", step.run], {
+        cwd: runner,
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          RUNNER_TEMP: runner,
+          TARGET_ENV: scenario.target,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, , exit] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      const recorded = (await Bun.file(log).exists()) ? await Bun.file(log).text() : "";
+      const calls = recorded.split("\n").filter(Boolean);
+      const configs = calls.map((call) => /gbb-config\/([a-z-]+)\.json/.exec(call)?.[1]);
+
+      // Then: the relay and companion deploy first, and the site follows because it binds the companion
+      const staging = scenario.target === "staging";
+      expect(exit).toBe(scenario.strayConfig ? 1 : 0);
+      expect(configs).toEqual(
+        scenario.strayConfig
+          ? []
+          : staging
+            ? ["ap-relay", "mcp-plugin", "install-site"]
+            : ["ap-relay", "mcp-plugin"],
+      );
+      for (const call of calls) {
+        expect(call).toContain("--no-bundle");
+        expect(call.includes("--dry-run")).toBe(scenario.job === "dry-run");
+      }
+
+      // And: production says plainly why the site is skipped instead of publishing it silently
+      if (!staging && !scenario.strayConfig) expect(stdout).toContain("staging only");
+    } finally {
+      // And: the temporary runner directory is removed
+      await rm(runner, { recursive: true, force: true });
+    }
+  });
 
 test("prepares required Chromium through the shared action only in the credentialless build", async () => {
   // Given: browser-receiver integration requires the shared pinned Chrome fixture

@@ -122,3 +122,15 @@ The page preloads the existing three WOFF2 assets without changing their bytes o
 Release acceptance requires three consecutive clean runs of both desktop and mobile scoring 100 in performance, accessibility, best practices and SEO, using Lighthouse 13.5.0, the desktop preset/default mobile settings, fresh profiles, no extensions and no pre-existing storage. Keep every JSON/HTML report and the exact source stamp. Do not reduce throttling, skip categories or report only the best run. Physical-device or production-network guarantees remain separate from this synthetic acceptance test.
 
 The [landing font variants](assets/fonts/README.md) keep the selected faces and exact heading weight while reducing active font bytes from 136,048 to 67,308. The deployed e10134b7 run scored mobile performance 99 (LCP 2.1 s, CLS 0), so this further optimization is measured against that retained report. Three original fonts remain available for compatibility and the access page keeps its original typography.
+
+## Deploy
+
+CI is the deploy path. A `staging` run of **Deploy · Cloudflare Workers** ([`deploy.yml`](../../.github/workflows/deploy.yml)) publishes this site as `grokbot-bitwarden-install-staging` at `https://gbb.salir.one`, from the same reviewed source SHA as the relay and companion:
+
+1. The credentialless build job runs `buildSite(<source SHA>, { staging: true })` and `writeSite` into the artifact's `install-assets/`, and bundles `src/worker.ts` into one self-contained `install-site.mjs` (`scripts/build-worker-artifacts.ts`).
+2. Every asset's path, length and SHA-256 is listed in the same manifest whose digest the operator reviews. The promotion verifier checks that inventory exactly and generates the Wrangler config itself; it never reads this folder's `wrangler.toml`. A test keeps the generated config equal to `wrangler.toml` (assets rules, `MCP` service binding, custom domain).
+3. The site deploys last, after `mcp-plugin`, because `/mcp`, `/pair/*`, `/vault/*` and `/admin` are forwarded to that companion.
+
+Production has no reviewed domain for this site, so a `production` run does not publish it. The steps, review inputs and prerequisites are in the [promotion runbook](../../docs/runbooks/verified-worker-promotion.md#install-site-in-the-artifact).
+
+`bun sites/gbb/deploy.ts` (local `wrangler deploy` with `wrangler.toml` and the operator's own token) remains a fallback when CI cannot run. It rebuilds the default variant from the current checkout, not the staging variant CI publishes, and it is not bound to a reviewed manifest digest; prefer CI.
