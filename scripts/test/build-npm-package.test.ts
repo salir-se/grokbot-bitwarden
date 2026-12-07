@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,6 +21,9 @@ import {
 import { inspectNpmPackage, runSmokeCli } from "../smoke-npm-package.ts";
 
 const root = resolve(import.meta.dir, "../..");
+const repoVersion = (
+  JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }
+).version;
 
 test("a public companion manifest can be published without a private flag", () => {
   // Given: the Track 2 companion version a maintainer asked to pack
@@ -124,7 +127,7 @@ test("assembly refuses a companion tree that contains a protected path", async (
     // Then: the protected path stops the pack
     await expect(
       assembleNpmPackage({
-        version: "0.1.0",
+        version: repoVersion,
         repoRoot: root,
         pluginDir,
         stageRoot: join(scratch, "stage"),
@@ -142,14 +145,14 @@ test("the repository companion packs into a public tarball that passes its own s
   try {
     // When: the package is built at the repository version and inspected from the tarball
     const packed = await assembleNpmPackage({
-      version: "0.1.0",
+      version: repoVersion,
       repoRoot: root,
       stageRoot: stage,
     });
     const inspected = await inspectNpmPackage(packed.tarball);
 
     // Then: the tarball is the public companion and contains no private monorepo tree
-    expect(packed.tarball.endsWith("/salir-grokbot-bitwarden-0.1.0.tgz")).toBe(true);
+    expect(packed.tarball.endsWith(`/salir-grokbot-bitwarden-${repoVersion}.tgz`)).toBe(true);
     expect(inspected.manifest.name).toBe(NPM_PACKAGE_NAME);
     expect(inspected.manifest.private).toBeUndefined();
     expect(inspected.manifest.publishConfig).toEqual({
