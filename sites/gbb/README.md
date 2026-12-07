@@ -73,6 +73,12 @@ GBB_VISUAL_BASE_URL=https://gbb.salir.one bun test packages/e2e-tests/test/insta
 
 The deployed check runs only the two staging viewports and refuses baseline updates or other remote origins. It does not open an access page or touch vault credentials.
 
+### Link preview card
+
+X, Teams, Slack and other messengers read the page's Open Graph and Twitter tags. Both builds offer `/social-card.png` (1200×630) with alt text, a large-image Twitter card, and `SOCIAL_DESCRIPTION` from `src/content.ts`. That summary stays within 160 characters, so previews show it whole, and it holds for the public and the staging build alike. The longer search description is unchanged.
+
+The card's source is `assets/social-card.html`. It uses the landing fonts and `brand-256.webp` from `assets/`, by relative path. To change the card, edit that file, render it at 1200×630 with device scale factor 1 in any headless Chromium, and replace `assets/social-card.png`. Apps cache previews, so a shared link can show an old card for a while; Teams refreshes on its own schedule.
+
 ### Staging setup and trust language
 
 The staged prompt must guide connector setup, owner-side Bitwarden unlock and the six-digit code, then deliver the current one-use receiver invitation to our Chrome extension within 120 seconds of code acceptance. This is one human binding ceremony: no fingerprint comparison or extra Approve browser step. Invitation retries retain their original deadline; consumed/expired grants and receiver replacement require a new code, currently by Disconnect and reconnecting. The owner page automatically checks the enrollment receipt and the extension acknowledges its own key. Copies of that same connection share status and global Disconnect; a passive copy holds no vault keys.

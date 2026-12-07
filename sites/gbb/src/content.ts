@@ -3,10 +3,16 @@ import receiverManifest from "../../../packages/browser-receiver/package.json";
 /** Public install facts. This module stays free of secrets and of React. */
 
 export const SITE_ORIGIN = "https://gbb.salir.one";
+export const SOURCE_URL = "https://github.com/salir-se/grokbot-bitwarden";
 export const MCP_URL = "https://gbb.salir.one/mcp";
 export const PAGE_TITLE = "Install Grok Bot Bitwarden in Grok Bot";
 export const PAGE_DESCRIPTION =
   "Copy a setup prompt into Grok Bot, connect the companion and control approvals on your own access page. Read how browser-local unlock works, what you must trust and why the planned local CLI may suit longer tasks. Website autofill and persistent CLI access are not available in this build.";
+/** Link previews (X, Teams, Slack, messengers) show this whole; true for both builds. */
+export const SOCIAL_DESCRIPTION =
+  "Connect Grok Bot to Bitwarden and keep every decision: unlock on your own device and approve each request. Open source.";
+export const SOCIAL_IMAGE_ALT =
+  "Grok Bot / Bitwarden: Give your agent access. Keep the decisions. gbb.salir.one, open source on GitHub.";
 export const STAGING_PAGE_DESCRIPTION =
   "Install the staging Chrome receiver, bind it with one six-digit confirmation, and approve encrypted login, password or TOTP input from your own Bitwarden access page. The agent browser runtime is trusted; website passkeys and persistent CLI access remain unavailable.";
 
