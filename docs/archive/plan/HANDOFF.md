@@ -6,7 +6,7 @@
 
 **Checkpoint:** 2026-12-02. **Verified foundation merges:** protocol `aa40d0e`, MCP `ea88344`, repository `4b9fba1`; relay `0c5ec1d`.
 
-Read [AGENTS.md](../../../AGENTS.md), the [revised PR train](../../plan/pr-train-roadmap.md), and the [Grok Bot connection guide](../../grokbot-connection-guide.md) first. The user explicitly authorized this delivery integrator to merge the PRs in dependency order after local and exact-commit CI verification; no additional merge approval is pending for this train. No production service, personal vault, native provider, or marketplace listing was activated.
+Read [AGENTS.md](../../../AGENTS.md), the [revised PR train](../../plan/pr-train-roadmap.md), and the [Grok Bot connection guide](../../guides/grokbot-connection-guide.md) first. The user explicitly authorized this delivery integrator to merge the PRs in dependency order after local and exact-commit CI verification; no additional merge approval is pending for this train. No production service, personal vault, native provider, or marketplace listing was activated.
 
 ## 1. Current Delivery Checkpoint
 

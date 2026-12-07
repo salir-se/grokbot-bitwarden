@@ -123,7 +123,7 @@ wrangler dev --config packages/mcp-plugin/wrangler.toml --ip 127.0.0.1 --port 87
   --var PUBLIC_ORIGIN:https://<tunnel-host>      # add https://<tunnel-host>/mcp in Grok Bot
 ```
 
-The [connection guide](docs/grokbot-connection-guide.md) covers health checks, troubleshooting and what each hosted piece does. The website-filling preview needs extra components and secrets, which the [companion README](packages/mcp-plugin/README.md) describes.
+The [connection guide](docs/guides/grokbot-connection-guide.md) covers health checks, troubleshooting and what each hosted piece does. The website-filling preview needs extra components and secrets, which the [companion README](packages/mcp-plugin/README.md) describes.
 
 Self-hosting this project is not the same as using a self-hosted Bitwarden or Vaultwarden _server_. The access page currently connects only to Bitwarden Cloud, US or EU, whichever way you run the companion.
 
@@ -176,7 +176,7 @@ bun run verify   # format, types, tests with coverage, docs, licenses, secrets
 Where to go next:
 
 - **[Documentation hub](docs/README.md)** has the specification, architecture, decision records and runbooks.
-- **[Architecture and hosting map](docs/architecture-hosting-map.md)** gives C4 diagrams of every component and where it runs.
+- **[Architecture and hosting map](docs/architecture/hosting-map.md)** gives C4 diagrams of every component and where it runs.
 - **[Packages](packages/)**: each package has its own README with its responsibilities, an architecture diagram and how it is tested.
 - **[Release candidates](docs/architecture/release-candidates.md)** describes how releases are proposed, assembled and published.
 
