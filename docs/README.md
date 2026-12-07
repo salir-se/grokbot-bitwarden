@@ -5,11 +5,10 @@ All project documentation lives under `docs/`:
 - **[Extension-delivery checkpoint](plan/extension-delivery-implementation.md)** — Tested components, outstanding hosted adapters, and qualification order.
 - **[Website-passkey design](architecture/website-passkeys.md)** — Owner-side signing, trusted browser requests, proxy coexistence, and current unavailable capability.
 
-- **[Project Vocabulary Index](vocabulary.md)** — Canonical domain names, naming rules, topic shards (`docs/vocabulary/`), and collision map (adapted from `salir-se/salir`).
+- **[Project Vocabulary Index](vocabulary/README.md)** — Canonical domain names, naming rules, topic shards (`docs/vocabulary/`), and collision map (adapted from `salir-se/salir`).
 - **[Architecture & Hosting Ownership Map](architecture-hosting-map.md)** — C4 Model Mermaid diagrams & ownership matrix showing where our code runs, who hosts each component (Cloudflare vs. SpaceXSI vs. User Device vs. Laptop), and secret boundaries.
-- **[Security Audit & Design Verification Report](security-audit/design-and-foundation-verification.md)** — Boundary-driven security verification using `cloudflare/security-audit-skill` (4 confirmed foundation findings + 4 `needs_validation` runtime/cloud gates).
+- **[Security Audit & Design Verification Report](reviews/security-audit/design-and-foundation-verification.md)** — Boundary-driven security verification using `cloudflare/security-audit-skill` (4 confirmed foundation findings + 4 `needs_validation` runtime/cloud gates).
 - **[PR-Train Implementation Roadmap (`v0.1.0-rc.1`)](plan/pr-train-roadmap.md)** — Retained numbered delivery steps plus the new PR-08a capability proof; user-requested extension target, dependency graph and per-PR evidence gates, with native production approval still open.
-- **[Session Handoff Document](plan/HANDOFF.md)** — Current state snapshot, open PRs, locked decisions (including Drizzle ORM for D1/SQLite), and step-by-step resume checklist.
 
 **Start here for the selected user journey:** [Temporary browser-session access and optional persistent local CLI](architecture/browser-session-access.md). Cloudflare hosts the webpage/authenticated MCP; the open owner page holds vault-unlocking authority. [Proposed ADR-029](adr/0029-browser-session-primary-and-local-cli-access.md), [BSA requirements](spec/04-requirements.md#45-primary-browser-session-and-local-cli-access), [US-26/27](spec/05-user-stories-acceptance.md#us-26-temporary-browser-session-access-primary-journey) and [the test matrix](spec/09-test-plan.md#primary-access-journey-qualification--proposed) distinguish the selected design from implemented support.
 
@@ -52,12 +51,9 @@ Extracted and structured via the `adr-architect` skill:
 - [ADR-016 — Extension-backed approved-item target](adr/0016-extension-backed-approved-item-autofill.md) is Proposed: user-requested direction, unapproved production activation. On acceptance it supersedes only affected clauses in immutable Accepted ADRs.
 - `ADR-010` through `ADR-014` (Accepted — Bun + TypeScript monorepo via `mise`, local-first single-laptop execution, GitHub Actions CI/CD + `lefthook`, Cloudflare-first production infrastructure, and two-stage metadata discovery vs. permission-gated secret release)
 
-## 3. Requirements & Specification Brainstorming Analysis (`docs/brainstorming/`)
-Generated via the `brainstorming-orchestrator` skill:
-- [Executive Summary & Session Snapshot](brainstorming/README.md)
-- [01 — Session State, Idea Tree & 7-Layer Analysis](brainstorming/01-session-state-and-idea-tree.md)
-- [02 — Deep Analysis, Pre-Mortem & Security Stress-Tests](brainstorming/02-deep-analysis-and-stress-tests.md)
-- [03 — MVP Slicing, Phased Roadmap & Open Decisions](brainstorming/03-mvp-slicing-roadmap-and-decisions.md)
+## 3. Archive (historical, not maintained)
+
+Finished handoffs, the early brainstorming analysis and dated snapshots live in the [archive](archive/README.md). They are kept for history and are not updated.
 
 ## 4. Platform Integration Analysis (`docs/analysis/`)
 - [Grok Bot Platform Integration Analysis](analysis/grokbot-platform-integration-analysis.md) — Analysis of `Grokbot Application Integration Specification.pdf` (1Password Nitro Enclave partner model vs. public MCP + Cursor Plugin framework and direct impact on `grokbot-bitwarden`)
@@ -68,14 +64,18 @@ Generated via the `brainstorming-orchestrator` skill:
 - [Bun 1.4.5 Source and Replacement Proof](analysis/bun-1.4.5-runtime-relink-evidence.md) — actual x64 source rebuild, native TinyCC replacement and standalone application outcomes, with hashes and remaining publication gates.
 - [Bitwarden Browser Login and Origin Access](analysis/bitwarden-browser-login-and-origin.md) — pinned-source login/unlock protocol, key hierarchy, second factors, cloud CORS measurements for `gbb.salir.one` (both regions), SDK/Argon2 licensing and the relay/self-hosted/CLI options list.
 
-## 5. Well-Architected Framework Review (`docs/well-architected/`)
-Generated via the `well-architected` skill across all 6 cloud-agnostic pillars (43 gaps identified: 23 High, 18 Medium, 2 Low):
-- [Executive Dashboard, Cross-Pillar Trade-Offs & Remediation Plan](well-architected/README.md)
-- [01 — Security & Reliability Review](well-architected/01-security-and-reliability.md) (`WA-SEC-01..10`, `WA-REL-01..08`)
-- [02 — Operational Excellence & Performance Efficiency Review](well-architected/02-operational-excellence-and-performance.md) (`WA-OPS-01..07`, `WA-PERF-01..07`)
-- [03 — Cost Optimization & Sustainability Review](well-architected/03-cost-and-sustainability.md) (`WA-COST-01..06`, `WA-SUS-01..05`)
+## 5. Reviews (`docs/reviews/`)
 
-Historical brainstorming, audits and Well-Architected reports preserve evidence from their original scope. Read them with the current [extension profile](spec/13-extension-autofill-profile.md); prior F1/CDP findings and passing foundation checks do not certify the new receiver, fresh human approval or production capability.
+The [security audit](reviews/security-audit/design-and-foundation-verification.md) and the Well-Architected review below.
+
+### Well-Architected Framework Review (`docs/reviews/well-architected/`)
+Generated via the `well-architected` skill across all 6 cloud-agnostic pillars (43 gaps identified: 23 High, 18 Medium, 2 Low):
+- [Executive Dashboard, Cross-Pillar Trade-Offs & Remediation Plan](reviews/well-architected/README.md)
+- [01 — Security & Reliability Review](reviews/well-architected/01-security-and-reliability.md) (`WA-SEC-01..10`, `WA-REL-01..08`)
+- [02 — Operational Excellence & Performance Efficiency Review](reviews/well-architected/02-operational-excellence-and-performance.md) (`WA-OPS-01..07`, `WA-PERF-01..07`)
+- [03 — Cost Optimization & Sustainability Review](reviews/well-architected/03-cost-and-sustainability.md) (`WA-COST-01..06`, `WA-SUS-01..05`)
+
+The archived brainstorming, the audit and the Well-Architected reports preserve evidence from their original scope. Read them with the current [extension profile](spec/13-extension-autofill-profile.md); prior F1/CDP findings and passing foundation checks do not certify the new receiver, fresh human approval or production capability.
 
 ## 6. Guides & Operator Runbooks
 
@@ -113,6 +113,11 @@ Each workspace package documents its responsibilities, a C4 overview and how it 
 | [`schemas`](../schemas/README.md) | Canonical tool-contract JSON Schemas |
 | [`sites/gbb`](../sites/gbb/README.md) | Install site |
 | [`tools/release-please`](../tools/release-please/README.md) | Locked release automation tool |
+
+## 8. Feature-Flag Reference (`docs/reference/feature-flags/`)
+
+- [`allow_item_name_discovery`](reference/feature-flags/allow-item-name-discovery.md) — per-connection owner consent for item-name discovery
+- [`credential_provider_bitwarden`](reference/feature-flags/credential-provider-bitwarden.md) — Bitwarden credential provider gate
 
 ## Grok Bot companion integration planning
 

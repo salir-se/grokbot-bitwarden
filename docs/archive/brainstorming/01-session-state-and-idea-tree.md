@@ -1,5 +1,7 @@
 # Bitwarden Native Credential-Provider for Grok Bot — Session State & 7-Layer Idea Tree
 
+> **Historical — not maintained.** Moved from `docs/brainstorming/01-session-state-and-idea-tree.md` to the [archive](../README.md) on 2026-12-07. It records the state when it was written and is not updated; use the [documentation hub](../../README.md) for current documents.
+
 > **Methodology:** AI Brainstorming Orchestrator v5.0 (7 Concurrent Validation Layers + Path-Based IDs + Terrain Assessment + Value Scoring)  
 > **Date:** 2026-12-02  
 > **Scope:** Strategic & technical requirements analysis of `bitwarden-grokbot/` spec pack v2 (gap-remediated, `G-01`–`G-21`)  

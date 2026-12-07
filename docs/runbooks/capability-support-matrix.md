@@ -1,7 +1,7 @@
 # Capability & Support Matrix (`v0.1.0`)
 
 **Status:** Canonical repository boundary reference (`main` / `v0.1.0` readiness)
-**Vocabulary authority:** [`docs/vocabulary.md`](../vocabulary.md)
+**Vocabulary authority:** [`docs/vocabulary/README.md`](../vocabulary/README.md)
 **Governing specs:** [`04-requirements.md`](../spec/04-requirements.md) · [`12-requirements-resolution.md`](../spec/12-requirements-resolution.md) · [`13-extension-autofill-profile.md`](../spec/13-extension-autofill-profile.md) · [Proposed ADR-028](../adr/0028-authenticated-grok-companion-integration.md)
 
 ---
@@ -27,7 +27,7 @@
 | **`ap-relay` blind Noise forwarding & DO WebSocket Hibernation** | Track 1 | MVP (`PR-04`) | **Qualified locally** (`wrangler dev` + `aac` golden vectors) | **Blocked for native prod** (`APP_ENV=production` returns `503` on `/ws`) | Gates A–C; requires provisioned D1/KV/WAF and `APP_ENV` activation |
 | **Managed presence (`/control/presence` mTLS + Ed25519) & daily retention Cron** | Track 1 | MVP (`PR-05`) | **Qualified locally** (synthetic mTLS/Ed25519 + D1 purge) | **Requires operator env provisioning & Gates A–C** | Empty `PRESENCE_AUDIENCE`/`PRESENCE_CONTROLLERS` fail closed (`403`) |
 | **Native login request & restricted MV3 extension fill** (`RequestBitwardenLogins`, `FillCredential mode:"login"`) | Track 1 | MVP (`PR-08`–`PR-11`) | **Local sample qualified only** (`FUC` + `login-lab` + Chromium CfT) | **DISABLED (`CREDENTIAL_PROVIDER_BITWARDEN_ENABLED=false`)** | **Gate A** (`#166`, `#167` / SpaceXSI platform), **Gate B** (`NV-01..04` fresh approval, `PR-11`, `PR-13`), **Gate C** (external KMS, recovery) -> `FEATURE_DISABLED` / `APPROVAL_POLICY_UNVERIFIED` |
-| **Metadata-only item discovery** (`SearchBitwardenItems`, `bwi_<ULID>`) | Track 1 | P2 (`PR-10`) | **Local managed fixture only** (`allow_item_name_discovery: false` default) | **DISABLED** (unsupported on stock `aac` v0.11.0 -> `FEATURE_UNAVAILABLE`) | Requires managed `credential-discover` UserClient + Gates A–C + [issue #26](../plan/feature-flag-allow-item-name-discovery.md) |
+| **Metadata-only item discovery** (`SearchBitwardenItems`, `bwi_<ULID>`) | Track 1 | P2 (`PR-10`) | **Local managed fixture only** (`allow_item_name_discovery: false` default) | **DISABLED** (unsupported on stock `aac` v0.11.0 -> `FEATURE_UNAVAILABLE`) | Requires managed `credential-discover` UserClient + Gates A–C + [issue #26](../reference/feature-flags/allow-item-name-discovery.md) |
 | **TOTP autofill** (`FillCredential mode:"totp_only"`) | Track 1 | P2 (`FR-17`) | Classifier unit-tested (`packages/common`) | **Unqualified / Disabled** | Returns `TOTP_UNAVAILABLE` / `FEATURE_UNAVAILABLE` in MVP login slice |
 | **Sign-up / save login to Bitwarden** (`RequestBitwardenSaveLogin`) | Track 1 | P2 (`FR-16`) | Contract defined only | **Blocked** (requires Bitwarden Protocol v0/P2 write extension `D-3`) | Returns `FEATURE_UNAVAILABLE` (`next_action: use_vault_save_login`) |
 | **Multi-connection & scoped policies** (`FR-18`, `FR-19`) | Track 1 | P2 / P3 | Schema/ID support only | **Deferred** (MVP supports 1 active connection per user) | Future phase after MVP Gates A–C |

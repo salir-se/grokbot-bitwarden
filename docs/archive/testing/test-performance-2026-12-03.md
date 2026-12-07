@@ -1,5 +1,7 @@
 # Recorded optimization evidence (2026-12-03)
 
+> **Historical — not maintained.** Moved from `docs/testing/test-performance-2026-12-03.md` to the [archive](../README.md) on 2026-12-07. It records the state when it was written and is not updated; use the [documentation hub](../../README.md) for current documents.
+
 These observations came from the original shared working checkout and include unrelated unpublished suites. They are historical before/after evidence for the refactors, not a claim that this isolated PR contains all 792 tests. The isolated PR is validated separately on current main; its own complete timing/coverage artifacts are produced by every CI test job. Host contention and cohort limits below apply.
 
 # Test performance: before / after

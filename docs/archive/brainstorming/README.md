@@ -1,5 +1,7 @@
 # Bitwarden Native Credential-Provider for Grok Bot — Brainstorming & Validation Summary
 
+> **Historical — not maintained.** Moved from `docs/brainstorming/README.md` to the [archive](../README.md) on 2026-12-07. It records the state when it was written and is not updated; use the [documentation hub](../../README.md) for current documents.
+
 > **Framework:** AI Brainstorming Orchestrator v5.0 (7 Concurrent Validation Layers)  
 > **Target Spec:** `bitwarden-grokbot/` Spec Pack v2 (`README.md`, `02`–`11`, including gap analysis `G-01`–`G-21`)  
 > **Date:** 2026-12-02
