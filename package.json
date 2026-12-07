@@ -29,7 +29,7 @@
     "build:workers": "bun run scripts/build-worker-artifacts.ts",
     "build:site": "bun sites/gbb/build.ts",
     "build:hosted-extension": "bun packages/browser-receiver/build-hosted.ts",
-    "smoke:site": "bun test scripts/test/install-site.test.ts",
+    "smoke:site": "bun test sites/gbb/smoke.test.tsx sites/gbb/worker.test.ts",
     "mcp:doctor": "bun run packages/mcp-plugin/src/doctor.ts",
     "check:plugin": "bun run scripts/check-plugin-bundle.ts",
     "build:public-packages": "bun scripts/public-packages.ts build",
