@@ -76,7 +76,7 @@ PR-08a first qualifies managed extension install/update/coexistence, private wor
 
 ## Test Pyramid
 
-Mapped directly to [`09-test-plan.md` §9.1–9.6](../spec/09-test-plan.md):
+This table is the single definition of the test layers. The [test plan](../spec/09-test-plan.md) maps acceptance criteria, security gates and the definition of done onto them (§9.3–9.8):
 
 | Level | Tooling | Scope | Reference |
 | --- | --- | --- | --- |

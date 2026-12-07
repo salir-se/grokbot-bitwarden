@@ -278,13 +278,13 @@ As an owner, I want explicitly opted-in metadata search to select the intended l
 - AC-23.5 Given two same-host items and a selected opaque reference, When the real compiled local stack requests it, Then the peer receives the exact nested upstream ID query, requires a correlated one-shot explicit fixture decision and fills only that item's randomized credential on the exact HTTPS destination. Wrong item/origin/nonce, replay, denial and unavailable cleanup never produce a substituted or repeated release.
 - AC-23.6 Given scripted local decisions, When capability or status is reported, Then production and verified-human-approval remain false. Public commands/replies, private host IPC, logs and application files contain no raw item ID, credential value or pairing key; isolated component proofs are recorded separately from the compiled browser journey.
 
-The [test plan](09-test-plan.md#913-pr-10-local-managed-discovery-qualification) and [handoff](../plan/pr10-discovery-module-handoff.md) record executable evidence and still-open activation gates. Existing US-16/SEC-2 physical-human approval requirements remain in force for production.
+The [test plan](09-test-plan.md#913-pr-10-local-managed-discovery-qualification) and [handoff](../archive/plan/pr10-discovery-module-handoff.md) record executable evidence and still-open activation gates. Existing US-16/SEC-2 physical-human approval requirements remain in force for production.
 
 ## US-25 Install and use an authenticated non-secret Grok Bot companion [proposed]
 
 As a Vault Owner, I can install and authenticate the companion, see the actual state of my connection, and reach the correct trusted approval surface without exposing Bitwarden credentials or mistaking connector access for release approval. US-22 is reserved for security E2E and US-24 for release assembly; this story does not renumber them.
 
-All cases below are **planned acceptance obligations, not executed results**. Their implementations are staged in [the PR-14 plan](../plan/pr14-grok-companion-integration.md).
+All cases below are **planned acceptance obligations, not executed results**. Their implementations are staged in [the PR-14 plan](../archive/plan/pr14-grok-companion-integration.md).
 
 - AC-25.1 Given a frozen plugin candidate, When its manifest/MCP configuration/skill are validated, Then versions and integrity match and no bearer, OAuth refresh token, pairing token, PSK or vault value is packaged. Installation instructions distinguish repository/package registration from the hosted service and receiver installation.
 - AC-25.2 Given protected account metadata, When authentication is absent, expired, wrong-issuer, wrong-audience or insufficient-scope, Then access is refused before metadata reads; missing/invalid authentication is HTTP 401 and insufficient permission is HTTP 403 under the selected verified profile. Expiry/revocation or scope/context changes during an awaited source read also prevent publishing the protected result. Public health/guidance remains account-free.

@@ -490,7 +490,7 @@ Ordinary host IPC relays only strict search/selection commands, public projectio
 
 A selected release is one correlated `credential-release` request containing exact origin, approval nonce and the pinned upstream `credential_request` with `query:{id}`. The reply must match its full binding and selected-ID digest. Registrable search hosts cannot widen the peer's actual stored exact HTTPS destination. Only the private peer management fixture can supply its explicit one-shot decision; it has no cached or automatic approval path. Scripted success retains `production:false` and `fresh_approval_verified:false`. Unknown cancellation/authority cleanup remains unknown; old references and delayed replies cannot resurrect cancelled work.
 
-The [implementation decision](../adr/0025-local-managed-discovery-and-targeted-release.md), [handoff](../plan/pr10-discovery-module-handoff.md) and [consent/profile graduation issue](https://github.com/salir-se/grokbot-bitwarden/issues/26) record remaining qualification. Physical-human approval in real Bitwarden, hosted platform support and production activation are separate gates.
+The [implementation decision](../adr/0025-local-managed-discovery-and-targeted-release.md), [handoff](../archive/plan/pr10-discovery-module-handoff.md) and [consent/profile graduation issue](https://github.com/salir-se/grokbot-bitwarden/issues/26) record remaining qualification. Physical-human approval in real Bitwarden, hosted platform support and production activation are separate gates.
 
 ## Proposed authenticated companion control plane
 

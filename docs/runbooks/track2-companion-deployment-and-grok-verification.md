@@ -1,7 +1,7 @@
 # Track 2 Companion Deployment & Grok Bot Verification Runbook
 
 **Applies to:** `packages/mcp-plugin` (`grokbot-bitwarden-mcp-plugin`), `packages/ap-relay/src/tail-worker.ts`, and `plugins/grok-bitwarden`
-**Related docs:** [Capability Support Matrix](./capability-support-matrix.md) · [Verified Worker Promotion](./verified-worker-promotion.md) · [PR-14 Plan](../plan/pr14-grok-companion-integration.md)
+**Related docs:** [Capability Support Matrix](./capability-support-matrix.md) · [Verified Worker Promotion](./verified-worker-promotion.md) · [PR-14 Plan](../archive/plan/pr14-grok-companion-integration.md)
 
 ---
 

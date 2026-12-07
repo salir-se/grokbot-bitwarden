@@ -6,7 +6,7 @@
 **Metadata copy:** D1 `connections.allow_item_name_discovery` ([`schema.ts`](../../../packages/common/src/repository/schema.ts)). This copy is informational only and cannot authorize peer traffic or reset the quota.
 **Configuration docs:** [Local discovery opt-in registration](../../architecture/environment-configuration.md#local-discovery-opt-in-registration)
 **Design decision:** [ADR-0025 — local managed discovery and targeted release](../../adr/0025-local-managed-discovery-and-targeted-release.md)
-**Implementation handoff and evidence:** [PR10 discovery handoff](../../plan/pr10-discovery-module-handoff.md)
+**Implementation handoff and evidence:** [PR10 discovery handoff](../../archive/plan/pr10-discovery-module-handoff.md)
 **Tracking cleanup/graduation issue:** [#26 — Qualify and graduate opted-in managed item discovery](https://github.com/salir-se/grokbot-bitwarden/issues/26)
 
 ---
@@ -25,7 +25,7 @@ Discovery lets an agent search the owner's Bitwarden item **names and registrabl
 | Authorization | Fresh signed challenge per operation. Permits last at most 5 seconds and never extend the original operation deadline. Checkpoint acknowledgment is required. |
 | Output | Bounded `{ item_ref: "bwi_<ULID>", name, hosts[] }` only. Raw IDs stay in receiver memory and are bound to context and epoch. Known held values cannot be echoed. |
 | Peer | **Local managed test peer only**, using explicit scripted one-shot fixture decisions. Capabilities stay `production: false` and `fresh_approval_verified: false`. |
-| Evidence so far | Local compiled discovery journey and full local gate; see the [handoff](../../plan/pr10-discovery-module-handoff.md#qualification-checkpoint). Exact-source CI publication is still a [remaining gate](../../plan/pr10-discovery-module-handoff.md#remaining-gates). |
+| Evidence so far | Local compiled discovery journey and full local gate; see the [handoff](../../archive/plan/pr10-discovery-module-handoff.md#qualification-checkpoint). Exact-source CI publication is still a [remaining gate](../../archive/plan/pr10-discovery-module-handoff.md#remaining-gates). |
 
 The project-managed profile is **not** upstream Bitwarden support. Stock Agent Access (`aac` v0.11.0) has no `credential-discover`, and nothing here may say otherwise.
 

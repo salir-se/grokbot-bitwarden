@@ -39,7 +39,7 @@ The draft baseline retains TOTP and account creation in P2, Secrets Manager in P
 | 5 | 05-user-stories-acceptance.md | User stories with Given/When/Then |
 | 6 | 06-tool-contracts.md | Exact tool contracts (JSON Schemas), error codes, sign-in skill change |
 | 7 | 07-architecture.md | Components, data model, sequence diagrams (mermaid), state machines, invariants, edge cases |
-| 8 | 08-adrs.md | ADR-1..ADR-6 |
+| 8 | 08-adrs.md | Pointer to the [ADR index](adr/README.md) and the meaning of short references such as ADR-3 |
 | 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
 | 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
 | 11 | 11-gap-analysis-and-research.md | Historical v1/v2 gap analysis (G-01..G-21) and source research |
@@ -124,7 +124,7 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 
 ## Companion integration planning update
 
-The proposed [authenticated companion design](architecture/grok-companion-integration.md), [reference review](analysis/grok-integration-reference-review.md) and [PR-14 plan](plan/pr14-grok-companion-integration.md) add testable metadata-only integration obligations without changing native approval or secret ownership. GCI-01..14, US-25 and T-GCI-01..14 are proposed requirements/tests, not implementation evidence. Accepted ADR bodies and existing native schemas remain unchanged.
+The proposed [authenticated companion design](architecture/grok-companion-integration.md), [reference review](analysis/grok-integration-reference-review.md) and [PR-14 plan](archive/plan/pr14-grok-companion-integration.md) add testable metadata-only integration obligations without changing native approval or secret ownership. GCI-01..14, US-25 and T-GCI-01..14 are proposed requirements/tests, not implementation evidence. Accepted ADR bodies and existing native schemas remain unchanged.
 
 <!-- ===== docs/spec/01-references.md ===== -->
 
@@ -549,7 +549,7 @@ Search publishes only at most ten opaque references, sanitized names and registr
 
 Selecting an opaque reference still requires a separate exact-item request and the existing exact-origin fill guards. Our managed release nests the pinned upstream `query:{id}` shape in one correlated custom request/reply; it never substitutes a domain query. The test peer requires an explicit one-shot owner-fixture decision and attests only that scripted protocol event. Every fixture keeps `production:false` and `fresh_approval_verified:false`. Real Bitwarden fresh-human approval and hosted Grok Bot capability remain independent activation gates.
 
-Fresh receiver-signed nonces bind authority checks before and after asynchronous peer work. Permits last at most five seconds and never extend an original operation deadline. Opt-out/revoke invalidate pending work and old mappings on observation; the authority transaction defines the short lease's linearization point, so a change immediately after issuance is not promised to cancel an already issued check instantaneously. Unknown authority or cleanup refuses further disclosure and preserves explicit uncertainty. See [the managed discovery decision](adr/0025-local-managed-discovery-and-targeted-release.md) and [implementation/evidence handoff](plan/pr10-discovery-module-handoff.md).
+Fresh receiver-signed nonces bind authority checks before and after asynchronous peer work. Permits last at most five seconds and never extend an original operation deadline. Opt-out/revoke invalidate pending work and old mappings on observation; the authority transaction defines the short lease's linearization point, so a change immediately after issuance is not promised to cancel an already issued check instantaneously. Unknown authority or cleanup refuses further disclosure and preserves explicit uncertainty. See [the managed discovery decision](adr/0025-local-managed-discovery-and-targeted-release.md) and [implementation/evidence handoff](archive/plan/pr10-discovery-module-handoff.md).
 
 ## Authenticated Grok Bot companion integration — proposed
 
@@ -559,7 +559,7 @@ The companion authenticates access to non-secret metadata. It adds no MCP login-
 
 The user experience distinguishes connector authentication, Bitwarden pairing, approval pending, fresh Bitwarden approval, fill submission and uncertain completion. Pairing/session material enters only an independently qualified secure path directly to its permitted secret owner. If that path is unavailable, the companion supplies non-secret instructions and refuses secret collection. Chat buttons, OAuth consent and desktop Accessibility automation cannot approve in Bitwarden. Only current independently validated Bitwarden-side approval can support the existing origin/context/epoch-bound receiver grant.
 
-The [integration design](architecture/grok-companion-integration.md), [draft decision](adr/0028-authenticated-grok-companion-integration.md) and [PR-14 plan](plan/pr14-grok-companion-integration.md) define this proposed work. The native MVP still requires multi-site orchestration, concurrent isolated contexts and usable post-login continuation; current single-target discard is local evidence, not a smaller replacement product requirement.
+The [integration design](architecture/grok-companion-integration.md), [draft decision](adr/0028-authenticated-grok-companion-integration.md) and [PR-14 plan](archive/plan/pr14-grok-companion-integration.md) define this proposed work. The native MVP still requires multi-site orchestration, concurrent isolated contexts and usable post-login continuation; current single-target discard is local evidence, not a smaller replacement product requirement.
 
 The same public companion can be packed as `@salir/grokbot-bitwarden`. The first registry publication is three distinct packages from the same OpenID Connect job: `@salir/grokbot-bitwarden-mcp` (the companion plus a non-secret descriptor), `@salir/grokbot-bitwarden-extension` (a Manifest V3 package whose service worker does not read vault data), and `@salir/grokbot-bitwarden-cli` (a command that prints its published version). A GitHub-hosted job smoke-tests those tarballs and publishes them when a maintainer pushes a stable `vX.Y.Z` tag, or recovers an existing tag through workflow dispatch. The workflow filename is `npm-release.yml`. Maintainer setup is in the [npm trusted publishing runbook](architecture/npm-trusted-publishing.md) and [ADR-030](adr/0030-npm-trusted-publishing.md). Draft `0.1.0-rc.N` proposals and `credential_provider_bitwarden` stay on their existing gates.
 
@@ -1340,13 +1340,13 @@ As an owner, I want explicitly opted-in metadata search to select the intended l
 - AC-23.5 Given two same-host items and a selected opaque reference, When the real compiled local stack requests it, Then the peer receives the exact nested upstream ID query, requires a correlated one-shot explicit fixture decision and fills only that item's randomized credential on the exact HTTPS destination. Wrong item/origin/nonce, replay, denial and unavailable cleanup never produce a substituted or repeated release.
 - AC-23.6 Given scripted local decisions, When capability or status is reported, Then production and verified-human-approval remain false. Public commands/replies, private host IPC, logs and application files contain no raw item ID, credential value or pairing key; isolated component proofs are recorded separately from the compiled browser journey.
 
-The [test plan](spec/09-test-plan.md#913-pr-10-local-managed-discovery-qualification) and [handoff](plan/pr10-discovery-module-handoff.md) record executable evidence and still-open activation gates. Existing US-16/SEC-2 physical-human approval requirements remain in force for production.
+The [test plan](spec/09-test-plan.md#913-pr-10-local-managed-discovery-qualification) and [handoff](archive/plan/pr10-discovery-module-handoff.md) record executable evidence and still-open activation gates. Existing US-16/SEC-2 physical-human approval requirements remain in force for production.
 
 ## US-25 Install and use an authenticated non-secret Grok Bot companion [proposed]
 
 As a Vault Owner, I can install and authenticate the companion, see the actual state of my connection, and reach the correct trusted approval surface without exposing Bitwarden credentials or mistaking connector access for release approval. US-22 is reserved for security E2E and US-24 for release assembly; this story does not renumber them.
 
-All cases below are **planned acceptance obligations, not executed results**. Their implementations are staged in [the PR-14 plan](plan/pr14-grok-companion-integration.md).
+All cases below are **planned acceptance obligations, not executed results**. Their implementations are staged in [the PR-14 plan](archive/plan/pr14-grok-companion-integration.md).
 
 - AC-25.1 Given a frozen plugin candidate, When its manifest/MCP configuration/skill are validated, Then versions and integrity match and no bearer, OAuth refresh token, pairing token, PSK or vault value is packaged. Installation instructions distinguish repository/package registration from the hosted service and receiver installation.
 - AC-25.2 Given protected account metadata, When authentication is absent, expired, wrong-issuer, wrong-audience or insufficient-scope, Then access is refused before metadata reads; missing/invalid authentication is HTTP 401 and insufficient permission is HTTP 403 under the selected verified profile. Expiry/revocation or scope/context changes during an awaited source read also prevent publishing the protected result. Public health/guidance remains account-free.
@@ -2840,7 +2840,7 @@ Ordinary host IPC relays only strict search/selection commands, public projectio
 
 A selected release is one correlated `credential-release` request containing exact origin, approval nonce and the pinned upstream `credential_request` with `query:{id}`. The reply must match its full binding and selected-ID digest. Registrable search hosts cannot widen the peer's actual stored exact HTTPS destination. Only the private peer management fixture can supply its explicit one-shot decision; it has no cached or automatic approval path. Scripted success retains `production:false` and `fresh_approval_verified:false`. Unknown cancellation/authority cleanup remains unknown; old references and delayed replies cannot resurrect cancelled work.
 
-The [implementation decision](adr/0025-local-managed-discovery-and-targeted-release.md), [handoff](plan/pr10-discovery-module-handoff.md) and [consent/profile graduation issue](https://github.com/salir-se/grokbot-bitwarden/issues/26) record remaining qualification. Physical-human approval in real Bitwarden, hosted platform support and production activation are separate gates.
+The [implementation decision](adr/0025-local-managed-discovery-and-targeted-release.md), [handoff](archive/plan/pr10-discovery-module-handoff.md) and [consent/profile graduation issue](https://github.com/salir-se/grokbot-bitwarden/issues/26) record remaining qualification. Physical-human approval in real Bitwarden, hosted platform support and production activation are separate gates.
 
 ## Proposed authenticated companion control plane
 
@@ -2858,99 +2858,25 @@ A real-client qualification record must identify the installed plugin and server
 
 # 8. Architecture Decision Records
 
-**Primary journey decision:** [Proposed ADR-029](adr/0029-browser-session-primary-and-local-cli-access.md) records browser-session temporary access as default and a local CLI for optional persistent availability. The owner selected the product journey; source/account/receiver and approval/lifecycle qualification remains pending. Earlier CLI-first onboarding and exclusively metadata-only future planning do not override this new design.
+The architecture decision records, their status, what supersedes what, the technology radar and the dependency graph are maintained in one place: the [ADR index](adr/README.md). Read it for current decisions.
 
-Status: **DRAFT v4 target alignment**. ADR-001–009 remain Proposed; ADR-010–014 are Accepted and their bodies remain immutable. [Proposed ADR-015](adr/0015-authenticated-relay-connection-gateways.md) was delivered by the merged relay PR #11. [Proposed ADR-016](adr/0016-extension-backed-approved-item-autofill.md) records the user-requested restricted receiver/opaque controller direction; capability contracts and production activation remain unapproved. On acceptance it supersedes only affected host-secret/raw-input and raw discovery-mapping clauses of the accepted decisions. The [ADR index](adr/README.md) is the complete status authority.
+This chapter used to carry its own summaries of ADR-1 to ADR-9. Those summaries were not updated when the records changed and drifted from them, so they were removed rather than kept as a second, unreliable source.
 
-Current target: the extension receiver owns Agent Access Noise decryption, transient approved items and actual fill/cleanup; the host Fill Controller holds opaque grants/receipts only. Private CDP reaches the extension worker and trusted metadata but never credential values or password typing. [Section 13](spec/13-extension-autofill-profile.md) owns the profile, limits and capability evidence. Historical F1-first reasoning below is explicitly identified where replaced. The former secret-bearing host interface is removed by the local sealed implementation in section 13.7; production platform/approval and actual fill remain gated.
----
-## ADR-1: Base the integration on Bitwarden Agent Access (not MCP server, `bw serve`, or Secrets Manager)
+Other chapters of this spec still use short references such as "ADR-3". They mean the matching numbered record:
 
-**Context.** Four Bitwarden mechanisms could back an agent integration:
-- Official MCP server [V https://github.com/bitwarden/mcp-server]: wraps `bw` with `BW_SESSION` and optional org API key; returns vault items and passwords **to the model**; README: local-only, "never deploy to cloud or containers". Cannot satisfy D1/D2.
-- `bw serve` Vault Management API [V https://bitwarden.com/help/cli/#serve]: localhost REST, needs unlocked session (master password or `BW_SESSION`); returns plaintext to the caller; no approval concept. Cannot satisfy D1/D2; session secret must live on the machine (SEC risk).
-- Personal API key (`BW_CLIENTID/SECRET`) [V]: logs in but does not unlock: "Your API key is not a substitute for your master password". Headless use still needs the master password or a session key.
-- Secrets Manager [V]: machine secrets with access tokens and `bws`; no website-login autofill/approval model; separate product (free: 2 users, 3 projects, 3 machine accounts [V]).
-- Agent Access [V https://github.com/bitwarden/agent-access]: E2E-encrypted tunnel, JIT per-credential request, human-in-the-loop approval, open protocol/SDK, `aac connect --domain/--id`, `aac run` env injection. Alpha. Returns plaintext to the **RemoteClient** (by design) but never the whole vault.
+| Short reference | Record |
+| --- | --- |
+| ADR-1 | [ADR-001: Base Credential Release on Bitwarden Agent Access Protocol v0](adr/0001-agent-access-protocol-transport.md) |
+| ADR-2 | [ADR-002: Extension receiver and opaque Fill Controller boundary](adr/0002-fill-executor-and-backend-abstraction.md) |
+| ADR-3 | [ADR-003: Receiver-bound bootstrap and encrypted connection keys](adr/0003-kms-envelope-encryption-pairing-session-keys.md) |
+| ADR-4 | [ADR-004: Human-in-the-Loop Approval UX via Bitwarden UserClient and Companion Card](adr/0004-human-in-the-loop-approval-ux.md) |
+| ADR-5 | [ADR-005: Bitwarden Secrets Manager for Headless Machine Secrets (P3)](adr/0005-secrets-manager-machine-secrets.md) |
+| ADR-6 | [ADR-006: Interim Credential Handling Strategy Prior to Native Bitwarden Support](adr/0006-interim-workaround-pre-native-integration.md) |
+| ADR-7 | [ADR-007: Self-Hosted Hardened `ap-relay` with Peer-Presence Extension and Rate Limiting](adr/0007-self-hosted-hardened-ap-relay-with-presence.md) |
+| ADR-8 | [ADR-008: Managed browser and extension control-plane isolation](adr/0008-browser-cdp-control-plane-isolation.md) |
+| ADR-9 | [ADR-009: Multi-Provider `CredentialProvider` Abstraction and `entry_id` Prefix Dispatch](adr/0009-credential-provider-abstraction-and-dispatch.md) |
 
-**Decision.** Use Agent Access protocol v0 as the transport for credential release. The target restricted extension receiver implements the RemoteClient using qualified browser-safe pinned protocol code. Existing Bun protocol tests do not prove Chromium/MV3 execution; PR-08a must establish that capability. Do not use the MCP server, `bw serve`, or personal API keys for the agent path.
-
-**Consequences.** (+) Designed for D1 (with ADR-2/8) and D6; open and auditable. D2 remains blocked for production until a reviewed UserClient arrangement enforces fresh human approval; stock v0 response receipt cannot prove that. (+) Provider-agnostic protocol (Dashlane contributed [V]). (-) Alpha: breaking changes (R-1) so pin and wrap. (-) Needs a relay (D-1) and a UserClient with approval UI (D-2). (-) No writes/structured errors yet (D-3).
-
-**Alternatives rejected.** MCP server (leaks secrets to the model); `bw serve` wrapper (needs master password/session on a box where agents have shell; no per-item approval); Secrets Manager (wrong product for website logins; kept for machine secrets, ADR-5).
-
----
-## ADR-2: Restricted extension receiver and opaque host Fill Controller
-
-**Historical v3 baseline (replaced).** F1 placed approved plaintext and a TTL grant vault in a host executor which typed over raw CDP, reserving F2 for a future extension API. That ordering is no longer the target. Its claim of shipping with stock Agent Access did not establish the required fresh-approval or browser-security gates. F2 also cannot imply plaintext is absent from all Grok Bot infrastructure: the managed browser/extension remain within it.
-
-**Current proposed direction.** Follow [ADR-016](adr/0016-extension-backed-approved-item-autofill.md): a restricted receiver is Agent Access RemoteClient/decryptor and transient secret owner; the Bun host controller uses only authenticated opaque commands/grants and bounded outcomes/cleanup receipts. Keep existing public tools, exact origin/document/frame binding, original TTL and independent sign-in verification. No automatic raw-CDP, CLI-stdout or full-vault-extension fallback exists.
-
-**Consequences.** Host credential handling is removed from the planned orchestration API, while extension installation/coexistence, browser-safe codec/MV3 lifetime, private artifact/channel identity and receiver-only key bootstrap become explicit PR-08a qualification work. Unsupported capability returns `FEATURE_UNAVAILABLE`; unverified approval returns `APPROVAL_POLICY_UNVERIFIED`. Sample receiver/contracts can proceed without waiting indefinitely for stock issue #167, while real-vault native activation remains off.
-
----
-## ADR-3: Receiver-bound key bootstrap and recovery
-
-**Historical v3 placement (replaced).** The host executor previously held KMS unwrap permission and active RemoteClient identity/Noise keys. Moving fill into a browser does not automatically solve receiver-only key custody, persistence or MV3 restart.
-
-**Current proposed direction.** [The revised key record](adr/0003-kms-envelope-encryption-pairing-session-keys.md) retains encrypted per-connection key envelopes, CAS, post-handshake PSK erasure, regional storage and desync/re-pairing behavior, but requires a reviewed receiver-bound bootstrap path. Bind key envelopes to owner/connection/purpose/version; verify external authority and secure token ingress before keys can reach the managed receiver. A mutable D1 row is not unwrap authorization. Controller/backend receive no approved-item plaintext.
-
-**Recovery and cleanup.** Fence new work immediately on revoke; verify live cleanup within the existing deadline or report pending and preserve only minimal encrypted recovery material needed to finish revocation. Live row deletion is not backup destruction. Restore requires independent authoritative revocation evidence outside the snapshot; unavailable evidence fences use. Receiver/controller restart invalidates old grants and request IDs without reconstructing persisted credential payloads. Production bootstrap and recovery remain Gates B/C, not implemented capabilities.
-
----
-## ADR-4: Approval UX
-
-**Context.** Approval must be on a device the agent cannot control; protocol v0 lets UserClient "surface the request to the user (or to a policy engine)" [V] but has no purpose metadata (open item [V]).
-
-**Decision.**
-1. Approval happens in the Bitwarden UserClient (CLI today, native Bitwarden app when available). Grok Bot never offers approve buttons for credential release.
-2. Grok Bot shows a companion chat card ("Waiting for approval in Bitwarden for <host>: <reason>") with Cancel; plain text only (SEC-14). This compensates for missing purpose metadata.
-3. Request batches up to 5 are sent as separate protocol requests (the protocol is one-request/one-response [V]) so each is approved individually; the companion card shows progress `n of m`.
-4. Request Bitwarden to add a `purpose` field (open item) and to render `goal`/`reason`; once available, populate it (<=140/100 chars).
-5. Default timeout 180 s; no auto-retry; deny is final for the task (agent must not re-ask).
-6. Unattended approval policy is not offered by Grok Bot; only if Bitwarden implements a policy engine (P3).
-
-**Consequences.** (+) Out-of-band decision boundary. Stock `aac listen` timed auto-approval conflicts with fresh-human consent: production activation stays blocked under ADR-004, while sample-only protocol tests can proceed. (-) Routines needing logins stall unless user present. (-) UX depends on Bitwarden client maturity.
-
-**Alternatives.** Approve in Grok Bot UI (rejected: approval must be where the vault is unlocked and on a separate device); auto-approve by domain (rejected: violates SEC-2).
-
----
-## ADR-5: Secrets Manager for machine secrets (not website logins)
-
-**Context.** Salir needs Telegram/Discord secrets in headless jobs. Secrets Manager provides machine accounts and access tokens [V], free for 2 users/3 projects/3 machine accounts [V]; separate product, enabled per organization (owner/admin), not part of the free Password Manager org automatically (must be activated, FAQ [V]).
-
-**Decision.** P3: add an optional "machine secrets" provider facet (`SecretsManagerProvider`) for separately reviewed isolated routines, with scoped machine-secret references and their own secret-isolation evidence. Historical `bws run`-style env injection is a candidate mechanism, not proof of secrecy on a shared agent box. `BWS_ACCESS_TOKEN` custody needs its own reviewed runtime design. This is separate from the Agent Access login flow.
-
-**Consequences.** (+) Truly headless for service credentials; revocable tokens with expiry [V]. (-) Extra product to activate; licensing/limits; not a replacement for logins.
-
-**Alternatives.** Keep secrets in Grok Bot Vault or `.env` (status quo); use `bw` items (needs unlock).
-
----
-## ADR-6: Interim workaround before native support
-
-**Context.** Native integration requires SpaceXAI work and Bitwarden maturity. Today: `bw` is installed but unauthenticated on the box; the bot's master password exists only as Vault fill refs; Marketing - Distro Bot needs site accounts now.
-
-**Decision.** Until native support ships:
-1. Website logins/sign-ups: use Grok Bot Vault (`Vault save kind:"login"` generates and stores; fill refs). Do not put master passwords or `BW_SESSION` on the box.
-2. Bitwarden remains the human-managed shared store ("Salir bot" org) accessed through the web vault with fill refs, for reading/writing secret notes; no automation of unlock.
-3. Machine secrets: keep current Telegram/Discord handling; evaluate Secrets Manager trial (ADR-5).
-4. Optional lab (not production): run `aac listen`/`aac connect` on a laptop to validate protocol and example provider (`--provider example`) for developer testing only, with sample data (Bitwarden advises not to use production data in alpha [V]).
-5. Send the feature request (file 10).
-
-**Consequences.** (+) Avoids adding unlocked CLI/session-token access to the shared box. (-) No Bitwarden-driven auto-fill; manual approvals via existing paths.
-
-
-## ADR-7..ADR-9 and v4 precedence
-
-These summaries do not supersede the full proposed ADRs or the canonical contracts in [06](spec/06-tool-contracts.md) and [07](spec/07-architecture.md).
-
-| ADR | Proposed decision | Unclosed validation gate |
-|-----|-------------------|--------------------------|
-| [ADR-007](adr/0007-self-hosted-hardened-ap-relay-with-presence.md) | Harden self-hosted relay; use only the managed presence profile v1 in §7.8. | Exact profile/ACL/correlation/freshness and pinned-stock-client compatibility proof. No guessed upstream capability. |
-| [ADR-008](adr/0008-browser-cdp-control-plane-isolation.md) | Isolated browser/extension control, opaque host controller and authenticated filtered broker; observation exclusion before receiver input and quarantine for unverified cleanup. | Real-topology isolation and post-failure DOM/accessibility/screenshot tests. |
-| [ADR-009](adr/0009-credential-provider-abstraction-and-dispatch.md) | Shared provider dispatch with authenticated grant ownership, per-grant/per-browser exclusion, and observable async lifecycle. | Cross-user/conversation rejection, concurrent fill, uncertain submission, and existing-provider regression tests. |
-
-ADR-001–009 remain Proposed; Accepted ADR-010–014 are not reclassified by this summary. Brainstorming scope changes are alternatives until accepted explicitly; they do not promote TOTP to MVP or reduce NFR-7's 10k target by themselves.
+Later decisions (ADR-010 onward) are referenced by their full number.
 
 <!-- ===== docs/spec/09-test-plan.md ===== -->
 
@@ -2960,17 +2886,7 @@ Decision status: **DRAFT v4 — verification specification.** The repository con
 
 ## 9.1 Test layers
 
-| Layer | Tooling | Scope |
-|-------|---------|-------|
-| Unit | Bun for shared/host code; Chromium-native runtime proof for receiver | schema validation (all 6.x schemas), routing algorithm, state machines (exhaustive transition tables), host-binding/eTLD+1 logic, error mapping, TTL/zeroize |
-| Contract | JSON Schema + golden files | every tool input/output/error against `06-tool-contracts.md`; approval-note schema; additive-only change check on `FillCredential` |
-| Protocol | Fake UserClient + Agent Access SDK | handshake (PSK), request/response, replay, rekey, clock skew, malformed frames, unknown types |
-| Integration | Managed project receiver + pinned shared codec + local Wrangler/workerd relay + synthetic/example UserClient | Real relay/browser transport, authenticated private controller channel, capability readiness and request/status/opaque grant flow; no real vault |
-| Browser E2E | Restricted managed receiver + local "login-lab" (9.2) in the box browser | Extension fill/cleanup receipts, two-step original TTL, SPA, iframe, redirect, captcha stub, method picker and observation exclusion |
-| Security | canary + memory-scan + isolation tests | T-SEC-* below |
-| Chaos | Relay kill, peer drop, receiver/MV3 suspension/restart, controller restart, KMS/bootstrap error | Epoch fencing, durable intent, uncertain submit/cleanup, revocation and restore recovery |
-| Load | k6/custom | NFR-3, NFR-6, NFR-7 |
-| Manual UAT | real Bitwarden account + `aac listen` + `bw` | smoke before beta; uses sample data only (alpha warning [V]) |
+The test layers, their tooling and their scope are policy and live in one place: the [testing strategy's test pyramid](architecture/testing-strategy.md#test-pyramid). This chapter maps acceptance criteria, security gates and the definition of done onto those layers. Manual UAT against a real account, with sample data only, is §9.7.
 
 ## 9.2 Fixtures
 - **Fake UserClient (FUC)**: implements UserClient side of protocol v0; scriptable: approve/deny/delay/not-found/ambiguous/locked/garbage; returns canary credentials.
@@ -3160,7 +3076,7 @@ These suites run locally against repo-local fixtures without weakening `SEC-1`, 
 
 ## Companion integration qualification — proposed
 
-The cases below are planned; no new runtime tests were executed by this specification change. The [PR-14 plan](plan/pr14-grok-companion-integration.md) owns sequencing, prerequisites and qualification receipts. Use only owned disposable accounts/fixtures until separate real-account actions are explicitly authorized. Keep raw tokens, transcripts, screenshots and secret-bearing failure diagnostics out of evidence artifacts; report fixed outcomes and candidate identities.
+The cases below are planned; no new runtime tests were executed by this specification change. The [PR-14 plan](archive/plan/pr14-grok-companion-integration.md) owns sequencing, prerequisites and qualification receipts. Use only owned disposable accounts/fixtures until separate real-account actions are explicitly authorized. Keep raw tokens, transcripts, screenshots and secret-bearing failure diagnostics out of evidence artifacts; report fixed outcomes and candidate identities.
 
 | Test | Required observable outcome | Trace |
 | --- | --- | --- |
@@ -3212,19 +3128,7 @@ Measure background liveness and false suspensions before selecting heartbeat cad
 
 ## Independent execution and performance evidence
 
-The owner-selected [test-pyramid execution decision](adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md)
-requires independent unit, contract, protocol/FUC, integration/Vaultwarden, browser, security canary,
-chaos and load/soak CI jobs, plus separate tooling qualification. All implemented security, refusal,
-canary and recovery cases remain required. The load/soak inventory currently has no implemented suite;
-its visible job does not close load or production latency acceptance.
-
-Acceptance requires every discovered suite to execute exactly once, complete revision-bound lane
-reports, all implemented lanes passing, and the unchanged configured line/function coverage floors
-(at least 85%). Native JUnit metadata supplies an inventory of **every test above 100 ms**. Reports
-retain file/name/status/duration and fixed setup/cleanup phases; coverage artifacts add source hashes
-and numeric function ranges. Raw failure bodies, source text, function names and credential values are excluded. Compare serial same-scope before/after runs and disclose host contention. Named
-browser/DOM matrix cases and clock-controlled controller tests must also pass randomized execution;
-broker cases keep authorities and profiles fresh; DOM/native matrices preserve fresh tabs/contexts and grants inside an owned fixture, and destructive restore uses a separate authority/profile.
+The execution lanes, timing reports and suite hygiene rules are policy in the [testing strategy](architecture/testing-strategy.md#execution-lanes-and-timing-evidence), following the owner-selected [test-pyramid execution decision](adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md). For acceptance: every discovered suite executes exactly once, lane reports are complete and bound to the revision, all implemented lanes pass, and the configured line and function coverage floors (at least 85%) hold. All implemented security, refusal, canary and recovery cases remain required. The load/soak lane has no implemented suite yet, so it does not close load or production latency acceptance.
 
 <!-- ===== docs/spec/10-interim-and-feature-request.md ===== -->
 
@@ -3964,4 +3868,4 @@ Private owner management configures the actual paired fingerprint in the indepen
 
 The receiver alone maps raw IDs to opaque references, retaining the original absolute lifetime of at most 300 seconds. Search publishes only the existing at-most-ten-item name/registrable-host projection. Known raw-ID echoes are rejected, private paths are removed, and every metadata disclosure/cache poll excludes all currently held or staged credential values inside the receiver, and the unchanged IPC/transport limits remain enforced. Selection nests the pinned upstream ID query in one correlated managed release and verifies exact item digest/origin/decision nonce. Different same-origin item references have different pending intents; exact retries reuse only their own pending handle.
 
-The managed peer's explicit one-shot owner-fixture decision is scripted evidence, not proof of a physical human in Bitwarden. `production` and `fresh_approval_verified` remain false. Actual compiled-browser qualification and final combined gates are tracked in the [PR10 handoff](plan/pr10-discovery-module-handoff.md); component MV3 tests alone do not close them. [US-23](spec/05-user-stories-acceptance.md#us-23-local-managed-metadata-discovery-and-exact-item-selection-p2-rc1-local-qualification), [the local managed decision](adr/0025-local-managed-discovery-and-targeted-release.md) and [issue #26](https://github.com/salir-se/grokbot-bitwarden/issues/26) retain explicit consent and external approval/platform/distribution gates.
+The managed peer's explicit one-shot owner-fixture decision is scripted evidence, not proof of a physical human in Bitwarden. `production` and `fresh_approval_verified` remain false. Actual compiled-browser qualification and final combined gates are tracked in the [PR10 handoff](archive/plan/pr10-discovery-module-handoff.md); component MV3 tests alone do not close them. [US-23](spec/05-user-stories-acceptance.md#us-23-local-managed-metadata-discovery-and-exact-item-selection-p2-rc1-local-qualification), [the local managed decision](adr/0025-local-managed-discovery-and-targeted-release.md) and [issue #26](https://github.com/salir-se/grokbot-bitwarden/issues/26) retain explicit consent and external approval/platform/distribution gates.

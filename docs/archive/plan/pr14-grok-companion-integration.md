@@ -1,18 +1,20 @@
 # PR-14 — Authenticated Grok Bot companion integration
 
-**Product priority update:** [the selected browser-session/local-CLI journey](../architecture/browser-session-access.md) is the primary target. This PR-14 document retains the earlier metadata-only lane; it is not the complete primary journey or permission to expose native commands. The separate access-coordination profile needs source/account/receiver contracts, browser vault-client and live-lease qualification, then real Grok delivery/continuation evidence. Implementation remains paused.
+> **Historical — not maintained.** Moved from `docs/plan/pr14-grok-companion-integration.md` to the [archive](../README.md) on 2026-12-07. It records the state when it was written and is not updated; use the [documentation hub](../../README.md) for current documents.
+
+**Product priority update:** [the selected browser-session/local-CLI journey](../../architecture/browser-session-access.md) is the primary target. This PR-14 document retains the earlier metadata-only lane; it is not the complete primary journey or permission to expose native commands. The separate access-coordination profile needs source/account/receiver contracts, browser vault-client and live-lease qualification, then real Grok delivery/continuation evidence. Implementation remains paused.
 
 Date: 2026-12-03.
 
-Status: documentation plan only. The owner has paused implementation; this document does not resume it or authorize deployment, marketplace submission, account changes, tags or releases. US-25 is reserved for this workstream; release acceptance uses US-24 separately. The canonical requirements are GCI-01 through GCI-14 in [requirements](../spec/04-requirements.md), with the corresponding story in [acceptance criteria](../spec/05-user-stories-acceptance.md). The [roadmap](pr-train-roadmap.md) owns ordering, and [Proposed ADR-028](../adr/0028-authenticated-grok-companion-integration.md) records the companion boundary. Proposed decisions do not amend Accepted ADR bodies.
+Status: documentation plan only. The owner has paused implementation; this document does not resume it or authorize deployment, marketplace submission, account changes, tags or releases. US-25 is reserved for this workstream; release acceptance uses US-24 separately. The canonical requirements are GCI-01 through GCI-14 in [requirements](../../spec/04-requirements.md), with the corresponding story in [acceptance criteria](../../spec/05-user-stories-acceptance.md). The [roadmap](../../plan/pr-train-roadmap.md) owns ordering, and [Proposed ADR-028](../../adr/0028-authenticated-grok-companion-integration.md) records the companion boundary. Proposed decisions do not amend Accepted ADR bodies.
 
 ## Starting point and evidence
 
-The existing [MCP package](../../packages/mcp-plugin/README.md) provides bounded Streamable HTTP protocol handling, guidance and leaked-token rejection. Its public endpoint is unauthenticated; `bitwarden_connection_status` currently renders caller-supplied state guidance. There is no plugin archive, account OAuth service, trusted live owner-status adapter or real Grok Bot installation evidence. A successful local `initialize` or `/health` response proves neither a working account integration nor vault connectivity.
+The existing [MCP package](../../../packages/mcp-plugin/README.md) provides bounded Streamable HTTP protocol handling, guidance and leaked-token rejection. Its public endpoint is unauthenticated; `bitwarden_connection_status` currently renders caller-supplied state guidance. There is no plugin archive, account OAuth service, trusted live owner-status adapter or real Grok Bot installation evidence. A successful local `initialize` or `/health` response proves neither a working account integration nor vault connectivity.
 
 PR-09 and PR-10 are merged through main `223e55c`, with [exact-main CI 47058514169](https://github.com/salir-se/grokbot-bitwarden/actions/runs/47058514169) green. Their local managed receiver/fixture evidence does not establish hosted Grok Bot support, real-vault approval or companion authentication.
 
-The [six-repository reference review](../analysis/grok-integration-reference-review.md) owns pinned source and license evidence. This plan takes bounded ideas from each without treating a README, manifest or vendor page as proof of platform acceptance:
+The [six-repository reference review](../../analysis/grok-integration-reference-review.md) owns pinned source and license evidence. This plan takes bounded ideas from each without treating a README, manifest or vendor page as proof of platform acceptance:
 
 | Reference | Useful idea | Boundary retained here |
 |---|---|---|
@@ -93,7 +95,7 @@ Paths below are concrete intended implementation ownership, not files claimed to
 
 ## Acceptance test inventory
 
-The following inventory preserves the one-to-one canonical mapping: GCI-01 through GCI-14 ↔ AC-25.1 through AC-25.14 ↔ T-GCI-01 through T-GCI-14. Observable outcomes are copied from [the canonical test plan](../spec/09-test-plan.md#companion-integration-qualification--proposed); the phase column adds execution sequencing only. US-25 owns the acceptance cases. Existing native recovery tests support the boundary assertions without adding any companion native command.
+The following inventory preserves the one-to-one canonical mapping: GCI-01 through GCI-14 ↔ AC-25.1 through AC-25.14 ↔ T-GCI-01 through T-GCI-14. Observable outcomes are copied from [the canonical test plan](../../spec/09-test-plan.md#companion-integration-qualification--proposed); the phase column adds execution sequencing only. US-25 owns the acceptance cases. Existing native recovery tests support the boundary assertions without adding any companion native command.
 
 | Test | Required observable outcome | Trace | Phase |
 | --- | --- | --- | --- |

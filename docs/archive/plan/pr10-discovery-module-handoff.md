@@ -1,6 +1,8 @@
 # PR10 local managed discovery handoff
 
-The full local vertical implements opted-in metadata search and exact-item selection through an explicitly custom encrypted peer profile. It does not add discovery to stock Agent Access, change the public MCP companion, verify a physical-human decision or activate production. The [approved delivery step](pr-train-roadmap.md#pr-10--featpr-10-search-bitwarden-items), [Proposed implementation decision](../adr/0025-local-managed-discovery-and-targeted-release.md) and [consent/profile graduation issue #26](https://github.com/salir-se/grokbot-bitwarden/issues/26) govern this bounded implementation.
+> **Historical — not maintained.** Moved from `docs/plan/pr10-discovery-module-handoff.md` to the [archive](../README.md) on 2026-12-07. It records the state when it was written and is not updated; use the [documentation hub](../../README.md) for current documents.
+
+The full local vertical implements opted-in metadata search and exact-item selection through an explicitly custom encrypted peer profile. It does not add discovery to stock Agent Access, change the public MCP companion, verify a physical-human decision or activate production. The [approved delivery step](../../plan/pr-train-roadmap.md#pr-10--featpr-10-search-bitwarden-items), [Proposed implementation decision](../../adr/0025-local-managed-discovery-and-targeted-release.md) and [consent/profile graduation issue #26](https://github.com/salir-se/grokbot-bitwarden/issues/26) govern this bounded implementation.
 
 ## Responsibilities and trust boundaries
 
