@@ -39,9 +39,16 @@ jobs:
         with:
           filters: |
             docs:
+              - "*.md"
               - "docs/**"
-              - "packages/**/README.md"
+              - "packages/**/*.md"
+              - "plugins/**/*.md"
+              - "schemas/**/*.md"
+              - "sites/**/*.md"
+              - "tools/**/*.md"
+              - ".github/**/*.md"
               - "scripts/check-docs-links.ts"
+              - "scripts/generate-spec.ts"
             code:
               - "packages/**"
               - "plugins/**"
