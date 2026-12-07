@@ -298,6 +298,7 @@ test("approved connection branding identifies both sides without overstating the
   for (const site of [production, staging]) {
     // Then: the supplied mark replaces the placeholder and both devices have readable labels.
     expect(site.html).toContain('aria-label="Grok Bot / Bitwarden"');
+    expect(site.html).toContain('src="/gbb-icon.svg"');
     expect(site.html).toContain('href="/brand-256.webp"');
     expect(site.html).not.toContain("data:image/png;base64,");
     expect(site.html).toContain('class="connection-route"');
@@ -387,6 +388,8 @@ test("landing ships a usable favicon and a small client without development diag
     expect(site.script.includes("Download the React DevTools")).toBe(false);
     expect(site.html.includes('<link rel="icon" href="/favicon.ico"')).toBe(true);
     const icon = Buffer.from(await Bun.file(join(directory, "favicon.ico")).arrayBuffer());
+    expect(await Bun.file(join(directory, "gbb-icon.svg")).text()).toContain('data-brand="gbb"');
+    expect(await Bun.file(join(directory, "gbb-mark.svg")).text()).toContain('data-brand="gbb"');
 
     // Then: the icon is a complete ICO containing a PNG, not a missing-page HTML response.
     expect(icon.readUInt16LE(0)).toBe(0);

@@ -85,7 +85,7 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
           "Runtime.evaluate",
           {
             expression:
-              "Boolean(document.getElementById('enrollment-offer')?.value) && document.querySelector('.brand img')?.complete && document.querySelector('.brand img')?.naturalWidth === 512",
+              "Boolean(document.getElementById('enrollment-offer')?.value) && document.querySelector('.brand img')?.complete && document.querySelector('.brand img')?.naturalWidth === 128 && document.querySelector('.brand img')?.naturalHeight === 128",
             returnByValue: true,
           },
           popupSession.sessionId,

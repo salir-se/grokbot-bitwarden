@@ -615,7 +615,7 @@ This qualification scripts owner decisions through private test facades and uses
 
 ## Owner-approved connection design
 
-The install and access pages use the owner-selected **The connection** direction: a cobalt blue connection illustration, white working cards, the existing self-hosted typography and the supplied two-eye Grok Bot artwork. Square badges use the supplied square app icon unchanged, including its inverted light/dark artwork; page colors remain blue/light rather than following a device dark theme. Display branding spells **Grok Bot** as two words. The illustration explains the owner-device vault and agent-browser roles; it does not imply official Bitwarden affiliation or protection from the trusted agent browser. Existing setup instructions, safety explanations and the yellow Buy me a fika support button remain available.
+The install and access pages use the owner-selected **The connection** direction: a cobalt blue connection illustration, white working cards, the existing self-hosted typography and the supplied two-eye Grok Bot artwork. The combined GBB identity uses the owner-selected **Orb in Shield** mark: navy (#0F2140), blue (#2563FF), and white. Website/access-page mastheads, browser and Home Screen icons, and the hosted receiver use its blue rounded-square app treatment, with native 16/32/48/128-pixel extension icons. Individual Grok Bot artwork and vault symbols continue to identify the two parties in connection diagrams and activity. Page colors remain blue/light; existing videos are unchanged. Display branding spells **Grok Bot** as two words. The illustration explains the owner-device vault and agent-browser roles; it does not imply official Bitwarden affiliation or protection from the trusted agent browser. Existing setup instructions, safety explanations and the yellow Buy me a fika support button remain available.
 
 On mobile, pending fill decisions precede the connected-vault controls and device invitation. Allow fill and Deny remain prominent and keyboard accessible; connected controls stay centered. Visual changes preserve real login, confirmation, source-local unlock, shared status, expiry and per-fill consent behavior. Desktop/mobile screenshots and geometry checks cover the actual rendered pages, while bounded prompt scrolling and full-text copying retain their regression coverage. Static concept previews are design evidence only, not vault or transport qualification.
 
@@ -1718,13 +1718,13 @@ As the owner and agent, we can compare the installed build with the intended sta
 
 - **AC-52.1**: Given a published build, when downloading and opening the popup, then archive filename, receipt, setup prompt and installed version identify the same numeric version and source commit; stable aliases contain identical bytes and an unpacked update requires explicit reload.
 
-- **AC-52.2**: Given the unpacked hosted extension, when Chrome displays its manager, toolbar or popup, then it uses the approved square logo and canonical receiver name; the PNG hash is covered by the artifact receipt, and the popup loads it without additional permissions.
+- **AC-52.2**: Given the unpacked hosted extension, when Chrome displays its manager, toolbar or popup, then it uses the GBB Orb in Shield app icon and canonical receiver name; native 16/32/48/128-pixel PNGs are covered by the artifact receipt, and the popup loads its icon without additional permissions.
 - **AC-52.3**: Given an idle or restarted worker, when its own popup requests setup data, then it wakes and returns a fresh public identity after worker loss; connected transport keeps its existing 20-second ping rather than keeping disconnected workers permanently active.
 - **AC-52.4**: Given a 320- or 440-pixel popup content area, when the heading and connection cards render, then left and right insets are equal and at least 24 pixels, and the body stays within the page bounds.
 
 ## US-53: Read and navigate the landing page accessibly
 
-As a visitor, I can read the connection labels, address the brand link through speech or assistive technology, and load a small production client without missing browser assets.
+As a visitor, I can read the connection labels, address the brand link through speech or assistive technology, and load a small production client without missing browser assets. The website, access page, Home Screen icon and hosted extension consistently identify GBB with the owner-selected Orb in Shield app icon. Extension toolbar images have native 16/32/48/128-pixel sizes; individual Grok Bot/vault marks and existing videos remain unchanged.
 
 - **AC-53.1**: Given desktop and mobile widths, when the small hero labels render, then their foreground/background contrast is at least 4.5:1.
 - **AC-53.2**: Given the visible Grok Bot / Bitwarden wordmark, when Chrome exposes the link to assistive technology, then its accessible name matches that visible text.

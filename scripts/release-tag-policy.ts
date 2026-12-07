@@ -196,7 +196,11 @@ class CliFailure extends Error {
 }
 
 function git(cwd: string, args: string[]): { code: number; out: string } {
-  const child = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  // Hooks export repository overrides; this reader must honor its explicit checkout.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  );
+  const child = Bun.spawnSync(["git", ...args], { cwd, env, stdout: "pipe", stderr: "pipe" });
   return { code: child.exitCode, out: child.stdout.toString().trim() };
 }
 

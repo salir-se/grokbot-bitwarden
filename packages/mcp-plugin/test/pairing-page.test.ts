@@ -16,8 +16,7 @@ describe("anonymous access page", () => {
     const body = await accessPage().text();
     const matches: string[] = [];
     const selectors = [
-      ".blue-shell .masthead .paired-brand .grok-mark svg",
-      ".blue-shell .masthead .paired-brand .vault-mark svg",
+      '.blue-shell .masthead .paired-brand img[src="/pair/icon.svg"]',
       ".blue-shell .masthead #connection",
       "#hosted-owner .request-heading .grok-mark svg",
       "#hosted-owner .request-heading #hosted-owner-heading",

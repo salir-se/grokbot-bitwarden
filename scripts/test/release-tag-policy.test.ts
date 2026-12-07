@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   compareVersions,
@@ -343,6 +343,39 @@ async function repository() {
   await git(cwd, "update-ref", "refs/remotes/origin/main", head);
   return { cwd, base, fix, next, head };
 }
+
+test("an outer Git hook cannot redirect the release reader away from its checkout", async () => {
+  // Given: a fixture checkout and repository variables inherited from an outer Git hook.
+  const repo = await repository();
+  const outer = resolve(import.meta.dir, "../..");
+  const directory = await git(outer, "rev-parse", "--absolute-git-dir");
+  try {
+    // When: the real CLI reads the explicitly selected checkout under that hook environment.
+    const child = Bun.spawn(
+      [process.execPath, join(outer, "scripts/release-tag-policy.ts"), "--ref", repo.head],
+      {
+        cwd: repo.cwd,
+        env: {
+          PATH: process.env.PATH,
+          HOME: repo.cwd,
+          GIT_DIR: directory,
+          GIT_WORK_TREE: outer,
+          GIT_INDEX_FILE: join(directory, "index"),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const output = await new Response(child.stdout).text();
+    await new Response(child.stderr).text();
+
+    // Then: the policy evaluates the fixture's release without reading the outer repository.
+    expect(await child.exited).toBe(0);
+    expect(output).toContain(`release-tag-policy: ALLOWED v0.2.0 at ${repo.head}`);
+  } finally {
+    await rm(repo.cwd, { recursive: true, force: true });
+  }
+});
 
 test("the CLI reads peeled tags, manifests and ancestry from a full-history checkout", async () => {
   // Given: a repository with an annotated and a lightweight tag and a diverged hotfix branch

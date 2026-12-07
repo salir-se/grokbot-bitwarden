@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { ACCESS_ICON_192_BASE64 } from "../../packages/mcp-plugin/src/access-icons.ts";
 import { COFFEE_BUTTON_STYLE } from "../../packages/mcp-plugin/src/coffee-button.ts";
+import { GBB_APP_SVG, GBB_MARK_SVG } from "../../packages/mcp-plugin/src/gbb-brand.ts";
 import { PAGE_BRAND_PNG } from "../../packages/mcp-plugin/src/page-brand.ts";
 import {
   PAGE_FONT_NOTICE,
@@ -179,6 +180,8 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${PAGE_TITLE}</title>
   <link rel="icon" href="/favicon.ico" sizes="192x192">
+  <link rel="icon" type="image/svg+xml" href="/gbb-icon.svg" sizes="any">
+  <link rel="apple-touch-icon" href="/icon-192.png">
   <meta name="description" content="${description}">
   <link rel="canonical" href="${SITE_ORIGIN}/">
   <meta name="robots" content="index,follow,max-image-preview:large">
@@ -241,6 +244,9 @@ export async function writeSite(
       JSON.stringify(LANDING_FONTS, null, 2),
   );
   await writeFile(join(outDir, "brand.png"), Buffer.from(PAGE_BRAND_PNG, "base64"));
+  await writeFile(join(outDir, "gbb-icon.svg"), GBB_APP_SVG);
+  await writeFile(join(outDir, "gbb-mark.svg"), GBB_MARK_SVG);
+  await writeFile(join(outDir, "icon-192.png"), Buffer.from(ACCESS_ICON_192_BASE64, "base64"));
   // Link-preview card; its source is assets/social-card.html, rendered at 1200x630.
   await writeFile(
     join(outDir, "social-card.png"),

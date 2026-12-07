@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
 
-import { PAGE_BRAND_PNG } from "../mcp-plugin/src/page-brand.ts";
+import { GBB_ICONS } from "../mcp-plugin/src/gbb-brand.ts";
 import packageManifest from "./package.json";
 
 /** Preserve the complete permissive notices for the bundled cryptography and suffix dependencies. */
@@ -115,11 +115,13 @@ export async function buildHostedReceiver(
       await readFile(join(import.meta.dir, "hosted-extension", name)),
     );
   }
-  await writeFile(join(outdir, "icon.png"), Buffer.from(PAGE_BRAND_PNG, "base64"));
+  await writeFile(join(outdir, "icon.png"), Buffer.from(GBB_ICONS["128"], "base64"));
+  for (const size of [16, 32, 48, 128] as const)
+    await writeFile(join(outdir, `icon-${size}.png`), Buffer.from(GBB_ICONS[size], "base64"));
   const manifest = {
     manifest_version: 3,
     name: "Grok Bot Bitwarden Receiver",
-    icons: { 16: "icon.png", 32: "icon.png", 48: "icon.png", 128: "icon.png" },
+    icons: { 16: "icon-16.png", 32: "icon-32.png", 48: "icon-48.png", 128: "icon-128.png" },
     version,
     version_name: versionName,
     description:
@@ -134,7 +136,12 @@ export async function buildHostedReceiver(
     action: {
       default_popup: "popup.html",
       default_title: "Grok Bot Bitwarden Receiver",
-      default_icon: "icon.png",
+      default_icon: {
+        16: "icon-16.png",
+        32: "icon-32.png",
+        48: "icon-48.png",
+        128: "icon-128.png",
+      },
     },
     content_security_policy: {
       extension_pages: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ${serviceOrigin} ${socketOrigin}; object-src 'none'; base-uri 'none'`,
@@ -153,6 +160,10 @@ export async function buildHostedReceiver(
     "background.js",
     "content.js",
     "icon.png",
+    "icon-16.png",
+    "icon-32.png",
+    "icon-48.png",
+    "icon-128.png",
     "manifest.json",
     "popup.css",
     "popup.html",

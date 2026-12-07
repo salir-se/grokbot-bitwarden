@@ -1,4 +1,5 @@
 import { ACCESS_ICON_192_BASE64, ACCESS_ICON_512_BASE64 } from "./access-icons.ts";
+import { GBB_APP_SVG } from "./gbb-brand.ts";
 import { NOTIFICATION_WORKER_SCRIPT } from "./notification-worker.bundle.ts";
 import { pageFontCss } from "./page-fonts.ts";
 import { BUILD_LABEL } from "./public-build.ts";
@@ -18,8 +19,6 @@ const HEADERS = {
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
-const ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192"><rect width="192" height="192" rx="36" fill="#175ddc"/><text x="96" y="122" text-anchor="middle" fill="white" font-family="Arial,sans-serif" font-size="80" font-weight="700">gb.</text></svg>';
 const STYLE =
   pageFontCss("/pair/fonts/") +
   ":root{font-family:'Roboto Condensed',Arial,sans-serif;color:#0a171f;background:#f3f6f9;line-height:1.6}*{box-sizing:border-box}main{max-width:34rem;margin:10vh auto;padding:2rem;background:white;border:1px solid #d8e2eb;border-radius:1rem}h1{font-family:'Roboto Slab',Georgia,serif;color:#0c3276;line-height:1.2}label,input,button{display:block;width:100%}input,button{font:inherit;min-height:44px;border-radius:.5rem;padding:.7rem;margin:.5rem 0 1rem;border:1px solid #859bbc}button{background:#175ddc;color:white;border:0;cursor:pointer}#resume-paste{background:#edf3ff;color:#175ddc}a{color:#175ddc}:focus-visible{outline:3px solid #175ddc;outline-offset:3px}footer{font-size:.8rem;color:#555d6b}[hidden]{display:none!important}@media(max-width:600px){main{margin:1rem;padding:1.5rem}}";
@@ -30,7 +29,7 @@ export function notificationAsset(path: string): Response | null {
     "/pair/sw.js": { body: NOTIFICATION_WORKER_SCRIPT, type: "text/javascript; charset=utf-8" },
     "/pair/resume.js": { body: RESUME_SCRIPT, type: "text/javascript; charset=utf-8" },
     "/pair/resume.css": { body: STYLE, type: "text/css; charset=utf-8" },
-    "/pair/icon.svg": { body: ICON, type: "image/svg+xml" },
+    "/pair/icon.svg": { body: GBB_APP_SVG, type: "image/svg+xml" },
     "/pair/icon-192.png": { body: ACCESS_ICON_192_PNG, type: "image/png" },
     "/pair/icon-512.png": { body: ACCESS_ICON_512_PNG, type: "image/png" },
     "/pair/manifest.webmanifest": {

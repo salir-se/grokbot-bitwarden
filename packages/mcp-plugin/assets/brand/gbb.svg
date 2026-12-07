@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" data-brand="gbb" role="img" aria-labelledby="title">
+  <title id="title">Grok Bot Bitwarden — Orb in Shield</title>
+  <path fill="#ffffff" d="m128 22 94 39v69c-8 43-42 74-94 102-52-28-86-59-94-102V61z"/>
+  <path id="shield-upper" fill="#0f2140" d="M128 10 232 53v73h-22V68l-82-34-82 34v58H24V53z"/>
+  <path id="shield-lower" fill="#2563ff" d="M24 134h23c9 37 38 62 81 86 43-24 72-49 81-86h23c-9 49-50 84-104 112C74 218 33 183 24 134z"/>
+  <circle cx="128" cy="127" r="54" fill="#0f2140"/>
+  <path fill="none" stroke="#2563ff" stroke-width="12" d="M68 119a60 60 0 0 1 60-60"/>
+  <path fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" d="M79 123a49 49 0 0 1 49-49m-29 85a43 43 0 0 0 48 6"/>
+  <path fill="#ffffff" d="M150 83c3 14 7 18 20 21-13 3-17 8-20 21-3-13-7-18-20-21 13-3 17-7 20-21Z"/>
+</svg>
