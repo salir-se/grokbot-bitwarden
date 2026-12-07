@@ -109,3 +109,34 @@ test("the shared setup action pins its third-party actions by commit", () => {
   for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
   expect(action.runs.steps.at(-1).run).toBe("bun install --frozen-lockfile");
 });
+
+test("pull requests that change any checked Markdown run the Docs lane", () => {
+  // Given: the path filter that decides which CI lanes a pull request needs
+  const ci = workflows.find(({ file }) => file === "ci.yml")!.parsed;
+  const filterStep = steps(ci.jobs.changes).find((step) => step.id === "filter");
+  const docsPatterns = (Bun.YAML.parse(filterStep.with.filters) as { docs: string[] }).docs;
+  const matchesDocs = (path: string) =>
+    docsPatterns.some((pattern) => new Bun.Glob(pattern).match(path));
+
+  // When: a pull request changes only documentation the docs check reads, or its tooling
+  const docsOnlyChanges = [
+    "README.md",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "docs/adr/README.md",
+    "packages/ap-relay/README.md",
+    "plugins/grok-bitwarden/README.md",
+    "schemas/README.md",
+    "sites/gbb/README.md",
+    "tools/release-please/README.md",
+    ".github/pull_request_template.md",
+    "scripts/check-docs-links.ts",
+    "scripts/generate-spec.ts",
+  ];
+
+  // Then: every one of those changes selects the Docs lane instead of skipping all lanes
+  for (const path of docsOnlyChanges) expect(`${path}: ${matchesDocs(path)}`).toBe(`${path}: true`);
+
+  // And: ordinary source changes do not trigger it
+  expect(matchesDocs("packages/ap-relay/src/index.ts")).toBe(false);
+});
