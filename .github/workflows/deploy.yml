@@ -5,8 +5,13 @@
 #                                             └─> promote  (dry_run=false; protected environment,
 #                                                            exact source SHA + manifest digest)
 #
+# The artifact holds ap-relay, mcp-plugin and the staging install site (sites/gbb: Worker plus a
+# hashed static-asset inventory). Deploy order is ap-relay, mcp-plugin, then the site, whose MCP
+# service binding needs the companion. The site is published to staging only (gbb.salir.one).
+#
 # dry-run and promote never check out or run repository code: they share the inline promotion
-# verifier through YAML anchors (&promotion_*). Runbook: docs/runbooks/RB-RELAY-01.md
+# verifier through YAML anchors (&promotion_*). Runbooks: docs/runbooks/verified-worker-promotion.md,
+# docs/runbooks/RB-RELAY-01.md
 # Map of every workflow: docs/architecture/ci-cd.md
 name: Deploy · Cloudflare Workers
 
@@ -63,7 +68,7 @@ jobs:
         run: |
           bun run verify
           bun audit
-      - name: Bundle with pinned Wrangler and bind immutable source
+      - name: Bundle Workers and staging install site; bind immutable source
         id: bundle
         env:
           SOURCE_SHA: ${{ github.sha }}
@@ -160,28 +165,62 @@ jobs:
               output = pathlib.Path(env["CONFIG_DIR"])
               require(not artifact.is_symlink() and artifact.is_dir())
               require(not output.is_symlink() and output.is_dir())
-              names = {"manifest.json", "ap-relay.mjs", "mcp-plugin.mjs"}
-              require({p.name for p in artifact.iterdir()} == names)
+              bundles = {"ap-relay.mjs", "mcp-plugin.mjs", "install-site.mjs"}
+              require({p.name for p in artifact.iterdir()} == bundles | {"manifest.json", "install-assets"})
               for path in artifact.iterdir():
-                  require(stat.S_ISREG(path.lstat().st_mode) and not path.is_symlink())
-                  require(path.resolve().parent == artifact.resolve())
+                  require(not path.is_symlink() and path.resolve().parent == artifact.resolve())
+                  if path.name == "install-assets":
+                      require(stat.S_ISDIR(path.lstat().st_mode))
+                      continue
+                  require(stat.S_ISREG(path.lstat().st_mode))
                   require(0 < path.stat().st_size <= 10_000_000)
+              # Static site assets: walk with lstat only; every file and directory must be plain and listed.
+              site = artifact / "install-assets"
+              segment = r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}"
+              disk_files, disk_dirs = set(), set()
+              def walk(directory, prefix, depth):
+                  require(depth <= 4)
+                  for child in directory.iterdir():
+                      require(re.fullmatch(segment, child.name) is not None)
+                      mode = child.lstat().st_mode
+                      if stat.S_ISDIR(mode):
+                          disk_dirs.add(prefix + child.name)
+                          walk(child, prefix + child.name + "/", depth + 1)
+                      else:
+                          require(stat.S_ISREG(mode))
+                          disk_files.add(prefix + child.name)
+              walk(site, "", 1)
               data = (artifact / "manifest.json").read_bytes()
-              require(len(data) <= 4096 and hashlib.sha256(data).hexdigest() == expected)
+              require(len(data) <= 65536 and hashlib.sha256(data).hexdigest() == expected)
               manifest = json.loads(data, object_pairs_hook=unique_object)
-              require(type(manifest) is dict and set(manifest) == {"version", "sourceSha", "wranglerVersion", "files"})
-              require(type(manifest["version"]) is int and manifest["version"] == 1)
+              require(type(manifest) is dict and set(manifest) == {"version", "sourceSha", "wranglerVersion", "files", "assets"})
+              require(type(manifest["version"]) is int and manifest["version"] == 2)
               require(manifest["sourceSha"] == source and manifest["wranglerVersion"] == "4.170.0")
-              require(type(manifest["files"]) is list and len(manifest["files"]) == 2)
+              require(type(manifest["files"]) is list and len(manifest["files"]) == 3)
               found = set()
               for entry in manifest["files"]:
                   require(type(entry) is dict and set(entry) == {"name", "size", "sha256"})
-                  require(type(entry["name"]) is str and entry["name"] in names - {"manifest.json"} and entry["name"] not in found)
+                  require(type(entry["name"]) is str and entry["name"] in bundles and entry["name"] not in found)
                   found.add(entry["name"])
                   require(type(entry["size"]) is int and 0 < entry["size"] <= 10_000_000)
                   require(type(entry["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]) is not None)
                   content = (artifact / entry["name"]).read_bytes()
                   require(len(content) == entry["size"] and hashlib.sha256(content).hexdigest() == entry["sha256"])
+              require(type(manifest["assets"]) is list and 0 < len(manifest["assets"]) <= 256)
+              listed, total = [], 0
+              for entry in manifest["assets"]:
+                  require(type(entry) is dict and set(entry) == {"path", "size", "sha256"})
+                  require(type(entry["path"]) is str and re.fullmatch(segment + "(?:/" + segment + "){0,3}", entry["path"]) is not None)
+                  require(entry["path"] in disk_files)
+                  require(type(entry["size"]) is int and 0 < entry["size"] <= 10_000_000)
+                  require(type(entry["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]) is not None)
+                  content = (site / entry["path"]).read_bytes()
+                  require(len(content) == entry["size"] and hashlib.sha256(content).hexdigest() == entry["sha256"])
+                  listed.append(entry["path"])
+                  total += entry["size"]
+              require(listed == sorted(set(listed)) and set(listed) == disk_files and total <= 50_000_000)
+              require({"index.html", "404.html"} <= disk_files)
+              require(disk_dirs == {"/".join(path.split("/")[:i]) for path in listed for i in range(1, path.count("/") + 1)})
               def identifier(key, pattern, fixture):
                   value = env.get(key, "")
                   if not value and dry:
@@ -229,7 +268,19 @@ jobs:
                       config.update({"durable_objects": {"bindings": [{"name": "PAIRING_SESSIONS", "class_name": "PairingSessionDurableObject"}]},
                           "migrations": [{"tag": "v1-pairing-sessions", "new_sqlite_classes": ["PairingSessionDurableObject"]}]})
                   (output / f"{worker}.json").write_text(json.dumps(config, sort_keys=True) + "\n")
-              summary = f"Verified source {source}; manifest {expected}; environment {target}; Wrangler 4.170.0; dry_run={str(dry).lower()}; native activation OFF.\n"
+              # The install site mirrors sites/gbb/wrangler.toml. Only staging has a reviewed domain
+              # (gbb.salir.one), so production never receives a site config.
+              site_note = "install site not published: staging only, production has no reviewed domain"
+              if target == "staging":
+                  config = {"name": f"grokbot-bitwarden-install-{target}", "main": str((artifact / "install-site.mjs").resolve()), "account_id": account,
+                      "compatibility_date": "2026-12-01", "workers_dev": True,
+                      "assets": {"directory": str(site.resolve()), "binding": "ASSETS", "not_found_handling": "404-page", "html_handling": "auto-trailing-slash",
+                          "run_worker_first": ["/mcp", "/pair", "/pair/*", "/vault/identity/*", "/vault/api/*", "/admin", "/admin/*"]},
+                      "services": [{"binding": "MCP", "service": f"grokbot-bitwarden-mcp-plugin-{target}"}],
+                      "routes": [{"pattern": "gbb.salir.one", "custom_domain": True}]}
+                  (output / "install-site.json").write_text(json.dumps(config, sort_keys=True) + "\n")
+                  site_note = f"install site grokbot-bitwarden-install-{target} at gbb.salir.one ({len(listed)} assets)"
+              summary = f"Verified source {source}; manifest {expected}; environment {target}; Wrangler 4.170.0; dry_run={str(dry).lower()}; {site_note}; native activation OFF.\n"
               if env.get("GITHUB_STEP_SUMMARY"):
                   with open(env["GITHUB_STEP_SUMMARY"], "a") as report:
                       report.write(summary)
@@ -250,10 +301,22 @@ jobs:
         if: ${{ inputs.dry_run }}
         working-directory: ${{ runner.temp }}/gbb-toolchain
         env:
+          TARGET_ENV: ${{ inputs.environment }}
           WRANGLER_SEND_METRICS: "false"
+        # Order matters: the install site's MCP service binding needs the companion Worker.
         run: |
+          SITE_CONFIG="$RUNNER_TEMP/gbb-config/install-site.json"
+          if [ "$TARGET_ENV" != staging ] && [ -e "$SITE_CONFIG" ]; then
+            echo "::error::Install site config exists for $TARGET_ENV; the site is staging only." >&2
+            exit 1
+          fi
           wrangler deploy --no-bundle --dry-run --config "$RUNNER_TEMP/gbb-config/ap-relay.json"
           wrangler deploy --no-bundle --dry-run --config "$RUNNER_TEMP/gbb-config/mcp-plugin.json"
+          if [ "$TARGET_ENV" = staging ]; then
+            wrangler deploy --no-bundle --dry-run --config "$SITE_CONFIG"
+          else
+            echo "Install site not published: staging only, production has no reviewed domain."
+          fi
 
   promote:
     name: Promote · publish the exact verified artifact (protected)
@@ -294,7 +357,19 @@ jobs:
         working-directory: ${{ runner.temp }}/gbb-toolchain
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TARGET_ENV: ${{ inputs.environment }}
           WRANGLER_SEND_METRICS: "false"
+        # Order matters: the install site's MCP service binding needs the companion Worker.
         run: |
+          SITE_CONFIG="$RUNNER_TEMP/gbb-config/install-site.json"
+          if [ "$TARGET_ENV" != staging ] && [ -e "$SITE_CONFIG" ]; then
+            echo "::error::Install site config exists for $TARGET_ENV; the site is staging only." >&2
+            exit 1
+          fi
           wrangler deploy --no-bundle --config "$RUNNER_TEMP/gbb-config/ap-relay.json"
           wrangler deploy --no-bundle --config "$RUNNER_TEMP/gbb-config/mcp-plugin.json"
+          if [ "$TARGET_ENV" = staging ]; then
+            wrangler deploy --no-bundle --config "$SITE_CONFIG"
+          else
+            echo "Install site not published: staging only, production has no reviewed domain."
+          fi

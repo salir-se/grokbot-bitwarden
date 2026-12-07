@@ -56,6 +56,7 @@ Before deploying `grokbot-bitwarden-mcp-plugin` to `staging` or `production`, pr
 1. Promote `ap-relay` and `mcp-plugin` through **Deploy · Cloudflare Workers** ([`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml)) following [Verified Worker Promotion](./verified-worker-promotion.md):
    - First run `dry_run=true`, record `source_sha` and `manifest_sha256`.
    - After review, dispatch `dry_run=false` targeting `staging` first, then `production`.
+   - A `staging` run also publishes the install site (`grokbot-bitwarden-install-staging`, `https://gbb.salir.one`) from the same source, after the companion it forwards to. A `production` run does not publish the site.
 2. Deploy and attach the standalone `SEC-1` Tail Worker (`packages/ap-relay/src/tail-worker.ts`) as a Tail Consumer on `grokbot-bitwarden-mcp-plugin-<environment>` (see [RB-RELAY-01 §4.C](./RB-RELAY-01.md#c-deploying-and-attaching-the-standalone-tail-worker)).
 3. Verify HTTP security headers on live endpoints:
    - `GET https://<mcp-host>/health` returns HTTP `200`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`.

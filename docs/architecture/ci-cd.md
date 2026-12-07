@@ -12,7 +12,7 @@ Every workflow name starts with its phase, so the Actions tab lists them in pipe
 | **Release · 1 Candidate PR** | `release.yml` | Push to `main` | A **draft** pull request bumping to the next `0.1.0-rc.N`. No tag, no release |
 | **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, dispatch at the tag by 0, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; a draft GitHub Release on tags |
 | **Release · 2b Publish npm** | `npm-release.yml` | Push of a stable `vX.Y.Z` tag, manual dispatch for an existing tag | Three public npm packages, published with OIDC |
-| **Deploy · Cloudflare Workers** | `deploy.yml` | Manual only | A credential-free dry run, or publication of the exact verified Worker bundles |
+| **Deploy · Cloudflare Workers** | `deploy.yml` | Manual only | A credential-free dry run, or publication of the exact verified Worker bundles; on `staging` also the install site at `gbb.salir.one` |
 | **Shared · Verify source** | `verify-source.yml` | Called by 2a and 2b | `bun run verify` at the exact release source, with the same Chrome, Docker Chrome, Vaultwarden and Agent Access fixtures `ci.yml` gives each layer |
 
 ## How a change travels
@@ -45,7 +45,7 @@ Each workflow file starts with a comment that shows its job graph. Summary:
 - **Release · 1 Candidate PR:** `Policy` qualifies the pinned release-please offline, freezes the next candidate and dry-runs it read-only. `Proposal` is a fresh job with write identity that never checks out the repository. See [the runbook](release-candidates.md).
 - **Release · 2a Assemble binaries:** `Verify` → `Gates` (plugin bundle, notices drift, Worker dry-runs, Track 1 default-off) → `Build · linux-x64 / linux-arm64` (one matrix, each with a no-system-Bun smoke) → `Assemble` (merge, provenance, checksums, retention bundle, draft release).
 - **Release · 2b Publish npm:** `Tag` accepts only `vX.Y.Z` → `Verify` → `npm` builds, smoke-tests and publishes. The file name `npm-release.yml` is part of the npm trusted-publisher grant: do not rename it.
-- **Deploy · Cloudflare Workers:** `Build` verifies and bundles without credentials. Then `Dry run` (default) or `Promote` (protected environment, exact source SHA and manifest digest) runs.
+- **Deploy · Cloudflare Workers:** `Build` verifies and bundles without credentials: `ap-relay`, `mcp-plugin` and the staging variant of the install site (`sites/gbb`), whose static assets travel as a hashed inventory in the same digest-bound manifest. Then `Dry run` (default) or `Promote` (protected environment, exact source SHA and manifest digest) runs. Both deploy `ap-relay`, then `mcp-plugin`, then, for `staging` only, the install site, which forwards connector and access-page paths to the companion. Production has no reviewed site domain, so it never publishes the site. See [the promotion runbook](../runbooks/verified-worker-promotion.md#install-site-in-the-artifact).
 
 ## Conventions
 
