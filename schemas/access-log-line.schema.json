@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "grokbot:access-log/line-v1",
+  "title": "Tab-local access-log JSONL line (header first, then observations)",
+  "$defs": {
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "version",
+        "scope",
+        "exported_at",
+        "dropped_events",
+        "refresh_retention",
+        "continuity",
+        "evidence"
+      ],
+      "properties": {
+        "type": {
+          "const": "access_log"
+        },
+        "version": {
+          "const": 1
+        },
+        "scope": {
+          "const": "this_tab"
+        },
+        "exported_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "dropped_events": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "refresh_retention": {
+          "enum": ["session_storage", "unavailable"]
+        },
+        "continuity": {
+          "const": "observations_only_gaps_possible"
+        },
+        "evidence": {
+          "const": "Approvals do not prove input. Filled means reported field input, not submission or sign-in. Disconnect cannot recall prior input or website sessions."
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sequence",
+        "observed_at",
+        "event",
+        "state",
+        "request_ref",
+        "origin",
+        "fields_requested",
+        "fields_filled",
+        "approval",
+        "expires_at"
+      ],
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "event": {
+          "enum": [
+            "observation",
+            "connection",
+            "transport",
+            "allowance",
+            "request",
+            "fill",
+            "disconnect"
+          ]
+        },
+        "state": {
+          "enum": [
+            "started",
+            "history_unavailable",
+            "outcome_unconfirmed",
+            "opened",
+            "unlocked",
+            "awaiting_confirmation",
+            "active",
+            "suspended",
+            "revoked",
+            "online",
+            "offline",
+            "ask_every_time",
+            "allow_all_timed",
+            "allow_all_until_disconnect",
+            "pending",
+            "approved",
+            "auto_approved",
+            "denied",
+            "expired",
+            "ready",
+            "preparing",
+            "releasing",
+            "delivering",
+            "filled",
+            "refused",
+            "input_unknown",
+            "unavailable",
+            "needs_fields",
+            "needs_account",
+            "conflict",
+            "requested",
+            "observed"
+          ]
+        },
+        "request_ref": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "origin": {
+          "type": ["string", "null"],
+          "pattern": "^https://[^/?#@\\s]+$"
+        },
+        "fields_requested": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["username", "password", "totp"]
+          }
+        },
+        "fields_filled": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["username", "password", "totp"]
+          }
+        },
+        "approval": {
+          "enum": [null, "manual", "allowance"]
+        },
+        "expires_at": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/header"
+    },
+    {
+      "$ref": "#/$defs/event"
+    }
+  ]
+}

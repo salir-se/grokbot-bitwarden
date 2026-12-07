@@ -3,6 +3,9 @@ import { afterEach, expect, test } from "bun:test";
 import { restoreConfirmation, saveConfirmation } from "../pairing-app/confirmation.ts";
 import { startPairingPage } from "../pairing-app/socket.ts";
 
+const confirmationEntries = (storage: Map<string, string>) =>
+  [...storage].filter(([key]) => key.startsWith("gbb-confirmation:"));
+
 const originalWebSocket = globalThis.WebSocket;
 const originalNow = Date.now;
 afterEach(() => {
@@ -264,7 +267,7 @@ test("background timer delays cannot keep confirmation copy alive beyond origina
   expect(h.element("challenge-code").textContent).toBe("");
   expect(h.element("copy-confirmation-code").disabled).toBe(true);
   expect(h.copied.length).toBe(0);
-  expect(h.storage!.size).toBe(0);
+  expect(confirmationEntries(h.storage!).length).toBe(0);
   expect(h.socket().sent.some(({ type }) => type === "bind")).toBe(false);
   h.page.stop();
 });
@@ -281,7 +284,7 @@ test.each(["active", "suspended", "revoked"])("%s clears a cached confirmation",
 
   // Then: no old confirmation remains visible, stored or copyable.
   expect(h.element("challenge-code").textContent).toBe("");
-  expect(h.storage!.size).toBe(0);
+  expect(confirmationEntries(h.storage!).length).toBe(0);
   expect(h.copied.length).toBe(0);
   h.page.stop();
 });
@@ -299,7 +302,7 @@ test("a null server challenge and local Disconnect clear code immediately", asyn
   await h.copyCode();
   // Then: no asynchronous reset acknowledgment is needed to remove the code.
   expect(h.element("challenge-code").textContent).toBe("");
-  expect(h.storage!.size).toBe(0);
+  expect(confirmationEntries(h.storage!).length).toBe(0);
   expect(h.copied.length).toBe(0);
   h.page.stop();
 });
@@ -340,7 +343,7 @@ test("closed transport cannot deliver a later confirmation while its retry is pe
   old.receive("awaiting_confirmation", 0, { challenge: challenge() });
   // Then: the callback cannot restore confirmation authority from a retired connection.
   expect(h.element("challenge-code").textContent === "").toBe(true);
-  expect(h.storage!.size).toBe(0);
+  expect(confirmationEntries(h.storage!).length).toBe(0);
   h.page.stop();
 });
 
@@ -401,7 +404,7 @@ test.each([
   await h.copyCode();
   // Then: the mismatched code is discarded rather than displayed or copied.
   expect(h.element("challenge-code").textContent === "").toBe(true);
-  expect(storage.size).toBe(0);
+  expect(confirmationEntries(storage).length).toBe(0);
   expect(h.copied.length).toBe(0);
   h.page.stop();
 });
@@ -499,7 +502,7 @@ test("reload cannot extend a code beyond the tab's originally cached lifetime", 
   await h.copyCode();
   // Then: the original cache deadline still ends copying and removes the stored code.
   expect(h.copied.length).toBe(0);
-  expect(storage.size).toBe(0);
+  expect(confirmationEntries(storage).length).toBe(0);
   h.page.stop();
 });
 
@@ -525,7 +528,7 @@ test("the retained confirmation contains only its short-lived binding fields", (
   h.page.notifyBitwardenUnlocked("ow***@example.com");
   // When: that confirmation is retained for a tab reload.
   h.socket().receive("awaiting_confirmation", 0, { challenge: challenge() });
-  const cached = JSON.parse([...h.storage!.values()][0]!);
+  const cached = JSON.parse(confirmationEntries(h.storage!)[0]![1]);
   // Then: vault state and keys are absent; only the code and its exact challenge binding are stored.
   expect(Object.keys(cached).sort()).toEqual([
     "cachedUntil",
@@ -635,7 +638,7 @@ test.each([
   await h.copyCode();
   // Then: recovery refuses that data and removes it without producing a diagnostic containing it.
   expect(h.element("challenge-code").textContent === "").toBe(true);
-  expect(storage.size).toBe(0);
+  expect(confirmationEntries(storage).length).toBe(0);
   expect(h.copied.length).toBe(0);
   h.page.stop();
 });

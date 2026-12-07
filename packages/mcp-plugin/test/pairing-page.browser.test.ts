@@ -7,7 +7,7 @@ import { renderSVG } from "uqr";
 
 import { launchChromium } from "../../fill-executor/src/chromium-pipe.ts";
 import { notificationAsset } from "../src/notification-assets.ts";
-import { accessPage, pairingAsset } from "../src/pairing-page.ts";
+import { accessPage, noticePage, pairingAsset } from "../src/pairing-page.ts";
 import { tokenResponseFor } from "./fixtures/unlock-token.ts";
 
 /**
@@ -123,6 +123,7 @@ const CHROMIUM = await resolveChromium();
 let scratch: string;
 let server: ReturnType<typeof Bun.serve> | undefined;
 let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
+let pageExpired = false;
 
 /**
  * Serves the real page assets with the real headers on an ephemeral loopback port,
@@ -199,7 +200,10 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         return new Response(renderSVG("https://example.com/synthetic-ui-review"), {
           headers: { "content-type": "image/svg+xml" },
         });
-      if (path === PAGE_PATH) return accessPage();
+      if (path === PAGE_PATH)
+        return pageExpired
+          ? noticePage(410, "Pairing expired", "Start a new pairing to reconnect.")
+          : accessPage();
       if (path === `${PAGE_PATH}/notifications`)
         return Response.json({
           available: false,
@@ -329,6 +333,257 @@ afterAll(async () => {
   server?.stop(true);
   await rm(scratch, { recursive: true, force: true }).catch(() => {});
 });
+
+for (const viewport of [
+  { name: "desktop", width: 1440, height: 1000 },
+  { name: "mobile", width: 390, height: 844 },
+]) {
+  test.skipIf(!CHROMIUM)(
+    `access-log download survives refresh and Disconnect on ${viewport.name}`,
+    async () => {
+      // Given: the real shipped access page in Chrome, with a metadata-only stand-in room.
+      const active = await ensureBrowser();
+      relay.state = "active";
+      relay.account = "de***mo@example.invalid";
+      const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
+      const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
+      const evaluate = async (expression: string) =>
+        (
+          await active.call(
+            "Runtime.evaluate",
+            { expression, returnByValue: true, awaitPromise: true },
+            sessionId,
+          )
+        ).result.value;
+      const downloads = join(scratch, `log-downloads-${viewport.name}`);
+      await mkdir(downloads);
+      const finished: string[] = [];
+      const unsubscribe = active.onEvent!((event) => {
+        if (event.method === "Browser.downloadProgress" && event.params?.state === "completed")
+          finished.push(event.params.guid);
+      });
+      try {
+        await active.call("Browser.setDownloadBehavior", {
+          behavior: "allowAndName",
+          downloadPath: downloads,
+          eventsEnabled: true,
+        });
+        await active.call("Page.enable", {}, sessionId);
+        await active.call(
+          "Page.addScriptToEvaluateOnNewDocument",
+          { source: COLLECTORS_SOURCE },
+          sessionId,
+        );
+        await active.call(
+          "Emulation.setDeviceMetricsOverride",
+          {
+            width: viewport.width,
+            height: viewport.height,
+            deviceScaleFactor: 1,
+            mobile: viewport.name === "mobile",
+          },
+          sessionId,
+        );
+        await active.call(
+          "Page.navigate",
+          { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
+          sessionId,
+        );
+        await waitFor(
+          "the page socket",
+          async () =>
+            await evaluate(
+              "!!window.__gbbPairingPage && document.getElementById('connection').textContent === 'Connected'",
+            ),
+          5000,
+        );
+        relay.state = "active";
+        relay.account = "de***mo@example.invalid";
+        relay.broadcastState();
+        await waitFor(
+          "the live log controls",
+          async () =>
+            await evaluate(
+              "!!window.__gbbPairingPage && !!document.getElementById('disconnect')?.getClientRects().length",
+            ),
+          5000,
+        );
+        const requestId = "r.abcdefghijklmnopqrstuv";
+        const operationId = "12345678-1234-4234-8234-123456789012";
+        const frame = {
+          channel: "gbb-hosted-v1",
+          kind: "context",
+          connection: "c.abcdefghijklmnopqrstuv",
+          accountRevision: relay.accountRevision,
+          receiver: null,
+          source: null,
+          requests: [
+            {
+              operation_id: operationId,
+              request_id: requestId,
+              website: "https://example.com",
+              reason: "PRIVATE_REASON",
+              fields: 3,
+              mode: "login",
+              expires_at_ms: Date.now() + 120000,
+              state: "ready",
+              fields_filled: [],
+              allowance_revision: 3,
+            },
+          ],
+          receipts: [] as object[],
+        };
+        const logRecords = () =>
+          evaluate(
+            "JSON.parse(sessionStorage.getItem('gbb-access-log:'+location.pathname))?.records ?? []",
+          );
+        for (const socket of relay.sockets) socket.send(JSON.stringify(frame));
+        await waitFor(
+          "the requested role metadata",
+          async () =>
+            (await logRecords()).some(
+              (record: any) => record.entry.event === "fill" && record.entry.state === "ready",
+            ),
+          5000,
+        );
+        frame.requests = [];
+        frame.receipts = [
+          {
+            operation_id: operationId,
+            request_id: requestId,
+            state: "filled",
+            fields_filled: ["username", "password"],
+          },
+        ];
+        for (const socket of relay.sockets) socket.send(JSON.stringify(frame));
+        await waitFor(
+          "the reported fill",
+          async () =>
+            (await logRecords()).some(
+              (record: any) => record.entry.event === "fill" && record.entry.state === "filled",
+            ),
+          5000,
+        );
+
+        // When: this tab refreshes, the owner presses Disconnect, then refreshes again.
+        const connectionsBeforeReload = relay.connections;
+        await active.call("Page.reload", {}, sessionId);
+        await waitFor(
+          "the replacement transport",
+          () => relay.connections > connectionsBeforeReload,
+          5000,
+        );
+        await waitFor(
+          "the reloaded socket",
+          async () =>
+            await evaluate(
+              "!!window.__gbbPairingPage && document.getElementById('connection').textContent === 'Connected'",
+            ),
+          5000,
+        );
+        relay.state = "active";
+        relay.account = "de***mo@example.invalid";
+        relay.broadcastState();
+        await waitFor(
+          "the refreshed connected page",
+          async () =>
+            await evaluate(
+              "!!window.__gbbPairingPage && !!document.getElementById('disconnect')?.getClientRects().length",
+            ),
+          5000,
+        );
+        const revision = relay.accountRevision;
+        await evaluate("document.getElementById('disconnect').click()");
+        await waitFor(
+          "the real disconnect acknowledgement",
+          () => relay.accountRevision > revision,
+          5000,
+        );
+        await active.call("Page.reload", {}, sessionId);
+        await waitFor(
+          "the disconnected log control",
+          async () =>
+            await evaluate(
+              "!!window.__gbbPairingPage && !!document.getElementById('download-access-log')?.getClientRects().length && !!document.getElementById('unlock-form')?.getClientRects().length",
+            ),
+          5000,
+        );
+        await evaluate("document.getElementById('download-access-log').click()");
+        await waitFor("the actual JSONL file download", () => finished.length === 1, 5000);
+
+        // Then: Chrome saves a real JSONL file retaining both input evidence and the cutoff.
+        const content = await Bun.file(join(downloads, finished[0]!)).text();
+        const rows = content
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        expect(rows[0]).toMatchObject({
+          type: "access_log",
+          scope: "this_tab",
+          refresh_retention: "session_storage",
+        });
+        expect(
+          rows.some(
+            (row) =>
+              row.event === "fill" &&
+              row.state === "filled" &&
+              row.fields_filled.join() === "username,password",
+          ),
+        ).toBe(true);
+        expect(rows.some((row) => row.event === "disconnect" && row.state === "requested")).toBe(
+          true,
+        );
+        expect(content).not.toContain("PRIVATE_REASON");
+        expect(content).not.toContain("example.invalid");
+        expect(content).not.toContain(PAGE_PATH);
+        expect(content).not.toContain(operationId);
+        expect(await evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
+        expect(
+          await evaluate(
+            "window.__cspViolations.length+window.__pageErrors.length+window.__unhandledRejections.length",
+          ),
+        ).toBe(0);
+
+        // And: expiry cannot strand that tab's retained evidence or revive its connection.
+        pageExpired = true;
+        const connectionsBeforeExpiry = relay.connections;
+        const vaultRequestsBeforeExpiry = relay.requests.filter((request) =>
+          request.path.startsWith("/vault/"),
+        ).length;
+        await active.call("Page.reload", {}, sessionId);
+        await waitFor(
+          "the read-only expired page",
+          async () =>
+            await evaluate(
+              "document.getElementById('download-access-log')?.disabled === false && !document.getElementById('unlock') && !window.__gbbPairingPage",
+            ),
+          5000,
+        );
+        await evaluate("document.getElementById('download-access-log').click()");
+        await waitFor("the expired-page JSONL download", () => finished.length === 2, 5000);
+        const expiredRows = (await Bun.file(join(downloads, finished[1]!)).text())
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        expect(expiredRows.some((row) => row.event === "fill" && row.state === "filled")).toBe(
+          true,
+        );
+        expect(relay.connections).toBe(connectionsBeforeExpiry);
+        expect(relay.requests.filter((request) => request.path.startsWith("/vault/")).length).toBe(
+          vaultRequestsBeforeExpiry,
+        );
+      } finally {
+        pageExpired = false;
+        unsubscribe();
+        await active.call("Browser.setDownloadBehavior", { behavior: "default" });
+        await active.call("Target.closeTarget", { targetId });
+        relay.state = "opened";
+        relay.account = null;
+      }
+    },
+    25000,
+  );
+}
 
 describe("the access page in the pinned browser", () => {
   test.skipIf(!CHROMIUM)(

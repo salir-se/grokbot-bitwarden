@@ -457,6 +457,7 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
         q('#binding').textContent='Bitwarden connected on this device';
         if(q('#vault-custody'))q('#vault-custody').hidden=true;
         q('#requests').hidden=true;q('#approvals').hidden=false;
+        q('#download-access-log').disabled=false;q('#access-log-status').textContent='History survives refresh and Disconnect in this tab. Download it before closing the tab.';
         q('#notification-panel').hidden=false;q('#notification-button').textContent='Retry notification setup';q('#notification-status').textContent='Notification settings could not be reached. Try again.';
         const row=document.createElement('li');row.id='hosted-request-r.'+'v'.repeat(22);row.tabIndex=-1;
         const add=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;row.appendChild(node);return node;};
@@ -476,7 +477,7 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
         sessionId,
         `(()=>{
         const q=s=>document.querySelector(s),rect=s=>{const r=q(s).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
-        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead image[href="/pair/brand.png"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),notifications:rect('#notification-panel'),allow:rect('#hosted-fill-list button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list select'),accessSettingsOpen:q('#access-settings').open,formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
+        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead image[href="/pair/brand.png"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),notifications:rect('#notification-panel'),allow:rect('#hosted-fill-list button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list select'),export:rect('#download-access-log'),log:rect('#access-log'),exportEnabled:!q('#download-access-log').disabled,accessSettingsOpen:q('#access-settings').open,formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
       })()`,
       );
       const name = `access-${scenario.width > 640 ? "desktop" : "mobile"}`;
@@ -495,6 +496,9 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
       expect(layout.allow.height).toBeGreaterThanOrEqual(44);
       expect(layout.deny.height).toBeGreaterThanOrEqual(44);
       expect(layout.chooser.width).toBeLessThanOrEqual(layout.request.width);
+      expect(layout.exportEnabled).toBe(true);
+      expect(layout.export.height).toBeGreaterThanOrEqual(44);
+      expect(layout.export.right).toBeLessThanOrEqual(layout.log.right);
       expect(layout.notifications.y).toBeGreaterThanOrEqual(layout.invitation.bottom);
       if (scenario.width > 640) {
         expect(Math.abs(layout.notifications.x - layout.invitation.x)).toBeLessThan(1);

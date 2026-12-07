@@ -277,7 +277,7 @@ describe("anonymous access page", () => {
     expect(ACCESS_PAGE_STYLE).toContain("#unlock-password {\n  -webkit-text-security: disc;\n}");
   });
 
-  test("tells a visitor why an address cannot be used, as text and without the page script", async () => {
+  test("escapes refusal notices and offers only local export on the expired page", async () => {
     // Given: a notice for each kind of refusal, one of them fed markup
     const notFound = noticePage(
       404,
@@ -297,14 +297,16 @@ describe("anonymous access page", () => {
       [notFound, expired, upgrade, hostile].map((page) => page.text()),
     );
 
-    // Then: status and reason are shown, markup stays text, and none of them loads the page script
+    // Then: status and reason stay text; only expiry loads the read-only export entrypoint
     expect([notFound.status, expired.status, upgrade.status]).toEqual([404, 410, 426]);
     expect(texts[0]).toContain("<h1>This page link is not valid</h1>");
     expect(texts[3]).toContain("&lt;b&gt;&quot;quoted&quot;&amp;&lt;/b&gt;");
     for (const text of texts) {
       expect(text).toContain('href="https://buymeacoffee.com/salir"');
       expect(text).not.toContain("<script>alert(1)</script>");
-      expect(text).not.toContain("/pair/app.js");
+      if (text !== texts[1]) expect(text).not.toContain("/pair/app.js");
     }
+    expect(texts[1]).toContain('id="download-access-log"');
+    expect(texts[1]).not.toContain('id="unlock"');
   });
 });
