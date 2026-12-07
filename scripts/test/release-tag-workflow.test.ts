@@ -39,10 +39,12 @@ test("only the tag job may write repository contents", () => {
     Object.entries<any>(workflow.jobs).map(([id, job]) => [id, job.permissions]),
   );
 
-  // Then: validation reads code and checks, tagging writes contents, and assembly only dispatches workflows
+  // Then: validation reads code and checks, tagging writes contents, marking the candidate edits
+  // one pull request's labels, and assembly only dispatches workflows
   expect(scopes).toEqual({
     validate: { contents: "read", checks: "read" },
     tag: { contents: "write" },
+    "mark-candidate": { "pull-requests": "write" },
     assemble: { contents: "read", actions: "write" },
   });
 
@@ -149,4 +151,24 @@ test("hotfix branches get the same CI result that tagging requires", async () =>
   // Then: pushes and pull requests on hotfix/* branches run every lane
   expect(ci.on.push.branches).toContain("hotfix/*");
   expect(ci.on.pull_request.branches).toContain("hotfix/*");
+});
+
+test("after tagging, the merged candidate PR for that version is marked tagged", () => {
+  // Given: the job that runs once the tag exists
+  const job = workflow.jobs["mark-candidate"];
+  const script = runs("mark-candidate");
+
+  // When: its dependencies and commands are read
+  // Then: it runs only after a real tag, and never checks out or runs repository code
+  expect(job.needs).toEqual(["validate", "tag"]);
+  expect(steps("mark-candidate").some((step) => step.uses)).toBe(false);
+
+  // And: it picks only merged candidate PRs still pending whose title names this exact version
+  expect(script).toContain("autorelease: pending");
+  expect(script).toContain('endswith(\\" release \\" + \\$ENV.VERSION)');
+  expect(script).toContain(".merged_at != null");
+
+  // And: it swaps pending for tagged, which lets release-please propose the next candidate
+  expect(script).toContain("autorelease: tagged");
+  expect(script).toMatch(/-X DELETE .*labels\/autorelease:%20pending/);
 });
