@@ -12,8 +12,9 @@ const workflows = files.map((file) => {
 const steps = (job: any): any[] => job.steps ?? [];
 
 /**
- * Jobs that deliberately never check out or run repository code. They hold write or deploy
- * identity, so they configure their own isolated toolchain instead of the shared action.
+ * Jobs that hold write or deploy identity and so configure their own isolated toolchain instead of
+ * the shared action. The release jobs never check out repository code; the deploy jobs check out
+ * only the one reviewed, standard-library-only promotion verifier file from the workflow's commit.
  */
 const ISOLATED_JOBS = new Set([
   "release.yml#policy",
@@ -84,16 +85,16 @@ test("jobs holding publish identity never restore a cache", () => {
   }
 });
 
-test("program logic lives in scripts, except the two reviewed trust anchors", () => {
+test("program logic lives in scripts, except the reviewed release proposal adapter", () => {
   // Given: every workflow's text
   // When: embedded interpreters are searched for
   const embedded = workflows.flatMap(({ file, text }) =>
     [...text.matchAll(/bun - [^\n]*<<'BUN'|shell: python|python3 - /g)].map(() => file),
   );
 
-  // Then: only the credentialed release proposal adapter (+ its input check) and the
-  // credentialed promotion verifier stay inline, because those jobs must not run repository code
-  expect(embedded.sort()).toEqual(["deploy.yml", "release.yml", "release.yml"]);
+  // Then: only the credentialed release proposal adapter (+ its input check) stays inline, because
+  // that job must not check out repository code; the promotion verifier is a reviewed script file
+  expect(embedded.sort()).toEqual(["release.yml", "release.yml"]);
 });
 
 test("the shared setup action pins its third-party actions by commit", () => {
