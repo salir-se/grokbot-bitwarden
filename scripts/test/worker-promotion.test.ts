@@ -403,7 +403,8 @@ test("keeps default verification outside protected environments and gives only p
     expect(command).toContain("--no-bundle");
   }
   for (const job of [dryRun!, publish]) {
-    expect(JSON.stringify(job.steps)).not.toContain("actions/checkout");
+    const checkouts = job.steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
+    expect(checkouts).toHaveLength(1);
     const commands = job.steps.map((step) => step.run ?? "").join("\n");
     expect(commands).not.toContain("bun install");
     expect(commands).not.toContain("bun run test");
@@ -414,10 +415,58 @@ test("keeps default verification outside protected environments and gives only p
   );
   expect(tokenSteps).toEqual([publish.steps.at(-1)!]);
   const shared = (job: typeof publish) =>
-    job.steps.find((step) => step.run?.includes("# BEGIN_PROMOTION_VERIFIER"))!.run;
-  expect(shared(dryRun!)).toBe(shared(publish));
+    job.steps.find((step) => step.run?.includes("promotion-verifier.py"));
+  expect(shared(dryRun!)).toBeDefined();
+  expect(shared(dryRun!)).toEqual(shared(publish));
   expect(publish.env!.CF_PRESENCE_AUDIENCE).toBe("${{ vars.PRESENCE_AUDIENCE }}");
   expect(publish.env!.CF_PRESENCE_CONTROLLERS).toBe("${{ vars.PRESENCE_CONTROLLERS }}");
+});
+
+test("promotion runs only the reviewed verifier file from the workflow's own commit", async () => {
+  // Given: the dry-run and promote jobs of the actual deploy workflow
+  const text = await readFile(
+    new URL("../../.github/workflows/deploy.yml", import.meta.url),
+    "utf8",
+  );
+  const workflow = Bun.YAML.parse(text) as any;
+  const verifier = "scripts/ci/promotion-verifier.py";
+
+  for (const name of ["dry-run", "promote"]) {
+    const steps: Array<{ uses?: string; with?: Record<string, unknown>; run?: string }> =
+      workflow.jobs[name].steps;
+
+    // When: the repository checkouts and commands of the job are listed
+    const checkouts = steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
+    const commands = steps.map((step) => step.run ?? "").join("\n");
+    const verifyIndex = steps.findIndex((step) => step.run?.includes(verifier));
+
+    // Then: the only checkout is that one file, at the workflow's own commit, without a stored token
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0]!.uses).toBe("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1");
+    expect(checkouts[0]!.with).toEqual({
+      ref: "${{ github.sha }}",
+      "persist-credentials": false,
+      "sparse-checkout": `/${verifier}`,
+      "sparse-checkout-cone-mode": false,
+      path: "gbb-promotion-verifier",
+    });
+
+    // And: the checkout comes right before the verifier, which runs isolated from the environment
+    expect(steps.indexOf(checkouts[0]!)).toBe(verifyIndex - 1);
+    expect(steps[verifyIndex]!.run!.trim()).toBe(
+      `python3 -I "$GITHUB_WORKSPACE/gbb-promotion-verifier/${verifier}"`,
+    );
+
+    // And: no other repository code, shared setup, dependency install or task runner is used
+    expect(JSON.stringify(steps)).not.toContain("setup-bun-workspace");
+    expect(commands).not.toMatch(/^\s*(bun|bunx|mise|npm|npx|pnpm|yarn)\s/m);
+    expect(commands.match(/promotion-verifier\.py/g)).toHaveLength(1);
+  }
+
+  // And: the workflow no longer carries a second, inline copy of the verifier
+  expect(text).not.toContain("BEGIN_PROMOTION_VERIFIER");
+  expect(text).not.toContain("shell: python");
+  expect(text).not.toContain("def require(");
 });
 
 for (const scenario of [
