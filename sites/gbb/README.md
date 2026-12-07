@@ -55,6 +55,8 @@ After inspecting new renders, update baselines explicitly (never in CI):
 GBB_UPDATE_VISUALS=1 bun test packages/e2e-tests/test/install-layout.browser.test.ts
 ```
 
+Without a local Docker host, use CI's renders instead. When the visual check fails, the browser lane uploads the pinned-Chrome renders as the `install-layout-renders` artifact (kept 7 days). Inspect them, then commit the ones that should become baselines. CI itself never writes a baseline.
+
 Screenshot approval complements the structural assertions; a passing content/HTML smoke alone does not establish layout correctness. Mobile viewport emulation does not qualify every physical browser or device.
 
 If the CI browser lane fails, it reruns this public-page fixture in isolation to retain its actual setup failure. This fixture uses no account, vault or credential values; credential-bearing browser suites retain their private diagnostics policy.
