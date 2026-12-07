@@ -2,6 +2,7 @@
 # main with a branch (main or hotfix/*) or a full commit SHA; the version defaults to package.json.
 #
 #   validate (read-only: release tag policy + green CI result) ──> tag (contents: write)
+#                                                               ──> mark-candidate (PR labels)
 #                                                               ──> assemble (dispatch Release · 2a)
 #
 # Rules and failure codes: docs/architecture/release-candidates.md#release-tags (ADR-0049).
@@ -112,6 +113,36 @@ jobs:
           # Creating the ref fails if the tag appeared meanwhile, so it is never overwritten.
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" --silent
           echo "Created \`$TAG\` at \`$SHA\`." >> "$GITHUB_STEP_SUMMARY"
+
+  mark-candidate:
+    name: Mark · label the merged candidate PR for this version as tagged
+    needs: [validate, tag]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      # release-please opens no new candidate while a merged candidate PR stays "autorelease:
+      # pending". Its own release step would relabel it; here tags come from this workflow, so
+      # this job does. It never checks out or runs repository code; it only calls the GitHub API.
+      - name: Swap autorelease pending for tagged on the merged candidate PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          # The version reaches the filter as data ($ENV.VERSION), never as filter text.
+          numbers="$(gh api -X GET "repos/$GH_REPO/issues" -f state=closed -f labels="autorelease: pending" \
+            -f per_page=100 --jq '.[] | select(.pull_request.merged_at != null)
+              | select(.title | endswith(" release " + $ENV.VERSION)) | .number')"
+          for number in $numbers; do
+            gh api -X DELETE "repos/$GH_REPO/issues/$number/labels/autorelease:%20pending" --silent
+            gh api "repos/$GH_REPO/issues/$number/labels" -f "labels[]=autorelease: tagged" --silent
+            echo "Marked candidate PR #$number as \`autorelease: tagged\`." >> "$GITHUB_STEP_SUMMARY"
+          done
+          if [ -z "$numbers" ]; then
+            echo "No merged candidate PR for $VERSION is pending." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   assemble:
     name: Assemble · dispatch Release · 2a Assemble binaries at the new tag

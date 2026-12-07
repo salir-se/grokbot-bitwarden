@@ -100,6 +100,10 @@ The policy prints `release-tag-policy: ALLOWED vV at <sha> from <source>` or one
 
 If the `tag` job fails with HTTP 403, check that GitHub Actions may create tags with the workflow token (Settings → Actions → General → *Workflow permissions*) and that no tag ruleset blocks it.
 
+### Candidate PR labels after tagging
+
+release-please opens no new candidate PR while an earlier merged candidate PR still carries the `autorelease: pending` label. Its own release step would swap that label for `autorelease: tagged`, but this repository creates tags only through **Release · 0 Create tag**. So that workflow's `mark-candidate` job makes the swap once the tag exists, for merged candidate PRs whose title ends with `release <version>`. It only calls the GitHub API. Before this job existed, `0.1.0-rc.1` stayed pending and blocked the `rc.2` proposal until the label was changed by hand.
+
 ### Release asset names
 
 The draft release uploads the assembled bundle as one flat folder. Each file name is its asset name: the binaries carry their architecture (`gbb-controller-linux-x64`, `gbb-authority-linux-arm64`, …), and the ADR-0022 records keep their own names. GitHub needs asset names to be unique within a release. The `v0.1.0-rc.1` assembly showed why the flat folder matters: it uploaded `linux-x64/gbb-controller` and `linux-arm64/gbb-controller` under one name and stopped before the x64 binaries arrived. The merge now refuses a duplicate name. `CHECKSUMS.sha256` and the provenance subjects use the same flat names, so `sha256sum --check --ignore-missing CHECKSUMS.sha256` verifies a folder of downloaded assets as it is.
