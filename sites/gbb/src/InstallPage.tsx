@@ -101,11 +101,7 @@ export function InstallPage({
           <a className="wordmark" href={SITE_ORIGIN} aria-label="Grok Bot / Bitwarden">
             <span className="brand-signature" aria-hidden="true">
               <span className="brand-mark">
-                <GrokMark />
-              </span>
-              <span className="brand-link" />
-              <span className="brand-vault">
-                <VaultMark />
+                <img src="/gbb-icon.svg" width="36" height="36" alt="" />
               </span>
             </span>
             <span>

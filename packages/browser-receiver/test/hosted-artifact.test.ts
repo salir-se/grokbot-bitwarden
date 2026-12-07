@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
 
+import { GBB_ICONS } from "../../mcp-plugin/src/gbb-brand.ts";
 import { PAGE_BRAND } from "../../mcp-plugin/src/page-brand.ts";
 import { buildHostedReceiver } from "../build-hosted.ts";
 import receiverManifest from "../package.json";
@@ -32,15 +33,26 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     expect(manifest.action.default_popup).toBe("popup.html");
     expect(manifest.name).toBe("Grok Bot Bitwarden Receiver");
     expect(manifest.icons).toEqual({
-      16: "icon.png",
-      32: "icon.png",
-      48: "icon.png",
-      128: "icon.png",
+      16: "icon-16.png",
+      32: "icon-32.png",
+      48: "icon-48.png",
+      128: "icon-128.png",
     });
-    expect(manifest.action.default_icon).toBe("icon.png");
+    expect(manifest.action.default_icon).toEqual(manifest.icons);
     expect(
       hashBytes(new Uint8Array(await Bun.file(join(directory, "icon.png")).arrayBuffer())),
-    ).toBe(PAGE_BRAND.sourceSha256);
+    ).not.toBe(PAGE_BRAND.sourceSha256);
+    expect(await Bun.file(join(directory, "icon.png")).bytes()).toEqual(
+      Buffer.from(GBB_ICONS["128"], "base64"),
+    );
+    for (const size of [16, 32, 48, 128] as const) {
+      const bytes = Buffer.from(
+        await Bun.file(join(directory, manifest.icons[size])).arrayBuffer(),
+      );
+      expect(bytes).toEqual(Buffer.from(GBB_ICONS[size], "base64"));
+      expect(bytes.readUInt32BE(16)).toBe(size);
+      expect(bytes.readUInt32BE(20)).toBe(size);
+    }
     expect(manifest.permissions).toEqual(["tabs", "webNavigation"]);
     expect(manifest.host_permissions).toEqual(["https://*/*"]);
     expect(manifest.minimum_chrome_version).toBe("116");
@@ -60,6 +72,10 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
       "THIRD_PARTY_NOTICES.txt",
       "background.js",
       "content.js",
+      "icon-128.png",
+      "icon-16.png",
+      "icon-32.png",
+      "icon-48.png",
       "icon.png",
       "manifest.json",
       "popup.css",

@@ -10,6 +10,16 @@ import {
 } from "../../../scripts/build-pairing-app.ts";
 import { notificationAsset, resumePage } from "../src/notification-assets.ts";
 
+test("the public app icon identifies GBB rather than a text placeholder", async () => {
+  // Given: an owner installs the access page or receives its notification.
+  // When: the shared public vector icon is requested.
+  const icon = await notificationAsset("/pair/icon.svg")!.text();
+
+  // Then: the combined project identity is present without font-dependent initials.
+  expect(icon).toContain('data-brand="gbb"');
+  expect(icon).not.toContain("<text");
+});
+
 test.each([192, 512])("Home Screen icon has a real %ipx PNG and manifest entry", async (size) => {
   // Given: an installer that needs a raster Home Screen icon.
   const path = `/pair/icon-${size}.png`;

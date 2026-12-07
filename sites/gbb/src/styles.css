@@ -136,7 +136,8 @@ a:hover {
   border-radius: 22%;
   overflow: hidden;
 }
-.brand-mark svg {
+.brand-mark svg,
+.brand-mark img {
   display: block;
   width: 100%;
   height: 100%;

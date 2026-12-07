@@ -6,6 +6,7 @@ import { createDockerChromiumRunner } from "../../../scripts/docker-chromium.ts"
 import { buildSite, writeSite } from "../../../sites/gbb/build.ts";
 import { GROK_CONNECTOR, stagingGrokConnector } from "../../../sites/gbb/src/content.ts";
 import { launchChromium } from "../../fill-executor/src/chromium-pipe.ts";
+import { notificationAsset } from "../../mcp-plugin/src/notification-assets.ts";
 import { accessPage, pairingAsset } from "../../mcp-plugin/src/pairing-page.ts";
 
 const root = resolve(import.meta.dir, "../../..");
@@ -59,6 +60,7 @@ beforeAll(async () => {
             const path = new URL(request.url).pathname;
             if (path === "/") return new Response(Bun.file(join(directory, "index.html")));
             if (
+              path === "/gbb-icon.svg" ||
               path === "/brand.png" ||
               path === "/brand-256.webp" ||
               path === "/favicon.ico" ||
@@ -86,7 +88,7 @@ beforeAll(async () => {
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25"><rect width="25" height="25" fill="white"/><path fill="black" d="M1 1h7v7H1zm16 0h7v7h-7zM1 17h7v7H1zM10 1h3v3h-3zm1 5h4v4h-4zM1 10h4v4H1zm6 0h3v5H7zm6 2h3v3h-3zm5-2h6v4h-6zM10 17h4v7h-4zm7 0h3v3h-3zm4 4h3v3h-3z"/><path fill="white" d="M2 2h5v5H2zm16 0h5v5h-5zM2 18h5v5H2z"/><path fill="black" d="M3 3h3v3H3zm16 0h3v3h-3zM3 19h3v3H3z"/></svg>',
             { headers: { "content-type": "image/svg+xml" } },
           );
-        return pairingAsset(path) ?? new Response(null, { status: 404 });
+        return pairingAsset(path) ?? notificationAsset(path) ?? new Response(null, { status: 404 });
       },
     });
   const extension = join(scratch, "empty-extension");
@@ -261,7 +263,7 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
       // When: Chrome lays out the full staging or default content at desktop or phone width.
       const hero = await evaluate(
         sessionId,
-        `(()=>{const hero=document.querySelector('.hero'),r=hero.getBoundingClientRect();return {bottom:r.bottom,brand:!!document.querySelector('.masthead image[href="/brand-256.webp"]'),diagram:hero.querySelectorAll('image[href="/brand-256.webp"]').length};})()`,
+        `(()=>{const hero=document.querySelector('.hero'),r=hero.getBoundingClientRect();return {bottom:r.bottom,brand:!!document.querySelector('.masthead img[src="/gbb-icon.svg"]'),diagram:hero.querySelectorAll('image[href="/brand-256.webp"]').length};})()`,
       );
       const heroShot = await snapshot(sessionId, `${scenario.name}-hero`, {
         format: "png",
@@ -477,7 +479,7 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
         sessionId,
         `(()=>{
         const q=s=>document.querySelector(s),rect=s=>{const r=q(s).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
-        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead image[href="/pair/brand.png"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),notifications:rect('#notification-panel'),allow:rect('#hosted-fill-list button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list select'),export:rect('#download-access-log'),log:rect('#access-log'),exportEnabled:!q('#download-access-log').disabled,accessSettingsOpen:q('#access-settings').open,formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
+        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead img[src="/pair/icon.svg"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),notifications:rect('#notification-panel'),allow:rect('#hosted-fill-list button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list select'),export:rect('#download-access-log'),log:rect('#access-log'),exportEnabled:!q('#download-access-log').disabled,accessSettingsOpen:q('#access-settings').open,formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
       })()`,
       );
       const name = `access-${scenario.width > 640 ? "desktop" : "mobile"}`;
