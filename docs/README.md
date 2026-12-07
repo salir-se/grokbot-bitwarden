@@ -118,6 +118,7 @@ Each workspace package documents its responsibilities, a C4 overview and how it 
 
 - [`allow_item_name_discovery`](reference/feature-flags/allow-item-name-discovery.md) — per-connection owner consent for item-name discovery
 - [`credential_provider_bitwarden`](reference/feature-flags/credential-provider-bitwarden.md) — Bitwarden credential provider gate
+- [`local_cli_source`](reference/feature-flags/local-cli-source.md) — server switch for the optional local CLI source (documented; code lands with CLI admission)
 
 ## Grok Bot companion integration planning
 
