@@ -35,7 +35,25 @@ function rebaseLinks(markdown: string, source: string, output: string): string {
     .join("\n");
 }
 
-/** The source README date makes regeneration independent of the current clock. */
+/** Chapter files listed in the README's Files table, in the order the table gives them. */
+function listedChapters(readme: string): string[] {
+  return [...readme.matchAll(/^\|\s*\d+\s*\|\s*`?(\d{2}-[^|`\s]+\.md)`?\s*\|/gm)].map(
+    (match) => match[1]!,
+  );
+}
+
+/** Every `Date:` or `Revision: DRAFT vN, <date>` stamp declared in a source. */
+function declaredDates(markdown: string): string[] {
+  return [
+    ...markdown.matchAll(/\b(?:Date|Revision):\**\s*(?:DRAFT v\d+,\s*)?(\d{4}-\d{2}-\d{2})\b/g),
+  ].map((match) => match[1]!);
+}
+
+/**
+ * The README's Files table selects and orders the chapters; its `Status: DRAFT vN` names the
+ * version. The header date is the newest declared date across the README and chapters, so a
+ * chapter revision moves it forward while regeneration stays independent of the current clock.
+ */
 export async function generateSpec(
   root = resolve(import.meta.dir, ".."),
   check = false,
@@ -43,18 +61,22 @@ export async function generateSpec(
   const source = join(root, "docs/spec");
   const output = join(root, "docs/bitwarden-grokbot-spec.md");
   const available = await readdir(source);
-  const files = ["README.md"];
-  for (let chapter = 1; chapter <= 13; chapter++) {
-    const prefix = `${String(chapter).padStart(2, "0")}-`;
-    const matches = available.filter((name) => name.startsWith(prefix) && name.endsWith(".md"));
-    if (matches.length !== 1)
-      throw new Error(`Expected one specification chapter with prefix ${prefix}`);
-    files.push(matches[0]!);
-  }
+  const readme = await readFile(join(source, "README.md"), "utf8");
+  const chapters = listedChapters(readme);
+  for (const name of available.filter((file) => /^\d{2}-.*\.md$/.test(file)))
+    if (!chapters.includes(name))
+      throw new Error(`Specification chapter ${name} is not listed in docs/spec/README.md`);
+  for (const name of chapters)
+    if (!available.includes(name))
+      throw new Error(`Specification chapter ${name} is listed but missing`);
+  const files = ["README.md", ...chapters];
   const contents = await Promise.all(files.map((file) => readFile(join(source, file), "utf8")));
-  const date = contents[0]!.match(/\bDate:\s*(\d{4}-\d{2}-\d{2})\b/)?.[1];
-  if (!date) throw new Error("Specification README must declare Date: YYYY-MM-DD");
-  const header = `# Bitwarden native credential-provider integration for Grok Bot: full spec (single file)\n\n_Generated from docs/spec/ on ${date} (DRAFT v4). Relative file links are rebased for this location; split files are the editable sources._`;
+  if (declaredDates(readme).length === 0)
+    throw new Error("Specification README must declare Date: YYYY-MM-DD");
+  const version = readme.match(/\bStatus:\**\s*(DRAFT v\d+)\b/)?.[1];
+  if (!version) throw new Error("Specification README must declare Status: DRAFT vN");
+  const date = contents.flatMap(declaredDates).sort().at(-1)!;
+  const header = `# Bitwarden native credential-provider integration for Grok Bot: full spec (single file)\n\n_Generated from docs/spec/ on ${date} (${version}). Relative file links are rebased for this location; split files are the editable sources._`;
   const sections = files.map((file, index) => {
     const content = rebaseLinks(contents[index]!, join(source, file), output).trimEnd();
     return `<!-- ===== docs/spec/${file} ===== -->\n\n${content}`;
