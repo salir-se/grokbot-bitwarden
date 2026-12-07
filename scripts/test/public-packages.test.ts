@@ -17,7 +17,7 @@ import {
 
 const root = resolve(import.meta.dir, "../..");
 
-test("three public packages are assembled, smoked, and published with OIDC", async () => {
+test("three public packages are assembled, smoked, and staged with OIDC", async () => {
   // Given: the repository version and the real npm release workflow
   const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version as string;
   const workflow = await Bun.file(join(root, ".github/workflows/npm-release.yml")).text();
@@ -29,7 +29,7 @@ test("three public packages are assembled, smoked, and published with OIDC", asy
   for (const entry of packed) smoked.push(await smokePublicPackage(entry.tarball));
   await rm(stageRoot, { recursive: true, force: true });
 
-  // Then: mcp, the browser extension, and the cli each smoke-test before an OIDC publish
+  // Then: mcp, the browser extension, and the cli each smoke-test before they are staged with OIDC
   expect(packed.map((entry) => entry.name)).toEqual([...PUBLIC_PACKAGE_NAMES]);
   expect(smoked.map((entry) => entry.name)).toEqual([...PUBLIC_PACKAGE_NAMES]);
   expect(workflow).not.toMatch(/NPM_TOKEN|NPM_CONFIG_TOKEN|NPM_PUBLISH_TOKEN|secrets\./);
@@ -37,11 +37,11 @@ test("three public packages are assembled, smoked, and published with OIDC", asy
   expect(workflow).toContain("ubuntu-24.04");
   for (const name of PUBLIC_PACKAGE_NAMES) {
     const file = name.replace("@", "").replace("/", "-");
-    expect(workflow).toContain(`npm publish ".output/public-npm/`);
+    expect(workflow).toContain(`npm stage publish ".output/public-npm/`);
     expect(workflow).toContain(`${file}-$VERSION.tgz"`);
   }
   const smokeAt = workflow.indexOf("Smoke-test the public npm packages");
-  const publishAt = workflow.indexOf("Publish to npm with OIDC");
+  const publishAt = workflow.indexOf("Stage on npm with OIDC for human approval");
   expect(smokeAt).toBeGreaterThan(0);
   expect(publishAt).toBeGreaterThan(smokeAt);
 });

@@ -145,7 +145,7 @@ jobs:
           fi
 
   assemble:
-    name: Assemble · dispatch Release · 2a Assemble binaries at the new tag
+    name: Assemble · dispatch Release · 2a binaries and Release · 2b npm staging at the new tag
     needs: [validate, tag]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -153,7 +153,7 @@ jobs:
       contents: read
       actions: write
     steps:
-      - name: Dispatch the release build at the tag and say what remains manual
+      - name: Dispatch the release build and npm staging at the tag and say what remains manual
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -161,9 +161,9 @@ jobs:
           PRERELEASE: ${{ needs.validate.outputs.prerelease }}
         run: |
           gh workflow run release-assembly.yml --ref "$TAG" -f release_tag="$TAG"
+          gh workflow run npm-release.yml --ref "$TAG" -f tag="$TAG"
+          if [ "$PRERELEASE" = true ]; then dist_tag=next; else dist_tag=latest; fi
           {
             echo "Dispatched **Release · 2a Assemble binaries** at \`$TAG\`; it ends in a draft GitHub Release for review."
-            if [ "$PRERELEASE" = false ]; then
-              echo "Stable tag: a maintainer dispatches **Release · 2b Publish npm** with *Use workflow from* \`$TAG\` and tag \`$TAG\`."
-            fi
+            echo "Dispatched **Release · 2b Publish npm** at \`$TAG\`; it stages the three packages under \`$dist_tag\`. Approve them on npmjs.com (Staged Packages, 2FA)."
           } >> "$GITHUB_STEP_SUMMARY"

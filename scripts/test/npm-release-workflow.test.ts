@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../..");
@@ -37,17 +39,20 @@ const workflow = Bun.YAML.parse(
 const releaseWorkflow = await Bun.file(join(root, ".github/workflows/release.yml")).text();
 const smokeSource = await Bun.file(join(root, "scripts/public-packages.ts")).text();
 
-test("the npm job publishes the smoke-tested tarball with OIDC and no stored token", () => {
+test("the npm job stages the smoke-tested tarballs with OIDC for human approval", () => {
   // Given: the dedicated npm release workflow
   const job = workflow.jobs.npm;
   const steps = job?.steps ?? [];
   const smoke = steps.findIndex((step) => step.name === "Smoke-test the public npm packages");
-  const publish = steps.findIndex((step) => step.name === "Publish to npm with OIDC");
+  const publish = steps.findIndex(
+    (step) => step.name === "Stage on npm with OIDC for human approval",
+  );
   const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
   const node = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
 
   // When: the publish job is inspected
-  // Then: a hosted runner publishes only after smoke, using a short-lived OIDC token
+  // Then: a hosted runner stages only after smoke, using a short-lived OIDC token, and never
+  // publishes directly: a maintainer approves each staged version on npmjs.com with 2FA
   expect(job).toBeDefined();
   expect(job?.needs).toEqual(["tag", "verify"]);
   expect(job?.["runs-on"]).toBe("ubuntu-24.04");
@@ -56,16 +61,18 @@ test("the npm job publishes the smoke-tested tarball with OIDC and no stored tok
   expect(smoke).toBeLessThan(publish);
   expect(JSON.stringify(job)).not.toMatch(/NPM_TOKEN|NPM_CONFIG_TOKEN|bun publish|secrets\./);
   expect(steps[publish]?.run).toContain(
-    'npm publish ".output/public-npm/mcp/package/salir-grokbot-bitwarden-mcp-$VERSION.tgz"',
+    'npm stage publish ".output/public-npm/mcp/package/salir-grokbot-bitwarden-mcp-$VERSION.tgz"',
   );
   expect(steps[publish]?.run).toContain(
-    'npm publish ".output/public-npm/extension/package/salir-grokbot-bitwarden-extension-$VERSION.tgz"',
+    'npm stage publish ".output/public-npm/extension/package/salir-grokbot-bitwarden-extension-$VERSION.tgz"',
   );
   expect(steps[publish]?.run).toContain(
-    'npm publish ".output/public-npm/cli/package/salir-grokbot-bitwarden-cli-$VERSION.tgz"',
+    'npm stage publish ".output/public-npm/cli/package/salir-grokbot-bitwarden-cli-$VERSION.tgz"',
   );
   expect(steps[publish]?.run).toContain("--access public");
-  expect(steps[publish]?.run).toContain("--tag latest");
+  expect(steps[publish]?.run).not.toMatch(/(^|\n)\s*npm publish/);
+  expect(steps[publish]?.run).toContain('--tag "$DIST_TAG"');
+  expect(steps[publish]?.env?.DIST_TAG).toBe("${{ needs.tag.outputs.dist-tag }}");
   // And: provenance is on whenever the run itself is on the published tag (tag push, or a
   // dispatch whose workflow ref is that tag), so it names the commit that was built
   expect(steps[publish]?.env?.NPM_CONFIG_PROVENANCE).toBe(
@@ -111,28 +118,39 @@ test("the npm job publishes the smoke-tested tarball with OIDC and no stored tok
 });
 
 test.each([
-  ["v1.2.1", true],
-  ["v2.0.0", true],
-  ["v0.1.0", true],
-  ["main", false],
-  ["v1.2.1-rc.0", false],
-  ["v01.2.1", false],
-  ["refs/heads/main", false],
-  ["v1.2.1; exit 0", false],
-  ["v1.2.1\nexit 0", false],
-])("the npm workflow accepts only a stable release tag (%s)", async (tag, valid) => {
-  // Given: the workflow's own tag check
+  ["v1.2.1", "latest"],
+  ["v2.0.0", "latest"],
+  ["v0.1.0", "latest"],
+  ["v0.1.0-rc.3", "next"],
+  ["v1.2.1-rc.12", "next"],
+  ["main", null],
+  ["v1.2.1-rc.0", null],
+  ["v1.2.1-rc.01", null],
+  ["v1.2.1-beta.1", null],
+  ["v01.2.1", null],
+  ["refs/heads/main", null],
+  ["v1.2.1; exit 0", null],
+  ["v1.2.1\nexit 0", null],
+])("the npm workflow accepts a stable or release-candidate tag (%s)", async (tag, distTag) => {
+  // Given: the workflow's own tag check and a file for its outputs
   const validation = workflow.jobs.tag?.steps?.[0]?.run ?? "";
+  const output = join(tmpdir(), `gbb-npm-tag-${crypto.randomUUID()}`);
+  await Bun.write(output, "");
 
   // When: that check runs against the supplied tag
   const child = Bun.spawn(["bash", "-e", "-o", "pipefail", "-c", validation], {
     cwd: root,
-    env: { ...process.env, RELEASE_TAG: tag, GITHUB_OUTPUT: "/dev/null" },
+    env: { ...process.env, RELEASE_TAG: tag, GITHUB_OUTPUT: output },
     stdout: "pipe",
     stderr: "pipe",
   });
   const code = await child.exited;
+  const outputs = await Bun.file(output).text();
+  await rm(output, { force: true });
 
-  // Then: only a canonical stable tag continues toward publication
-  expect(code === 0).toBe(valid);
+  // Then: only a canonical stable or rc.N tag continues toward npm
+  expect(code === 0).toBe(distTag !== null);
+
+  // And: a release candidate is staged under "next", a stable version under "latest"
+  if (distTag !== null) expect(outputs).toBe(`tag=${tag}\ndist-tag=${distTag}\n`);
 });

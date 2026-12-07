@@ -14,7 +14,7 @@
 | **Flashwright** | Fast Chromium browser E2E runner selected over Playwright for `packages/e2e-tests`. | Playwright (not used in this repo) | [`ADR-010`](../adr/0010-polyglot-monorepo-structure.md) |
 | **Outcome Test (`*.outcome.test.ts`)** | Mandatory test per feature that drives the real entrypoint and asserts the user-visible side effect with release flags ON. A skip/fallback/guard test never counts as an outcome test. | Unit test or skip/refusal test | [`testing-strategy.md`](../architecture/testing-strategy.md) |
 | **Expand → Migrate → Contract** | Three-phase schema and config migration discipline ensuring `Old app (N-1) + Expanded DB` rollback always works without rolling back the database. | In-place rename/drop migration (forbidden) | [`database-migrations.md`](../architecture/database-migrations.md) |
-| **npm trusted publisher** | GitHub Actions OIDC grant for `salir-se/grokbot-bitwarden` and workflow `npm-release.yml`, used to publish the public Track 2 tarball `@salir/grokbot-bitwarden`. The job environment is empty. | A stored `NPM_TOKEN`, the draft `0.1.0-rc.N` candidate workflow, or Worker publication | [`npm-trusted-publishing.md`](../architecture/npm-trusted-publishing.md) |
+| **npm trusted publisher** | GitHub Actions OIDC grant for `salir-se/grokbot-bitwarden` and workflow `npm-release.yml`, used to stage the public Track 2 packages on npm for a maintainer's 2FA approval. The job environment is empty. | A stored `NPM_TOKEN`, the candidate PR workflow, or Worker publication | [`npm-trusted-publishing.md`](../architecture/npm-trusted-publishing.md) |
 
 ## Hosted delivery evidence levels
 
