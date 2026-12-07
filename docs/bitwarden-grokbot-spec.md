@@ -627,7 +627,7 @@ On 2026-12-06 the owner reported successful real Docker Hub authentication throu
 
 ## Landing accessibility and production assets
 
-The approved landing design keeps small hero labels at a contrast ratio of at least 4.5:1 and gives the wordmark link an accessible name matching its visible Grok Bot / Bitwarden label. A same-origin favicon is explicitly declared and also served at /favicon.ico, including implicit browser requests. The browser receives only a small copy-control enhancement; React renders HTML at build time and no hydration runtime or development diagnostics ship.
+The top navigation offers a GitHub icon button for the public repository on desktop and phones, so a visitor can review the source before connecting anything. Shared links show a large preview card in the page's own style, with a short summary that chat apps display whole. The approved landing design keeps small hero labels at a contrast ratio of at least 4.5:1 and gives the wordmark link an accessible name matching its visible Grok Bot / Bitwarden label. A same-origin favicon is explicitly declared and also served at /favicon.ico, including implicit browser requests. The browser receives only a small copy-control enhancement; React renders HTML at build time and no hydration runtime or development diagnostics ship.
 
 Release evidence includes clean-profile desktop and mobile Lighthouse runs against the public landing page, separate from credential-flow and physical-phone qualification. Browser extensions and retained user storage must not contaminate these reports. Scores and throttling conditions are recorded rather than inferred from a desktop viewport or one user's extension-enabled run.
 
@@ -1422,7 +1422,7 @@ As a maintainer, I publish three public packages from smoke-tested tarballs: `@s
 
 As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the Track 2 companion to Grok Bot at `https://gbb.salir.one/mcp`. I can also copy `bunx @salir/grokbot-bitwarden-cli`, which installs that package and runs it on my own machine. The page tells me that neither path reads a Bitwarden vault.
 
-- AC-30.1 Given the install page is built, When its HTML is read, Then the canonical URL is `https://gbb.salir.one/`, and the page includes a description, an Open Graph title, HowTo data, and FAQ data.
+- AC-30.1 Given the install page is built, When its HTML is read, Then the canonical URL is `https://gbb.salir.one/`, the title is Connect Grok Bot to Bitwarden, and the page includes a description, an Open Graph title, HowTo data, and FAQ data.
 - AC-30.2 Given the Grok Bot copy block, When it is read, Then its server URL is `https://gbb.salir.one/mcp` and it states that the connector does not read a Bitwarden vault.
 - AC-30.3 Given the CLI copy block, When it is read, Then the command is `bunx @salir/grokbot-bitwarden-cli`, the page states that Bun installs that package and runs it, the expected stdout is `grokbot-bitwarden-cli 0.1.0`, and the command does not unlock Bitwarden.
 - AC-30.4 Given `/llms.txt`, When an answer engine reads it, Then it repeats the connector URL, the CLI command, and the statement that the companion does not read a Bitwarden vault.
@@ -1434,6 +1434,8 @@ As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the
 
 - AC-30.10 Given the local-mode section, When its HTML and `/llms.txt` are read, Then both explain exactly five planned benefits, label persistent local access and hardware cutoff as unavailable, distinguish persistent availability from permanent permission, and describe the current command as an optional version check.
 - AC-30.11 Given the safety FAQ, When its HTML and structured FAQ data are read, Then they explain the third-party page-code trust requirement, browser-local unlock, the cloud relay's exposure to derived credentials/tokens, approval versus release, Disconnect limits, API-key authentication versus decryption, and the unimplemented self-hosted connection path without claiming an independent security audit or operational hardware cutoff.
+- AC-30.12 Given the install page on a desktop or a phone, When the owner reads its top navigation, Then it shows a GitHub icon button that links to `https://github.com/salir-se/grokbot-bitwarden` and has the accessible name Source code on GitHub.
+- AC-30.13 Given a link to `https://gbb.salir.one` shared in X, Teams, Slack or another messenger, When the app builds its preview, Then the page offers a 1200×630 PNG card with alt text, a large-image Twitter card, and a summary of at most 160 characters that holds for both the public and the staging build.
 
 ## US-31 Open the access page from a short-lived phone link [M]
 

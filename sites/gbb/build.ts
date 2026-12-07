@@ -24,6 +24,8 @@ import {
   RECEIVER_RECEIPT_PATH,
   RECEIVER_ZIP_PATH,
   SITE_ORIGIN,
+  SOCIAL_DESCRIPTION,
+  SOCIAL_IMAGE_ALT,
   STAGING_FAQ,
   STAGING_GROK_CONNECTOR,
   STAGING_PAGE_DESCRIPTION,
@@ -184,11 +186,18 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   <meta property="og:site_name" content="Grok Bot Bitwarden">
   <meta property="og:url" content="${SITE_ORIGIN}/">
   <meta property="og:title" content="${PAGE_TITLE}">
-  <meta property="og:description" content="${description}">
+  <meta property="og:description" content="${SOCIAL_DESCRIPTION}">
   <meta property="og:locale" content="en">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="${SITE_ORIGIN}/social-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="${SOCIAL_IMAGE_ALT}">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${PAGE_TITLE}">
-  <meta name="twitter:description" content="${description}">
+  <meta name="twitter:description" content="${SOCIAL_DESCRIPTION}">
+  <meta name="twitter:image" content="${SITE_ORIGIN}/social-card.png">
+  <meta name="twitter:image:alt" content="${SOCIAL_IMAGE_ALT}">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Facts for answer engines">
   <script type="application/ld+json">${jsonForHtml(structuredData(options.staging, setupPrompt))}</script>
   ${LANDING_FONTS.map((font) => `<link rel="preload" href="/fonts/${font.file}" as="font" type="font/woff2" crossorigin>`).join("\n  ")}
@@ -232,6 +241,11 @@ export async function writeSite(
       JSON.stringify(LANDING_FONTS, null, 2),
   );
   await writeFile(join(outDir, "brand.png"), Buffer.from(PAGE_BRAND_PNG, "base64"));
+  // Link-preview card; its source is assets/social-card.html, rendered at 1200x630.
+  await writeFile(
+    join(outDir, "social-card.png"),
+    new Uint8Array(await Bun.file(join(rootDir, "assets/social-card.png")).arrayBuffer()),
+  );
   await writeFile(
     join(outDir, "brand-256.webp"),
     new Uint8Array(await Bun.file(join(rootDir, "assets/brand-256.webp")).arrayBuffer()),

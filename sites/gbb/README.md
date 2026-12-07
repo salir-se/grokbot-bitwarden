@@ -55,6 +55,8 @@ After inspecting new renders, update baselines explicitly (never in CI):
 GBB_UPDATE_VISUALS=1 bun test packages/e2e-tests/test/install-layout.browser.test.ts
 ```
 
+Without a local Docker host, use CI's renders instead. When the visual check fails, the browser lane uploads the pinned-Chrome renders as the `install-layout-renders` artifact (kept 7 days). Inspect them, then commit the ones that should become baselines. CI itself never writes a baseline.
+
 Screenshot approval complements the structural assertions; a passing content/HTML smoke alone does not establish layout correctness. Mobile viewport emulation does not qualify every physical browser or device.
 
 If the CI browser lane fails, it reruns this public-page fixture in isolation to retain its actual setup failure. This fixture uses no account, vault or credential values; credential-bearing browser suites retain their private diagnostics policy.
@@ -72,6 +74,12 @@ GBB_VISUAL_BASE_URL=https://gbb.salir.one bun test packages/e2e-tests/test/insta
 ```
 
 The deployed check runs only the two staging viewports and refuses baseline updates or other remote origins. It does not open an access page or touch vault credentials.
+
+### Link preview card
+
+X, Teams, Slack and other messengers read the page's Open Graph and Twitter tags. Both builds offer `/social-card.png` (1200×630) with alt text, a large-image Twitter card, and `SOCIAL_DESCRIPTION` from `src/content.ts`. That summary stays within 160 characters, so previews show it whole, and it holds for the public and the staging build alike. The longer search description is unchanged.
+
+The card's source is `assets/social-card.html`. It uses the landing fonts and `brand-256.webp` from `assets/`, by relative path. To change the card, edit that file, render it at 1200×630 with device scale factor 1 in any headless Chromium, and replace `assets/social-card.png`. Apps cache previews, so a shared link can show an old card for a while; Teams refreshes on its own schedule.
 
 ### Staging setup and trust language
 
