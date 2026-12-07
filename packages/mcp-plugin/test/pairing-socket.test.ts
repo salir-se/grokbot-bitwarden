@@ -13,10 +13,28 @@ afterEach(() => {
   Date.now = originalNow;
 });
 
+class FakeHeartbeatWorker {
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  readonly posted: unknown[] = [];
+  terminated = false;
+  constructor(readonly path: string) {}
+  postMessage(value: unknown) {
+    this.posted.push(value);
+  }
+  terminate() {
+    this.terminated = true;
+  }
+  tick() {
+    this.onmessage?.({ data: { type: "tick" } });
+  }
+}
+
 function harness(
   copyFails = false,
   storage: Map<string, string> | null = new Map(),
   narrow = false,
+  workers: FakeHeartbeatWorker[] | "refused" | null = null,
 ) {
   const sockets: FakeSocket[] = [];
   const lifecycle = new Map<string, () => void>();
@@ -172,6 +190,18 @@ function harness(
       return nextTimer;
     },
     clearTimeout: (id: number) => timers.delete(id),
+    ...(workers === null
+      ? {}
+      : {
+          Worker: class {
+            constructor(path: string) {
+              if (!Array.isArray(workers)) throw new Error("workers refused");
+              const worker = new FakeHeartbeatWorker(path);
+              workers.push(worker);
+              return worker;
+            }
+          },
+        }),
   } as unknown as Window);
   const socket = () => sockets.at(-1)!;
   return {
@@ -908,5 +938,109 @@ test("connecting expands access settings without undoing a later manual collapse
   h.page.notifyBitwardenLocked();
   h.page.notifyBitwardenUnlocked("ku***ex@example.com");
   expect(settings.open).toBe(true);
+  h.page.stop();
+});
+
+test("an open page sends its heartbeat poll every 1500 ms, well inside the five-second lease", () => {
+  // Given: an access page whose socket has just opened
+  const h = harness();
+  h.socket().open();
+  const polls = () => h.socket().sent.filter(({ type }) => type === "poll").length;
+  expect(polls()).toBe(1);
+
+  // When: just under one heartbeat interval passes
+  h.advance(1499);
+
+  // Then: no second heartbeat has been sent yet
+  expect(polls()).toBe(1);
+
+  // And: the next heartbeat follows at 1500 ms, and again 1500 ms later
+  h.advance(1);
+  expect(polls()).toBe(2);
+  h.advance(1500);
+  expect(polls()).toBe(3);
+  h.page.stop();
+});
+
+test("a hidden-tab-safe worker drives the heartbeat polls, not the page's throttleable timers", () => {
+  // Given: an access page whose browser can start the heartbeat worker
+  const workers: FakeHeartbeatWorker[] = [];
+  const h = harness(false, new Map(), false, workers);
+  h.socket().open();
+  const polls = () => h.socket().sent.filter(({ type }) => type === "poll").length;
+
+  // Then: the page polls once at open and starts one worker from its own origin at 1500 ms
+  expect(polls()).toBe(1);
+  expect(workers.map(({ path, posted }) => ({ path, posted }))).toEqual([
+    { path: "/pair/heartbeat-worker.js", posted: [{ type: "start", intervalMs: 1500 }] },
+  ]);
+
+  // When: page timers would have fired but the worker has not ticked
+  h.advance(10_000);
+
+  // Then: no page timer sent a heartbeat
+  expect(polls()).toBe(1);
+
+  // And: each worker tick sends exactly one poll over the page's own socket
+  workers[0]!.tick();
+  workers[0]!.tick();
+  expect(polls()).toBe(3);
+
+  // And: the worker is sent nothing but its start request
+  expect(workers[0]!.posted).toEqual([{ type: "start", intervalMs: 1500 }]);
+  h.page.stop();
+  expect(workers[0]!.terminated).toBe(true);
+});
+
+test("a closed socket ends its heartbeat worker and the reconnect starts a fresh one", () => {
+  // Given: a connected page with a running heartbeat worker
+  const workers: FakeHeartbeatWorker[] = [];
+  const h = harness(false, new Map(), false, workers);
+  h.socket().open();
+  const first = h.socket();
+
+  // When: the socket closes
+  first.close();
+
+  // Then: the worker is terminated and its late ticks send nothing
+  expect(workers[0]!.terminated).toBe(true);
+  workers[0]!.tick();
+  expect(first.sent.filter(({ type }) => type === "poll").length).toBe(1);
+
+  // And: the reconnected socket gets its own worker that drives its polls
+  h.reconnect();
+  expect(workers.length).toBe(2);
+  workers[1]!.tick();
+  expect(h.socket().sent.filter(({ type }) => type === "poll").length).toBe(2);
+  h.page.stop();
+});
+
+test("a page whose worker cannot start falls back to its own 1500 ms heartbeat timer", () => {
+  // Given: an access page whose browser refuses to start the heartbeat worker
+  const h = harness(false, new Map(), false, "refused");
+  h.socket().open();
+  const polls = () => h.socket().sent.filter(({ type }) => type === "poll").length;
+
+  // When: one heartbeat interval passes
+  h.advance(1500);
+
+  // Then: the page timer sent the heartbeat
+  expect(polls()).toBe(2);
+  h.page.stop();
+});
+
+test("a worker that fails after starting hands the heartbeat to the page timer", () => {
+  // Given: a connected page whose heartbeat worker is running
+  const workers: FakeHeartbeatWorker[] = [];
+  const h = harness(false, new Map(), false, workers);
+  h.socket().open();
+
+  // When: the worker reports an error
+  workers[0]!.onerror?.();
+  h.advance(1500);
+
+  // Then: the page timer keeps polling every 1500 ms
+  expect(h.socket().sent.filter(({ type }) => type === "poll").length).toBe(2);
+  expect(workers[0]!.terminated).toBe(true);
   h.page.stop();
 });

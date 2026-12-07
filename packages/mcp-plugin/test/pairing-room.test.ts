@@ -1070,6 +1070,10 @@ describe("access page routes in the Worker", () => {
       new Request(`${PAIRING_ORIGIN}/pair/app.js`),
       namespace(h.room),
     );
+    const heartbeat = await mcpWorker.fetch(
+      new Request(`${PAIRING_ORIGIN}/pair/heartbeat-worker.js`),
+      namespace(h.room),
+    );
 
     // Then: the bound room serves the page routes and nothing else is let through
     expect(created.status).toBe(200);
@@ -1077,6 +1081,8 @@ describe("access page routes in the Worker", () => {
     expect(rejected.status).toBe(405);
     expect(bare.status).toBe(404);
     expect(script.status).toBe(200);
+    expect(heartbeat.status).toBe(200);
+    expect(heartbeat.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
   });
 
   test("the routed access-page logo is public and read-only under the existing security policy", async () => {

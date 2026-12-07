@@ -1,7 +1,9 @@
 /**
- * Socket glue of the access page: one WebSocket to the page address, a poll every five
- * seconds so the server needs no timer, and the view from the pure view-model rendered into
- * the page's elements. This module runs only in the browser.
+ * Socket glue of the access page: one WebSocket to the page address, a heartbeat poll every
+ * 1500 ms so the server needs no timer, and the view from the pure view-model rendered into
+ * the page's elements. The heartbeat's clock runs in a dedicated worker so a hidden tab's
+ * throttled timers do not let the source lease lapse; the poll itself is always sent here.
+ * This module runs only in the browser.
  */
 
 import {
@@ -18,6 +20,7 @@ import {
   type PendingRequestView,
 } from "./approvals.ts";
 import { clearConfirmation, restoreConfirmation, saveConfirmation } from "./confirmation.ts";
+import { type Heartbeat, type HeartbeatWorkerPort, startHeartbeat } from "./heartbeat.ts";
 import type { HostedOwnerPort } from "./hosted-owner.ts";
 import {
   formatCountdown,
@@ -47,7 +50,13 @@ interface StateMessage {
   hostedRequestIds?: string[];
 }
 
-const POLL_MS = 5000;
+/**
+ * Heartbeat cadence (CLI-10). The server suspends a source whose last heartbeat is more than
+ * 5000 ms old (UL-03), so three heartbeats fit in that lease and one late or lost poll does not
+ * suspend a healthy page. The tick comes from the heartbeat worker, or the page timer when no
+ * worker can start.
+ */
+const POLL_MS = 1500;
 const RETRY_MS = 1500;
 /** A separate small database: the policy is not a secret, and it restores allowances. */
 const APPROVALS_DB = "gbb-access-approvals";
@@ -99,6 +108,8 @@ export interface PairingPageHost {
   now(): number;
   setTimeout(handler: () => void, ms: number): number;
   clearTimeout(handle: number): void;
+  /** Starts the same-origin heartbeat worker; absent or null where workers are unavailable. */
+  heartbeatWorker?(path: string): HeartbeatWorkerPort | null;
 }
 
 /** The page's own elements, found once; every missing element simply stays silent. */
@@ -114,6 +125,7 @@ function defaultHost(browser: {
     sessionStorage?: Storage;
     addEventListener?(type: string, handler: () => void): void;
     matchMedia?(query: string): { matches: boolean };
+    Worker?: new (path: string) => HeartbeatWorkerPort;
   };
 }): PairingPageHost {
   let confirmationStorage: Storage | undefined;
@@ -156,6 +168,10 @@ function defaultHost(browser: {
     // another object, which broke the liveness poll, the reconnect and every cancel.
     setTimeout: (handler, ms) => browser.window.setTimeout(handler, ms),
     clearTimeout: (handle) => browser.window.clearTimeout(handle),
+    heartbeatWorker: (path) => {
+      const Worker = browser.window.Worker;
+      return Worker ? new Worker(path) : null;
+    },
   };
 }
 
@@ -292,7 +308,7 @@ export function startPairingPage(browser?: Window): {
   };
 
   let socket: WebSocket | null = null;
-  let pollTimer: number | null = null;
+  let heartbeat: Heartbeat | null = null;
   let retryTimer: number | null = null;
   let clockTimer: number | null = null;
   let pairingDeadline: number | null = null;
@@ -840,7 +856,8 @@ export function startPairingPage(browser?: Window): {
     if (stopped || socket?.readyState === 0 || socket?.readyState === 1) return;
     if (retryTimer !== null) host.clearTimeout(retryTimer);
     retryTimer = null;
-    if (pollTimer !== null) host.clearTimeout(pollTimer);
+    heartbeat?.stop();
+    heartbeat = null;
     const current = host.websocket(host.location.pathname + "/ws");
     socket = current;
     let retired = false;
@@ -863,11 +880,21 @@ export function startPairingPage(browser?: Window): {
         )
           send({ type: "policy.sync", policy });
       });
-      const poll = () => {
-        if (!live() || current.readyState !== 1) return;
-        if (send({ type: "poll" })) pollTimer = host.setTimeout(poll, POLL_MS);
-      };
-      poll();
+      // One poll now, then one per heartbeat tick while this socket is the open, live one.
+      heartbeat?.stop();
+      const beat = startHeartbeat(
+        () => {
+          if (!live() || current.readyState !== 1 || !send({ type: "poll" })) beat.stop();
+        },
+        {
+          intervalMs: POLL_MS,
+          createWorker: (path) => host.heartbeatWorker?.(path) ?? null,
+          setTimeout: (handler, ms) => host.setTimeout(handler, ms),
+          clearTimeout: (handle) => host.clearTimeout(handle),
+        },
+      );
+      heartbeat = beat;
+      if (!send({ type: "poll" })) beat.stop();
     };
     current.onmessage = (event) => {
       if (live()) receive(event.data);
@@ -877,7 +904,8 @@ export function startPairingPage(browser?: Window): {
       accessLog.transport(false);
       retired = true;
       for (const listener of hostedConnections) listener(false);
-      if (pollTimer !== null) host.clearTimeout(pollTimer);
+      heartbeat?.stop();
+      heartbeat = null;
       for (const listener of stateListeners) listener(lastState);
       showStatus(lastState === "revoked" ? "Disconnected" : "Reconnecting");
       retryTimer = host.setTimeout(connect, RETRY_MS);
@@ -968,7 +996,8 @@ export function startPairingPage(browser?: Window): {
   function stop(): void {
     stopped = true;
     for (const listener of hostedConnections) listener(false);
-    if (pollTimer !== null) host.clearTimeout(pollTimer);
+    heartbeat?.stop();
+    heartbeat = null;
     if (retryTimer !== null) host.clearTimeout(retryTimer);
     if (clockTimer !== null) host.clearTimeout(clockTimer);
     socket?.close();

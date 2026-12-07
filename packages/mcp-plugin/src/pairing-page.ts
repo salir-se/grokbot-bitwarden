@@ -1,4 +1,5 @@
 import { COFFEE_BUTTON_STYLE } from "./coffee-button.ts";
+import { HEARTBEAT_WORKER_SCRIPT } from "./heartbeat-worker.bundle.ts";
 import { PAIRING_KDF_WORKER_SCRIPT } from "./kdf-worker.bundle.ts";
 /**
  * Server-rendered HTML for the anonymous access page and its notices.
@@ -49,6 +50,14 @@ export const ACCESS_PAGE_SCRIPT = PAIRING_APP_SCRIPT;
  * through the approved hash-wasm library, and answers with fixed codes only.
  */
 export const ACCESS_PAGE_KDF_WORKER_SCRIPT = PAIRING_KDF_WORKER_SCRIPT;
+
+/**
+ * Browser script of the heartbeat worker, generated from
+ * `packages/mcp-plugin/pairing-app/heartbeat-worker-entry.ts`. It only posts a tick every
+ * 1500 ms so a hidden tab's throttled page timers cannot let the source lease lapse; the page
+ * itself sends each poll and stays the only holder of unlock state.
+ */
+export const ACCESS_PAGE_HEARTBEAT_WORKER_SCRIPT = HEARTBEAT_WORKER_SCRIPT;
 
 export const ACCESS_PAGE_STYLE =
   pageFontCss("/pair/fonts") +
@@ -304,6 +313,10 @@ const ASSETS: Readonly<Record<string, PageAsset>> = {
   "/pair/app.css": { body: ACCESS_PAGE_STYLE, contentType: "text/css; charset=utf-8" },
   "/pair/kdf-worker.js": {
     body: ACCESS_PAGE_KDF_WORKER_SCRIPT,
+    contentType: "text/javascript; charset=utf-8",
+  },
+  "/pair/heartbeat-worker.js": {
+    body: ACCESS_PAGE_HEARTBEAT_WORKER_SCRIPT,
     contentType: "text/javascript; charset=utf-8",
   },
 };

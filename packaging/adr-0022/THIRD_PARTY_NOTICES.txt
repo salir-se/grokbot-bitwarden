@@ -1,6 +1,6 @@
 ================================================================================
 THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
-Product: @salir/gbb v0.1.0-rc.3 (Apache-2.0)
+Product: @salir/gbb v0.1.0-rc.4 (Apache-2.0)
 Pinned Bun Runtime: 1.4.5+a7733435c (a7733435cf40429e3b35c36072769df2052b80f1)
 Candidate Input Source: docs/analysis/bun-1.4.5-runtime-candidate-inputs.json
 ================================================================================
