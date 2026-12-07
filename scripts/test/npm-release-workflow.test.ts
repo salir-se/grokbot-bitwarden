@@ -66,7 +66,11 @@ test("the npm job publishes the smoke-tested tarball with OIDC and no stored tok
   );
   expect(steps[publish]?.run).toContain("--access public");
   expect(steps[publish]?.run).toContain("--tag latest");
-  expect(steps[publish]?.env?.NPM_CONFIG_PROVENANCE).toBe("${{ github.event_name == 'push' }}");
+  // And: provenance is on whenever the run itself is on the published tag (tag push, or a
+  // dispatch whose workflow ref is that tag), so it names the commit that was built
+  expect(steps[publish]?.env?.NPM_CONFIG_PROVENANCE).toBe(
+    "${{ github.ref == format('refs/tags/{0}', needs.tag.outputs.tag) }}",
+  );
   expect(steps[publish]?.["working-directory"]).toBeUndefined();
   expect(checkout?.uses).toBe("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1");
   expect(String(checkout?.with?.ref)).toContain("refs/tags/");

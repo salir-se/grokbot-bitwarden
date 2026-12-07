@@ -6,11 +6,12 @@ Every workflow name starts with its phase, so the Actions tab lists them in pipe
 
 | Workflow (Actions tab name) | File | Trigger | What it produces |
 | --- | --- | --- | --- |
-| **CI · Checks** | `ci.yml` | Pull request to `main` or to a stacked `train/*` branch, push to `main`, manual | Pass/fail for docs, static checks and nine test layers; combined coverage |
+| **CI · Checks** | `ci.yml` | Pull request to `main`, a stacked `train/*` or a `hotfix/*` branch, push to `main` or a `hotfix/*` branch, manual | Pass/fail for docs, static checks and nine test layers; combined coverage |
 | **CI · E2E** | `e2e.yml` | Nightly 03:00 UTC, manual, or the `run-e2e` label on a pull request | End-to-end evidence against local Vaultwarden + pinned Chrome |
+| **Release · 0 Create tag** | `release-tag.yml` | Manual, from `main` only | One validated annotated `v*` tag on a `main` or `hotfix/*` commit with a green CI result, then a dispatch of 2a at that tag |
 | **Release · 1 Candidate PR** | `release.yml` | Push to `main` | A **draft** pull request bumping to the next `0.1.0-rc.N`. No tag, no release |
-| **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; a draft GitHub Release on tags |
-| **Release · 2b Publish npm** | `npm-release.yml` | Push of a stable `vX.Y.Z` tag, manual recovery | Three public npm packages, published with OIDC |
+| **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, dispatch at the tag by 0, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; a draft GitHub Release on tags |
+| **Release · 2b Publish npm** | `npm-release.yml` | Push of a stable `vX.Y.Z` tag, manual dispatch for an existing tag | Three public npm packages, published with OIDC |
 | **Deploy · Cloudflare Workers** | `deploy.yml` | Manual only | A credential-free dry run, or publication of the exact verified Worker bundles |
 | **Shared · Verify source** | `verify-source.yml` | Called by 2a and 2b | `bun run verify` at the exact release source, with the same Chrome, Docker Chrome, Vaultwarden and Agent Access fixtures `ci.yml` gives each layer |
 
@@ -23,21 +24,24 @@ flowchart LR
   checks -->|merge| main[(main)]
   main --> checks
   main --> rc[Release · 1 Candidate PR]
-  rc -->|human merges draft PR, then tags| tag{{v* tag}}
-  tag --> assemble[Release · 2a Assemble binaries]
-  tag -->|stable vX.Y.Z only| npm[Release · 2b Publish npm]
+  rc -->|human merges draft PR| main
+  main -->|human dispatches| create[Release · 0 Create tag]
+  create -->|validated| tag{{v* tag}}
+  create -->|dispatch at the tag| assemble[Release · 2a Assemble binaries]
+  tag -->|stable vX.Y.Z: maintainer dispatch| npm[Release · 2b Publish npm]
   assemble --> verify[Shared · Verify source]
   npm --> verify
   main -->|operator dispatch| deploy[Deploy · Cloudflare Workers]
 ```
 
-Tagging and deploying are human steps. No workflow creates a tag, and nothing deploys on push.
+Starting a release and deploying are human steps. Only **Release · 0 Create tag** creates a tag, after its checks pass; a draft release is published by a person, and nothing deploys on push.
 
 ## Inside each workflow
 
 Each workflow file starts with a comment that shows its job graph. Summary:
 
 - **CI · Checks:** `changes` decides which lanes a pull request needs. Any Markdown change (root files, `docs/`, `.github/` templates and the READMEs under `packages/`, `plugins/`, `schemas/`, `sites/` and `tools/`) or a change to the docs-check or spec-generator script selects `Docs`. `Docs`, `Static` and `Tests · <layer>` (nine layers, `fail-fast: false`) run in parallel. `CI result` joins the static and test lanes, enforces the combined coverage floor, and writes a per-lane table to the run page. On push to `main`, every lane runs.
+- **Release · 0 Create tag:** `Validate` (read-only) runs the [release tag policy](release-candidates.md#release-tags) from `main`'s own checkout and requires a green `CI result` for the commit. `Tag` is the only job with `contents: write`; it checks out nothing and creates the annotated tag through the GitHub API. Tags created with the workflow token start no push-triggered workflow, so `Assemble` (`actions: write`) dispatches 2a at the tag. `dry_run` stops after `Validate`.
 - **Release · 1 Candidate PR:** `Policy` qualifies the pinned release-please offline, freezes the next candidate and dry-runs it read-only. `Proposal` is a fresh job with write identity that never checks out the repository. See [the runbook](release-candidates.md).
 - **Release · 2a Assemble binaries:** `Verify` → `Gates` (plugin bundle, notices drift, Worker dry-runs, Track 1 default-off) → `Build · linux-x64 / linux-arm64` (one matrix, each with a no-system-Bun smoke) → `Assemble` (merge, provenance, checksums, retention bundle, draft release).
 - **Release · 2b Publish npm:** `Tag` accepts only `vX.Y.Z` → `Verify` → `npm` builds, smoke-tests and publishes. The file name `npm-release.yml` is part of the npm trusted-publisher grant: do not rename it.
