@@ -160,6 +160,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
         run: |
+          # The bundle is flat: each file name is its asset name (gbb-controller-linux-x64, ...),
+          # and CHECKSUMS.sha256 verifies a folder of downloaded assets as it is.
           merged="$RUNNER_TEMP/release-final"
           # A tag with a SemVer prerelease part (v0.1.0-rc.1) stays a draft marked prerelease.
           prerelease=()
@@ -168,17 +170,7 @@ jobs:
             --draft "${prerelease[@]}" \
             --title "grokbot-bitwarden $TAG_NAME (ADR-0022 Qualification Assembly)" \
             --notes "Assembled multi-arch Linux x64/arm64 binaries, MV3 receiver ZIP, Grok Companion plugin ZIP, SPDX/CycloneDX SBOMs, notices, checksums, SLSA provenance, and ADR-0022 corresponding-source/relink retention records. Track 1 CREDENTIAL_PROVIDER_BITWARDEN_ENABLED remains default-off pending Gates A-C." \
-            "$merged/linux-x64/gbb-controller#gbb-controller-linux-x64" \
-            "$merged/linux-x64/gbb-authority#gbb-authority-linux-x64" \
-            "$merged/linux-arm64/gbb-controller#gbb-controller-linux-arm64" \
-            "$merged/linux-arm64/gbb-authority#gbb-authority-linux-arm64" \
-            "$merged/gbb-browser-receiver-mv3.zip" \
-            "$merged/grok-bitwarden-plugin.zip" \
-            "$merged/CHECKSUMS.sha256" \
-            "$merged/provenance.intoto.jsonl" \
-            "$merged/artifact-inventory-"*.json \
-            "$merged/sbom-"*.json \
-            "$merged/adr-0022/"*
+            "$merged"/*
       - name: Summarize the assembly
         if: always()
         env:

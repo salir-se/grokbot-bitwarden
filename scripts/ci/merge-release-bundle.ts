@@ -2,24 +2,33 @@
  * Release assembly: merge the x64 and arm64 build outputs into one release bundle.
  *
  * 1. Refuse an architecture whose inventory lost the no-system-Bun smoke or Track 1 default-off.
- * 2. Copy binaries, shared ZIPs, inventories, SBOMs and ADR-0022 records into `merged`.
+ * 2. Copy binaries, shared ZIPs, inventories, SBOMs and ADR-0022 records into `merged`, flat:
+ *    every file name is its release asset name, so two assets can never share one
+ *    (`linux-x64/gbb-controller` becomes `gbb-controller-linux-x64`).
  * 3. Write an in-toto/SLSA provenance statement over every merged file.
- * 4. Write CHECKSUMS.sha256 over every file (provenance included).
- * 5. Copy the ADR-0022 retention records, checksums and provenance flat into `retention`.
+ * 4. Write CHECKSUMS.sha256 over every file (provenance included); it verifies a folder of
+ *    downloaded release assets as it is.
+ * 5. Copy the ADR-0022 retention records, checksums and provenance into `retention`.
  *
  * Usage: SOURCE_SHA=<sha> WORKFLOW_REF=<ref> \
  *   bun scripts/ci/merge-release-bundle.ts <x64-dir> <arm64-dir> <merged-dir> <retention-dir>
  */
 import { createHash } from "node:crypto";
-import { copyFile, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { constants } from "node:fs";
+import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+/** ADR-0022 records the x64 build writes under `adr-0022/`. */
+export const ADR_0022_RECORDS = [
+  "THIRD_PARTY_NOTICES.txt",
+  "official-icu-correspondence.json",
+  "relink-retention-manifest.json",
+  "bun-1.4.5-runtime-candidate-inputs.json",
+  "bun-1.4.5-runtime-relink-evidence.json",
+] as const;
 
 export const RETENTION_FILES = [
-  "adr-0022/THIRD_PARTY_NOTICES.txt",
-  "adr-0022/official-icu-correspondence.json",
-  "adr-0022/relink-retention-manifest.json",
-  "adr-0022/bun-1.4.5-runtime-candidate-inputs.json",
-  "adr-0022/bun-1.4.5-runtime-relink-evidence.json",
+  ...ADR_0022_RECORDS,
   "CHECKSUMS.sha256",
   "provenance.intoto.jsonl",
 ] as const;
@@ -45,19 +54,9 @@ export interface MergeOptions {
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-async function walk(directory: string, base = directory): Promise<string[]> {
-  const files: string[] = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...(await walk(path, base)));
-    else if (entry.isFile()) files.push(relative(base, path).split(sep).join("/"));
-  }
-  return files.sort();
-}
-
 async function digests(directory: string) {
   const result: Array<{ name: string; sha256: string }> = [];
-  for (const name of await walk(directory))
+  for (const name of (await readdir(directory)).sort())
     result.push({ name, sha256: sha256(new Uint8Array(await readFile(join(directory, name)))) });
   return result;
 }
@@ -80,26 +79,33 @@ export async function mergeReleaseBundle(options: MergeOptions) {
       throw new Error(`Track 1 gate status violated in ${arch} inventory`);
   }
 
-  // 2. Copy per-architecture and shared assets.
-  await mkdir(join(merged, "adr-0022"), { recursive: true });
+  // 2. Copy per-architecture and shared assets into one flat folder. An exclusive copy refuses
+  //    a name that is already taken, so a later file can never replace an earlier asset.
+  await mkdir(merged, { recursive: true });
   await mkdir(retention, { recursive: true });
+  const copy = (from: string, name: string) =>
+    copyFile(from, join(merged, name), constants.COPYFILE_EXCL);
   for (const [arch, directory] of Object.entries(sources)) {
-    await cp(join(directory, arch), join(merged, arch), { recursive: true });
+    const binaries = await readdir(join(directory, arch));
+    if (!binaries.length) throw new Error(`Missing binaries for ${arch}`);
+    for (const binary of binaries.sort())
+      await copy(join(directory, arch, binary), `${binary}-${arch}`);
     const names = (await readdir(directory)).filter(
       (name) => name === `artifact-inventory-${arch}.json` || name.startsWith(`sbom-${arch}.`),
     );
     if (!names.some((name) => name.startsWith("sbom-")))
       throw new Error(`Missing SBOM for ${arch}`);
-    for (const name of names) await copyFile(join(directory, name), join(merged, name));
+    for (const name of names) await copy(join(directory, name), name);
   }
   const x64Names = await readdir(x64);
   for (const pattern of SHARED_FROM_X64) {
     const matches = x64Names.filter((name) => pattern.test(name));
     if (!matches.length)
       throw new Error(`Missing shared release asset ${pattern.source} in x64 output`);
-    for (const name of matches) await copyFile(join(x64, name), join(merged, name));
+    for (const name of matches) await copy(join(x64, name), name);
   }
-  await cp(join(x64, "adr-0022"), join(merged, "adr-0022"), { recursive: true });
+  // copyFile fails loudly when a record is missing.
+  for (const record of ADR_0022_RECORDS) await copy(join(x64, "adr-0022", record), record);
 
   // 3. Provenance over every merged file.
   const provenance = {
@@ -118,7 +124,7 @@ export async function mergeReleaseBundle(options: MergeOptions) {
       },
       runDetails: {
         builder: { id: `https://github.com/${options.workflowRef}` },
-        metadata: { adr0022RetentionBundle: "adr-0022/relink-retention-manifest.json" },
+        metadata: { adr0022RetentionBundle: "relink-retention-manifest.json" },
       },
     },
   };
@@ -128,9 +134,8 @@ export async function mergeReleaseBundle(options: MergeOptions) {
   const checksums = (await digests(merged)).map(({ name, sha256 }) => `${sha256}  ${name}`);
   await writeFile(join(merged, "CHECKSUMS.sha256"), checksums.join("\n") + "\n");
 
-  // 5. Flat retention copies (copyFile fails loudly when a record is missing).
-  for (const file of RETENTION_FILES)
-    await copyFile(join(merged, file), join(retention, file.split("/").pop()!));
+  // 5. Retention copies.
+  for (const file of RETENTION_FILES) await copyFile(join(merged, file), join(retention, file));
 
   return { files: checksums.length };
 }
