@@ -100,6 +100,10 @@ The policy prints `release-tag-policy: ALLOWED vV at <sha> from <source>` or one
 
 If the `tag` job fails with HTTP 403, check that GitHub Actions may create tags with the workflow token (Settings → Actions → General → *Workflow permissions*) and that no tag ruleset blocks it.
 
+### Release asset names
+
+The draft release uploads the assembled bundle as one flat folder. Each file name is its asset name: the binaries carry their architecture (`gbb-controller-linux-x64`, `gbb-authority-linux-arm64`, …), and the ADR-0022 records keep their own names. GitHub needs asset names to be unique within a release. The `v0.1.0-rc.1` assembly showed why the flat folder matters: it uploaded `linux-x64/gbb-controller` and `linux-arm64/gbb-controller` under one name and stopped before the x64 binaries arrived. The merge now refuses a duplicate name. `CHECKSUMS.sha256` and the provenance subjects use the same flat names, so `sha256sum --check --ignore-missing CHECKSUMS.sha256` verifies a folder of downloaded assets as it is.
+
 ## Failure codes
 
 The adapter that runs release-please (in both jobs of `release.yml`, shown as **Release · 1 Candidate PR**) hides upstream output, because that output can contain the token. Instead, every failure prints exactly one code. On the runner the code also appears as an error annotation and as a line in the job summary.
