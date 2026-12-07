@@ -4,7 +4,7 @@
 **Status**: Accepted
 **Technology Radar**: ADOPT
 **Supersedes**: None
-**Superseded by**: None
+**Superseded by**: In part by Accepted [ADR-031](0031-independent-test-pyramid-jobs-and-timing-evidence.md) for the single test-step execution arrangement only.
 
 ## Context and Problem Statement
 

@@ -1,9 +1,10 @@
 # ADR-017: Local MV3 receiver capability proof before production bootstrap
 
-**Date:** 2026-12-02
-**Status:** Proposed — bounded implementation authorized; production capability remains gated.
-**Technology Radar:** TRIAL
-**Supersedes:** None; qualifies the extension target in ADR-016.
+**Date**: 2026-12-02
+**Status**: Proposed — bounded implementation authorized; production capability remains gated.
+**Technology Radar**: TRIAL
+**Supersedes**: None; qualifies the extension target in ADR-016.
+**Superseded by**: None
 
 ## Context and decision drivers
 

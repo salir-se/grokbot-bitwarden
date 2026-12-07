@@ -1,8 +1,8 @@
 # ADR-019: Offline secret scanners in Git hooks
 
-Status: **Proposed** — implementation requested by the repository owner; production credential-release gates are unchanged.
-
-Date: 2026-12-02
+**Date**: 2026-12-02
+**Status**: Proposed — implementation requested by the repository owner; production credential-release gates are unchanged.
+**Superseded by**: None
 
 ## Context
 

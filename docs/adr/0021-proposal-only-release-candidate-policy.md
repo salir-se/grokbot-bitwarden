@@ -1,8 +1,8 @@
 # ADR-021: Proposal-only release candidate policy
 
-Status: **Proposed** — owner-requested preparation; no publication, permission change or native activation is authorized by implementation.
-
-Date: 2026-12-02
+**Date**: 2026-12-02
+**Status**: Proposed — owner-requested preparation; no publication, permission change or native activation is authorized by implementation.
+**Superseded by**: None
 
 ## Context
 

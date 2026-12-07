@@ -4,7 +4,7 @@
 **Status**: Proposed; product journey selected by the owner, technical qualification pending
 **Technology Radar**: ASSESS
 **Supersedes**: Proposed CLI-first onboarding in ADR-001/004 and the exclusive metadata-only future journey in Proposed ADR-028, only for the separately qualified access-coordination profile
-**Superseded by**: None
+**Superseded by**: In part by Accepted [ADR-033](0033-owner-approval-modes-and-time-boxed-allowances.md) for the fresh-approval-per-release clause while an owner-set allowance is active.
 
 ## Context and Problem Statement
 

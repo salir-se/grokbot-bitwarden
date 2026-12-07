@@ -1,9 +1,10 @@
 # ADR-020: Independent receiver enrollment, sealed bootstrap and short live-use leases
 
-**Date:** 2026-12-02
-**Status:** Proposed — reversible local implementation authorized; production and binary distribution remain gated.
-**Technology Radar:** TRIAL
-**Supersedes:** None; implements a bounded portion of the extension boundary requested in ADR-016.
+**Date**: 2026-12-02
+**Status**: Proposed — reversible local implementation authorized; production and binary distribution remain gated.
+**Technology Radar**: TRIAL
+**Supersedes**: None; implements a bounded portion of the extension boundary requested in ADR-016.
+**Superseded by**: None
 
 ## Context and decision drivers
 

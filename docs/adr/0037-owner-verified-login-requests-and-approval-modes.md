@@ -4,7 +4,7 @@
 **Status**: Accepted (owner decisions of 2026-12-04)
 **Technology Radar**: TRIAL
 **Supersedes**: None
-**Superseded by**: None
+**Superseded by**: None; Proposed [ADR-040](0040-mobile-confirmation-and-opt-in-web-push.md) adds a narrow suspended metadata-request path.
 
 ## Context and Problem Statement
 

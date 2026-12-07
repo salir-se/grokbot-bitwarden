@@ -5,7 +5,7 @@
 **Revision**: DRAFT v3 alignment; proposed behavior, not an accepted decision or production authorization.
 **Technology Radar**: TRIAL
 **Supersedes**: None
-**Superseded by**: None
+**Superseded by**: In part by Proposed [ADR-029](0029-browser-session-primary-and-local-cli-access.md) for CLI-first onboarding, and by Accepted [ADR-033](0033-owner-approval-modes-and-time-boxed-allowances.md) for the fresh-approval-per-release clause while an owner-set allowance is active.
 
 ## Context and Problem Statement
 
