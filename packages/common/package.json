@@ -12,6 +12,7 @@
     "./repository/sqlite-migrations": "./src/repository/sqlite-migrations.ts",
     "./repository/d1": "./src/repository/d1.ts",
     "./browser": "./src/browser.ts",
+    "./host-ipc": "./src/host-ipc.ts",
     "./bitwarden": "./src/bitwarden/index.ts",
     "./telemetry": "./src/telemetry.ts",
     "./config": "./src/config.ts"

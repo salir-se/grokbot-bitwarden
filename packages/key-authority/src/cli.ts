@@ -1,6 +1,12 @@
-import { fstatSync } from "node:fs";
-import { chmod, lstat, rm } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
+
+import { requireExactFields } from "@salir/gbb-common";
+import {
+  assertManagementPipes,
+  readBoundedJsonBody,
+  requireLocalEnvironment,
+  servePrivateUnixSocket,
+} from "@salir/gbb-common/host-ipc";
 
 import { LocalKeyAuthority } from "./authority.ts";
 
@@ -8,69 +14,27 @@ const MAX_BYTES = 16384;
 const error = (status = 403) =>
   Response.json({ ok: false, error: { code: "AUTHORITY_DENIED" } }, { status });
 function exact(value: unknown, fields: string[]): asserts value is Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).length !== fields.length ||
-    fields.some((key) => !Object.hasOwn(value, key))
-  )
+  requireExactFields(value, fields, () => {
     throw new Error("INVALID");
+  });
 }
-function localEnvironment() {
-  for (const key of ["APP_ENV", "GROKBOT_ENV", "CONFIG_PROFILE"]) {
-    const value = process.env[key];
-    if (value && !["local", "development", "test", "ci"].includes(value))
-      throw new Error("LOCAL_ONLY");
-  }
-}
-async function body(request: Request) {
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("INVALID");
-  const chunks: Uint8Array[] = [];
-  let length = 0,
-    timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const reading = (async () => {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        length += value.byteLength;
-        if (length > MAX_BYTES) throw new Error("OVERSIZE");
-        chunks.push(value);
-      }
-      const bytes = new Uint8Array(length);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    })();
-    return await Promise.race([
-      reading,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("INVALID")), 2000);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
-}
+const localEnvironment = requireLocalEnvironment;
+const body = (request: Request) =>
+  readBoundedJsonBody(request, {
+    maxBytes: MAX_BYTES,
+    timeoutMs: 2000,
+    oversizeError: "OVERSIZE",
+    invalidError: "INVALID",
+  });
 
 /** Local socket permissions are the controller boundary; management is never exposed over HTTP. */
 export async function serveAuthority(authority: LocalKeyAuthority, socket: string) {
-  const path = resolve(socket);
-  if (await lstat(path).catch(() => null)) throw new Error("SOCKET_EXISTS");
-  const parent = await lstat(dirname(path));
-  if (!parent.isDirectory() || parent.isSymbolicLink() || parent.mode & 0o077)
-    throw new Error("PRIVATE_PARENT_REQUIRED");
   let pending = 0;
-  const server = Bun.serve({
-    unix: path,
+  return servePrivateUnixSocket(socket, {
     maxRequestBodySize: MAX_BYTES,
+    createParent: false,
+    parentErrorCode: "PRIVATE_PARENT_REQUIRED",
+    checkOwnerAndRealpath: false,
     error() {
       return error(500);
     },
@@ -136,7 +100,8 @@ export async function serveAuthority(authority: LocalKeyAuthority, socket: strin
             ),
           );
         }
-        if (route === "/checkpoint") return Response.json(await authority.checkpoint(value));
+        if (route === "/checkpoint")
+          return Response.json(await authority.checkpoint(value as never));
         if (route === "/status") {
           exact(value, ["user_id", "connection_id"]);
           if (typeof value.user_id !== "string" || typeof value.connection_id !== "string")
@@ -170,13 +135,6 @@ export async function serveAuthority(authority: LocalKeyAuthority, socket: strin
       }
     },
   });
-  await chmod(path, 0o600);
-  return {
-    stop: async () => {
-      await server.stop(true);
-      await rm(path, { force: true });
-    },
-  };
 }
 
 export async function runAuthorityCli(args: string[]) {
@@ -190,10 +148,7 @@ export async function runAuthorityCli(args: string[]) {
     !args[4]
   )
     throw new Error("LOCAL_ONLY");
-  for (const fd of [3, 4]) {
-    const stat = fstatSync(fd);
-    if (!stat.isFIFO() && !stat.isSocket()) throw new Error("MANAGEMENT_PIPE_REQUIRED");
-  }
+  assertManagementPipes([3, 4]);
   process.umask(0o077);
   const authority = await LocalKeyAuthority.open({ directory: args[2] });
   let server: Awaited<ReturnType<typeof serveAuthority>> | undefined;
