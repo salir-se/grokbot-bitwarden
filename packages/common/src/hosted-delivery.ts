@@ -8,8 +8,9 @@ import {
   type SignedExtensionDelivery,
 } from "./extension-delivery.ts";
 import { type FillTarget, parseFillTarget } from "./fill.ts";
-import { isCanonicalUuid } from "./ids.ts";
+import { isCanonicalUuid, isConnectionHandle, isHex64, isRequestHandle } from "./ids.ts";
 import { normalizeHttpsOrigin } from "./origin.ts";
+import { requireExactFields } from "./validators.ts";
 
 export const HOSTED_CHANNEL = "gbb-hosted-v1" as const;
 export const HOSTED_RECEIVER_PATH = "/pair/receiver";
@@ -364,16 +365,7 @@ function refused(): never {
   throw new Error("HOSTED_MESSAGE_REFUSED");
 }
 function object(raw: unknown, keys: readonly string[]): Record<string, unknown> {
-  if (
-    !raw ||
-    typeof raw !== "object" ||
-    Array.isArray(raw) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) ||
-    Object.keys(raw).length !== keys.length ||
-    keys.some((key) => !Object.hasOwn(raw, key))
-  )
-    refused();
-  return raw as Record<string, unknown>;
+  return requireExactFields(raw, keys, refused);
 }
 function count(raw: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number {
   if (!Number.isSafeInteger(raw) || Number(raw) < min || Number(raw) > max) refused();
@@ -400,15 +392,15 @@ function roles(raw: unknown, max = 3): FieldRole[] {
 }
 function handle(raw: unknown, kind: "c" | "r", empty = false): string {
   if (empty && raw === "") return "";
-  if (
-    typeof raw !== "string" ||
-    !(kind === "c" ? /^c\.[0-9a-z]{22}$/ : /^r\.[A-Za-z0-9_-]{22}$/).test(raw)
-  )
-    refused();
+  if (kind === "c") {
+    if (!isConnectionHandle(raw)) refused();
+    return raw;
+  }
+  if (!isRequestHandle(raw)) refused();
   return raw;
 }
 function fingerprint(raw: unknown): string {
-  if (typeof raw !== "string" || !/^[a-f0-9]{64}$/.test(raw)) refused();
+  if (!isHex64(raw)) refused();
   return raw;
 }
 function bool(raw: unknown): boolean {

@@ -12,7 +12,11 @@ import {
   type FillWitnessStatus,
   isCanonicalUuid,
   isValidPrefixedId,
+  managedScopeDigest,
   normalizeHttpsOrigin,
+  parseDiscoveryAuthorizationEnvelope,
+  parseDiscoveryAuthorizationRequestEnvelope,
+  parseDiscoveryOutput,
   parseFillBinding,
   parseFillPermit,
   parseFillReceipt,
@@ -27,19 +31,13 @@ import {
   type SignedPreparedFill,
   validateFillCredentialInput,
   validateRequestBitwardenLoginsInput,
+  validateSearchBitwardenItemsInput,
   verifyMetadata,
 } from "@salir/gbb-common";
 import type {
   DiscoveryAuthorizationResult,
   SignedDiscoveryAuthorizationRequest,
-} from "@salir/gbb-common/browser";
-import {
-  managedScopeDigest,
-  parseDiscoveryAuthorizationEnvelope,
-  parseDiscoveryAuthorizationRequestEnvelope,
-  parseDiscoveryOutput,
-  validateSearchBitwardenItemsInput,
-} from "@salir/gbb-common/browser";
+} from "@salir/gbb-common";
 import type {
   CredentialRepository,
   OwnerContext,

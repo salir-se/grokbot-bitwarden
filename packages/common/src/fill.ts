@@ -1,7 +1,8 @@
 import { hashBytes, metadataBytes, type RequestScope } from "./bootstrap.ts";
 import type { ErrorCode } from "./errors.ts";
-import { isCanonicalUuid, isValidPrefixedId } from "./ids.ts";
+import { isCanonicalUuid, isHex64, isValidPrefixedId } from "./ids.ts";
 import { normalizeHttpsOrigin } from "./origin.ts";
+import { requireExactFields } from "./validators.ts";
 
 /** Private metadata contract. Credential values and DOM selectors never cross this boundary. */
 export type FillContext = RequestScope;
@@ -82,16 +83,7 @@ function invalid(): never {
 }
 
 function exact(raw: unknown, fields: readonly string[]): Record<string, unknown> {
-  if (
-    !raw ||
-    typeof raw !== "object" ||
-    Array.isArray(raw) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) ||
-    Object.keys(raw).length !== fields.length ||
-    fields.some((key) => !Object.hasOwn(raw, key))
-  )
-    invalid();
-  return raw as Record<string, unknown>;
+  return requireExactFields(raw, fields, invalid);
 }
 function safeInteger(raw: unknown, minimum = 0): raw is number {
   return Number.isSafeInteger(raw) && (raw as number) >= minimum;
@@ -99,9 +91,7 @@ function safeInteger(raw: unknown, minimum = 0): raw is number {
 function identifier(raw: unknown, maximum = 128): raw is string {
   return typeof raw === "string" && raw.length <= maximum && /^[A-Za-z0-9_-]+$/.test(raw);
 }
-function digest(raw: unknown): raw is string {
-  return typeof raw === "string" && /^[a-f0-9]{64}$/.test(raw);
-}
+const digest = isHex64;
 export function parseFillTarget(raw: unknown): FillTarget {
   const value = exact(raw, ["tab_id", "frame_id", "document_id", "origin"]);
   const origin = typeof value.origin === "string" ? normalizeHttpsOrigin(value.origin) : null;

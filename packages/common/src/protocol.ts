@@ -12,6 +12,7 @@ import {
 } from "./cbor.ts";
 import { V0_CIPHERSUITE } from "./noise.ts";
 import { SecretBytes } from "./secret.ts";
+import { requireExactFields } from "./validators.ts";
 
 export type ProtocolMessage =
   | { type: "handshake-init"; data: string; ciphersuite: typeof V0_CIPHERSUITE; psk_id?: string }
@@ -47,13 +48,8 @@ export function createRelayAuthResponse(
   });
 }
 
-const record = (value: unknown, keys: string[]): Record<string, unknown> => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) protocolFailure();
-  const fields = Object.keys(value);
-  if (fields.length !== keys.length || keys.some((key) => !Object.hasOwn(value, key)))
-    protocolFailure();
-  return value as Record<string, unknown>;
-};
+const record = (value: unknown, keys: string[]): Record<string, unknown> =>
+  requireExactFields(value, keys, protocolFailure);
 const bytes = (value: unknown) => {
   if (
     !Array.isArray(value) ||

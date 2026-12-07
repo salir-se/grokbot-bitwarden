@@ -54,8 +54,53 @@ const DISALLOWED_CONTROL_RE = /[\p{Cc}\p{Cf}]+/gu;
 const HAS_DISALLOWED_CONTROL_RE = /[\p{Cc}\p{Cf}]/u;
 const MULTI_SPACE_RE = / {2,}/g;
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validates that `value` is a null- or Object-prototype record containing
+ * exactly `fields` as own data properties (rejecting symbols and accessors).
+ */
+export function requireExactFields(
+  value: unknown,
+  fields: readonly string[],
+  onInvalid: () => never,
+): Record<string, unknown> {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
+    Reflect.ownKeys(value).length !== fields.length
+  ) {
+    onInvalid();
+  }
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (fields.some((field) => !descriptors[field] || !("value" in descriptors[field]!))) {
+    onInvalid();
+  }
+  return value as Record<string, unknown>;
+}
+
+/** Deterministic sorted-key JSON serialization (omits undefined object properties, maps undefined array elements to null). */
+export function canonicalJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? "null" : canonicalJsonStringify(item))).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const entries: string[] = [];
+  for (const key of keys) {
+    const val = obj[key];
+    if (val !== undefined) {
+      entries.push(`${JSON.stringify(key)}:${canonicalJsonStringify(val)}`);
+    }
+  }
+  return `{${entries.join(",")}}`;
 }
 
 function findUnknownKey(

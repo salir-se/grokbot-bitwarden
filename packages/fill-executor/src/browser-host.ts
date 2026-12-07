@@ -4,6 +4,8 @@ import { chmod, lstat, open, readdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 import {
+  deriveReceiverRequestId,
+  type DiscoveryAuthorizationBinding,
   ERROR_CODES,
   type FillBinding,
   type FillContext,
@@ -12,8 +14,12 @@ import {
   hashBytes,
   isCanonicalUuid as uuid,
   isValidPrefixedId,
+  managedScopeDigest,
   metadataBytes,
   normalizeHttpsOrigin,
+  parseDiscoveryAuthorizationEnvelope,
+  parseDiscoveryAuthorizationRequestEnvelope,
+  parseDiscoveryOutput,
   parseFillBinding,
   parseFillPermit,
   parseFillReceipt,
@@ -22,16 +28,8 @@ import {
   type ReceiverEnrollmentOffer,
   type SignedFillReceipt,
   type SignedPreparedFill,
-} from "@salir/gbb-common";
-import {
-  deriveReceiverRequestId,
-  type DiscoveryAuthorizationBinding,
-  managedScopeDigest,
-  parseDiscoveryAuthorizationEnvelope,
-  parseDiscoveryAuthorizationRequestEnvelope,
-  parseDiscoveryOutput,
   validateSearchBitwardenItemsInput,
-} from "@salir/gbb-common/browser";
+} from "@salir/gbb-common";
 
 import { launchChromium } from "./chromium-pipe.ts";
 

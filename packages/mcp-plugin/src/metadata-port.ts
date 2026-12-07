@@ -1,4 +1,6 @@
-import { redactLeakedTokens } from "@salir/gbb-common";
+import { canonicalJsonStringify, isPlainRecord, redactLeakedTokens } from "@salir/gbb-common";
+
+export { canonicalJsonStringify };
 
 import type { TokenVerifier } from "./auth.ts";
 import type { ExtensionFillPort } from "./extension-fill.ts";
@@ -249,31 +251,6 @@ export function resolveIdempotencyStore(env?: McpPluginEnv): IdempotencyStore | 
   return null;
 }
 
-function sortJsonValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => (item === undefined ? null : sortJsonValue(item)));
-  }
-
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, entryValue]) => entryValue !== undefined)
-      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-    const sorted: Record<string, unknown> = {};
-
-    for (const [key, entryValue] of entries) {
-      sorted[key] = sortJsonValue(entryValue);
-    }
-
-    return sorted;
-  }
-
-  return value;
-}
-
-export function canonicalJsonStringify(value: unknown): string {
-  return JSON.stringify(sortJsonValue(value));
-}
-
 export async function computeIdempotencyFingerprint(input: {
   readonly ownerId: string;
   readonly trustedContext: TrustedNativeContext | null;
@@ -292,9 +269,7 @@ export async function computeIdempotencyFingerprint(input: {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+const isPlainObject = isPlainRecord;
 
 const VALID_FRESHNESS = new Set<string>(["live", "stale", "unknown"]);
 const VALID_OWNED_STATES = new Set<string>([
