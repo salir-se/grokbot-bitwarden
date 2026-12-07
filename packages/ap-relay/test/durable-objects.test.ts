@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
+import * as protocol from "../src/core/protocol.ts";
 import worker from "../src/worker.ts";
 import { identityResponse } from "./fixtures.ts";
 import { asSocket, relayFixture, Socket } from "./runtime-fixture.ts";
@@ -503,7 +504,7 @@ test("does not resurrect a session closed while its authentication proof is bein
   const client = await fixture.connect();
   const challenge = Uint8Array.from(JSON.parse(client.socket.sent[0]!).AuthChallenge);
   const identity = await identityResponse(challenge);
-  const verify = crypto.subtle.verify.bind(crypto.subtle);
+  const verify = protocol.verifyIdentity;
   let release!: () => void;
   let entered!: () => void;
   const waiting = new Promise<void>((resolve) => {
@@ -512,7 +513,7 @@ test("does not resurrect a session closed while its authentication proof is bein
   const started = new Promise<void>((resolve) => {
     entered = resolve;
   });
-  const delayed = spyOn(crypto.subtle, "verify").mockImplementation(async (...args) => {
+  const delayed = spyOn(protocol, "verifyIdentity").mockImplementation(async (...args) => {
     entered();
     await waiting;
     return await verify(...args);
@@ -547,8 +548,8 @@ test("enforces the authentication deadline again after asynchronous verification
   const client = await fixture.connect();
   const challenge = Uint8Array.from(JSON.parse(client.socket.sent[0]!).AuthChallenge);
   const identity = await identityResponse(challenge);
-  const verify = crypto.subtle.verify.bind(crypto.subtle);
-  const delayed = spyOn(crypto.subtle, "verify").mockImplementation(async (...args) => {
+  const verify = protocol.verifyIdentity;
+  const delayed = spyOn(protocol, "verifyIdentity").mockImplementation(async (...args) => {
     fixture.advance(5_000);
     return await verify(...args);
   });
