@@ -6,23 +6,104 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
-import {
-  findDisallowedTarballEntries,
-  findProtectedTarballPaths,
-  findSensitivePackageText,
-  listPackageFiles,
-  normalizeVersion,
-  NPM_PUBLIC_REGISTRY,
-  NPM_REPOSITORY_URL,
-} from "./build-npm-package.ts";
 import { validatePluginBundle } from "./check-plugin-bundle.ts";
+
+export const NPM_PUBLIC_REGISTRY = "https://registry.npmjs.org";
+
+/** npm trusted publishing requires this repository URL to stay unchanged. */
+export const NPM_REPOSITORY_URL = "git+https://github.com/salir-se/grokbot-bitwarden.git";
+
+const PROTECTED_PREFIXES = ["secrets/", ".secrets/", "packages/", "packaging/"] as const;
+const NATIVE_BINARY_NAMES = new Set(["gbb-controller", "gbb-authority"]);
+const VERSION_PATTERN = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$/;
+const SENSITIVE_TEXT = [
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+  /NPM_TOKEN\s*=/,
+  /credential_provider_bitwarden"\s*:\s*true/,
+];
+
+/** Validates a package version. A leading `v` is removed. Prereleases stay local-only. */
+export function normalizeVersion(raw: string): string {
+  const trimmed = raw.trim();
+  const candidate = trimmed.startsWith("v") ? trimmed.slice(1) : trimmed;
+
+  if (!VERSION_PATTERN.test(candidate)) {
+    throw new Error(
+      `Invalid package version: ${JSON.stringify(trimmed)} (expected X.Y.Z or vX.Y.Z)`,
+    );
+  }
+
+  return candidate;
+}
+
+/** Returns protected repository paths that must not appear in the tarball. */
+export function findProtectedTarballPaths(files: readonly string[]): string[] {
+  return files.filter(
+    (file) =>
+      file.endsWith(".enc.json") ||
+      PROTECTED_PREFIXES.some((prefix) => file === prefix.slice(0, -1) || file.startsWith(prefix)),
+  );
+}
+
+/** Returns installed dependencies and native controller binaries. */
+export function findDisallowedTarballEntries(files: readonly string[]): string[] {
+  return files.filter((file) => {
+    const base = file.slice(file.lastIndexOf("/") + 1);
+
+    return (
+      file === "node_modules" ||
+      file.startsWith("node_modules/") ||
+      file.startsWith(".github/") ||
+      file.endsWith(".node") ||
+      NATIVE_BINARY_NAMES.has(base)
+    );
+  });
+}
+
+/** Returns paths whose text carries a private key, an npm token, or native-provider enablement. */
+export function findSensitivePackageText(
+  entries: readonly { path: string; text: string }[],
+): string[] {
+  return entries
+    .filter((entry) => SENSITIVE_TEXT.some((pattern) => pattern.test(entry.text)))
+    .map((entry) => entry.path);
+}
+
+/** Recursively lists files under `dir` as package-relative paths. */
+export function listPackageFiles(dir: string): string[] {
+  const files: string[] = [];
+
+  const walk = (relative: string): void => {
+    const full = join(dir, relative);
+
+    if (statSync(full).isDirectory()) {
+      for (const entry of readdirSync(full)) {
+        walk(relative.length > 0 ? `${relative}/${entry}` : entry);
+      }
+      return;
+    }
+
+    files.push(relative);
+  };
+
+  walk("");
+  return files.sort();
+}
 
 export const PUBLIC_PACKAGE_NAMES = [
   "@salir/grokbot-bitwarden-mcp",

@@ -45,7 +45,7 @@ npm trusted publishing currently excludes self-hosted runners. `npm whoami` does
 
    A tag created by that workflow does not trigger this one, because GitHub starts no push workflow for tags made with the workflow token. A tag pushed by a person still does.
 
-3. Follow the [npm release workflow](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/npm-release.yml) (**Release · 2b Publish npm** in the Actions tab). The `Tag` job accepts only `vX.Y.Z`, then the shared [`verify-source.yml`](../../.github/workflows/verify-source.yml) runs `bun run verify` against the tag. The npm job then checks the version, runs `bun run build:npm-package -- --version "$VERSION"`, runs `bun run smoke:npm-package`, and publishes that exact tarball:
+3. Follow the [npm release workflow](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/npm-release.yml) (**Release · 2b Publish npm** in the Actions tab). The `Tag` job accepts only `vX.Y.Z`, then the shared [`verify-source.yml`](../../.github/workflows/verify-source.yml) runs `bun run verify` against the tag. The npm job then checks the version, runs `bun run build:public-packages -- --version "$VERSION"`, runs `bun run smoke:public-packages -- --version "$VERSION"`, and publishes those exact tarballs:
 
    ```bash
    npm publish "salir-grokbot-bitwarden-$VERSION.tgz" --access public --tag latest
@@ -69,8 +69,8 @@ Use [npm staged publishing](https://docs.npmjs.com/staged-publishing/) when a ma
 
 ```bash
 bun install --frozen-lockfile
-bun run build:npm-package -- --version 0.1.0-rc.1
-bun run smoke:npm-package
+bun run build:public-packages -- --version 0.1.0-rc.1
+bun run smoke:public-packages -- --version 0.1.0-rc.1
 cd .output/grokbot-bitwarden-npm/package
 npm login
 npm stage publish ./salir-grokbot-bitwarden-0.1.0-rc.1.tgz --access public --tag next
