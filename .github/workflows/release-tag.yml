@@ -133,8 +133,8 @@ jobs:
         run: |
           # The version reaches the filter as data ($ENV.VERSION), never as filter text.
           numbers="$(gh api -X GET "repos/$GH_REPO/issues" -f state=closed -f labels="autorelease: pending" \
-            -f per_page=100 --jq '.[] | select(.pull_request.merged_at != null)
-              | select(.title | endswith(" release " + $ENV.VERSION)) | .number')"
+            -f per_page=100 --jq ".[] | select(.pull_request.merged_at != null)
+              | select(.title | endswith(\" release \" + \$ENV.VERSION)) | .number")"
           for number in $numbers; do
             gh api -X DELETE "repos/$GH_REPO/issues/$number/labels/autorelease:%20pending" --silent
             gh api "repos/$GH_REPO/issues/$number/labels" -f "labels[]=autorelease: tagged" --silent

@@ -165,7 +165,7 @@ test("after tagging, the merged candidate PR for that version is marked tagged",
 
   // And: it picks only merged candidate PRs still pending whose title names this exact version
   expect(script).toContain("autorelease: pending");
-  expect(script).toContain('endswith(" release " + $ENV.VERSION)');
+  expect(script).toContain('endswith(\\" release \\" + \\$ENV.VERSION)');
   expect(script).toContain(".merged_at != null");
 
   // And: it swaps pending for tagged, which lets release-please propose the next candidate
