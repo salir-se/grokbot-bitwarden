@@ -10,6 +10,7 @@ import {
   parseHostedOwnerFrame,
 } from "@salir/gbb-common/browser";
 
+import { wireAccessLog } from "./access-log.ts";
 import {
   type ActivityItemView,
   type ApprovalsView,
@@ -225,6 +226,7 @@ export function startPairingPage(browser?: Window): {
     document: source.document,
     window: source,
   });
+  const accessLog = wireAccessLog(source, host.confirmationStorage, host.location.pathname);
 
   // This browser keeps the page address, the only way back to this page, for the day
   // something offers a way back from it. Nothing reads the stored address yet, so a
@@ -710,6 +712,7 @@ export function startPairingPage(browser?: Window): {
   }
 
   function render(message: StateMessage): void {
+    accessLog.state(message);
     latestSnapshot = message;
     lastState = message.state;
     for (const listener of stateListeners) listener(message.state);
@@ -772,6 +775,7 @@ export function startPairingPage(browser?: Window): {
       try {
         const frame = parseHostedOwnerFrame(message);
         if (frame.accountRevision !== accountRevision || pendingReset !== null) return;
+        accessLog.hosted(frame);
         for (const listener of hostedMessages) listener(frame);
       } catch {
         /* Invalid hosted metadata never enters local consent or release authority. */
@@ -792,6 +796,7 @@ export function startPairingPage(browser?: Window): {
     const revision = message.accountRevision ?? 0;
     if (!Number.isSafeInteger(revision) || revision < accountRevision) return;
     if (revision > accountRevision) {
+      if (latestSnapshot !== null) accessLog.accountReset();
       accountRevision = revision;
       startBinding = false;
       pendingUnlock = null;
@@ -842,6 +847,7 @@ export function startPairingPage(browser?: Window): {
     const live = () => !stopped && !retired && socket === current;
     current.onopen = () => {
       if (!live()) return;
+      accessLog.transport(true);
       showStatus("Connected");
       for (const listener of hostedConnections) listener(true);
       // Offer what this browser kept before the first poll, so a reload restores the
@@ -868,6 +874,7 @@ export function startPairingPage(browser?: Window): {
     };
     current.onclose = () => {
       if (!live()) return;
+      accessLog.transport(false);
       retired = true;
       for (const listener of hostedConnections) listener(false);
       if (pollTimer !== null) host.clearTimeout(pollTimer);
@@ -1036,6 +1043,7 @@ export function startPairingPage(browser?: Window): {
       );
     },
     disconnectBitwarden(): void {
+      accessLog.command({ type: "account.disconnect" });
       localUnlocked = false;
       startBinding = false;
       pendingUnlock = null;
