@@ -9,7 +9,13 @@ import type {
   FieldSelection,
 } from "@salir/gbb-common/browser";
 
-import { formControls } from "./dom-controls.ts";
+import {
+  composedParent as parent,
+  deepActive as walkDeepActive,
+  deepHit as walkDeepHit,
+  formControls,
+  hasDisallowedTransform,
+} from "./dom-controls.ts";
 export type {
   FieldRole,
   FieldKind,
@@ -48,14 +54,6 @@ const ROLES = ["username", "password", "totp"] as const;
 function refuse(): never {
   throw new Error("FIELD_REQUEST_REFUSED");
 }
-function parent(element: Element): Element | null {
-  return (
-    element.assignedSlot ??
-    element.parentElement ??
-    (element.getRootNode() as ShadowRoot).host ??
-    null
-  );
-}
 function contains(ancestor: Node, element: Element): boolean {
   for (let current: Element | null = element, depth = 0; current; current = parent(current)) {
     if (++depth > 4096) refuse();
@@ -63,24 +61,9 @@ function contains(ancestor: Node, element: Element): boolean {
   }
   return false;
 }
-function hit(root: Document | ShadowRoot, x: number, y: number): Element | null {
-  let element = root.elementFromPoint(x, y);
-  for (let depth = 0; element?.shadowRoot; depth++) {
-    if (depth >= 32) refuse();
-    const next = element.shadowRoot.elementFromPoint(x, y);
-    if (!next || next === element) break;
-    element = next;
-  }
-  return element;
-}
-function active(root: Document | ShadowRoot): Element | null {
-  let element = root.activeElement;
-  for (let depth = 0; element?.shadowRoot?.activeElement; depth++) {
-    if (depth >= 32) refuse();
-    element = element.shadowRoot.activeElement;
-  }
-  return element;
-}
+const hit = (root: Document | ShadowRoot, x: number, y: number): Element | null =>
+  walkDeepHit(root, x, y, refuse);
+const active = (root: Document | ShadowRoot): Element | null => walkDeepActive(root, refuse);
 function visible(element: HTMLElement): DOMRect {
   const view = element.ownerDocument.defaultView;
   if (
@@ -91,15 +74,7 @@ function visible(element: HTMLElement): DOMRect {
     refuse();
   for (let current: Element | null = element, depth = 0; current; current = parent(current)) {
     if (++depth > 4096 || current.hasAttribute("inert") || current.hasAttribute("hidden")) refuse();
-    const style = view.getComputedStyle(current);
-    if (
-      style.transform !== "none" ||
-      style.perspective !== "none" ||
-      style.rotate !== "none" ||
-      style.scale !== "none" ||
-      style.translate !== "none"
-    )
-      refuse();
+    if (hasDisallowedTransform(view.getComputedStyle(current))) refuse();
   }
   const rect = element.getBoundingClientRect();
   if (

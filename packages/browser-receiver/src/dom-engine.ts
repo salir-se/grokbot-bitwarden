@@ -7,7 +7,13 @@ import {
   SecretBytes,
 } from "@salir/gbb-common/browser";
 
-import { formControls } from "./dom-controls.ts";
+import {
+  composedParent,
+  deepActive as walkDeepActive,
+  deepHit as walkDeepHit,
+  formControls,
+  hasDisallowedTransform,
+} from "./dom-controls.ts";
 
 type Fields = 0 | 1 | 2 | 3;
 interface RecordState {
@@ -24,32 +30,10 @@ type FormCandidate = Pick<RecordState, "form" | "action" | "username" | "passwor
 function fail(code: string): never {
   throw new Error(code);
 }
-function deepHit(root: Document | ShadowRoot, x: number, y: number): Element | null {
-  let hit = root.elementFromPoint(x, y);
-  for (let depth = 0; hit?.shadowRoot; depth++) {
-    if (depth >= 32) fail("UNSUPPORTED_PAGE");
-    const next = hit.shadowRoot.elementFromPoint(x, y);
-    if (!next || next === hit) break;
-    hit = next;
-  }
-  return hit;
-}
-function deepActive(root: Document | ShadowRoot): Element | null {
-  let active = root.activeElement;
-  for (let depth = 0; active?.shadowRoot?.activeElement; depth++) {
-    if (depth >= 32) fail("UNSUPPORTED_PAGE");
-    active = active.shadowRoot.activeElement;
-  }
-  return active;
-}
-function composedParent(element: Element): Element | null {
-  return (
-    element.assignedSlot ??
-    element.parentElement ??
-    (element.getRootNode() as ShadowRoot).host ??
-    null
-  );
-}
+const deepHit = (root: Document | ShadowRoot, x: number, y: number): Element | null =>
+  walkDeepHit(root, x, y, () => fail("UNSUPPORTED_PAGE"));
+const deepActive = (root: Document | ShadowRoot): Element | null =>
+  walkDeepActive(root, () => fail("UNSUPPORTED_PAGE"));
 
 /** Isolated-world DOM ownership only. No selectors or values are returned to the host. */
 export class ReceiverDomEngine {
@@ -102,11 +86,7 @@ export class ReceiverDomEngine {
           if (
             element.hasAttribute("inert") ||
             element.hasAttribute("hidden") ||
-            style.transform !== "none" ||
-            style.perspective !== "none" ||
-            style.rotate !== "none" ||
-            style.scale !== "none" ||
-            style.translate !== "none"
+            hasDisallowedTransform(style)
           )
             fail("UNSUPPORTED_PAGE");
           element = composedParent(element);

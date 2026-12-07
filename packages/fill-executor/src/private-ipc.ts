@@ -1,84 +1,32 @@
-import { createReadStream, fstatSync, writeSync } from "node:fs";
-import { chmod, lstat, mkdir, realpath, rm } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { createReadStream, writeSync } from "node:fs";
+
+import { requireExactFields } from "@salir/gbb-common";
+import {
+  assertManagementPipes,
+  readBoundedJsonBody,
+  requireLocalEnvironment,
+  requirePrivateDirectory,
+  servePrivateUnixSocket,
+} from "@salir/gbb-common/host-ipc";
 
 export function exact(value: unknown, fields: string[]): asserts value is Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).length !== fields.length ||
-    fields.some((key) => !Object.hasOwn(value, key))
-  )
+  requireExactFields(value, fields, () => {
     throw new Error("IPC_INVALID");
+  });
 }
-export function localOnly() {
-  if (
-    [process.env.APP_ENV, process.env.GROKBOT_ENV, process.env.CONFIG_PROFILE].some(
-      (value) => value && !["local", "development", "test", "ci"].includes(value),
-    )
-  )
-    throw new Error("LOCAL_ONLY");
-}
+export const localOnly = requireLocalEnvironment;
 export async function privateDirectory(path: string) {
-  await mkdir(path, { recursive: true, mode: 0o700 });
-  const value = await lstat(path);
-  if (
-    !value.isDirectory() ||
-    value.isSymbolicLink() ||
-    value.mode & 0o077 ||
-    value.uid !== process.geteuid?.() ||
-    (await realpath(path)) !== resolve(path)
-  )
-    throw new Error("PRIVATE_DIRECTORY_REQUIRED");
+  await requirePrivateDirectory(path, { create: true });
 }
 export async function readJsonBody(request: Request, maximum = 8192): Promise<unknown> {
-  const reader = request.body?.getReader();
-  if (!reader) throw new Error("IPC_INVALID");
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const reading = (async () => {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > maximum) throw new Error("IPC_INVALID");
-        chunks.push(value);
-      }
-      const bytes = new Uint8Array(size);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.length;
-      }
-      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    })();
-    return await Promise.race([
-      reading,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          void reader.cancel().catch(() => {});
-          reject(new Error("IPC_INVALID"));
-        }, 4000);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
+  return readBoundedJsonBody(request, { maxBytes: maximum, timeoutMs: 4000 });
 }
 /** Only inherited private pipes carry management/configuration and ephemeral access tokens. */
 export async function managementFrames(
   handle: (frame: unknown) => Promise<{ reply: unknown; stop?: boolean }>,
   signal?: AbortSignal,
 ): Promise<void> {
-  for (const fd of [3, 4]) {
-    const value = fstatSync(fd);
-    if (!value.isFIFO() && !value.isSocket()) throw new Error("MANAGEMENT_PIPE_REQUIRED");
-  }
+  assertManagementPipes([3, 4]);
   const stream = createReadStream("", {
     fd: 3,
     autoClose: false,
@@ -128,8 +76,7 @@ export async function managementFrames(
   }
 }
 export async function singlePrivateFrame(): Promise<unknown> {
-  const stat = fstatSync(3);
-  if (!stat.isFIFO() && !stat.isSocket()) throw new Error("MANAGEMENT_PIPE_REQUIRED");
+  assertManagementPipes([3]);
   const stream = createReadStream("", { fd: 3, autoClose: false, highWaterMark: 4096 });
   let bytes = Buffer.alloc(0);
   try {
@@ -149,20 +96,10 @@ export async function socketServer(
   socket: string,
   fetchHandler: (request: Request) => Promise<Response>,
 ) {
-  const path = resolve(socket);
-  await privateDirectory(dirname(path));
-  if (await lstat(path).catch(() => null)) throw new Error("SOCKET_EXISTS");
-  const server = Bun.serve({
-    unix: path,
+  return servePrivateUnixSocket(socket, {
     maxRequestBodySize: 8192,
+    createParent: true,
     fetch: fetchHandler,
     error: () => Response.json({ ok: false, error: { code: "INVALID_ARGUMENT" } }, { status: 400 }),
   });
-  await chmod(path, 0o600);
-  return {
-    stop: async () => {
-      await server.stop(true);
-      await rm(path, { force: true });
-    },
-  };
 }

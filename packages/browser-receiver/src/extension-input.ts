@@ -1,7 +1,17 @@
-import { generateTotpCode, parseTotpInput, SecretBytes } from "@salir/gbb-common/browser";
+import {
+  type DeliveryInbox,
+  type ExtensionFillBinding,
+  generateTotpCode,
+  parseTotpInput,
+  SecretBytes,
+} from "@salir/gbb-common/browser";
 
 export type ExtensionFieldRole = "username" | "password" | "totp";
 export const EXTENSION_ROLES = ["username", "password", "totp"] as const;
+
+export function requestedExtensionRoles(fields: number): ExtensionFieldRole[] {
+  return EXTENSION_ROLES.filter((_, index) => (fields & (1 << index)) !== 0);
+}
 
 export async function prepareExtensionInput(
   item: SecretBytes,
@@ -13,7 +23,7 @@ export async function prepareExtensionInput(
   );
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("FILL_REFUSED");
   const record = raw as Record<string, unknown>;
-  const requested = EXTENSION_ROLES.filter((_, index) => (fields & (1 << index)) !== 0);
+  const requested = requestedExtensionRoles(fields);
   if (
     Object.keys(record).length !== requested.length ||
     requested.some((role) => !Object.hasOwn(record, role))
@@ -39,4 +49,38 @@ export async function prepareExtensionInput(
     }
   }
   return { values: SecretBytes.fromUtf8(JSON.stringify(values)), validUntil };
+}
+
+/** Shared open -> prepare -> zeroize -> authorize -> dispatch pipeline for both extension profiles. */
+export async function runSealedFill<TResult>(options: {
+  inbox: DeliveryInbox;
+  delivery: unknown;
+  binding: ExtensionFillBinding;
+  now: () => number;
+  isCurrent: (binding: ExtensionFillBinding) => boolean;
+  recheck: () => Promise<boolean>;
+  dispatch: (values: SecretBytes, authorize: () => boolean, validUntil: number) => Promise<TResult>;
+  refused: TResult;
+  uncertain: TResult;
+}): Promise<TResult> {
+  let item: SecretBytes | undefined;
+  let values: SecretBytes | undefined;
+  let dispatched = false;
+  try {
+    item = await options.inbox.open(options.delivery, options.binding);
+    if (!options.isCurrent(options.binding)) return options.refused;
+    const prepared = await prepareExtensionInput(item, options.binding.fields, options.now());
+    values = prepared.values;
+    item.zeroize();
+    const authorize = () =>
+      options.isCurrent(options.binding) && options.now() < prepared.validUntil;
+    if (!authorize() || !(await options.recheck()) || !authorize()) return options.refused;
+    dispatched = true;
+    return await options.dispatch(values, authorize, prepared.validUntil);
+  } catch {
+    return dispatched ? options.uncertain : options.refused;
+  } finally {
+    item?.zeroize();
+    values?.zeroize();
+  }
 }
