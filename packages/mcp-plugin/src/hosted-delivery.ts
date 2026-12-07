@@ -233,6 +233,28 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       this.#contexts(record);
     }
   }
+  #awaitQuery<TEntry extends { finish(result: TResult): void }, TResult>(
+    map: Map<string, TEntry>,
+    id: string,
+    socket: PairingSocket,
+    frame: unknown,
+    timeoutMs: number,
+    fallback: TResult,
+    createEntry: (finish: (result: TResult) => void) => TEntry,
+  ): Promise<TResult> {
+    return new Promise<TResult>((resolve) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const finish = (result: TResult) => {
+        if (map.get(id)?.finish !== finish) return;
+        map.delete(id);
+        clearTimeout(timer);
+        resolve(result);
+      };
+      timer = setTimeout(() => finish(fallback), timeoutMs);
+      map.set(id, createEntry(finish));
+      this.#send(socket, frame);
+    });
+  }
   async accounts(connection: string, website: string): Promise<HostedAccountsResult> {
     try {
       if (!validOrigin(website) || this.#accounts.size >= 32) return { state: "unavailable" };
@@ -244,15 +266,11 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       const id = crypto.randomUUID(),
         revision = record.revision,
         deadline = this.now() + 5000;
-      const result = await new Promise<HostedAccountsResult>((resolve) => {
-        const timer = setTimeout(() => finish({ state: "unavailable" }), 5000);
-        const finish = (result: HostedAccountsResult) => {
-          clearTimeout(timer);
-          this.#accounts.delete(id);
-          resolve(result);
-        };
-        this.#accounts.set(id, { connection, revision, source, socket, deadline, finish });
-        this.#send(socket, {
+      const result = await this.#awaitQuery(
+        this.#accounts,
+        id,
+        socket,
+        {
           channel: HOSTED_CHANNEL,
           kind: "accounts.query",
           accountRevision: revision,
@@ -260,8 +278,11 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           website,
           source_generation: source.value.generation,
           expires_at_ms: deadline,
-        });
-      });
+        },
+        5000,
+        { state: "unavailable" } as HostedAccountsResult,
+        (finish) => ({ connection, revision, source, socket, deadline, finish }),
+      );
       if (
         !this.#valid(record) ||
         record.revision !== revision ||
@@ -1119,25 +1140,22 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       const revision = record.revision,
         socketId = record.receiver!.socketId,
         deadline = this.now() + 5_000;
-      const result = await new Promise<HostedReceiverResult | null>((resolve) => {
-        let timer: ReturnType<typeof setTimeout>;
-        const finish = (result: HostedReceiverResult | null) => {
-          if (this.#discovery.get(id)?.finish !== finish) return;
-          this.#discovery.delete(id);
-          clearTimeout(timer);
-          resolve(result);
-        };
-        timer = setTimeout(() => finish(null), 5_000);
-        this.#discovery.set(id, { connection, revision, socketId, deadline, finish });
-        this.#send(socket, {
+      const result = await this.#awaitQuery<PendingDiscovery, HostedReceiverResult | null>(
+        this.#discovery,
+        id,
+        socket,
+        {
           channel: HOSTED_CHANNEL,
           kind: "discover",
           accountRevision: revision,
           id,
           website,
           expires_at_ms: deadline,
-        });
-      });
+        },
+        5_000,
+        null,
+        (finish) => ({ connection, revision, socketId, deadline, finish }),
+      );
       await this.#sync(record);
       if (
         !result ||
