@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.0-rc.3](https://github.com/salir-se/grokbot-bitwarden/compare/v0.1.0-rc.2...v0.1.0-rc.3) (2026-12-07)
+
+### Features
+
+- **release:** publish one ZIP per audience with generated notes ([9e0ae8c](https://github.com/salir-se/grokbot-bitwarden/commit/9e0ae8c6c1f4d5097b591981d715732cba1936c7))
+
 ## [0.1.0-rc.2](https://github.com/salir-se/grokbot-bitwarden/compare/v0.1.0-rc.1...v0.1.0-rc.2) (2026-12-07)
 
 ### Features
