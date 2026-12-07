@@ -33,7 +33,7 @@ Adopted from `salir-se/salir` and tailored to `grokbot-bitwarden` (Bun + `mise` 
 - [05 — User Stories & Acceptance Criteria](spec/05-user-stories-acceptance.md)
 - [06 — Tool Contracts & JSON Schemas](spec/06-tool-contracts.md)
 - [07 — Architecture, Data Model, Flows & Invariants](spec/07-architecture.md)
-- [08 — ADRs (Summary)](spec/08-adrs.md)
+- [08 — ADRs (pointer to the ADR index)](spec/08-adrs.md)
 - [09 — Test Plan & Definition of Done](spec/09-test-plan.md)
 - [10 — Interim Plan & Feature Request](spec/10-interim-and-feature-request.md)
 - [11 — Gap Analysis & Primary-Source Research (G-01..G-21)](spec/11-gap-analysis-and-research.md)
@@ -123,5 +123,5 @@ Each workspace package documents its responsibilities, a C4 overview and how it 
 
 - [Reference implementation review](analysis/grok-integration-reference-review.md) — six pinned projects, verified licenses, reusable patterns and evidence limits.
 - [Authenticated companion design](architecture/grok-companion-integration.md) — metadata/authentication/native-release boundaries and planned UX.
-- [Proposed architecture decision](adr/0028-authenticated-grok-companion-integration.md) and [PR-14 implementation plan](plan/pr14-grok-companion-integration.md).
+- [Proposed architecture decision](adr/0028-authenticated-grok-companion-integration.md) and [PR-14 implementation plan (archived)](archive/plan/pr14-grok-companion-integration.md).
 

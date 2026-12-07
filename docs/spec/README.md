@@ -33,7 +33,7 @@ The draft baseline retains TOTP and account creation in P2, Secrets Manager in P
 | 5 | 05-user-stories-acceptance.md | User stories with Given/When/Then |
 | 6 | 06-tool-contracts.md | Exact tool contracts (JSON Schemas), error codes, sign-in skill change |
 | 7 | 07-architecture.md | Components, data model, sequence diagrams (mermaid), state machines, invariants, edge cases |
-| 8 | 08-adrs.md | ADR-1..ADR-6 |
+| 8 | 08-adrs.md | Pointer to the [ADR index](../adr/README.md) and the meaning of short references such as ADR-3 |
 | 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
 | 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
 | 11 | 11-gap-analysis-and-research.md | Historical v1/v2 gap analysis (G-01..G-21) and source research |
@@ -118,4 +118,4 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 
 ## Companion integration planning update
 
-The proposed [authenticated companion design](../architecture/grok-companion-integration.md), [reference review](../analysis/grok-integration-reference-review.md) and [PR-14 plan](../plan/pr14-grok-companion-integration.md) add testable metadata-only integration obligations without changing native approval or secret ownership. GCI-01..14, US-25 and T-GCI-01..14 are proposed requirements/tests, not implementation evidence. Accepted ADR bodies and existing native schemas remain unchanged.
+The proposed [authenticated companion design](../architecture/grok-companion-integration.md), [reference review](../analysis/grok-integration-reference-review.md) and [PR-14 plan](../archive/plan/pr14-grok-companion-integration.md) add testable metadata-only integration obligations without changing native approval or secret ownership. GCI-01..14, US-25 and T-GCI-01..14 are proposed requirements/tests, not implementation evidence. Accepted ADR bodies and existing native schemas remain unchanged.

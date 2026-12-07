@@ -6,7 +6,7 @@
 
 ## Evidence and selected baseline
 
-The [six-project source review](../analysis/grok-integration-reference-review.md) supports thin plugin packaging, explicit cloud/local boundaries, owner-scoped metadata operations, durable delivery and cautious attention UX. Its observations concern pinned source, not a successful installation in our Grok Bot account. The [proposed decision](../adr/0028-authenticated-grok-companion-integration.md) records the alternatives; [the implementation plan](../plan/pr14-grok-companion-integration.md) stages qualification.
+The [six-project source review](../analysis/grok-integration-reference-review.md) supports thin plugin packaging, explicit cloud/local boundaries, owner-scoped metadata operations, durable delivery and cautious attention UX. Its observations concern pinned source, not a successful installation in our Grok Bot account. The [proposed decision](../adr/0028-authenticated-grok-companion-integration.md) records the alternatives; [the implementation plan](../archive/plan/pr14-grok-companion-integration.md) stages qualification.
 
 Nessie supplies a Cursor-compatible plugin manifest, HTTP MCP configuration and skill; its OAuth server is outside that repository. Codex Gateway supplies a local authenticated server, not a deployed cloud-to-local route or native browser capability. Telegram supplies actual Worker/DO delivery logic; its reply capabilities are not approval tokens. Discord's owner policy is useful but its retries do not prove exactly-once effects. The desktop projects operate the macOS Grok Bot UI in the opposite direction and use heuristic delivery observations. Their Accessibility/clipboard/cache access is not credential authority.
 

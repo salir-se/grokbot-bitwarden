@@ -4,17 +4,7 @@ Decision status: **DRAFT v4 — verification specification.** The repository con
 
 ## 9.1 Test layers
 
-| Layer | Tooling | Scope |
-|-------|---------|-------|
-| Unit | Bun for shared/host code; Chromium-native runtime proof for receiver | schema validation (all 6.x schemas), routing algorithm, state machines (exhaustive transition tables), host-binding/eTLD+1 logic, error mapping, TTL/zeroize |
-| Contract | JSON Schema + golden files | every tool input/output/error against `06-tool-contracts.md`; approval-note schema; additive-only change check on `FillCredential` |
-| Protocol | Fake UserClient + Agent Access SDK | handshake (PSK), request/response, replay, rekey, clock skew, malformed frames, unknown types |
-| Integration | Managed project receiver + pinned shared codec + local Wrangler/workerd relay + synthetic/example UserClient | Real relay/browser transport, authenticated private controller channel, capability readiness and request/status/opaque grant flow; no real vault |
-| Browser E2E | Restricted managed receiver + local "login-lab" (9.2) in the box browser | Extension fill/cleanup receipts, two-step original TTL, SPA, iframe, redirect, captcha stub, method picker and observation exclusion |
-| Security | canary + memory-scan + isolation tests | T-SEC-* below |
-| Chaos | Relay kill, peer drop, receiver/MV3 suspension/restart, controller restart, KMS/bootstrap error | Epoch fencing, durable intent, uncertain submit/cleanup, revocation and restore recovery |
-| Load | k6/custom | NFR-3, NFR-6, NFR-7 |
-| Manual UAT | real Bitwarden account + `aac listen` + `bw` | smoke before beta; uses sample data only (alpha warning [V]) |
+The test layers, their tooling and their scope are policy and live in one place: the [testing strategy's test pyramid](../architecture/testing-strategy.md#test-pyramid). This chapter maps acceptance criteria, security gates and the definition of done onto those layers. Manual UAT against a real account, with sample data only, is §9.7.
 
 ## 9.2 Fixtures
 - **Fake UserClient (FUC)**: implements UserClient side of protocol v0; scriptable: approve/deny/delay/not-found/ambiguous/locked/garbage; returns canary credentials.
@@ -204,7 +194,7 @@ These suites run locally against repo-local fixtures without weakening `SEC-1`, 
 
 ## Companion integration qualification — proposed
 
-The cases below are planned; no new runtime tests were executed by this specification change. The [PR-14 plan](../plan/pr14-grok-companion-integration.md) owns sequencing, prerequisites and qualification receipts. Use only owned disposable accounts/fixtures until separate real-account actions are explicitly authorized. Keep raw tokens, transcripts, screenshots and secret-bearing failure diagnostics out of evidence artifacts; report fixed outcomes and candidate identities.
+The cases below are planned; no new runtime tests were executed by this specification change. The [PR-14 plan](../archive/plan/pr14-grok-companion-integration.md) owns sequencing, prerequisites and qualification receipts. Use only owned disposable accounts/fixtures until separate real-account actions are explicitly authorized. Keep raw tokens, transcripts, screenshots and secret-bearing failure diagnostics out of evidence artifacts; report fixed outcomes and candidate identities.
 
 | Test | Required observable outcome | Trace |
 | --- | --- | --- |
@@ -256,16 +246,4 @@ Measure background liveness and false suspensions before selecting heartbeat cad
 
 ## Independent execution and performance evidence
 
-The owner-selected [test-pyramid execution decision](../adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md)
-requires independent unit, contract, protocol/FUC, integration/Vaultwarden, browser, security canary,
-chaos and load/soak CI jobs, plus separate tooling qualification. All implemented security, refusal,
-canary and recovery cases remain required. The load/soak inventory currently has no implemented suite;
-its visible job does not close load or production latency acceptance.
-
-Acceptance requires every discovered suite to execute exactly once, complete revision-bound lane
-reports, all implemented lanes passing, and the unchanged configured line/function coverage floors
-(at least 85%). Native JUnit metadata supplies an inventory of **every test above 100 ms**. Reports
-retain file/name/status/duration and fixed setup/cleanup phases; coverage artifacts add source hashes
-and numeric function ranges. Raw failure bodies, source text, function names and credential values are excluded. Compare serial same-scope before/after runs and disclose host contention. Named
-browser/DOM matrix cases and clock-controlled controller tests must also pass randomized execution;
-broker cases keep authorities and profiles fresh; DOM/native matrices preserve fresh tabs/contexts and grants inside an owned fixture, and destructive restore uses a separate authority/profile.
+The execution lanes, timing reports and suite hygiene rules are policy in the [testing strategy](../architecture/testing-strategy.md#execution-lanes-and-timing-evidence), following the owner-selected [test-pyramid execution decision](../adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md). For acceptance: every discovered suite executes exactly once, lane reports are complete and bound to the revision, all implemented lanes pass, and the configured line and function coverage floors (at least 85%) hold. All implemented security, refusal, canary and recovery cases remain required. The load/soak lane has no implemented suite yet, so it does not close load or production latency acceptance.

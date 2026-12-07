@@ -133,7 +133,7 @@ Selection has an unchanged provisional 1.5-second search budget. A completed cla
 
 Our explicitly versioned `gbb-managed-discovery-v1` payloads run inside unchanged authenticated Noise/v0 envelopes. They are sent only after trusted owner management selects that profile for the actual paired peer. Stock or unconfigured profiles return `FEATURE_UNAVAILABLE` without extension traffic. The selected release nests the pinned upstream `query:{id}` request and verifies exact origin, item digest and one-shot fixture decision correlation; no domain-query fallback substitutes another login.
 
-The local peer labels decisions `explicit-owner-fixture`. This is scripted protocol evidence, never verified physical-human approval. Production and `fresh_approval_verified` remain false. Unit/contract tests cover projection, durable quotas, signed challenge replay, opt-out and receiver lifecycle; the compiled native journey and its current status are recorded in the [PR10 handoff](../../docs/plan/pr10-discovery-module-handoff.md). The component-only MV3 fixture is not complete native end-to-end evidence.
+The local peer labels decisions `explicit-owner-fixture`. This is scripted protocol evidence, never verified physical-human approval. Production and `fresh_approval_verified` remain false. Unit/contract tests cover projection, durable quotas, signed challenge replay, opt-out and receiver lifecycle; the compiled native journey and its current status are recorded in the [PR10 handoff](../../docs/archive/plan/pr10-discovery-module-handoff.md). The component-only MV3 fixture is not complete native end-to-end evidence.
 
 ## Test execution and timings
 
