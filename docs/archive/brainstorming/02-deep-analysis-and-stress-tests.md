@@ -1,5 +1,7 @@
 # Deep Analysis: Personas, Pre-Mortem, Threat Stress-Testing & UX Friction
 
+> **Historical — not maintained.** Moved from `docs/brainstorming/02-deep-analysis-and-stress-tests.md` to the [archive](../README.md) on 2026-12-07. It records the state when it was written and is not updated; use the [documentation hub](../../README.md) for current documents.
+
 > **Frameworks Applied:** 5W1H, JTBD, HMW, Murder Board / Pre-Mortem (Inversion), Six Thinking Hats, Force Field Analysis, SCAMPER  
 > **Inputs:** `bitwarden-grokbot/` spec pack v2 (`02`–`11`)
 

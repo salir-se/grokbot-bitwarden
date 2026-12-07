@@ -1,5 +1,7 @@
 # MVP Scope Slicing, Phased Execution Roadmap & Owner Decision Register
 
+> **Historical — not maintained.** Moved from `docs/brainstorming/03-mvp-slicing-roadmap-and-decisions.md` to the [archive](../README.md) on 2026-12-07. It records the state when it was written and is not updated; use the [documentation hub](../../README.md) for current documents.
+
 > **Frameworks Applied:** Two-Way/One-Way Door, Now/Next/Later, Phased Decomposition (Layer 4.5), Tier-Based Testing (Layer 5), Decision Gates & Rollback Strategy (Layer 7)  
 > **Date:** 2026-12-02
 

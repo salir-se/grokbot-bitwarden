@@ -82,7 +82,7 @@ If building a public Grok Bot integration (Track 2 plugin / MCP connector), the 
 
 ## 4. Direct Impact on Our `grokbot-bitwarden` Project
 
-Cross-referencing this PDF against our specification (`docs/spec/`), ADRs (`docs/adr/`), and brainstorming analysis (`docs/brainstorming/`) yields **6 concrete updates and strategic conclusions**:
+Cross-referencing this PDF against our specification (`docs/spec/`), ADRs (`docs/adr/`), and brainstorming analysis (`docs/archive/brainstorming/`) yields **6 concrete updates and strategic conclusions**:
 
 1. **Validates & Elevates `ADR-008` (Browser CDP Isolation) to Non-Negotiable:**
    - The PDF confirms that **all personal Bots of one user share a single Firecracker microVM** (including `/workspace`, browser sessions, and `stdio` MCPs).

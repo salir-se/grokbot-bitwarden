@@ -9,7 +9,7 @@
 - `docs/adr/README.md`, `0002`, `0007`, `0009`, `0010`, `0012`, `0013`, `0014`
 - `docs/architecture/database-migrations.md`, `docs/architecture-hosting-map.md`
 - `docs/analysis/grokbot-platform-integration-analysis.md`
-- `docs/brainstorming/03-mvp-slicing-roadmap-and-decisions.md`
+- `docs/archive/brainstorming/03-mvp-slicing-roadmap-and-decisions.md`
 
 > [!NOTE]
 > **Cloudflare-First Adoption (`ADR-013`):** Where detailed gap sections below reference historical v2 Rust/PostgreSQL/Redis/Prometheus examples, the **adopted implementation baseline** uses:

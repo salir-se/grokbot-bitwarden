@@ -1,8 +1,8 @@
 # Well-Architected Framework Review — `grokbot-bitwarden`
 
 Date: 2026-12-02 (updated for **`ADR-010` Bun/TypeScript Monorepo** and **`ADR-013` Cloudflare-First Production Infrastructure**).
-Framework: Cloud-agnostic Well-Architected Framework (`well-architected` skill, mapped to **Cloudflare-First** primitives per [`ADR-013`](../adr/0013-cloudflare-first-production-infrastructure.md)).
-Scope: Full architectural review of `docs/spec/` (v3), `docs/adr/` (`ADR-001`..`ADR-014`), `docs/architecture-hosting-map.md`, `docs/brainstorming/`, and `docs/analysis/grokbot-platform-integration-analysis.md`.
+Framework: Cloud-agnostic Well-Architected Framework (`well-architected` skill, mapped to **Cloudflare-First** primitives per [`ADR-013`](../../adr/0013-cloudflare-first-production-infrastructure.md)).
+Scope: Full architectural review of `docs/spec/` (v3), `docs/adr/` (`ADR-001`..`ADR-014`), `docs/architecture-hosting-map.md`, `docs/archive/brainstorming/`, and `docs/analysis/grokbot-platform-integration-analysis.md`.
 
 ---
 

@@ -23,6 +23,6 @@ We take security vulnerabilities in `grokbot-bitwarden` seriously — especially
 
 - Security requirements & invariants: [`docs/spec/04-requirements.md`](docs/spec/04-requirements.md) (`SEC-1..SEC-20`)
 - Engineering security principles (OWASP ASVS 5.0 / CASA Tier 2): [`docs/architecture/security-principles.md`](docs/architecture/security-principles.md)
-- Latest boundary-driven security audit: [`docs/security-audit/design-and-foundation-verification.md`](docs/security-audit/design-and-foundation-verification.md)
+- Latest boundary-driven security audit: [`docs/reviews/security-audit/design-and-foundation-verification.md`](docs/reviews/security-audit/design-and-foundation-verification.md)
 - Application and repository dependencies remain permissive-only, enforced by `bun run check:licenses` in the full local/CI gate. The owner-requested, separately installed TruffleHog executable has a narrow AGPL-3.0 development-tool exception; it must never be imported, bundled or redistributed with application binaries or the extension. Gitleaks is MIT-licensed. [Why the exception is limited](docs/adr/0019-offline-secret-scanners-in-git-hooks.md).
 - Normal Git hooks run both pinned scanners locally against added/modified staged file blobs before commits and outgoing blobs/messages/history before pushes. They retain unverified findings, disable credential verification/update checks, and print only fixed status/counts. [Investigation and recovery procedure](docs/architecture/environment-and-secrets.md#offline-secret-scanning-in-git-hooks).

@@ -6,7 +6,7 @@
 **Scope Reviewed:**
 - Product & Requirements: `docs/spec/03-prd.md`, `docs/spec/04-requirements.md`, `docs/spec/07-architecture.md`, `docs/spec/11-gap-analysis-and-research.md`
 - Architecture Decisions: `docs/adr/README.md`, `docs/adr/0003-kms-envelope-encryption-pairing-session-keys.md`, `docs/adr/0007-self-hosted-hardened-ap-relay-with-presence.md`
-- Platform & Roadmap: `docs/analysis/grokbot-platform-integration-analysis.md`, `docs/brainstorming/03-mvp-slicing-roadmap-and-decisions.md`
+- Platform & Roadmap: `docs/analysis/grokbot-platform-integration-analysis.md`, `docs/archive/brainstorming/03-mvp-slicing-roadmap-and-decisions.md`
 - Framework Reference: `.agents/skills/well-architected/SKILL.md`, `references/cost-optimization.md`, `references/sustainability.md`
 
 ---
@@ -45,7 +45,7 @@ However, the specification pack currently lacks **FinOps governance, unit-econom
 
 ## 2. Illustrative Unit Economics & Infrastructure Cost Model (Cloudflare-First vs. Legacy AWS Baseline)
 
-Per [`ADR-013`](../adr/0013-cloudflare-first-production-infrastructure.md), the **adopted production baseline** replaces always-on `ap-relay` compute, Valkey/Redis HA, cross-AZ NAT egress, and managed PostgreSQL with **Cloudflare Workers + Durable Objects (WebSocket Hibernation API) + D1 (SQLite) + KV**, while keeping only the pooled `Fill Executor` host-side (`ADR-008`).
+Per [`ADR-013`](../../adr/0013-cloudflare-first-production-infrastructure.md), the **adopted production baseline** replaces always-on `ap-relay` compute, Valkey/Redis HA, cross-AZ NAT egress, and managed PostgreSQL with **Cloudflare Workers + Durable Objects (WebSocket Hibernation API) + D1 (SQLite) + KV**, while keeping only the pooled `Fill Executor` host-side (`ADR-008`).
 
 ### Adopted Cloudflare-First Cost Model (`ADR-013`) vs. Legacy AWS Baseline
 
@@ -80,7 +80,7 @@ Per [`ADR-013`](../adr/0013-cloudflare-first-production-infrastructure.md), the 
 #### WA-COST-01: Absence of Unit Economics, FinOps Ownership, and Cost Attribution Tagging
 - **Risk Rating:** High
 - **Effort:** Low (hours/days)
-- **Affected Docs:** `docs/spec/03-prd.md` (§3.6 Success metrics), `docs/spec/04-requirements.md` (`NFR-9`), `docs/brainstorming/03-mvp-slicing-roadmap-and-decisions.md` (Gate 2)
+- **Affected Docs:** `docs/spec/03-prd.md` (§3.6 Success metrics), `docs/spec/04-requirements.md` (`NFR-9`), `docs/archive/brainstorming/03-mvp-slicing-roadmap-and-decisions.md` (Gate 2)
 - **Gap Description:**  
   `03-prd.md` §3.6 defines security, UX, latency, and support KPIs, and Gate 2 defines Beta go/no-go thresholds, but **no cost or unit-economics metrics exist anywhere in the specification**. There is no defined FinOps owner, no cost-per-active-connection or cost-per-fill target, and no mandatory resource tagging schema to attribute spend across `ap-relay`, `Fill Executor`, `BitwardenProvider`, regional KMS keys, DB storage, and egress. Without attribution, SpaceXSI cannot measure whether the free Bitwarden integration remains economically viable as adoption scales.
 - **Concrete Remediation:**
@@ -120,7 +120,7 @@ Per [`ADR-013`](../adr/0013-cloudflare-first-production-infrastructure.md), the 
 #### WA-COST-03: Persistent WebSocket Fleet Right-Sizing, Undecided Executor Topology, and Idle Over-Provisioning
 - **Risk Rating:** High
 - **Effort:** Medium (days/weeks)
-- **Affected Docs:** `docs/spec/04-requirements.md` (`NFR-7`), `docs/adr/0007-self-hosted-hardened-ap-relay-with-presence.md`, `docs/brainstorming/03-mvp-slicing-roadmap-and-decisions.md` (`R-04/B`, `D-Q3`)
+- **Affected Docs:** `docs/spec/04-requirements.md` (`NFR-7`), `docs/adr/0007-self-hosted-hardened-ap-relay-with-presence.md`, `docs/archive/brainstorming/03-mvp-slicing-roadmap-and-decisions.md` (`R-04/B`, `D-Q3`)
 - **Gap Description:**  
   1. **Topology Cost Explosion Risk (`D-Q3`):** `03-mvp-slicing-roadmap-and-decisions.md` (`D-Q3`) leaves the Fill Executor deployment model unresolved between a *"per-box host-side sidecar"* and a *"tightly isolated single-region service."* Spawning a dedicated always-on Rust Fill Executor process + persistent WebSocket per user Firecracker microVM (even when the user's bots are idle 23 hours/day) multiplies memory overhead and prevents statistical multiplexing across users.
   2. **Beta vs. GA Capacity Mismatch (`NFR-7` vs. `R-04/B`):** `NFR-7` and `ADR-007` target 10k connections/region, while Beta is capped at 500–1,000 connections. No auto-scaling policies (min/max replicas, target connection/CPU thresholds) are defined, creating a risk of provisioning 10k-scale infrastructure for a 500-user Beta.
@@ -234,7 +234,7 @@ Per [`ADR-013`](../adr/0013-cloudflare-first-production-infrastructure.md), the 
 #### WA-SUS-02: Unspecified ARM64 Compute Target & Missing Utilization Density Targets for Rust Services
 - **Risk Rating:** Medium
 - **Effort:** Low (hours/days)
-- **Affected Docs:** `docs/adr/0007-self-hosted-hardened-ap-relay-with-presence.md`, `docs/spec/04-requirements.md` (`NFR-7`, `NFR-10`), `docs/brainstorming/03-mvp-slicing-roadmap-and-decisions.md` (`D-Q3`)
+- **Affected Docs:** `docs/adr/0007-self-hosted-hardened-ap-relay-with-presence.md`, `docs/spec/04-requirements.md` (`NFR-7`, `NFR-10`), `docs/archive/brainstorming/03-mvp-slicing-roadmap-and-decisions.md` (`D-Q3`)
 - **Gap Description:**  
   Although both `ap-relay` and `Fill Executor` are written in Rust (which compiles cleanly to `aarch64`), neither `ADR-007` nor `07-architecture.md` specifies **ARM64 energy-efficient compute** (AWS Graviton, Azure Ampere, GCP Tau/C3A). Defaulting to x86_64 instances wastes ~40–60% more energy per unit of network/crypto work and costs ~20% more. Furthermore, no **host utilization density target** is defined; running over-provisioned nodes at 15–20% CPU utilization incurs disproportionate baseline server power consumption compared to consolidated right-sized nodes running at 55–70% utilization.
 - **Concrete Remediation:**
@@ -292,7 +292,7 @@ Per [`ADR-013`](../adr/0013-cloudflare-first-production-infrastructure.md), the 
 #### WA-SUS-05: Missing Sustainability KPIs and Pre-Production / Soak-Test Environment Efficiency Controls
 - **Risk Rating:** Low
 - **Effort:** Low (hours/days)
-- **Affected Docs:** `docs/spec/03-prd.md` (§3.6), `docs/brainstorming/03-mvp-slicing-roadmap-and-decisions.md` (Phase 1 / Gate 1)
+- **Affected Docs:** `docs/spec/03-prd.md` (§3.6), `docs/archive/brainstorming/03-mvp-slicing-roadmap-and-decisions.md` (Phase 1 / Gate 1)
 - **Gap Description:**  
   1. No sustainability proxy KPIs are tracked alongside operational metrics, making it impossible to verify whether scaling from 1k to 10k connections reduces **impact intensity per fill** rather than scaling emissions linearly.
   2. Gate 1 requires continuous `login-lab` + Fake UserClient CI runs and a **24-hour rekey soak test**, yet no policy mandates ephemeral test teardown, Spot/Preemptible runners, or hibernation of pre-production `ap-relay` / `Fill Executor` environments outside working hours.
@@ -326,7 +326,7 @@ Per the Well-Architected priority hierarchy (**Safety → Security → Reliabili
 
 ## 6. Prioritized Remediation Roadmap
 
-Aligned with the execution gates in `docs/brainstorming/03-mvp-slicing-roadmap-and-decisions.md`:
+Aligned with the execution gates in `docs/archive/brainstorming/03-mvp-slicing-roadmap-and-decisions.md`:
 
 ### Gate 0 / Pre-Phase 1 (Immediate Design Locks — 1–2 Days)
 1. **`WA-COST-03` (`D-Q3`):** Lock Fill Executor topology to a **pooled, isolated multi-tenant service** (not always-on per-box sidecars) and confirm Beta sizing (500–1k conn, 2× small ARM64 HA).

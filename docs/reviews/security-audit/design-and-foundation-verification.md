@@ -1,6 +1,6 @@
 # Security Audit & Design Verification Report
 
-**Methodology:** [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill) (MIT, installed in [`.agents/skills/security-audit/`](../../.agents/skills/security-audit/SKILL.md)) — **Guidance / Focused Design & Foundation Verification Mode**.
+**Methodology:** [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill) (MIT, installed in [`.agents/skills/security-audit/`](../../../.agents/skills/security-audit/SKILL.md)) — **Guidance / Focused Design & Foundation Verification Mode**.
 **Date:** 2026-12-02
 **Reviewed Commit:** `f4f534e` (`main`)
 **Selected Domain Companions:**
@@ -29,7 +29,7 @@
 ### FIND-01 — `SecretBytes` leaks raw secret bytes through `Bun.inspect` / `console.log`
 - **Status:** `confirmed` | **Severity:** **Medium**
 - **Domain:** `DATA-ISOLATION-AND-LIFECYCLE.md` (*Analytics, logs, traces, and diagnostics as alternate readers*)
-- **Source:** [`packages/common/src/secret.ts:6-53`](../../packages/common/src/secret.ts#L6-L53)
+- **Source:** [`packages/common/src/secret.ts:6-53`](../../../packages/common/src/secret.ts#L6-L53)
 - **Trust Boundary & Impact:**
   - *Intended control:* `SEC-1` / `INV-3` / `ADR-010` — `SecretBytes` must never serialize secret material into logs, error formatters, or diagnostics.
   - *Boundary failure:* `SecretBytes` overrides `toString()` and `toJSON()`, but omits `[Symbol.for("nodejs.util.inspect.custom")]()` (and `Bun.inspect.custom`). Any structured logger, error handler, or `console.log(secret)` in Bun/Node inspects the private `buffer: Uint8Array` field directly and prints the raw ASCII bytes of the password/key.
@@ -40,14 +40,14 @@
   *Observed output:* `buffer: Uint8Array(22) [ 67, 78, 82, 89, 45, 105, ... ]` (plaintext canary bytes exposed).
 - **Smallest Effective Fix:**
   - Implement `[Symbol.for("nodejs.util.inspect.custom")](): string { return "[REDACTED]"; }` on `SecretBytes` and store the backing `Uint8Array` in a true ES private field (`#buffer`, `#wiped`) so object property enumeration / `Object.keys` / `Bun.inspect` cannot access it.
-  - Add a regression test in [`packages/common/test/common.test.ts`](../../packages/common/test/common.test.ts) asserting `!Bun.inspect(secret).includes("67, 78")` and `Bun.inspect(secret) === "[REDACTED]"`.
+  - Add a regression test in [`packages/common/test/common.test.ts`](../../../packages/common/test/common.test.ts) asserting `!Bun.inspect(secret).includes("67, 78")` and `Bun.inspect(secret) === "[REDACTED]"`.
 
 ---
 
 ### FIND-02 — `SEC-5` leaked-token redactor misses valid `BW_SESSION` keys starting with `+`/`/` and lowercase rendezvous codes
 - **Status:** `confirmed` | **Severity:** **Medium**
 - **Domain:** `DATA-ISOLATION-AND-LIFECYCLE.md` & `AI-AND-LLM.md` (*Sensitive context extraction*)
-- **Source:** [`packages/common/src/redaction.ts:5-7`](../../packages/common/src/redaction.ts#L5-L7)
+- **Source:** [`packages/common/src/redaction.ts:5-7`](../../../packages/common/src/redaction.ts#L5-L7)
 - **Trust Boundary & Impact:**
   - *Intended control:* `SEC-5` (`G-07`, `T-SEC-03`) — detect and redact accidentally pasted `BW_SESSION` (88-char Base64) and `RendezvousCode` (`XXX-XXX-XXX`) before they enter transcripts, logs, or model context.
   - *Boundary failure 1:* `BW_SESSION_RE = /\b[A-Za-z0-9+/]{86}==/g` requires a word boundary `\b` before the first Base64 character. Because `+` and `/` are non-word characters (`\W`), any real 64-byte `BW_SESSION` key whose first Base64 character is `+` or `/` (probability `2/64 = 3.125%`) preceded by `=` or whitespace (`\W`) fails `\b` and passes unredacted.
@@ -60,14 +60,14 @@
 - **Smallest Effective Fix:**
   - Replace `\b` on `BW_SESSION_RE` with explicit Base64 boundary lookaround: `/(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{86}==(?![A-Za-z0-9+/=])/g`.
   - Make `RENDEZVOUS_CODE_RE` case-insensitive (`/\b[A-Za-z0-9]{3}-[A-Za-z0-9]{3}-[A-Za-z0-9]{3}\b/g`).
-  - Add regression tests in [`packages/common/test/common.test.ts`](../../packages/common/test/common.test.ts) covering `+`/`/`-prefixed `BW_SESSION` and lowercase rendezvous codes.
+  - Add regression tests in [`packages/common/test/common.test.ts`](../../../packages/common/test/common.test.ts) covering `+`/`/`-prefixed `BW_SESSION` and lowercase rendezvous codes.
 
 ---
 
 ### FIND-03 — `scripts/check-sops-secrets.ts` permits partial plaintext secrets inside `*.enc.json`, subdir basename bypasses, and hidden dotfiles
 - **Status:** `confirmed` | **Severity:** **Medium**
 - **Domain:** `SUPPLY-CHAIN-AND-RELEASE.md` (*Build-context inclusion*) & `CLOUD-AND-DEPLOYMENT.md` (*Secret exposure across workload boundaries*)
-- **Source:** [`scripts/check-sops-secrets.ts:7,17-40`](../../scripts/check-sops-secrets.ts#L7-L40)
+- **Source:** [`scripts/check-sops-secrets.ts:7,17-40`](../../../scripts/check-sops-secrets.ts#L7-L40)
 - **Trust Boundary & Impact:**
   - *Intended control:* Pre-commit (`lefthook`) and CI (`ci.yml`) gate preventing plaintext operator secrets from ever being committed under `secrets/`.
   - *Boundary failure 1 (Partial encryption):* Line 36 checks `content.includes("ENC[AES256_GCM,")` anywhere in the file rather than validating every leaf value outside the `sops` metadata key. A developer who edits `secrets/prod.enc.json` manually and adds `"CLOUDFLARE_API_TOKEN": "plaintext-token"` alongside one encrypted key passes `secrets:check` and commits a live credential.
@@ -83,7 +83,7 @@
 ### FIND-04 — Mutable major tags in GitHub Actions (including write-privileged `release.yml`) and mutable Vaultwarden Docker tag
 - **Status:** `confirmed` | **Severity:** **Low**
 - **Domain:** `SUPPLY-CHAIN-AND-RELEASE.md` (*Mutable and unbound build inputs*, *Automation identity overreach*)
-- **Source:** [`.github/workflows/ci.yml:24-25,50-51,63-68`](../../.github/workflows/ci.yml#L24-L68), [`.github/workflows/e2e.yml:33-40`](../../.github/workflows/e2e.yml#L33-L40), [`.github/workflows/release.yml:7-20`](../../.github/workflows/release.yml#L7-L20), [`infra/compose.local.yaml:9`](../../infra/compose.local.yaml#L9)
+- **Source:** [`.github/workflows/ci.yml:24-25,50-51,63-68`](../../../.github/workflows/ci.yml#L24-L68), [`.github/workflows/e2e.yml:33-40`](../../../.github/workflows/e2e.yml#L33-L40), [`.github/workflows/release.yml:7-20`](../../../.github/workflows/release.yml#L7-L20), [`infra/compose.local.yaml:9`](../../../infra/compose.local.yaml#L9)
 - **Trust Boundary & Impact:**
   - *Intended control:* Immutable supply-chain provenance (`ADR-012`, `SEC-15`).
   - *Boundary failure:* Workflows pin third-party actions (`dorny/paths-filter@v4`, `jdx/mise-action@v4`, `googleapis/release-please-action@v5`, `actions/checkout@v7`, `actions/cache@v6`) by mutable major version tags rather than full 40-char commit SHAs. In `release.yml` (which holds `contents: write` and `pull-requests: write` on `main`), an upstream tag compromise directly gains repository write and release authority. Similarly, `infra/compose.local.yaml` pulls mutable `vaultwarden/server:alpine` in `e2e.yml`.
@@ -98,25 +98,25 @@ Per `cloudflare/security-audit-skill` rules, the following boundaries are archit
 
 ### NV-01 — Protocol v0 fresh-human approval attestation (`SEC-2` / `RES-01`)
 - **Domain:** `PROTOCOLS-RPC-AND-MESSAGING.md` (*Envelope and payload identity mismatch*) & `AI-AND-LLM.md` (*Action-confirmation and approval binding*)
-- **Governing Docs:** [`docs/spec/04-requirements.md`](../spec/04-requirements.md) (`SEC-2`), [`docs/spec/12-requirements-resolution.md`](../spec/12-requirements-resolution.md) (`RES-01`)
+- **Governing Docs:** [`docs/spec/04-requirements.md`](../../spec/04-requirements.md) (`SEC-2`), [`docs/spec/12-requirements-resolution.md`](../../spec/12-requirements-resolution.md) (`RES-01`)
 - **Missing Fact / Blocker:** Stock `bitwarden/agent-access` (`aac listen` v0.11.0) includes an in-memory `ApprovalCache` (`AutoApprove { minutes }`) and Protocol v0 wire frames do not carry cryptographic proof of a fresh human prompt.
 - **Validation Plan:** Keep production real-vault activation blocked (`APPROVAL_POLICY_UNVERIFIED`) until a pinned, reviewed UserClient profile disables timed/standing auto-approval and negative tests verify cached auto-approval is rejected.
 
 ### NV-02 — Cloudflare Durable Object `PeerStatus` endpoint authentication & tenant scoping (`ADR-007` / `ADR-013`)
 - **Domain:** `CLOUD-AND-DEPLOYMENT.md` (*Trusted-proxy and mesh identity bypass*) & `PROTOCOLS-RPC-AND-MESSAGING.md` (*Peer identity to application-principal confusion*)
-- **Governing Docs:** [`docs/adr/0007-self-hosted-hardened-ap-relay-with-presence.md`](../adr/0007-self-hosted-hardened-ap-relay-with-presence.md), [`docs/adr/0013-cloudflare-first-production-infrastructure.md`](../adr/0013-cloudflare-first-production-infrastructure.md)
+- **Governing Docs:** [`docs/adr/0007-self-hosted-hardened-ap-relay-with-presence.md`](../../adr/0007-self-hosted-hardened-ap-relay-with-presence.md), [`docs/adr/0013-cloudflare-first-production-infrastructure.md`](../../adr/0013-cloudflare-first-production-infrastructure.md)
 - **Missing Fact / Blocker:** `packages/ap-relay` is not implemented yet. If the managed `PeerStatus` query route accepts unauthenticated requests or a shared static bearer token without verifying that the requesting Fill Executor's Ed25519 identity is paired with the queried `UserClient` fingerprint, any compromised executor or external caller could probe arbitrary users' online presence (cross-tenant oracle).
 - **Validation Plan:** When implementing `packages/ap-relay`, require per-executor Ed25519 request signing (or Cloudflare Access mTLS service token + paired-fingerprint binding in Durable Object state) and add a dummy-tenant negative test proving Executor A cannot query UserClient B's presence.
 
 ### NV-03 — Indirect prompt injection via shared-organization vault item `name` in `SearchBitwardenItems` (`ADR-014` / `US-16`)
 - **Domain:** `AI-AND-LLM.md` (*Indirect injection through retrieved or ingested content* & *Action-confirmation and approval binding*)
-- **Governing Docs:** [`docs/adr/0014-metadata-discovery-vs-permission-gated-secret-release.md`](../adr/0014-metadata-discovery-vs-permission-gated-secret-release.md), [`docs/spec/06-tool-contracts.md`](../spec/06-tool-contracts.md) (`§6.3a`)
+- **Governing Docs:** [`docs/adr/0014-metadata-discovery-vs-permission-gated-secret-release.md`](../../adr/0014-metadata-discovery-vs-permission-gated-secret-release.md), [`docs/spec/06-tool-contracts.md`](../../spec/06-tool-contracts.md) (`§6.3a`)
 - **Missing Fact / Blocker:** `SearchBitwardenItems` returns login item `name` strings into LLM context. In a shared Bitwarden organization collection, a lower-trust org member who can edit an item's display name could embed prompt-injection text. Existing deterministic controls (`SEC-2` human approval, `SEC-6`/`SEC-7` exact origin + eTLD+1 match, `SEC-13` active-tab host binding, `AC-16.5`) prevent silent credential release to an attacker origin, but runtime sanitization of `name` is not yet implemented.
 - **Validation Plan:** When implementing `SearchBitwardenItems`, strip ASCII/Unicode control characters and newlines from `name`, enforce `<= 120` chars, and verify via `AC-16.5` that an attacker-influenced `item_ref` cannot bypass `SEC-6`/`SEC-7` origin validation or `SEC-2` approval.
 
 ### NV-04 — Cloudflare D1 Time Travel restore vs. KMS key-destruction propagation (`SEC-10`)
 - **Domain:** `DATA-ISOLATION-AND-LIFECYCLE.md` (*Restore reintroduces invalid state*)
-- **Governing Docs:** [`docs/architecture/database-migrations.md`](../architecture/database-migrations.md), [`docs/adr/0003-kms-envelope-encryption-pairing-session-keys.md`](../adr/0003-kms-envelope-encryption-pairing-session-keys.md)
+- **Governing Docs:** [`docs/architecture/database-migrations.md`](../../architecture/database-migrations.md), [`docs/adr/0003-kms-envelope-encryption-pairing-session-keys.md`](../../adr/0003-kms-envelope-encryption-pairing-session-keys.md)
 - **Missing Fact / Blocker:** `database-migrations.md` mandates `revoked_connection_ids` + KMS key destruction so D1 Time Travel cannot resurrect a revoked connection, but hosted D1 restore + KMS propagation latency (`<= 5 s`) cannot be observed until staging infrastructure is deployed.
 - **Validation Plan:** Run a staging restore drill verifying that a revoked `bwc_` connection restored via D1 Time Travel fails closed on both `revoked_connection_ids` lookup and KMS decrypt.
 
