@@ -138,12 +138,34 @@ jobs:
             "$RUNNER_TEMP/release-final" "$RUNNER_TEMP/retention-bundle"
           # Independent re-check of the checksums the merge wrote.
           (cd "$RUNNER_TEMP/release-final" && sha256sum --check --quiet CHECKSUMS.sha256)
+      - name: Package the published files, title and notes
+        env:
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+        run: |
+          # One download per audience; the merged bundle stays the retained evidence.
+          # Without a release tag the packaging still runs, under package.json's version.
+          version="${TAG_NAME#v}"
+          if [[ -z "$version" ]]; then version="$(jq -r .version package.json)"; fi
+          publish="$RUNNER_TEMP/release-publish"
+          bun scripts/ci/package-release-assets.ts "$RUNNER_TEMP/release-final" "$publish" "$version"
+          (cd "$publish" && sha256sum --check --quiet SHA256SUMS)
+          bun scripts/ci/release-notes.ts "$version" CHANGELOG.md "$GITHUB_REPOSITORY" \
+            > "$RUNNER_TEMP/release-notes.md"
+          bun scripts/ci/release-notes.ts --title "$version" > "$RUNNER_TEMP/release-title.txt"
+          cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload assembled release bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assembly-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-final/**
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload the published release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-publish-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-publish/**
           if-no-files-found: error
           retention-days: 90
       - name: Upload ADR-0022 corresponding-source & relink retention bundle
@@ -160,17 +182,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
         run: |
-          # The bundle is flat: each file name is its asset name (gbb-controller-linux-x64, ...),
-          # and CHECKSUMS.sha256 verifies a folder of downloaded assets as it is.
-          merged="$RUNNER_TEMP/release-final"
+          # Seven files, one per audience (scripts/ci/package-release-assets.ts); SHA256SUMS
+          # verifies a folder of downloaded files as it is.
+          publish="$RUNNER_TEMP/release-publish"
+          title="$(cat "$RUNNER_TEMP/release-title.txt")"
           # A tag with a SemVer prerelease part (v0.1.0-rc.1) stays a draft marked prerelease.
           prerelease=()
           if [[ "$TAG_NAME" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$TAG_NAME" \
             --draft "${prerelease[@]}" \
-            --title "grokbot-bitwarden $TAG_NAME (ADR-0022 Qualification Assembly)" \
-            --notes "Assembled multi-arch Linux x64/arm64 binaries, MV3 receiver ZIP, Grok Companion plugin ZIP, SPDX/CycloneDX SBOMs, notices, checksums, SLSA provenance, and ADR-0022 corresponding-source/relink retention records. Track 1 CREDENTIAL_PROVIDER_BITWARDEN_ENABLED remains default-off pending Gates A-C." \
-            "$merged"/*
+            --title "$title" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            "$publish"/*
       - name: Summarize the assembly
         if: always()
         env:

@@ -218,7 +218,7 @@ test("every merged file is a release asset whose name is unique and verifiable a
   });
 });
 
-test("the draft release uploads the flat bundle as it is, without renaming labels", async () => {
+test("the draft release uploads the packaged folder as it is, without renaming labels", async () => {
   // Given: the release assembly workflow
   const workflow = await readFile(join(root, ".github/workflows/release-assembly.yml"), "utf8");
 
@@ -226,10 +226,10 @@ test("the draft release uploads the flat bundle as it is, without renaming label
   const step = workflow.slice(workflow.indexOf("gh release create"));
   const command = step.slice(0, step.indexOf("\n      - name:"));
 
-  // Then: it uploads every file of the flat bundle, so asset names are the file names
-  expect(command).toContain('"$merged"/*');
+  // Then: it uploads every packaged file, so asset names are the file names
+  expect(command).toContain('"$publish"/*');
   // And: no `path#label` form can hide two assets with the same file name
-  expect(command).not.toMatch(/"\$merged\/[^"]*#/);
+  expect(command).not.toMatch(/"\$publish\/[^"]*#/);
 });
 
 test("the release bundle merge refuses an architecture that broke a release guarantee", async () => {

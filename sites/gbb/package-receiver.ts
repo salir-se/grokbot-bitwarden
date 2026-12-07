@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { buildHostedReceiver } from "../../packages/browser-receiver/build-hosted.ts";
 import receiverManifest from "../../packages/browser-receiver/package.json";
 import { hashBytes, metadataBytes } from "../../packages/common/src/browser.ts";
-import { createDeterministicZip, type ZipEntryInput } from "../../scripts/assemble-release.ts";
+import { createDeterministicZip, type ZipEntryInput } from "../../scripts/deterministic-zip.ts";
 import { receiverDownloadPaths } from "./src/content.ts";
 
 /** Staging distribution only: package the actual trusted runtime, never the older npm scaffold. */

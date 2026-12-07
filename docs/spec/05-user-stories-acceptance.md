@@ -225,6 +225,14 @@ As a maintainer, I want a reviewed draft candidate proposal before any public bi
 
 [The candidate runbook](../architecture/release-candidates.md) records the current restriction, exact tool qualification and remaining publication gates.
 
+## Release page — clear downloads
+
+As someone downloading a release, I want to see what changed and which file to take without reading build records.
+
+- Given a tagged candidate, When release assembly drafts the release, Then its title is `Grok Bot Bitwarden v<version>`, its notes start with a release-candidate warning, then this version's changelog, a downloads table naming every published file, and the `sha256sum --check --ignore-missing SHA256SUMS` command.
+- Given the merged build outputs, When they are packaged, Then the release holds seven files: a ZIP per Linux architecture (both executables at mode 0755, `LICENSE`, `THIRD_PARTY_NOTICES.txt` in one versioned folder), the browser extension ZIP, the companion plugin ZIP, one compliance ZIP holding every other build record, provenance whose subjects are those five ZIPs, and `SHA256SUMS`. Packaging the same outputs twice gives byte-identical files.
+- Given a malformed version, a missing executable, an existing output folder or a version with no changelog section, When packaging or notes generation runs, Then it stops before a draft is created.
+
 ## Release acceptance — complete standalone artifact inventory
 
 These are publication-readiness requirements; no binary publication job is implemented by this documentation change.
