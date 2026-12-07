@@ -32,8 +32,6 @@
     "smoke:site": "bun test scripts/test/install-site.test.ts",
     "mcp:doctor": "bun run packages/mcp-plugin/src/doctor.ts",
     "check:plugin": "bun run scripts/check-plugin-bundle.ts",
-    "build:npm-package": "bun scripts/build-npm-package.ts",
-    "smoke:npm-package": "bun scripts/smoke-npm-package.ts",
     "build:public-packages": "bun scripts/public-packages.ts build",
     "smoke:public-packages": "bun scripts/public-packages.ts smoke",
     "deploy:staging": "bun scripts/publish-staging-workers.ts",

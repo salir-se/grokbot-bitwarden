@@ -35,7 +35,7 @@ const workflow = Bun.YAML.parse(
   await Bun.file(join(root, ".github/workflows/npm-release.yml")).text(),
 ) as Workflow;
 const releaseWorkflow = await Bun.file(join(root, ".github/workflows/release.yml")).text();
-const smokeSource = await Bun.file(join(root, "scripts/smoke-npm-package.ts")).text();
+const smokeSource = await Bun.file(join(root, "scripts/public-packages.ts")).text();
 
 test("the npm job publishes the smoke-tested tarball with OIDC and no stored token", () => {
   // Given: the dedicated npm release workflow
