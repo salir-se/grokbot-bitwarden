@@ -1,8 +1,9 @@
 # Environment & Secrets
 
-> **Principles vs. mechanics.** This doc is the operational runbook — *where* secrets live and *how*
-> to switch environments, decrypt in CI, rotate, and debug. The *rules* that govern how every
-> variable is declared, classified, validated, masked, and migrated are in
+> **Topic: secrets.** This doc is the operational runbook for secret values — *where* they live,
+> how they are encrypted, decrypted in CI, switched per environment, rotated and debugged. The
+> configuration rules — how every variable is declared, classified, validated, masked and migrated,
+> and which layer holds which kind of value — are in
 > [environment-configuration.md](./environment-configuration.md). Read that before adding or
 > changing a variable.
 
@@ -158,11 +159,7 @@ Never print `CLOUDFLARE_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID`. Confirm only that
 
 ### Environment-Neutral Variable Names
 
-**Variable names are environment-neutral — never suffix a variable name with the environment.**
-A credential keeps ONE canonical name (e.g. `CLOUDFLARE_API_TOKEN`, `AXIOM_API_TOKEN`,
-`KMS_KEY_URI`) everywhere; the active environment selects which SOPS file supplies its value
-(`.env.staging.enc.json` or `.env.production.enc.json`). Never create
-`*_DEV`, `*_STAGING`, or `*_PRODUCTION`-suffixed variables.
+A credential keeps one canonical name in every environment; the selected environment decides which SOPS file supplies its value. The naming rule itself is [principle 11 of the configuration rules](./environment-configuration.md#11-naming-encodes-meaning).
 
 New secret placement:
 - Global / account-wide (identical in every environment) → `.env.global.enc.json`
@@ -227,6 +224,8 @@ key could decrypt historical git commits.
 
 ## Cloudflare, D1, KMS & Observability Operations
 
+Which layer holds which kind of value (`wrangler.toml`, the `.env.example.d/` registry, GitHub Vars and Secrets, the SOPS files) is part of the configuration rules: see [where each kind of value lives](./environment-configuration.md#where-each-kind-of-value-lives).
+
 ### Local-First vs. Cloudflare Environments
 
 - **Local (`APP_ENV=local`, `CONFIG_PROFILE=local`):**
@@ -246,27 +245,6 @@ key could decrypt historical git commits.
   - **Observability (`ADR-013`):** Workers Observability + Tail Worker redaction scrubber (`SEC-1`)
     are enabled by default; Axiom OTLP export (`AXIOM_API_TOKEN`, `AXIOM_DATASET`) is optional and
     must degrade gracefully without breaking `ap-relay` or `mcp-plugin`.
-
-### Configuration Layering
-
-| Layer | Purpose | Where | Sensitivity |
-|---|---|---|---|
-| `wrangler.toml` `[env.<env>]` | Static per-Worker config (routes, Durable Object bindings, D1/KV IDs, non-secret vars, EU/US jurisdiction hints) | Repo, plain TOML | Non-secret |
-| `.env.example.d/*.env` | Canonical configuration registry (metadata, sensitivity, scope, owner, defaults) | Repo, plain text | Non-secret (placeholders only) |
-| GitHub Vars (per Environment) | Non-secret CI/deploy parameters that vary per environment | GitHub UI | Non-secret |
-| GitHub Secrets (per Environment) | `ci-only` secrets — `SOPS_AGE_KEY` / `WORKER_SECRETS_AGE_KEY`, deploy/release tokens | GitHub UI, per Environment | Secret |
-| `.env.global.enc.json`, `.env.staging.enc.json`, `.env.production.enc.json`, `.env.ci.enc.json` | SOPS + age encrypted operator secret store. `.env.ci.enc.json` is the set shared with GitHub Actions. | Repo root, SOPS-encrypted JSON | Secret |
-| `.secrets/age.key` | Local project-unique `age` private key | Developer machine (git-ignored) | Secret |
-
-When adding a new per-environment value:
-- **Is it an end-user Bitwarden credential?** → **Stop.** Never put it in env vars, `wrangler.toml`,
-  GitHub Secrets, or root `*.enc.json` (`SEC-1`..`SEC-4`).
-- **Is it an operator/Worker secret?** → Document in `.env.example.d/*.env`, add placeholder to
-  `secrets/example.json`, seal real values in `.env.global.enc.json` or the matching environment file
-  (and GitHub Environment Secrets only if `ci-only`).
-- **Is it a static per-Worker binding/route/non-secret var?** → `wrangler.toml` `[env.<env>]` +
-  `.env.example.d/*.env`.
-- **Is it a non-secret CI parameter?** → GitHub Environment Vars + `.env.example.d/*.env`.
 
 ## Related Documentation & ADRs
 
