@@ -1686,10 +1686,14 @@ test.skipIf(!CHROMIUM)(
       expect(meanBeat).toBeLessThan(POLL_MS + 150);
 
       // And: the room's lease rule, applied to those arrivals, held at every moment of the hidden
-      // window: just before each poll and at the end
+      // window: just before each poll and at the end. Two polls can arrive in the same
+      // millisecond (an immediate page poll beside a heartbeat), so "just before" is never
+      // earlier than the previous arrival.
       for (const [index, at] of arrivals.entries())
-        if (index > 0 && at >= hiddenAt)
-          expect(leaseLiveAt(at - 1, arrivals[index - 1]!)).toBe(true);
+        if (index > 0 && at >= hiddenAt) {
+          const previous = arrivals[index - 1]!;
+          expect(leaseLiveAt(Math.max(at - 1, previous), previous)).toBe(true);
+        }
       expect(leaseLiveAt(shownAt, arrivals.at(-1)!)).toBe(true);
 
       // And: nothing on the page broke the policy or threw
