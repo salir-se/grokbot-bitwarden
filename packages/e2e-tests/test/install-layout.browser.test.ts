@@ -30,6 +30,7 @@ let scratch: string;
 let accessServer: ReturnType<typeof Bun.serve> | undefined;
 let runner: Awaited<ReturnType<typeof createDockerChromiumRunner>> | undefined;
 let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
+const CHROME_START_DEADLINE_MS = 20000;
 const servers = new Map<boolean, ReturnType<typeof Bun.serve>>();
 
 beforeAll(async () => {
@@ -97,7 +98,9 @@ beforeAll(async () => {
   browser = await launchChromium(extension, join(scratch, "profile"), runner.env.CHROMIUM_BIN);
   const fixture = await Bun.file(join(root, ".github/actions/setup-cft/action.yml")).text();
   const version = /chrome-for-testing-public\/([^/]+)\//.exec(fixture)?.[1];
-  expect((await browser.call("Browser.getVersion")).product).toBe(`Chrome/${version}`);
+  // launchChromium returns at spawn; a cold start under a loaded lane can outlast the 5 s command default.
+  const startup = await browser.call("Browser.getVersion", {}, undefined, CHROME_START_DEADLINE_MS);
+  expect(startup.product).toBe(`Chrome/${version}`);
 }, 30000);
 
 afterAll(async () => {
