@@ -14,7 +14,7 @@ const steps = (job: any): any[] => job.steps ?? [];
 /**
  * Jobs that hold write or deploy identity and so configure their own isolated toolchain instead of
  * the shared action. The release jobs never check out repository code; the deploy jobs check out
- * only the one reviewed, standard-library-only promotion verifier file from the workflow's commit.
+ * only the one reviewed promotion verifier file (built-in imports only) from the workflow's commit.
  */
 const ISOLATED_JOBS = new Set([
   "release.yml#policy",

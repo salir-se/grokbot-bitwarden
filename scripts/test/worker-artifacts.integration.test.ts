@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { buildFromArguments, buildWorkerArtifacts } from "../build-worker-artifacts.ts";
-import { promotionVerifier } from "./promotion-verifier.ts";
+import { promotionVerifierCommand } from "./promotion-verifier.ts";
 
 test("builds real Workers and the staging install site, validates their manifest and dry-runs the exact no-bundle promotion configs", async () => {
   // Given: the real configured Worker sources and a pinned local Wrangler, without a deployment token
@@ -35,7 +35,7 @@ test("builds real Workers and the staging install site, validates their manifest
     expect((await readFile(join(artifact, "mcp-plugin.mjs"), "utf8")).includes(sourceSha)).toBe(
       true,
     );
-    const child = Bun.spawn(["python3", "-c", await promotionVerifier()], {
+    const child = Bun.spawn(promotionVerifierCommand, {
       stdout: "pipe",
       stderr: "pipe",
       env: {
