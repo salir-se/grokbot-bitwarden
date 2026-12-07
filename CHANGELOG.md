@@ -2,16 +2,14 @@
 
 ## [0.1.0-rc.2](https://github.com/salir-se/grokbot-bitwarden/compare/v0.1.0-rc.1...v0.1.0-rc.2) (2026-12-07)
 
-
 ### Features
 
-* export tab-local access logs as JSONL ([9b302df](https://github.com/salir-se/grokbot-bitwarden/commit/9b302dff32b6b0145f13f078d153e130e93b6a0e))
-* **site:** GitHub icon button, link-preview card, clearer title; run CI for site changes ([#108](https://github.com/salir-se/grokbot-bitwarden/issues/108)) ([dda9689](https://github.com/salir-se/grokbot-bitwarden/commit/dda968929dfe9ff7c52a45fe3ba9239acb3907a5))
-
+- export tab-local access logs as JSONL ([9b302df](https://github.com/salir-se/grokbot-bitwarden/commit/9b302dff32b6b0145f13f078d153e130e93b6a0e))
+- **site:** GitHub icon button, link-preview card, clearer title; run CI for site changes ([#108](https://github.com/salir-se/grokbot-bitwarden/issues/108)) ([dda9689](https://github.com/salir-se/grokbot-bitwarden/commit/dda968929dfe9ff7c52a45fe3ba9239acb3907a5))
 
 ### Bug Fixes
 
-* **release:** upload a flat bundle so every release asset name is unique ([#107](https://github.com/salir-se/grokbot-bitwarden/issues/107)) ([d1dbf97](https://github.com/salir-se/grokbot-bitwarden/commit/d1dbf9747670a21e74f99037602078d14936d417))
+- **release:** upload a flat bundle so every release asset name is unique ([#107](https://github.com/salir-se/grokbot-bitwarden/issues/107)) ([d1dbf97](https://github.com/salir-se/grokbot-bitwarden/commit/d1dbf9747670a21e74f99037602078d14936d417))
 
 ## 0.1.0-rc.1 (2026-12-06)
 
