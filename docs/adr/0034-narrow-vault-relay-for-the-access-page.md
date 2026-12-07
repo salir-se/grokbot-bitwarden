@@ -96,7 +96,7 @@ An unreachable upstream becomes a fixed 502 with a fixed JSON error code and no 
 - [Cross-origin analysis: why the page cannot call Bitwarden Cloud directly](../analysis/bitwarden-browser-login-and-origin.md)
 - [Primary access design: the superseded clauses](../architecture/browser-session-access.md)
 - [Requirements section 4.12 — Vault relay from the access page](../spec/04-requirements.md#412-vault-relay-from-the-access-page)
-- [US-34 — Relay the page's vault calls through our own Worker](../spec/05-user-stories-acceptance.md#us-34-relay-the-pages-vault-calls-through-our-own-worker)
+- [US-34 — Relay the page's vault calls through our own Worker](../spec/05-user-stories-acceptance.md#us-34-relay-the-pages-vault-calls-through-our-own-worker-m)
 - [Relay implementation](../../packages/mcp-plugin/src/vault-relay.ts) and its [tests](../../packages/mcp-plugin/test/vault-relay.test.ts)
 
 ---

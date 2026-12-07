@@ -1,7 +1,7 @@
 # ADR-015: Hibernating Connection Gateways Before Fingerprint Routing
 
 **Date**: 2026-12-02
-**Status**: Proposed
+**Status**: Accepted (2026-12-02; implementation merged in [PR #11](https://github.com/salir-se/grokbot-bitwarden/pull/11))
 **Technology Radar**: TRIAL
 **Supersedes**: None; implementation refinement of ADR-013
 **Superseded by**: None
