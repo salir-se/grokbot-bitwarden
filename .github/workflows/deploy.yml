@@ -1,9 +1,12 @@
-# Deploy · Cloudflare Workers — manual only. Builds and verifies Worker bundles without
+# Deploy · Cloudflare Workers — manual only. Verifies the source and bundles Workers without
 # credentials, then either dry-runs them or publishes the exact verified bundles.
 #
-#   build (verify + bundle, no credentials) ──┬─> dry-run  (dry_run=true, default; no environment)
-#                                             └─> promote  (dry_run=false; protected environment,
-#                                                            exact source SHA + manifest digest)
+#   verify (shared full gate) ─> build (audit + bundle, no credentials) ──┬─> dry-run  (dry_run=true, default; no environment)
+#                                                                         └─> promote  (dry_run=false; protected environment,
+#                                                                                        exact source SHA + manifest digest)
+#
+# verify calls verify-source.yml, the same gate the release workflows use, so the fixtures that
+# `bun run verify` needs (pinned Chrome, Docker Chrome, Vaultwarden, the Agent Access peer) live in one place.
 #
 # The artifact holds ap-relay, mcp-plugin and the staging install site (sites/gbb: Worker plus a
 # hashed static-asset inventory). Deploy order is ap-relay, mcp-plugin, then the site, whose MCP
@@ -45,8 +48,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Verify
+    uses: ./.github/workflows/verify-source.yml
+    with:
+      ref: ${{ github.sha }}
+
   build:
-    name: Build · verify and bundle Workers without credentials
+    name: Build · audit and bundle Workers without credentials
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -62,12 +72,8 @@ jobs:
         with:
           mise-cache: "false"
           bun-cache: "false"
-      - name: Provision required browser through the shared pinned fixture
-        uses: ./.github/actions/setup-cft
-      - name: Verify without deployment identity
-        run: |
-          bun run verify
-          bun audit
+      - name: Audit dependencies without deployment identity
+        run: bun audit
       - name: Bundle Workers and staging install site; bind immutable source
         id: bundle
         env:
@@ -80,12 +86,6 @@ jobs:
           path: ${{ runner.temp }}/worker-artifact/*
           if-no-files-found: error
           retention-days: 7
-      - name: Clean up owned Chromium fixture
-        if: always()
-        run: |
-          if [ -n "${CHROMIUM_FIXTURE_DIR:-}" ]; then
-            rm -rf -- "$CHROMIUM_FIXTURE_DIR"
-          fi
 
   dry-run:
     name: Dry run · verify the exact artifact without credentials
