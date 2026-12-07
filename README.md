@@ -17,6 +17,8 @@ You approve every login from a page on your own phone or computer, and you can c
 
 </div>
 
+<a href="https://www.producthunt.com/products/grok-bot-bitwarden?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-grok-bot-bitwarden" target="_blank" rel="noopener noreferrer"><img alt="Grok Bot Bitwarden - Give your agent access. Keep the decisions. | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1347631&amp;theme=neutral&amp;t=1796647568967"></a>
+
 ---
 
 ## Why
