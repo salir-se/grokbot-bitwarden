@@ -1,16 +1,13 @@
 /**
- * Socket glue of the access page: one WebSocket to the page address, a heartbeat poll every
- * 1500 ms so the server needs no timer, and the view from the pure view-model rendered into
- * the page's elements. The heartbeat's clock runs in a dedicated worker so a hidden tab's
- * throttled timers do not let the source lease lapse; the poll itself is always sent here.
- * This module runs only in the browser.
+ * DOM adapter of the access page over the headless owner source (`owner-source.ts`). The
+ * source keeps the one WebSocket to the page address, the 1500 ms heartbeat poll and the
+ * room's protocol; this module wires the browser into the source's port and renders the view
+ * from the pure view-model into the page's elements. The heartbeat's clock runs in a dedicated
+ * worker so a hidden tab's throttled timers do not let the source lease lapse. This module runs
+ * only in the browser.
  */
 
-import {
-  HOSTED_CHANNEL,
-  type HostedOwnerFrame,
-  parseHostedOwnerFrame,
-} from "@salir/gbb-common/browser";
+import { HOSTED_CHANNEL } from "@salir/gbb-common/browser";
 
 import { wireAccessLog } from "./access-log.ts";
 import {
@@ -20,8 +17,9 @@ import {
   type PendingRequestView,
 } from "./approvals.ts";
 import { clearConfirmation, restoreConfirmation, saveConfirmation } from "./confirmation.ts";
-import { type Heartbeat, type HeartbeatWorkerPort, startHeartbeat } from "./heartbeat.ts";
+import type { HeartbeatWorkerPort } from "./heartbeat.ts";
 import type { HostedOwnerPort } from "./hosted-owner.ts";
+import { createOwnerSource, type OwnerSourceSnapshot } from "./owner-source.ts";
 import {
   formatCountdown,
   type SessionChallenge,
@@ -29,35 +27,18 @@ import {
   sessionView,
 } from "./view-model.ts";
 
-interface StateMessage {
-  type: "state";
-  accountRevision?: number;
-  openPages: number;
-  handoffSvgPath: string;
-  handoffExpiresInMs: number;
-  pairingExpiresInMs?: number | null;
-  terminalReason?: "pairing_expired" | null;
-  state: SessionState;
-  account: string | null;
-  challenge: SessionChallenge | null;
-  boundAt: string | null;
-  /** The session's approval policy as plain JSON; the page keeps its own copy in IndexedDB. */
-  policy: unknown;
-  /** The mode the policy means right now, as the room reads it. */
-  mode: string;
-  /** The session's recent requests, newest first, each with exactly the allowed fields. */
-  requests: unknown[];
-  hostedRequestIds?: string[];
-}
+/** The room's state as the owner source applied it; the page keeps the policy in IndexedDB. */
+type StateMessage = OwnerSourceSnapshot;
 
 /**
  * Heartbeat cadence (CLI-10). The server suspends a source whose last heartbeat is more than
  * 5000 ms old (UL-03), so three heartbeats fit in that lease and one late or lost poll does not
  * suspend a healthy page. The tick comes from the heartbeat worker, or the page timer when no
- * worker can start.
+ * worker can start. The page passes these to its owner source; they equal its defaults.
  */
 const POLL_MS = 1500;
 const RETRY_MS = 1500;
+
 /** A separate small database: the policy is not a secret, and it restores allowances. */
 const APPROVALS_DB = "gbb-access-approvals";
 
@@ -307,22 +288,55 @@ export function startPairingPage(browser?: Window): {
     activityList: host.element("activity-list"),
   };
 
-  let socket: WebSocket | null = null;
-  let heartbeat: Heartbeat | null = null;
-  let retryTimer: number | null = null;
+  /** The protocol client; the page only wires the browser in and draws what it reports. */
+  const session = createOwnerSource(
+    {
+      openSocket: () => host.websocket(host.location.pathname + "/ws"),
+      now: () => host.now(),
+      setTimeout: (handler, ms) => host.setTimeout(handler, ms),
+      clearTimeout: (handle) => host.clearTimeout(handle),
+      heartbeatWorker: (path) => host.heartbeatWorker?.(path) ?? null,
+      loadPolicy: loadStoredPolicy,
+      storePolicy,
+      pollMs: POLL_MS,
+      retryMs: RETRY_MS,
+    },
+    {
+      transport(online) {
+        accessLog.transport(online);
+        if (online) showStatus("Connected");
+      },
+      closed(lastState) {
+        showStatus(lastState === "revoked" ? "Disconnected" : "Reconnecting");
+      },
+      hosted: (frame) => accessLog.hosted(frame),
+      accountReset(hadSnapshot) {
+        if (hadSnapshot) accessLog.accountReset();
+        hiddenLegacyRequests.clear();
+        queuedHostedFocus = null;
+        clearCode(hadSnapshot);
+      },
+      snapshot: (message) => accessLog.state(message),
+      render,
+      ending() {
+        clearCode();
+        invitationDeadline = 0;
+        invitationPath = "";
+      },
+      ended(message) {
+        showStatus(
+          message.terminalReason === "pairing_expired" ? "Pairing expired" : "Disconnected",
+        );
+      },
+      stopping() {
+        if (clockTimer !== null) host.clearTimeout(clockTimer);
+      },
+    },
+  );
   let clockTimer: number | null = null;
-  let pairingDeadline: number | null = null;
   let invitationDeadline = 0;
   let invitationPath = "";
   let requestedFreshInvitation = false;
-  let latestSnapshot: StateMessage | null = null;
-  let stopped = false;
-  let lastState: SessionState = "opened";
-  let accountRevision = 0;
-  let startBinding = false;
-  let pendingReset: number | null = null;
-  let pendingUnlock: string | null = null;
-  let localUnlocked = false;
   let confirmationDeadline: number | null = null;
   let confirmationWallDeadline: number | null = null;
   let requestedFocus: string | null = null;
@@ -338,18 +352,12 @@ export function startPairingPage(browser?: Window): {
       deny: HTMLButtonElement;
     }
   >();
-  const resetListeners = new Set<() => void>();
   /** The code this page already showed; later messages may omit it. */
   let shownChallenge: SessionChallenge | null = null;
   /** The mode the server last reported; radio buttons follow it only when it changes. */
   let lastMode = "ask_every_time";
 
-  /** Listeners that follow the room's session state (the unlock area uses them). */
-  const stateListeners = new Set<(state: SessionState) => void>();
-  const hostedMessages = new Set<(frame: HostedOwnerFrame) => void>();
-  const hostedConnections = new Set<(online: boolean) => void>();
   const hostedFocusListeners = new Set<(id: string) => void>();
-  let announcedHostedRequests = new Set<string>();
   let queuedHostedFocus: string | null = null;
   let hiddenLegacyRequests = new Set<string>();
 
@@ -398,7 +406,7 @@ export function startPairingPage(browser?: Window): {
       host.confirmationStorage,
       host.location.pathname,
       challenge,
-      accountRevision,
+      session.accountRevision(),
     );
     let code = challenge.code ?? restored?.code ?? null;
     if (code === null && same) code = shownChallenge?.code ?? null;
@@ -420,7 +428,7 @@ export function startPairingPage(browser?: Window): {
           ...challenge,
           expiresInMs: confirmationDeadline - host.now(),
         },
-        accountRevision,
+        session.accountRevision(),
       );
   }
 
@@ -434,6 +442,7 @@ export function startPairingPage(browser?: Window): {
   }
 
   function renderConfirmation(): void {
+    const latestSnapshot = session.snapshot();
     if (!latestSnapshot) return;
     const remaining = confirmationRemaining();
     if (shownChallenge && remaining <= 0) {
@@ -454,19 +463,20 @@ export function startPairingPage(browser?: Window): {
     if (elements.challenge) elements.challenge.hidden = shownChallenge === null;
     if (elements.challengeCountdown)
       elements.challengeCountdown.textContent = remaining > 0 ? formatCountdown(remaining) : "0:00";
-    if (elements.copyCode) elements.copyCode.disabled = stopped || view.code === null;
+    if (elements.copyCode) elements.copyCode.disabled = session.isStopped() || view.code === null;
     if (shownChallenge && view.code === null && elements.confirmationStatus)
       elements.confirmationStatus.textContent = view.message;
     if (elements.renew) {
       elements.renew.hidden = !view.showRenew;
-      elements.renew.disabled = !localUnlocked || stopped || socket?.readyState !== 1;
+      elements.renew.disabled =
+        !session.isLocallyUnlocked() || session.isStopped() || !session.isOpen();
     }
   }
 
   async function copyCode(): Promise<void> {
     refreshClock();
     if (
-      stopped ||
+      session.isStopped() ||
       !shownChallenge?.code ||
       confirmationDeadline === null ||
       host.now() >= confirmationDeadline
@@ -474,97 +484,62 @@ export function startPairingPage(browser?: Window): {
       return;
     const code = shownChallenge.code;
     const identity = shownChallenge;
-    const revision = accountRevision;
+    const revision = session.accountRevision();
     try {
       await host.copyToClipboard(code);
-      if (!shownChallenge || stopped) return;
+      if (!shownChallenge || session.isStopped()) return;
       if (elements.confirmationStatus)
         elements.confirmationStatus.textContent =
           shownChallenge.code === code &&
           shownChallenge.id === identity.id &&
-          accountRevision === revision &&
+          session.accountRevision() === revision &&
           confirmationRemaining() > 0
             ? "Code copied"
             : "Code changed. Copy again.";
     } catch {
-      if (!shownChallenge || stopped) return;
+      if (!shownChallenge || session.isStopped()) return;
       if (elements.confirmationStatus)
         elements.confirmationStatus.textContent = "Copy unavailable. Select and copy the code.";
     }
-  }
-
-  function send(message: unknown): boolean {
-    if (stopped) return false;
-    if (pairingDeadline !== null && host.now() >= pairingDeadline) {
-      expirePairing();
-      return false;
-    }
-    if (!socket || socket.readyState !== 1) return false;
-    socket.send(JSON.stringify({ ...(message as Record<string, unknown>), accountRevision }));
-    return true;
-  }
-
-  function finish(message: StateMessage): void {
-    pendingReset = null;
-    pendingUnlock = null;
-    startBinding = false;
-    localUnlocked = false;
-    clearCode();
-    pairingDeadline = null;
-    invitationDeadline = 0;
-    invitationPath = "";
-    stop();
-    render(message);
-    showStatus(message.terminalReason === "pairing_expired" ? "Pairing expired" : "Disconnected");
-  }
-
-  function expirePairing(): void {
-    if (!latestSnapshot) return;
-    finish({
-      ...latestSnapshot,
-      state: "revoked",
-      terminalReason: "pairing_expired",
-      pairingExpiresInMs: 0,
-      account: null,
-      challenge: null,
-      handoffSvgPath: "",
-      handoffExpiresInMs: 0,
-      policy: null,
-      requests: [],
-      mode: "ask_every_time",
-    });
   }
 
   function refreshClock(): void {
     if (clockTimer !== null) host.clearTimeout(clockTimer);
     clockTimer = null;
     const now = host.now();
-    if (!stopped && pairingDeadline !== null && now >= pairingDeadline) {
-      expirePairing();
-      return;
-    }
+    if (session.expireIfDue(now)) return;
     renderConfirmation();
-    if (latestSnapshot) renderRequests(latestSnapshot);
-    const remaining = stopped ? 0 : Math.min(30_000, Math.max(0, invitationDeadline - now));
+    const snapshot = session.snapshot();
+    if (snapshot) renderRequests(snapshot);
+    const remaining = session.isStopped()
+      ? 0
+      : Math.min(30_000, Math.max(0, invitationDeadline - now));
     const invitationReady = remaining > 0 && invitationPath !== "";
     if (elements.handoff) elements.handoff.hidden = !invitationReady;
     if (elements.copyInvitation) elements.copyInvitation.disabled = !invitationReady;
     if (elements.handoffCountdown)
       elements.handoffCountdown.textContent = `${Math.ceil(remaining / 1000)}s`;
     elements.handoffProgress?.setAttribute("stroke-dashoffset", String(100 - remaining / 300));
-    if (elements.pairingWindow) elements.pairingWindow.hidden = pairingDeadline === null || stopped;
+    const pairingDeadline = session.pairingDeadline();
+    if (elements.pairingWindow)
+      elements.pairingWindow.hidden = pairingDeadline === null || session.isStopped();
     if (elements.pairingCountdown)
       elements.pairingCountdown.textContent =
         pairingDeadline === null ? "" : formatCountdown(pairingDeadline - now);
-    if (!stopped && invitationDeadline > 0 && !invitationReady && !requestedFreshInvitation) {
+    if (
+      !session.isStopped() &&
+      invitationDeadline > 0 &&
+      !invitationReady &&
+      !requestedFreshInvitation
+    ) {
       requestedFreshInvitation = true;
       if (elements.invitationStatus)
         elements.invitationStatus.textContent = "Waiting for a fresh invitation";
-      send({ type: "poll" });
+      session.poll();
     }
     if (
-      !stopped &&
-      (pairingDeadline !== null ||
+      !session.isStopped() &&
+      (session.pairingDeadline() !== null ||
         invitationDeadline > 0 ||
         confirmationDeadline !== null ||
         requestRows.size > 0)
@@ -574,7 +549,7 @@ export function startPairingPage(browser?: Window): {
 
   async function copyInvitation(): Promise<void> {
     refreshClock();
-    if (stopped || !invitationPath || host.now() >= invitationDeadline) return;
+    if (session.isStopped() || !invitationPath || host.now() >= invitationDeadline) return;
     const path = invitationPath;
     try {
       await host.copyToClipboard(`${host.location.protocol}//${host.location.host}${path}`);
@@ -597,8 +572,9 @@ export function startPairingPage(browser?: Window): {
       existing.reason.textContent = item.reason;
       existing.reason.hidden = !item.reason;
       existing.countdown.textContent = `Expires in ${item.countdown}`;
-      existing.allow.disabled = !localUnlocked || stopped || socket?.readyState !== 1;
-      existing.deny.disabled = stopped || socket?.readyState !== 1;
+      existing.allow.disabled =
+        !session.isLocallyUnlocked() || session.isStopped() || !session.isOpen();
+      existing.deny.disabled = session.isStopped() || !session.isOpen();
       return existing.row;
     }
     const row = host.create("li");
@@ -625,7 +601,9 @@ export function startPairingPage(browser?: Window): {
       button.setAttribute("data-request", item.id);
       button.setAttribute("data-decision", decision);
       button.disabled =
-        stopped || socket?.readyState !== 1 || (decision === "approve" && !localUnlocked);
+        session.isStopped() ||
+        !session.isOpen() ||
+        (decision === "approve" && !session.isLocallyUnlocked());
       buttons.push(button);
       row.appendChild(button);
     }
@@ -642,10 +620,11 @@ export function startPairingPage(browser?: Window): {
 
   function renderRequests(message: StateMessage, fresh = false): void {
     const view = approvalsView(message.policy, message.requests, Date.now());
-    const bound = message.boundAt != null && message.state !== "revoked" && pendingReset === null;
+    const bound =
+      message.boundAt != null && message.state !== "revoked" && !session.isResetPending();
     const pending = bound
       ? view.pending.filter(
-          (item) => !hiddenLegacyRequests.has(item.id) && !announcedHostedRequests.has(item.id),
+          (item) => !hiddenLegacyRequests.has(item.id) && !session.hostedRequestIds().has(item.id),
         )
       : [];
     const ids = new Set(pending.map((item) => item.id));
@@ -660,7 +639,7 @@ export function startPairingPage(browser?: Window): {
         !bound || (pending.length === 0 && !elements.requestFocusStatus?.textContent);
     if (
       requestedFocus !== null &&
-      (hiddenLegacyRequests.has(requestedFocus) || announcedHostedRequests.has(requestedFocus))
+      (hiddenLegacyRequests.has(requestedFocus) || session.hostedRequestIds().has(requestedFocus))
     ) {
       queuedHostedFocus = requestedFocus;
       requestedFocus = null;
@@ -699,7 +678,6 @@ export function startPairingPage(browser?: Window): {
   /** The approvals panel: the owner's mode, the allowance, and the request lists. */
   function renderApprovals(message: StateMessage): void {
     const view: ApprovalsView = approvalsView(message.policy, message.requests, Date.now());
-    storePolicy(message.policy);
 
     if (message.mode !== lastMode) {
       lastMode = message.mode;
@@ -727,11 +705,8 @@ export function startPairingPage(browser?: Window): {
     }
   }
 
+  /** Draws one state the source applied; the source logged it and told state listeners first. */
   function render(message: StateMessage): void {
-    accessLog.state(message);
-    latestSnapshot = message;
-    lastState = message.state;
-    for (const listener of stateListeners) listener(message.state);
     syncConfirmation(message);
 
     const view = sessionView({
@@ -773,151 +748,17 @@ export function startPairingPage(browser?: Window): {
       elements.pageEnded.textContent = terminal ? view.message : "";
     }
     refreshClock();
-    if (message.state === "unlocked" && startBinding) {
-      startBinding = false;
-      send({ type: "bind" });
-    } else if (message.state === "active") startBinding = false;
   }
 
-  function receive(raw: unknown): void {
-    if (stopped) return;
-    let message: StateMessage;
-    try {
-      message = JSON.parse(String(raw)) as StateMessage;
-    } catch {
-      return;
-    }
-    if ((message as unknown as { channel?: unknown })?.channel === HOSTED_CHANNEL) {
-      try {
-        const frame = parseHostedOwnerFrame(message);
-        if (frame.accountRevision !== accountRevision || pendingReset !== null) return;
-        accessLog.hosted(frame);
-        for (const listener of hostedMessages) listener(frame);
-      } catch {
-        /* Invalid hosted metadata never enters local consent or release authority. */
-      }
-      return;
-    }
-    if (!message || message.type !== "state") return;
-    if (
-      message.hostedRequestIds !== undefined &&
-      (!Array.isArray(message.hostedRequestIds) ||
-        message.hostedRequestIds.length > 100 ||
-        message.hostedRequestIds.some(
-          (id) => typeof id !== "string" || !/^r\.[A-Za-z0-9_-]{22}$/.test(id),
-        ) ||
-        new Set(message.hostedRequestIds).size !== message.hostedRequestIds.length)
-    )
-      return;
-    const revision = message.accountRevision ?? 0;
-    if (!Number.isSafeInteger(revision) || revision < accountRevision) return;
-    if (revision > accountRevision) {
-      if (latestSnapshot !== null) accessLog.accountReset();
-      accountRevision = revision;
-      startBinding = false;
-      pendingUnlock = null;
-      localUnlocked = false;
-      hiddenLegacyRequests.clear();
-      announcedHostedRequests.clear();
-      queuedHostedFocus = null;
-      clearCode(latestSnapshot !== null);
-      pairingDeadline = null;
-      if (pendingReset !== null && revision > pendingReset) pendingReset = null;
-      for (const listener of resetListeners) listener();
-    }
-    if (message.state === "revoked") {
-      finish(message);
-      return;
-    }
-    if (message.hostedRequestIds !== undefined)
-      announcedHostedRequests = new Set(message.hostedRequestIds);
-    if (message.state === "active" || message.state === "suspended") pairingDeadline = null;
-    else if (typeof message.pairingExpiresInMs === "number") {
-      const duration = Number.isFinite(message.pairingExpiresInMs)
-        ? Math.min(600_000, Math.max(0, message.pairingExpiresInMs))
-        : 0;
-      const deadline = host.now() + duration;
-      pairingDeadline = pairingDeadline === null ? deadline : Math.min(pairingDeadline, deadline);
-      if (pairingDeadline <= host.now()) {
-        finish({ ...message, state: "revoked", terminalReason: "pairing_expired" });
-        return;
-      }
-    }
-    if (pendingReset !== null) {
-      send({ type: "account.disconnect" });
-      return;
-    }
-    if (pendingUnlock !== null && send({ type: "unlocked", account: { label: pendingUnlock } }))
-      pendingUnlock = null;
-    render(message);
-  }
-
-  function connect(): void {
-    if (stopped || socket?.readyState === 0 || socket?.readyState === 1) return;
-    if (retryTimer !== null) host.clearTimeout(retryTimer);
-    retryTimer = null;
-    heartbeat?.stop();
-    heartbeat = null;
-    const current = host.websocket(host.location.pathname + "/ws");
-    socket = current;
-    let retired = false;
-    const live = () => !stopped && !retired && socket === current;
-    current.onopen = () => {
-      if (!live()) return;
-      accessLog.transport(true);
-      showStatus("Connected");
-      for (const listener of hostedConnections) listener(true);
-      // Offer what this browser kept before the first poll, so a reload restores the
-      // owner's allowance with its original expiry.
-      const revisionAtConnect = accountRevision;
-      void loadStoredPolicy().then((policy) => {
-        if (
-          live() &&
-          pendingReset === null &&
-          accountRevision === revisionAtConnect &&
-          policy !== null &&
-          policy !== undefined
-        )
-          send({ type: "policy.sync", policy });
-      });
-      // One poll now, then one per heartbeat tick while this socket is the open, live one.
-      heartbeat?.stop();
-      const beat = startHeartbeat(
-        () => {
-          if (!live() || current.readyState !== 1 || !send({ type: "poll" })) beat.stop();
-        },
-        {
-          intervalMs: POLL_MS,
-          createWorker: (path) => host.heartbeatWorker?.(path) ?? null,
-          setTimeout: (handler, ms) => host.setTimeout(handler, ms),
-          clearTimeout: (handle) => host.clearTimeout(handle),
-        },
-      );
-      heartbeat = beat;
-      if (!send({ type: "poll" })) beat.stop();
-    };
-    current.onmessage = (event) => {
-      if (live()) receive(event.data);
-    };
-    current.onclose = () => {
-      if (!live()) return;
-      accessLog.transport(false);
-      retired = true;
-      for (const listener of hostedConnections) listener(false);
-      heartbeat?.stop();
-      heartbeat = null;
-      for (const listener of stateListeners) listener(lastState);
-      showStatus(lastState === "revoked" ? "Disconnected" : "Reconnecting");
-      retryTimer = host.setTimeout(connect, RETRY_MS);
-    };
-    current.onerror = () => {
-      if (live()) current.close();
-    };
+  /** Redraws the request list from the latest applied state, if there is one. */
+  function renderLatestRequests(): void {
+    const snapshot = session.snapshot();
+    if (snapshot) renderRequests(snapshot);
   }
 
   if (elements.renew) {
     elements.renew.addEventListener("click", () => {
-      if (localUnlocked) send({ type: "bind" });
+      if (session.isLocallyUnlocked()) session.bind();
     });
   }
   elements.copyInvitation?.addEventListener("click", copyInvitation);
@@ -925,7 +766,7 @@ export function startPairingPage(browser?: Window): {
   if (elements.modeAsk) {
     elements.modeAsk.addEventListener("change", () => {
       // Back to ask every time; the room confirms with the next state broadcast.
-      send({ type: "policy.stop" });
+      session.stopPolicy();
     });
   }
   if (elements.modeTimed) {
@@ -940,7 +781,7 @@ export function startPairingPage(browser?: Window): {
         "Allow every login without asking until you disconnect? This stays on with no timer until you turn it off here or press Disconnect.",
       );
       if (agreed) {
-        send({ type: "policy.set", mode: "allow_all_until_disconnect" });
+        session.setPolicy({ mode: "allow_all_until_disconnect" });
       } else if (elements.modeUntil) {
         elements.modeUntil.checked = false;
         if (elements.modeAsk) elements.modeAsk.checked = lastMode === "ask_every_time";
@@ -958,11 +799,11 @@ export function startPairingPage(browser?: Window): {
   ] as const) {
     const radio = host.element(id) as HTMLInputElement | null;
     radio?.addEventListener("change", () => {
-      send({ type: "policy.set", mode: "allow_all_timed", duration });
+      session.setPolicy({ mode: "allow_all_timed", duration });
     });
   }
   if (elements.stopAllowance) {
-    elements.stopAllowance.addEventListener("click", () => send({ type: "policy.stop" }));
+    elements.stopAllowance.addEventListener("click", () => session.stopPolicy());
   }
   if (elements.requestList) {
     elements.requestList.addEventListener("click", (event) => {
@@ -970,17 +811,7 @@ export function startPairingPage(browser?: Window): {
       if (!target) return;
       const id = target.getAttribute("data-request");
       const decision = target.getAttribute("data-decision");
-      const current = latestSnapshot;
-      const waiting =
-        current?.boundAt != null &&
-        pendingReset === null &&
-        current.state !== "revoked" &&
-        approvalsView(current.policy, current.requests, Date.now()).pending.some(
-          (item) => item.id === id,
-        );
-      if (waiting && id && (decision === "denied" || (decision === "approve" && localUnlocked))) {
-        send({ type: "request.decide", id, decision });
-      }
+      if (id && (decision === "approve" || decision === "denied")) session.decide(id, decision);
     });
   }
 
@@ -988,22 +819,10 @@ export function startPairingPage(browser?: Window): {
     (elements.handoffPanel as HTMLDetailsElement).open = false;
   host.onResume(() => {
     refreshClock();
-    if (stopped) return;
-    if (socket?.readyState === 1) send({ type: "poll" });
-    else connect();
+    session.wake();
   });
 
-  function stop(): void {
-    stopped = true;
-    for (const listener of hostedConnections) listener(false);
-    heartbeat?.stop();
-    heartbeat = null;
-    if (retryTimer !== null) host.clearTimeout(retryTimer);
-    if (clockTimer !== null) host.clearTimeout(clockTimer);
-    socket?.close();
-  }
-
-  connect();
+  session.connect();
 
   return {
     hosted: {
@@ -1011,16 +830,9 @@ export function startPairingPage(browser?: Window): {
         if (!/^[a-f0-9]{64}$/.test(text)) return Promise.reject(new Error("CLIPBOARD_UNAVAILABLE"));
         return host.copyToClipboard(text);
       },
-      send(command) {
-        return pendingReset === null && send({ ...command, channel: HOSTED_CHANNEL });
-      },
-      onMessage(listener) {
-        hostedMessages.add(listener);
-      },
-      onConnection(listener) {
-        hostedConnections.add(listener);
-        listener(!stopped && socket?.readyState === 1);
-      },
+      send: (command) => session.sendHosted(command),
+      onMessage: (listener) => session.onHostedFrame(listener),
+      onConnection: (listener) => session.onConnection(listener),
       onRequestFocus(listener) {
         hostedFocusListeners.add(listener);
         if (queuedHostedFocus !== null) {
@@ -1030,7 +842,7 @@ export function startPairingPage(browser?: Window): {
       },
       hideLegacyRequests(ids) {
         hiddenLegacyRequests = new Set(ids.filter((id) => /^r\.[A-Za-z0-9_-]{22}$/.test(id)));
-        if (latestSnapshot) renderRequests(latestSnapshot);
+        renderLatestRequests();
       },
     },
     /**
@@ -1039,15 +851,12 @@ export function startPairingPage(browser?: Window): {
      * nothing can pretend to unlock today.
      */
     notifyBitwardenUnlocked(label: string): void {
-      if (stopped) return;
-      startBinding = true;
+      if (session.isStopped()) return;
       const settings = host.element("access-settings");
-      if (!localUnlocked && settings && "open" in settings)
+      if (!session.isLocallyUnlocked() && settings && "open" in settings)
         (settings as HTMLDetailsElement).open = true;
-      localUnlocked = true;
-      pendingUnlock = label;
-      if (send({ type: "unlocked", account: { label } })) pendingUnlock = null;
-      if (latestSnapshot) renderRequests(latestSnapshot);
+      session.markUnlocked(label);
+      renderLatestRequests();
     },
     /**
      * Tells the room that Bitwarden is locked in this browser again (the unlock work
@@ -1056,57 +865,36 @@ export function startPairingPage(browser?: Window): {
      * suspends; other states change nothing.
      */
     notifyBitwardenLocked(): void {
-      localUnlocked = false;
-      pendingUnlock = null;
-      startBinding = false;
-      send({ type: "lock" });
-      if (latestSnapshot) renderRequests(latestSnapshot);
+      session.lock();
+      renderLatestRequests();
       renderConfirmation();
     },
-    canConnect(): boolean {
-      return (
-        !stopped &&
-        pendingReset === null &&
-        socket?.readyState === 1 &&
-        (pairingDeadline === null || host.now() < pairingDeadline)
-      );
-    },
+    canConnect: () => session.canConnect(),
     disconnectBitwarden(): void {
       accessLog.command({ type: "account.disconnect" });
-      localUnlocked = false;
-      startBinding = false;
-      pendingUnlock = null;
-      pendingReset = accountRevision;
       clearCode();
-      send({ type: "account.disconnect" });
-      if (latestSnapshot) renderRequests(latestSnapshot);
+      session.disconnectAccount();
+      renderLatestRequests();
     },
-    accountRevision(): number {
-      return accountRevision;
-    },
+    accountRevision: () => session.accountRevision(),
     focusRequest(id: string): void {
-      if (stopped || !/^r\.[A-Za-z0-9_-]{22}$/.test(id)) return;
-      if (hiddenLegacyRequests.has(id) || announcedHostedRequests.has(id)) {
+      if (session.isStopped() || !/^r\.[A-Za-z0-9_-]{22}$/.test(id)) return;
+      if (hiddenLegacyRequests.has(id) || session.hostedRequestIds().has(id)) {
         if (elements.requestFocusStatus) elements.requestFocusStatus.textContent = "";
         queuedHostedFocus = id;
         for (const listener of hostedFocusListeners) listener(id);
         if (hostedFocusListeners.size > 0) queuedHostedFocus = null;
-        send({ channel: HOSTED_CHANNEL, kind: "context" });
+        session.send({ channel: HOSTED_CHANNEL, kind: "context" });
         return;
       }
       requestedFocus = id;
       if (elements.requestFocusStatus)
         elements.requestFocusStatus.textContent = "Refreshing this request…";
-      if (socket?.readyState === 1) send({ type: "poll" });
-      else connect();
+      session.wake();
     },
-    onAccountReset(listener: () => void): void {
-      resetListeners.add(listener);
-    },
+    onAccountReset: (listener: () => void) => session.onAccountReset(listener),
     /** Follows the room's session state; the unlock area renders from it. */
-    onState(listener: (state: SessionState) => void): void {
-      stateListeners.add(listener);
-    },
-    stop,
+    onState: (listener: (state: SessionState) => void) => session.onState(listener),
+    stop: () => session.stop(),
   };
 }
