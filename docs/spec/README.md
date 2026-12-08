@@ -2,7 +2,7 @@
 
 **Primary user journey:** [browser-session temporary access, optional persistent local CLI](../architecture/browser-session-access.md). The owner selected this direction on 2026-12-03. It supersedes mandatory CLI/manual-token onboarding and the exclusively metadata-only future journey, while preserving the metadata-only companion as a limited profile. Browser vault-client compatibility, trusted two-sided account/receiver binding, fresh release approval and native browser isolation/continuation remain qualification obligations. Current runtime and deployment remain unchanged.
 
-Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-03. Owner: Oleksandr Kucherenko.
+Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-07. Owner: Oleksandr Kucherenko.
 Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](13-extension-autofill-profile.md#137-functional-local-sealed-profile). Bounded local protected-fill and managed-discovery evidence exists; production platform/key/approval, hosted fill and normal post-login continuation remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
 
 ## Hosted staging refinement
@@ -33,7 +33,7 @@ The draft baseline retains TOTP and account creation in P2, Secrets Manager in P
 | 5 | 05-user-stories-acceptance.md | User stories with Given/When/Then |
 | 6 | 06-tool-contracts.md | Exact tool contracts (JSON Schemas), error codes, sign-in skill change |
 | 7 | 07-architecture.md | Components, data model, sequence diagrams (mermaid), state machines, invariants, edge cases |
-| 8 | 08-adrs.md | ADR-1..ADR-6 |
+| 8 | 08-adrs.md | Pointer to the [ADR index](../adr/README.md) and the meaning of short references such as ADR-3 |
 | 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
 | 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
 | 11 | 11-gap-analysis-and-research.md | Historical v1/v2 gap analysis (G-01..G-21) and source research |
@@ -118,4 +118,4 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 
 ## Companion integration planning update
 
-The proposed [authenticated companion design](../architecture/grok-companion-integration.md), [reference review](../analysis/grok-integration-reference-review.md) and [PR-14 plan](../plan/pr14-grok-companion-integration.md) add testable metadata-only integration obligations without changing native approval or secret ownership. GCI-01..14, US-25 and T-GCI-01..14 are proposed requirements/tests, not implementation evidence. Accepted ADR bodies and existing native schemas remain unchanged.
+The proposed [authenticated companion design](../architecture/grok-companion-integration.md), [reference review](../analysis/grok-integration-reference-review.md) and [PR-14 plan](../archive/plan/pr14-grok-companion-integration.md) add testable metadata-only integration obligations without changing native approval or secret ownership. GCI-01..14, US-25 and T-GCI-01..14 are proposed requirements/tests, not implementation evidence. Accepted ADR bodies and existing native schemas remain unchanged.

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { encode } from "cborg";
+import { type CborValue, encodeCbor } from "@salir/gbb-common";
 
 let server: ReturnType<typeof Bun.spawn>;
 let baseUrl: string;
@@ -115,8 +115,8 @@ async function openPeer(
       AuthResponse: [
         {
           cose_key_bytes: [
-            ...encode(
-              new Map<number, unknown>([
+            ...encodeCbor(
+              new Map<number, CborValue>([
                 [1, 1],
                 [3, -8],
                 [-1, -8],
@@ -127,7 +127,7 @@ async function openPeer(
         },
         {
           cose_sign1_bytes: [
-            ...encode([encode(new Map([[1, -8]])), new Map(), challenge, signature]),
+            ...encodeCbor([encodeCbor(new Map([[1, -8]])), new Map(), challenge, signature]),
           ],
         },
       ],

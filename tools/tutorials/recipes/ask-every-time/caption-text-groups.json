@@ -1,0 +1,63 @@
+{
+  "by_scene": {
+    "bridge-project": [
+      "GBB connects Grok Bot with Bitwarden.",
+      "You control when the agent can use your\nsensitive login information."
+    ],
+    "bridge-setup": [
+      "For setup instructions, open gbb dot salir\ndot one.",
+      "Choose Get the setup prompt for the\ninstallation and pairing guide."
+    ],
+    "bridge-notifications": [
+      "For this example, Bitwarden is already\nconnected and notifications are enabled.",
+      "Keep the access page open and unlocked.",
+      "Notifications bring you back when Grok Bot\nneeds permission, so you can review each",
+      "request before it continues."
+    ],
+    "navigate": [
+      "Scroll to Access settings and open When\nGrok Bot should ask.",
+      "Under Approval mode, confirm Ask me every\ntime is selected.",
+      "It is already selected here.",
+      "Keep this default when you want to review\nevery request."
+    ],
+    "milestone-1": [
+      "One: Ask me every time is confirmed.",
+      "Each new fill request needs its own\ndecision."
+    ],
+    "request": [
+      "Grok Bot now requests a login for Docker\nHub.",
+      "The sample notification says the request\nneeds your decision."
+    ],
+    "review": [
+      "Tap the sample notification to open Allow\nthis fill? on the access page.",
+      "Check the website and Requested fields:\nusername and password.",
+      "Continue only if this is the request you\nintended."
+    ],
+    "allow": [
+      "Choose Allow fill to approve this request.",
+      "Wait for the page to confirm Approved\nlocally."
+    ],
+    "milestone-2": [
+      "Two: this request is approved locally.",
+      "Only this request may continue.",
+      "Permission is not proof of filled fields\nor a website sign-in."
+    ],
+    "separate": [
+      "A separate request now asks for a one-time\ncode.",
+      "Open its sample notification.",
+      "Under Requested fields, this is labelled\nT O T P code.",
+      "The earlier approval does not cover this\nrequest."
+    ],
+    "deny": ["For this separate request, choose Deny.", "The page confirms You denied this fill."],
+    "milestone-3": [
+      "Three: the separate request was refused.",
+      "You have confirmed that each request needs\nits own decision."
+    ],
+    "close": [
+      "This hosted staging preview trusts the\nbrowser Grok Bot controls.",
+      "During real fills, that browser can\nobserve inserted values.",
+      "This sample demonstrates permission\nchoices, not a real vault, physical push,",
+      "or sign-in."
+    ]
+  }
+}

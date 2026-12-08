@@ -42,6 +42,12 @@ records setup/cleanup separately when available and contains no page data, ident
 Raw application diagnostics and raw JUnit failure bodies never enter these artifacts. Use direct
 `bun test <file>` for private debugging. Scoped commands accept `--randomize` and `--seed=<number>`.
 
+### Keeping suites cheap
+
+Most behaviour is pinned by cheap unit and contract tests. Integration, browser and process suites keep only what needs real wiring: real storage, transport, crypto sessions, browsers or binaries. When a rule is pure logic (for example, which held credential field or name transform a metadata guard must refuse), cover its variants in the unit tests and keep one or two integration cases to prove the real state reaches it. Tests that check a limit (history caps, link limits) seed state just below the limit and cross it through the real request path, instead of making thousands of calls. After such a rewrite, change the limit in the source by hand and confirm the test fails.
+
+The suite launcher points each suite's `TMPDIR` at a RAM-backed directory (`/dev/shm`) when the machine has one. Durable SQLite stores such as the key authority (rollback journal, default synchronous mode) sync commits to disk, and on disk those syncs were most of the integration lane's time. Production durability settings are unchanged. Set `GBB_TEST_TMPDIR` to choose another scratch location. Machines without `/dev/shm` keep their normal temporary directory.
+
 The complete command runs the same layer entrypoints serially and uses the same CI evidence join, so local verification and independent jobs exercise identical assignments. The complete serial command and final CI join enforce the configured aggregate 85% floors explicitly.
 The native configuration uses the correct plural `lines`/`functions` keys; the old singular keys were
 ignored by pinned Bun. Direct `bun test --coverage` applies Bun's per-file floors. Orchestrated runs use
@@ -70,7 +76,7 @@ PR-08a first qualifies managed extension install/update/coexistence, private wor
 
 ## Test Pyramid
 
-Mapped directly to [`09-test-plan.md` §9.1–9.6](../spec/09-test-plan.md):
+This table is the single definition of the test layers. The [test plan](../spec/09-test-plan.md) maps acceptance criteria, security gates and the definition of done onto them (§9.3–9.8):
 
 | Level | Tooling | Scope | Reference |
 | --- | --- | --- | --- |

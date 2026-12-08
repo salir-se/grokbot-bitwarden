@@ -54,10 +54,12 @@ async function fixture() {
     expires_at_ms: now + 120_000,
   };
   let unlocked = true;
+  let sourceLive = true;
   let requests = 0;
   let beforeCreate: (() => Promise<void>) | undefined;
   let beforePut: (() => Promise<void>) | undefined;
   const records = new Map<string, any>();
+  const decisions: Array<{ id: string; decision: string }> = [];
   const sockets: Socket[] = [];
   const owner = new Socket();
   sockets.push(owner);
@@ -89,7 +91,7 @@ async function fixture() {
   const hooks: HostedDeliveryHooks = {
     owner: (socket) =>
       socket === owner && owner.readyState === 1
-        ? { connection: C, accountRevision: revision, bound, unlocked }
+        ? { connection: C, accountRevision: revision, bound, unlocked, sourceLive }
         : null,
     connection: (c) => (c === C ? { accountRevision: revision, bound } : null),
     enrollment: () => enrollment,
@@ -100,7 +102,9 @@ async function fixture() {
       if (beforeCreate) await beforeCreate();
       return { id: "r." + String(requests).padStart(22, "a"), expires_at_ms: now + 180_000 };
     },
-    async decideRequest() {},
+    async decideRequest(_connection, id, decision) {
+      decisions.push({ id, decision });
+    },
   };
   let hub = new HostedDeliveryHub(runtime, hooks, () => now);
   const recipient = await createRecipientKey();
@@ -240,6 +244,7 @@ async function fixture() {
       allowance = value;
     },
     requestCount: () => requests,
+    decisions,
     lock: () => {
       unlocked = false;
     },
@@ -252,6 +257,9 @@ async function fixture() {
     },
     unlock: () => {
       unlocked = true;
+    },
+    setSourceLive: (value: boolean) => {
+      sourceLive = value;
     },
     candidate,
     unbind: () => {
@@ -358,6 +366,99 @@ async function delivering(f: Awaited<ReturnType<typeof fixture>>) {
   expect((await f.hub.fill(p.command)).state).toBe("delivering");
   return { ...p, delivery, deliver: f.last("deliver") };
 }
+
+test("a suspended source lease refuses the owner's fill readiness until a fresh heartbeat", async () => {
+  // Given: a pending hosted request on an unlocked, paired source
+  const f = await fixture();
+  const p = await f.pending();
+  expect(p.outcome.state).toBe("pending");
+
+  // When: the owner allows the fill while the room reports the source lease as stale
+  f.setSourceLive(false);
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+
+  // Then: nothing is approved and the request still waits
+  expect((await f.hub.fill(p.command)).state).toBe("pending");
+  expect(f.decisions).toEqual([]);
+
+  // And: once a fresh heartbeat makes the lease live, the same decision goes through
+  f.setSourceLive(true);
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+  expect((await f.hub.fill(p.command)).state).toBe("ready");
+});
+
+test("a suspended source lease refuses signed delivery to the receiver", async () => {
+  // Given: an operation waiting for the owner's signed ciphertext
+  const f = await fixture();
+  const p = await releasing(f);
+  const body = {
+    binding: p.prepare.binding,
+    recipient_public_key: f.offer.recipient_public_key,
+    sealed: { enc: "synthetic-enc", ciphertext: "synthetic-ciphertext-canary" },
+  };
+
+  // When: the source lease is stale as the delivery arrives
+  f.setSourceLive(false);
+  await f.ownerCommand({
+    kind: "source.delivery",
+    operation_id: p.command.idempotency_key,
+    delivery: { body, signature: signMetadata(f.signing, body) },
+  });
+
+  // Then: nothing is sent to the receiver and the operation is not delivering
+  expect(f.last("deliver")).toBeUndefined();
+  expect((await f.hub.fill(p.command)).state).not.toBe("delivering");
+});
+
+test("a source lease that lapses while the delivery is being saved refuses before anything is sent", async () => {
+  // Given: an operation waiting for the owner's signed ciphertext on a live source
+  const f = await fixture();
+  const p = await releasing(f);
+  const body = {
+    binding: p.prepare.binding,
+    recipient_public_key: f.offer.recipient_public_key,
+    sealed: { enc: "synthetic-enc", ciphertext: "synthetic-ciphertext-canary" },
+  };
+
+  // When: the lease runs out during the awaited storage write
+  f.beforePut(async () => {
+    f.setSourceLive(false);
+  });
+  await f.ownerCommand({
+    kind: "source.delivery",
+    operation_id: p.command.idempotency_key,
+    delivery: { body, signature: signMetadata(f.signing, body) },
+  });
+
+  // Then: the receiver never gets the ciphertext and the operation ends refused
+  expect(f.last("deliver")).toBeUndefined();
+  expect((await f.hub.fill(p.command)).state).toBe("refused");
+});
+
+test("a source lease that lapses while fill readiness is being saved refuses instead of leaving it ready", async () => {
+  // Given: a pending hosted request on a live, unlocked source
+  const f = await fixture();
+  const p = await f.pending();
+  expect(p.outcome.state).toBe("pending");
+
+  // When: the owner allows the fill and the lease runs out during the awaited storage write
+  f.beforePut(async () => {
+    f.setSourceLive(false);
+  });
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+
+  // Then: nothing is approved, the operation ends refused rather than ready, and the owner's
+  // request is withdrawn so no later approval can act on it
+  const withdrawn = [{ id: p.outcome.request_id, decision: "expired" }];
+  expect(f.decisions).toEqual(withdrawn);
+  expect((await f.hub.fill(p.command)).state).toBe("refused");
+
+  // And: a later readiness on a live lease cannot revive it
+  f.setSourceLive(true);
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+  expect(f.decisions).toEqual(withdrawn);
+  expect((await f.hub.fill(p.command)).state).toBe("refused");
+});
 
 test("owner context before binding does not prevent later admission", async () => {
   // Given: the admitted owner requests context before establishing the connection.
@@ -1418,4 +1519,138 @@ test("explicitly enabling an allowance advances an eligible existing request wit
     allowance_revision: 12,
   });
   expect((await f.hub.fill(p.command)).state).toBe("ready");
+});
+
+test("closing an owner page keeps a pending invitation that no receiver has used yet", async () => {
+  // Given: a code-authorized invitation that the agent already handed to the browser.
+  const f = await fixture();
+  const first = await f.hub.pair(C);
+  expect(first.state).toBe("waiting_browser");
+
+  // When: the owner page closes before any receiver or source exists.
+  await f.hub.closed(f.owner);
+
+  // Then: the agent's retry still returns the same one-use invitation and deadline.
+  expect(await f.hub.pair(C)).toEqual(first);
+});
+
+test("a long session keeps filling after many finished operations", async () => {
+  // Given: a paired receiver, a live source and 128 finished (denied) operations.
+  const f = await fixture();
+  await f.paired();
+  await f.ownerCommand({ kind: "source.open", source: f.source });
+  await f.discover();
+  const first = f.command();
+  for (let i = 0; i < 128; i++) {
+    const command = i === 0 ? first : f.command();
+    expect((await f.hub.fill(command)).state).toBe("pending");
+    await f.ownerCommand({ kind: "fill.deny", operation_id: command.idempotency_key });
+  }
+
+  // When: another intent arrives while that history is recent, and again after it has aged out.
+  const recent = await f.hub.fill(f.command());
+  f.advance(180_000 + 10 * 60_000);
+  await f.discover();
+  const later = await f.hub.fill(f.command());
+
+  // Then: recent history still bounds admission, aged history no longer blocks new work.
+  expect(recent.state).toBe("refused");
+  expect(later.state).toBe("pending");
+
+  // And: a same-key poll inside the retention window still reports the finished outcome.
+  const g = await fixture();
+  await g.paired();
+  await g.ownerCommand({ kind: "source.open", source: g.source });
+  await g.discover();
+  const polled = g.command();
+  await g.hub.fill(polled);
+  await g.ownerCommand({ kind: "fill.deny", operation_id: polled.idempotency_key });
+  g.advance(180_000 + 9 * 60_000);
+  expect((await g.hub.fill(polled)).state).not.toBe("pending");
+});
+
+test("many lock and unlock cycles never stop the page from opening a fresh source", async () => {
+  // Given: a paired receiver whose owner page locks and unlocks 130 times.
+  const f = await fixture();
+  await f.paired();
+  const retired: string[] = [];
+  for (let i = 0; i < 130; i++) {
+    const generation = crypto.randomUUID();
+    await f.ownerCommand({ kind: "source.open", source: { ...f.source, generation } });
+    await f.hub.closed(f.owner);
+    retired.push(generation);
+  }
+
+  // When: the page unlocks once more with a new generation, or tries a recently retired one.
+  const fresh = crypto.randomUUID();
+  await f.ownerCommand({
+    kind: "source.open",
+    source: { ...f.source, generation: retired.at(-1)! },
+  });
+  const replayed = f.records.get(`hosted-delivery:${C}`).source;
+  await f.ownerCommand({ kind: "source.open", source: { ...f.source, generation: fresh } });
+  const stored = f.records.get(`hosted-delivery:${C}`);
+
+  // Then: the fresh generation becomes current, the recent one stays fenced, and history is bounded.
+  expect(replayed).toBeNull();
+  expect(stored.source.value.generation).toBe(fresh);
+  expect(stored.retiredSources).toHaveLength(128);
+  expect(stored.retiredSources.at(-1)).toBe(retired.at(-1));
+});
+
+test("an operation the hub ends without an owner decision withdraws its owner request", async () => {
+  // Given: one undecided request and one the owner denies.
+  const f = await fixture();
+  const p = await f.pending();
+  const denied = f.command();
+  expect((await f.hub.fill(denied)).state).toBe("pending");
+  await f.ownerCommand({ kind: "fill.deny", operation_id: denied.idempotency_key });
+
+  // When: the first request's intent expires on the hub before the owner decides.
+  f.advance(180_001);
+  expect((await f.hub.fill(p.command)).state).toBe("expired");
+  await Promise.resolve();
+
+  // Then: the expired one is withdrawn from the owner's pending list, the denial stays a denial.
+  const expiredId = p.outcome.request_id;
+  expect(f.decisions.filter((entry) => entry.id === expiredId)).toEqual([
+    { id: expiredId, decision: "expired" },
+  ]);
+  expect(f.decisions.filter((entry) => entry.decision === "expired")).toHaveLength(1);
+  expect(f.decisions.some((entry) => entry.decision === "denied")).toBe(true);
+});
+
+test("a receiver that never acknowledges its key is released when the code window closes", async () => {
+  // Given: the receiver used the one-code invitation but has not acknowledged its own key.
+  const f = await fixture();
+  await f.pair();
+  expect((await f.hub.pair(C)).state).toBe("waiting_confirmation");
+
+  // When: the code's 120-second enrollment window closes without that acknowledgement.
+  f.advance(120_001);
+  const after = await f.hub.pair(C);
+  await f.hub.receiverMessage(f.receiver, {
+    channel: HOSTED_CHANNEL,
+    kind: "receiver.confirm",
+    accountRevision: 0,
+    fingerprint: f.fingerprint,
+  });
+
+  // Then: the agent is told a fresh code is needed, and a late acknowledgement pairs nothing.
+  expect(after).toEqual({ state: "confirmation_required" });
+  expect(f.receiver.readyState).toBe(3);
+  expect(f.last("revoke")).toBeDefined();
+  expect((await f.hub.pair(C)).state).toBe("confirmation_required");
+});
+
+test("a receiver that acknowledges in time stays paired after the code window closes", async () => {
+  // Given: a receiver that acknowledged its key inside the enrollment window.
+  const f = await fixture();
+  await f.paired();
+
+  // When: the window closes long afterwards.
+  f.advance(10 * 60_000);
+
+  // Then: pairing is unaffected.
+  expect((await f.hub.pair(C)).state).toBe("paired");
 });

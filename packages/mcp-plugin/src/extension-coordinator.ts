@@ -4,7 +4,7 @@ import {
   metadataBytes,
   parseExtensionFillBinding,
   type SignedExtensionDelivery,
-} from "@salir/gbb-common/browser";
+} from "@salir/gbb-common";
 
 import type { ExtensionFillCommand, ExtensionFillPort } from "./extension-fill.ts";
 import type { TrustedNativeContext } from "./metadata-port.ts";

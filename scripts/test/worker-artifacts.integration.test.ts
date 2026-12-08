@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { buildFromArguments, buildWorkerArtifacts } from "../build-worker-artifacts.ts";
-import { promotionVerifier } from "./promotion-verifier.ts";
+import { promotionVerifierCommand } from "./promotion-verifier.ts";
 
-test("builds real Workers, validates their manifest and dry-runs the exact no-bundle promotion configs", async () => {
+test("builds real Workers and the staging install site, validates their manifest and dry-runs the exact no-bundle promotion configs", async () => {
   // Given: the real configured Worker sources and a pinned local Wrangler, without a deployment token
   const scratch = await mkdtemp(join(tmpdir(), "gbb-worker-build-"));
   const sourceSha = "a".repeat(40);
@@ -26,6 +26,8 @@ test("builds real Workers, validates their manifest and dry-runs the exact no-bu
     expect(await readFile(githubOutput, "utf8")).toBe(`manifest_sha256=${result.manifestSha256}\n`);
     expect((await readdir(artifact)).sort()).toEqual([
       "ap-relay.mjs",
+      "install-assets",
+      "install-site.mjs",
       "manifest.json",
       "mcp-plugin.mjs",
     ]);
@@ -33,7 +35,7 @@ test("builds real Workers, validates their manifest and dry-runs the exact no-bu
     expect((await readFile(join(artifact, "mcp-plugin.mjs"), "utf8")).includes(sourceSha)).toBe(
       true,
     );
-    const child = Bun.spawn(["python3", "-c", await promotionVerifier()], {
+    const child = Bun.spawn(promotionVerifierCommand, {
       stdout: "pipe",
       stderr: "pipe",
       env: {
@@ -52,11 +54,12 @@ test("builds real Workers, validates their manifest and dry-runs the exact no-bu
     });
     expect(await child.exited).toBe(0);
 
-    // Then: both exact verified bundles deploy-dry-run with trusted configs and no build hooks or credentials
-    for (const worker of ["ap-relay", "mcp-plugin"]) {
+    // Then: all three exact verified bundles deploy-dry-run with trusted configs and no build hooks or credentials
+    for (const worker of ["ap-relay", "mcp-plugin", "install-site"]) {
       const configFile = join(config, `${worker}.json`);
       const settings = JSON.parse(await readFile(configFile, "utf8"));
-      expect(settings.vars.APP_ENV).toBe("production");
+      if (worker === "install-site") expect(settings.assets.binding).toBe("ASSETS");
+      else expect(settings.vars.APP_ENV).toBe("production");
       const deployment = Bun.spawn(
         ["wrangler", "deploy", "--no-bundle", "--dry-run", "--config", configFile],
         {

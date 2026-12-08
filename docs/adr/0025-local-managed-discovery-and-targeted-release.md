@@ -94,4 +94,4 @@ Reserve attempts atomically against the authority's own continuous clock. Count 
 - [Pinned upstream query variants](https://github.com/bitwarden/agent-access/blob/3b000d15af71be5ddcf8893b099f3a66d386be9d/crates/ap-client/src/types.rs#L19-L27).
 - [Pinned credential request and response payloads](https://github.com/bitwarden/agent-access/blob/3b000d15af71be5ddcf8893b099f3a66d386be9d/crates/ap-client/src/types.rs#L222-L242).
 - [Pinned caller-provided credential decision](https://github.com/bitwarden/agent-access/blob/3b000d15af71be5ddcf8893b099f3a66d386be9d/crates/ap-client/src/clients/user_client.rs#L1205-L1217).
-- [Implementation handoff and remaining gates](../plan/pr10-discovery-module-handoff.md).
+- [Implementation handoff and remaining gates](../archive/plan/pr10-discovery-module-handoff.md).

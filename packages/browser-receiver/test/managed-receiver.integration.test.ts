@@ -17,7 +17,7 @@ import {
 import { LocalKeyAuthority } from "../../key-authority/src/authority.ts";
 import { receiverFixture } from "./fixture.ts";
 
-async function fixture(metadata?: "password" | "username" | "host" | "sanitized") {
+async function fixture(metadata?: "password") {
   const root = await mkdtemp(join(tmpdir(), "gbb-managed-receiver-"));
   const probe = receiverFixture();
   const authority = await LocalKeyAuthority.open({ directory: root, now: probe.now });
@@ -37,12 +37,8 @@ async function fixture(metadata?: "password" | "username" | "host" | "sanitized"
     username: "u-" + crypto.randomUUID(),
     password: "p-" + crypto.randomUUID(),
   }));
-  if (metadata === "sanitized") items[0]!.password += "\n" + crypto.randomUUID();
-  if (metadata === "host") {
-    items[1]!.name = "Other login";
-    items[1]!.hosts = ["https://" + items[0]!.password + ".test"];
-  } else if (metadata)
-    items[1]!.name = "Other " + items[0]![metadata === "sanitized" ? "password" : metadata];
+  // The second item's name can echo the first item's password, which the receiver later holds.
+  if (metadata) items[1]!.name = "Other " + items[0]!.password;
   const psk = provision.psk.expose((bytes) => bytes.slice());
   provision.psk.zeroize();
   const peer = receiverFixture("delay", {
@@ -428,27 +424,13 @@ test.each(["deny", "locked", "wrong-origin"] as const)(
   },
 );
 
-test.each([
-  "password",
-  "username",
-  "host",
-  "cached",
-  "other-context",
-  "staged",
-  "sanitized",
-] as const)(
+// Which held field or transform the metadata echoes (username, host, sanitized name) is pure guard
+// logic covered cheaply in managed-discovery.test.ts; these cases keep the receiver state that feeds it.
+test.each(["password", "cached", "other-context", "staged"] as const)(
   "metadata disclosure through %s cannot expose a currently held credential",
   async (mode) => {
     // Given: actual encrypted metadata may contain a value that only later becomes known to this receiver.
-    const f = await fixture(
-      mode === "username"
-        ? "username"
-        : mode === "host"
-          ? "host"
-          : mode === "sanitized"
-            ? "sanitized"
-            : "password",
-    );
+    const f = await fixture("password");
     try {
       const policy = await f.enable();
       const context =

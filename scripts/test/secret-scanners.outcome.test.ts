@@ -38,6 +38,59 @@ async function scan(cwd: string, mode: string, input = "", extraEnv: NodeJS.Proc
   ]);
   return { code, text: out + err };
 }
+
+test("reviewed synthetic URI allowances cover historical paths without exempting other paths or values", async () => {
+  // Given: reviewed non-service userinfo examples appear under old docs and origin-test paths.
+  for (const example of [
+    {
+      path: "docs/well-architected/02-operational-excellence-and-performance.md",
+      source: "docs/reviews/well-architected/02-operational-excellence-and-performance.md",
+      digest: "ae7c9f95165aff0b836da5283e9c119d1c8d7ad9d169aba95874044b1b03fd55",
+    },
+    {
+      path: "packages/mcp-plugin/test/public-origin.test.ts",
+      source: "packages/mcp-plugin/test/public-origin.test.ts",
+      digest: "626a5f10243cc2a6056a12a3f3afae0b725d7093d62eadde04983f9d53618d6a",
+    },
+  ]) {
+    const text = await Bun.file(resolve(import.meta.dir, "../..", example.source)).text();
+    const candidate = [...text.matchAll(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`\\]+/gi)]
+      .map((match) => match[0].replace(/[),.;]+$/, ""))
+      .find(
+        (value) => new Bun.CryptoHasher("sha256").update(value).digest("hex") === example.digest,
+      );
+    expect(candidate !== undefined).toBe(true);
+    const root = await mkdtemp(join(tmpdir(), "gbb-reviewed-uri-"));
+    try {
+      await git(root, "init", "-q");
+      const path = join(root, example.path);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, candidate!);
+      await git(root, "add", ".");
+
+      // When: both actual scanners inspect the exact reviewed example at its scoped path.
+      const accepted = await scan(root, "pre-commit");
+
+      // Then: the known placeholder is clean, while another path or different value still blocks.
+      expect(accepted.code).toBe(0);
+      expect(accepted.text).not.toContain(candidate!);
+      await writeFile(join(root, "unreviewed.txt"), candidate!);
+      await git(root, "add", ".");
+      expect((await scan(root, "pre-commit")).code).toBe(1);
+      await git(root, "rm", "-f", "unreviewed.txt");
+      const different = new URL(candidate!);
+      different.password = "another-synthetic-value";
+      await writeFile(path, different.href);
+      await git(root, "add", ".");
+      const refused = await scan(root, "pre-commit");
+      expect(refused.code).toBe(1);
+      expect(refused.text).not.toContain(different.href);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+}, 60000);
+
 test("both real hook scanners reject indexed and outgoing historical credentials without printing them", async () => {
   // Given: an isolated repository contains no real credentials and an untracked synthetic token
   const root = await mkdtemp(join(tmpdir(), "gbb-secret-hooks-"));

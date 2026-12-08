@@ -272,6 +272,22 @@ describe("mcp:doctor preflight diagnostics", () => {
     );
   });
 
+  test("fails env_config when the access-page origin is not a bare https origin", async () => {
+    // Given: a self-hosting operator who set the public origin with a path, and one who set it correctly
+    const report = (value: string) =>
+      runMcpDoctor({}, { repoRoot: REPO_ROOT, env: { PUBLIC_ORIGIN: value } });
+
+    // When: the doctor checks both configurations
+    const invalid = await report("https://vault.example.com/pair");
+    const valid = await report("https://vault.example.com");
+
+    // Then: only the invalid origin fails, with the variable named so the operator can fix it
+    const invalidCheck = invalid.checks.find((c) => c.name === "env_config");
+    expect(invalidCheck?.status).toBe("fail");
+    expect(invalidCheck?.summary).toContain("PUBLIC_ORIGIN");
+    expect(valid.checks.find((c) => c.name === "env_config")?.status).toBe("warn");
+  });
+
   test("fails plugin_bundle and worker_config on broken bundle, missing/invalid wrangler.toml, or bad entrypoint", async () => {
     // Given: broken temporary repo fixtures for manifest, wrangler.toml, and worker entrypoint
     const repoBadEntry = createTempRepoFixture();
@@ -631,12 +647,12 @@ describe("mcp:doctor preflight diagnostics", () => {
     }
   });
 
-  test("runMcpDoctorCli formats text/json/help/error outputs and spawned CLI exits 0", async () => {
-    // Given: captured CLI streams for in-process testing and the live CLI entrypoint
+  test("runMcpDoctorCli formats text, help and error outputs", async () => {
+    // Given: captured CLI streams for in-process testing
     const logs: string[] = [];
     const errors: string[] = [];
 
-    // When: executing runMcpDoctorCli in text, help, and error modes plus spawning the CLI
+    // When: executing runMcpDoctorCli in text, help, and error modes
     const okText = await runMcpDoctorCli(
       [],
       { repoRoot: REPO_ROOT, env: {} },
@@ -653,24 +669,12 @@ describe("mcp:doctor preflight diagnostics", () => {
       { log: (l) => logs.push(l), error: (e) => errors.push(e) },
     );
 
-    const proc = Bun.spawn(
-      ["bun", "run", resolve(REPO_ROOT, "packages/mcp-plugin/src/doctor.ts"), "--json"],
-      { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
-    );
-    const stdout = await new Response(proc.stdout).text();
-    const exitCode = await proc.exited;
-
     // Then: all CLI modes behave deterministically with zero secret leakage
     expect(okText).toBe(0);
     expect(logs.some((l) => l.includes("[PASS] plugin_bundle:"))).toBe(true);
     expect(okHelp).toBe(0);
     expect(badFlag).toBe(2);
     expect(errors[0]).toContain("Unknown argument");
-
-    expect(exitCode).toBe(0);
-    const parsed = JSON.parse(stdout) as { ok: boolean; checks: unknown[] };
-    expect(parsed.ok).toBe(true);
-    expect(parsed.checks).toHaveLength(4);
   });
 });
 

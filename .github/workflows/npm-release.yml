@@ -1,8 +1,11 @@
-# Release · 2b Publish npm — publishes the three public companion packages to npm.
+# Release · 2b Publish npm — stages the three public companion packages on npm for approval.
 #
-#   tag (validate vX.Y.Z) ──> verify (Shared · Verify source) ──> npm (build, smoke, OIDC publish)
+#   tag (vX.Y.Z or vX.Y.Z-rc.N) ──> verify (Shared · Verify source) ──> npm (build, smoke, OIDC stage)
 #
-# Triggered by pushing a stable tag vX.Y.Z, or dispatched to recover an existing tag.
+# Release · 0 Create tag dispatches it at every new tag; a tag pushed by a person also starts it.
+# It never publishes directly: `npm stage publish` holds each version on npmjs.com until a
+# maintainer approves it with 2FA. A release candidate is staged under dist-tag `next`, a stable
+# version under `latest`.
 # The file name is part of the npm trusted-publisher grant: do not rename this file.
 # Runbook: docs/architecture/npm-trusted-publishing.md · Map: docs/architecture/ci-cd.md
 name: Release · 2b Publish npm
@@ -13,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing stable release tag to publish to npm (vX.Y.Z)
+        description: Existing release tag to stage on npm (vX.Y.Z or vX.Y.Z-rc.N)
         required: true
         type: string
 
@@ -26,19 +29,28 @@ concurrency:
 
 jobs:
   tag:
-    name: Tag · accept only a stable vX.Y.Z
+    name: Tag · accept a stable vX.Y.Z or a candidate vX.Y.Z-rc.N
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      dist-tag: ${{ steps.tag.outputs.dist-tag }}
     steps:
       - name: Validate release tag
         id: tag
         run: |
-          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error title=Not a stable tag::Choose a stable release tag (vX.Y.Z)."; exit 1; }
-          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          core='v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+          if [[ "$RELEASE_TAG" =~ ^${core}$ ]]; then
+            dist_tag=latest
+          elif [[ "$RELEASE_TAG" =~ ^${core}-rc\.[1-9][0-9]*$ ]]; then
+            dist_tag=next
+          else
+            echo "::error title=Not a release tag::Choose a release tag (vX.Y.Z or vX.Y.Z-rc.N)."
+            exit 1
+          fi
+          printf 'tag=%s\ndist-tag=%s\n' "$RELEASE_TAG" "$dist_tag" >> "$GITHUB_OUTPUT"
 
   verify:
     name: Verify
@@ -48,7 +60,7 @@ jobs:
       ref: refs/tags/${{ needs.tag.outputs.tag }}
 
   npm:
-    name: npm · build, smoke-test and publish with OIDC
+    name: npm · build, smoke-test and stage with OIDC for approval
     needs: [tag, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -82,18 +94,24 @@ jobs:
         run: bun run build:public-packages -- --version "$VERSION"
       - name: Smoke-test the public npm packages
         run: bun run smoke:public-packages
-      - name: Publish to npm with OIDC
+      - name: Stage on npm with OIDC for human approval
         env:
-          # Manual recovery builds an older tag; npm's automatic provenance identifies the dispatch commit.
-          NPM_CONFIG_PROVENANCE: "${{ github.event_name == 'push' }}"
+          DIST_TAG: ${{ needs.tag.outputs.dist-tag }}
+          # npm's provenance names the run's own commit, so it is on only when the run is on the
+          # published tag: a tag push, or a dispatch with "Use workflow from" set to that tag.
+          NPM_CONFIG_PROVENANCE: "${{ github.ref == format('refs/tags/{0}', needs.tag.outputs.tag) }}"
         run: |
-          npm publish ".output/public-npm/mcp/package/salir-grokbot-bitwarden-mcp-$VERSION.tgz" --access public --tag latest
-          npm publish ".output/public-npm/extension/package/salir-grokbot-bitwarden-extension-$VERSION.tgz" --access public --tag latest
-          npm publish ".output/public-npm/cli/package/salir-grokbot-bitwarden-cli-$VERSION.tgz" --access public --tag latest
-      - name: Summarize the publication
+          npm stage publish ".output/public-npm/mcp/package/salir-grokbot-bitwarden-mcp-$VERSION.tgz" --access public --tag "$DIST_TAG"
+          npm stage publish ".output/public-npm/extension/package/salir-grokbot-bitwarden-extension-$VERSION.tgz" --access public --tag "$DIST_TAG"
+          npm stage publish ".output/public-npm/cli/package/salir-grokbot-bitwarden-cli-$VERSION.tgz" --access public --tag "$DIST_TAG"
+      - name: Summarize the staged versions
+        env:
+          DIST_TAG: ${{ needs.tag.outputs.dist-tag }}
         run: |
           {
-            echo "### Release · 2b Publish npm: published $RELEASE_TAG"
+            echo "### Release · 2b Publish npm: staged $RELEASE_TAG for approval"
             echo
-            for package in mcp extension cli; do echo "- \`@salir/grokbot-bitwarden-$package@$VERSION\` (dist-tag \`latest\`)"; done
+            for package in mcp extension cli; do echo "- \`@salir/grokbot-bitwarden-$package@$VERSION\` (dist-tag \`$DIST_TAG\`)"; done
+            echo
+            echo "Approve them on npmjs.com under **Staged Packages**, or with \`npm stage approve <stage-id>\`; both ask for 2FA."
           } >> "$GITHUB_STEP_SUMMARY"

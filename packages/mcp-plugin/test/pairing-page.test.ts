@@ -16,8 +16,7 @@ describe("anonymous access page", () => {
     const body = await accessPage().text();
     const matches: string[] = [];
     const selectors = [
-      ".blue-shell .masthead .paired-brand .grok-mark svg",
-      ".blue-shell .masthead .paired-brand .vault-mark svg",
+      '.blue-shell .masthead .paired-brand img[src="/pair/icon.svg"]',
       ".blue-shell .masthead #connection",
       "#hosted-owner .request-heading .grok-mark svg",
       "#hosted-owner .request-heading #hosted-owner-heading",
@@ -241,11 +240,12 @@ describe("anonymous access page", () => {
     expect(page.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
-  test("keeps its script, stylesheet, and derivation worker in separate files", () => {
+  test("keeps its script, stylesheet, and derivation worker in separate files", async () => {
     // Given: the page's three assets
     const script = pairingAsset("/pair/app.js");
     const style = pairingAsset("/pair/app.css");
     const worker = pairingAsset("/pair/kdf-worker.js");
+    const heartbeat = pairingAsset("/pair/heartbeat-worker.js");
 
     // When: a browser asks for them, and for a path that is not one of them
     const other = pairingAsset("/pair/s.unknownunknownunknownunknown");
@@ -261,6 +261,14 @@ describe("anonymous access page", () => {
       ACCESS_PAGE_HEADERS["content-security-policy"],
     );
     expect(worker?.headers.get("cache-control")).toBe("no-store");
+    // And: the heartbeat worker is served the same way, as a same-origin script
+    expect(heartbeat?.status).toBe(200);
+    expect(heartbeat?.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect(heartbeat?.headers.get("content-security-policy")).toBe(
+      ACCESS_PAGE_HEADERS["content-security-policy"],
+    );
+    expect(ACCESS_PAGE_HEADERS["content-security-policy"]).toContain("worker-src 'self'");
+    expect(await heartbeat?.text()).toContain('type: "tick"');
     expect(other).toBeNull();
     expect(() => new Function(ACCESS_PAGE_SCRIPT)).not.toThrow();
     expect(() => new Function(ACCESS_PAGE_KDF_WORKER_SCRIPT)).not.toThrow();
@@ -277,7 +285,7 @@ describe("anonymous access page", () => {
     expect(ACCESS_PAGE_STYLE).toContain("#unlock-password {\n  -webkit-text-security: disc;\n}");
   });
 
-  test("tells a visitor why an address cannot be used, as text and without the page script", async () => {
+  test("escapes refusal notices and offers only local export on the expired page", async () => {
     // Given: a notice for each kind of refusal, one of them fed markup
     const notFound = noticePage(
       404,
@@ -297,14 +305,16 @@ describe("anonymous access page", () => {
       [notFound, expired, upgrade, hostile].map((page) => page.text()),
     );
 
-    // Then: status and reason are shown, markup stays text, and none of them loads the page script
+    // Then: status and reason stay text; only expiry loads the read-only export entrypoint
     expect([notFound.status, expired.status, upgrade.status]).toEqual([404, 410, 426]);
     expect(texts[0]).toContain("<h1>This page link is not valid</h1>");
     expect(texts[3]).toContain("&lt;b&gt;&quot;quoted&quot;&amp;&lt;/b&gt;");
     for (const text of texts) {
       expect(text).toContain('href="https://buymeacoffee.com/salir"');
       expect(text).not.toContain("<script>alert(1)</script>");
-      expect(text).not.toContain("/pair/app.js");
+      if (text !== texts[1]) expect(text).not.toContain("/pair/app.js");
     }
+    expect(texts[1]).toContain('id="download-access-log"');
+    expect(texts[1]).not.toContain('id="unlock"');
   });
 });

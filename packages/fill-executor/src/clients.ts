@@ -1,18 +1,16 @@
 import type {
   AuthorityPublicConfiguration,
   CheckpointSubmission,
+  DiscoveryAuthorizationResult,
   FillWitnessStatus,
   SignedBootstrapCapsule,
   SignedCheckpointAck,
+  SignedDiscoveryAuthorizationRequest,
   SignedFillPermit,
   SignedFillReceipt,
   SignedLiveLease,
   SignedPreparedFill,
 } from "@salir/gbb-common";
-import type {
-  DiscoveryAuthorizationResult,
-  SignedDiscoveryAuthorizationRequest,
-} from "@salir/gbb-common/browser";
 
 import type { KeyAuthorityPort, ReceiverBridgePort } from "./controller.ts";
 

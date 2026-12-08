@@ -10,6 +10,8 @@ import { resolve } from "node:path";
  * which the page script itself never imports. The repository uses the same
  * generated-plus-check pattern for its single-file spec.
  * Notification and resume scripts remain separate from page/vault code and are built in parallel.
+ * The heartbeat worker is a fourth, tiny entry served at `/pair/heartbeat-worker.js`: it only
+ * ticks every 1500 ms so a hidden tab's throttled page timers cannot let the source lease lapse.
  */
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -22,12 +24,14 @@ const NOTIFICATION_ENTRY = resolve(
   "packages/mcp-plugin/pairing-app/notification-worker-entry.ts",
 );
 const RESUME_ENTRY = resolve(ROOT, "packages/mcp-plugin/pairing-app/resume-entry.ts");
+const HEARTBEAT_ENTRY = resolve(ROOT, "packages/mcp-plugin/pairing-app/heartbeat-worker-entry.ts");
 
 export const NOTIFICATION_OUTPUT = resolve(
   ROOT,
   "packages/mcp-plugin/src/notification-worker.bundle.ts",
 );
 export const RESUME_OUTPUT = resolve(ROOT, "packages/mcp-plugin/src/resume.bundle.ts");
+export const HEARTBEAT_OUTPUT = resolve(ROOT, "packages/mcp-plugin/src/heartbeat-worker.bundle.ts");
 
 async function bundleOne(entry: string, name: string): Promise<string> {
   const built = await Bun.build({
@@ -59,6 +63,14 @@ export async function buildNotificationWorkerScript(): Promise<string> {
 
 export async function buildResumeScript(): Promise<string> {
   return bundleOne(RESUME_ENTRY, "resume page");
+}
+
+export async function buildHeartbeatWorkerScript(): Promise<string> {
+  return bundleOne(HEARTBEAT_ENTRY, "heartbeat worker");
+}
+
+export function renderHeartbeatBundleModule(script: string): string {
+  return renderPublicBundleModule("HEARTBEAT_WORKER_SCRIPT", script);
 }
 
 export function renderNotificationBundleModule(script: string): string {
@@ -101,11 +113,13 @@ if (import.meta.main) {
   console.log(`pairing app bundle written to ${OUTPUT.replace(ROOT + "/", "")}`);
   await Bun.write(WORKER_OUTPUT, renderWorkerBundleModule(await buildKdfWorkerScript()));
   console.log(`kdf worker bundle written to ${WORKER_OUTPUT.replace(ROOT + "/", "")}`);
-  const [notifications, resume] = await Promise.all([
+  const [notifications, resume, heartbeat] = await Promise.all([
     buildNotificationWorkerScript(),
     buildResumeScript(),
+    buildHeartbeatWorkerScript(),
   ]);
   await Bun.write(NOTIFICATION_OUTPUT, renderNotificationBundleModule(notifications));
   await Bun.write(RESUME_OUTPUT, renderResumeBundleModule(resume));
-  console.log("notification worker and resume page bundles written");
+  await Bun.write(HEARTBEAT_OUTPUT, renderHeartbeatBundleModule(heartbeat));
+  console.log("notification worker, resume page and heartbeat worker bundles written");
 }

@@ -145,6 +145,8 @@ export function relayFixture(presenceProbeMs?: number) {
     env,
     peers,
     gateways,
+    /** Presence-binding storage by Durable Object name, for seeding state that would take many requests to build. */
+    bindingContexts,
     now: () => time,
     restoreBinding(name: string) {
       bindings.set(

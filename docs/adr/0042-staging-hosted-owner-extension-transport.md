@@ -51,6 +51,8 @@ Every actual fill requires a new local Allow fill gesture unless the owner expli
 
 The human decision intent lasts at most 180 seconds. After readiness, the agent obtains current opaque field handles and commits its selection. The final binding has at most five seconds and includes source generation, receiver epoch, operation/request identity and actual browser tab/frame/document/origin. Only signed HPKE recipient ciphertext crosses the hosted delivery channel. TOTP seeds travel only inside that ciphertext and become current codes in the receiver. The browser rechecks its immutable field selection before input. Same-origin nested frames and open shadow roots are supported; unsupported cross-origin, opaque and inaccessible targets refuse.
 
+The owner-authorized Google compatibility repair also admits script-owned inputs without a native form. Normal desktop Google sign-in exposes these inputs, whereas its headless-browser fallback uses native forms; testing only the fallback missed the incompatibility. Form-less inputs bind to their actual document or open shadow root, with that root supplying only an opaque grouping handle. They retain exact origin/document, visibility, focus, overlap, role, expiry and one-use checks. A native form association, unresolved explicit `form` attribute or changed root refuses input. Native form fields retain the same-origin explicit POST policy. Requiring a synthetic form would mutate the website's submission behavior; a Google-only exception would leave the same defect on other script-owned login pages. Admitting form-less inputs instead accepts that their JavaScript submission destination cannot be attested, consistent with this profile's existing trust in destination scripts. The protected native profile is unchanged.
+
 ```mermaid
 flowchart LR
   M["MCP caller"] -->|"Opaque intent and field selection"| H["Staging Worker and Durable Object"]
@@ -77,7 +79,7 @@ This delivery channel does not replace the vault relay's separate trust boundary
 - **Explicit trust**: The agent browser and website can observe inserted values. Installing this profile does not satisfy protected native secrecy requirements.
 - **More owner interaction**: Each fill needs local consent or a current fill allowance; legacy decision allowances cannot skip it. Changed receiver identity requires a fresh code ceremony, never silent enrollment from an already unlocked vault.
 - **Ephemeral availability**: Lock, pagehide, reset, disconnect, transport loss and source suspension fence pending matching/encryption and revoke signing authority. New unlock creates a new generation.
-- **Compatibility limits**: Unsupported frame boundaries, changed forms/elements and expired selections require new discovery rather than a weaker fallback.
+- **Compatibility limits**: Unsupported frame boundaries, changed forms/elements and expired selections require new discovery rather than a weaker fallback. Native form fields require an explicit POST form on the same origin; form-less fields bind to their document or open shadow root and cannot acquire a native form owner. All fields require untransformed visible ancestors and a focused active tab, and `number` inputs are refused for TOTP; the [receiver limits table](../../packages/browser-receiver/README.md#which-fields-the-hosted-receiver-can-fill) explains each.
 
 ### Neutral Consequences
 

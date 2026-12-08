@@ -12,8 +12,9 @@ const workflows = files.map((file) => {
 const steps = (job: any): any[] => job.steps ?? [];
 
 /**
- * Jobs that deliberately never check out or run repository code. They hold write or deploy
- * identity, so they configure their own isolated toolchain instead of the shared action.
+ * Jobs that hold write or deploy identity and so configure their own isolated toolchain instead of
+ * the shared action. The release jobs never check out repository code; the deploy jobs check out
+ * only the one reviewed promotion verifier file (built-in imports only) from the workflow's commit.
  */
 const ISOLATED_JOBS = new Set([
   "release.yml#policy",
@@ -84,16 +85,16 @@ test("jobs holding publish identity never restore a cache", () => {
   }
 });
 
-test("program logic lives in scripts, except the two reviewed trust anchors", () => {
+test("program logic lives in scripts, except the reviewed release proposal adapter", () => {
   // Given: every workflow's text
   // When: embedded interpreters are searched for
   const embedded = workflows.flatMap(({ file, text }) =>
     [...text.matchAll(/bun - [^\n]*<<'BUN'|shell: python|python3 - /g)].map(() => file),
   );
 
-  // Then: only the credentialed release proposal adapter (+ its input check) and the
-  // credentialed promotion verifier stay inline, because those jobs must not run repository code
-  expect(embedded.sort()).toEqual(["deploy.yml", "release.yml", "release.yml"]);
+  // Then: only the credentialed release proposal adapter (+ its input check) stays inline, because
+  // that job must not check out repository code; the promotion verifier is a reviewed script file
+  expect(embedded.sort()).toEqual(["release.yml", "release.yml"]);
 });
 
 test("the shared setup action pins its third-party actions by commit", () => {
@@ -108,4 +109,75 @@ test("the shared setup action pins its third-party actions by commit", () => {
   // Then: each is pinned to a full commit SHA and the install keeps the frozen lockfile
   for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
   expect(action.runs.steps.at(-1).run).toBe("bun install --frozen-lockfile");
+});
+
+test("pull requests that change any checked Markdown run the Docs lane", () => {
+  // Given: the path filter that decides which CI lanes a pull request needs
+  const ci = workflows.find(({ file }) => file === "ci.yml")!.parsed;
+  const filterStep = steps(ci.jobs.changes).find((step) => step.id === "filter");
+  const docsPatterns = (Bun.YAML.parse(filterStep.with.filters) as { docs: string[] }).docs;
+  const matchesDocs = (path: string) =>
+    docsPatterns.some((pattern) => new Bun.Glob(pattern).match(path));
+
+  // When: a pull request changes only documentation the docs check reads, or its tooling
+  const docsOnlyChanges = [
+    "README.md",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "docs/adr/README.md",
+    "packages/ap-relay/README.md",
+    "plugins/grok-bitwarden/README.md",
+    "schemas/README.md",
+    "sites/gbb/README.md",
+    "tools/release-please/README.md",
+    ".github/pull_request_template.md",
+    "scripts/check-docs-links.ts",
+    "scripts/generate-spec.ts",
+  ];
+
+  // Then: every one of those changes selects the Docs lane instead of skipping all lanes
+  for (const path of docsOnlyChanges) expect(`${path}: ${matchesDocs(path)}`).toBe(`${path}: true`);
+
+  // And: ordinary source changes do not trigger it
+  expect(matchesDocs("packages/ap-relay/src/index.ts")).toBe(false);
+});
+
+test("every tracked file that a CI gate reads selects the code lanes", () => {
+  // Given: the path filter and every file the repository tracks
+  const ci = workflows.find(({ file }) => file === "ci.yml")!.parsed;
+  const filterStep = steps(ci.jobs.changes).find((step) => step.id === "filter");
+  const filters = Bun.YAML.parse(filterStep.with.filters) as { docs: string[]; code: string[] };
+  const matches = (patterns: string[], path: string) =>
+    patterns.some((pattern) => new Bun.Glob(pattern).match(path));
+  const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: root })
+    .stdout.toString()
+    .trim()
+    .split("\n");
+  // Files no CI lane reads: agent skill content Bun ignores, review routing, the Dependabot
+  // schedule, local MCP client settings and the license text.
+  const ungated = [
+    ".agents/**",
+    ".github/CODEOWNERS",
+    ".github/dependabot.yml",
+    ".mcp.json",
+    "LICENSE",
+  ];
+
+  // When: a pull request changes one of them alone
+  const skipped = tracked.filter(
+    (path) =>
+      !matches(ungated, path) && !matches(filters.code, path) && !matches(filters.docs, path),
+  );
+
+  // Then: it runs the lanes that check it instead of skipping every lane
+  expect(skipped).toEqual([]);
+  // And: the install site and its Worker in particular run the full test lanes
+  for (const path of [
+    "sites/gbb/src/InstallPage.tsx",
+    "sites/gbb/src/worker.ts",
+    "sites/gbb/build.ts",
+    "tools/tutorials/recipes/ask-every-time/scenes.json",
+    "docs/tutorials/assets/audio/salir-instrumental-v1/salir-instrumental-v1.flac",
+  ])
+    expect(`${path}: ${matches(filters.code, path)}`).toBe(`${path}: true`);
 });

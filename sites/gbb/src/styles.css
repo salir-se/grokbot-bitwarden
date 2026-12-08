@@ -86,8 +86,33 @@ a:hover {
   border-bottom: 1px solid #ffffff30;
   font-size: 0.85rem;
 }
-.masthead > a:last-child {
+.masthead > a:last-child,
+.masthead-source {
   color: #e0eaff;
+}
+/* Icon button pushed right beside the last link; on phones, where that link hides, it takes the
+   right edge. */
+.masthead-source {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-left: auto;
+  border: 1px solid #ffffff60;
+  border-radius: 999px;
+  transition: background-color 0.15s;
+}
+.masthead-source:hover {
+  background: #ffffff1f;
+}
+.masthead-source:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.masthead-source svg {
+  width: 1.25rem;
+  height: 1.25rem;
 }
 .wordmark {
   display: inline-flex;
@@ -111,7 +136,8 @@ a:hover {
   border-radius: 22%;
   overflow: hidden;
 }
-.brand-mark svg {
+.brand-mark svg,
+.brand-mark img {
   display: block;
   width: 100%;
   height: 100%;

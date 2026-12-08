@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 
 import worker from "./src/worker.ts";
 
@@ -85,7 +86,7 @@ test("the install host forwards the vault relay routes to the companion, method 
 
 test("the deployment sends every forwarded path to the Worker before the static file handler", async () => {
   // Given: the Worker's own routing and the deployment configuration beside it
-  const config = Bun.TOML.parse(await Bun.file("./wrangler.toml").text()) as {
+  const config = Bun.TOML.parse(await Bun.file(join(import.meta.dir, "wrangler.toml")).text()) as {
     assets: { run_worker_first: string[] };
   };
   const sentFirst = (path: string) =>
@@ -116,7 +117,9 @@ test("the deployment sends every forwarded path to the Worker before the static 
 
 test("every route the companion's relay serves is reachable through the host", async () => {
   // Given: the companion Worker's relay allow-list, read from its source
-  const relay = await Bun.file("../../packages/mcp-plugin/src/vault-relay.ts").text();
+  const relay = await Bun.file(
+    join(import.meta.dir, "../../packages/mcp-plugin/src/vault-relay.ts"),
+  ).text();
   const paths = [...relay.matchAll(/path: "(\/vault\/[^"]+)"/g)].map((match) => match[1]!);
 
   // When: the page calls each of them through the host

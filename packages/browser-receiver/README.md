@@ -1,8 +1,43 @@
 # `@salir/gbb-browser-receiver`
 
+## Responsibilities
+
+- Build two MV3 artifacts: the local sealed receiver (`build.ts`, `src/worker.ts`, `src/receiver.ts`) and the separate trusted hosted receiver (`build-hosted.ts`, `src/hosted-worker.ts`, `hosted-extension/`).
+- Own credentials inside the extension: decrypt owner-sealed items, keep them in transient buffers and fill only owner-selected fields (`src/extension-fill.ts`, `src/trusted-extension-fill.ts`, `src/trusted-fields.ts`, DOM engine and content scripts).
+- Return only metadata to hosts and agents: opaque grants, roles, fixed outcomes and bounded discovery results (`src/discovery.ts`, `src/managed-discovery.ts`).
+
+## Architecture overview (C4 component view)
+
+```mermaid
+flowchart LR
+  classDef comp fill:#85BBF0,stroke:#5D82A8,color:#000000
+  classDef cont fill:#438DD5,stroke:#2E6295,color:#FFFFFF
+  classDef ext fill:#999999,stroke:#6B6B6B,color:#FFFFFF
+  OWNER["[Container] Owner access page\npackages/mcp-plugin"]:::ext
+  HOST["[Container] Local host or hosted control plane\nfill-executor Browser Host / mcp-plugin"]:::ext
+  RELAY["[Container] Relay\npackages/ap-relay"]:::ext
+  subgraph EXT["Container: packages/browser-receiver (MV3 extension)"]
+    W["[Component] Receiver worker\nreceiver.ts / hosted-worker.ts, transient items"]:::comp
+    PAIR["[Component] Hosted pairing and channel\nhosted-pairing.ts, hosted-channel.ts"]:::comp
+    FILL["[Component] Fill receivers\nextension-fill.ts, trusted-extension-fill.ts"]:::comp
+    DOM["[Component] Field selection and DOM engine\ntrusted-fields.ts, dom-engine.ts, content scripts"]:::comp
+    DISC["[Component] Discovery\ndiscovery.ts, managed-discovery.ts"]:::comp
+  end
+  PAGE["[System] Approved HTTPS page"]:::ext
+  OWNER -->|"Signed recipient ciphertext"| HOST
+  HOST -->|"Fixed command facade or signed ciphertext"| W
+  W <-->|"Noise ciphertext"| RELAY
+  W --> PAIR
+  W --> FILL
+  W --> DISC
+  FILL --> DOM
+  DOM -->|"Owner-selected fields only"| PAGE
+  W -->|"Opaque grants, roles and outcomes"| HOST
+```
+
 ## Hosted enrollment artifact and protected input components
 
-Run `bun run build:hosted-extension` from the repository root to build the separate `trusted-hosted-receiver-v1` artifact under `.output/hosted-extension/`. The staging install page explicitly opts into publishing its ZIP and resource-hash receipt; default site packaging stays separate. The MV3 artifact uses `tabs`, `webNavigation` and HTTPS content scripts for actual browser identity and field targeting, plus a fixed-origin hosted WebSocket. Successful owner/Grok six-digit code acceptance authorizes one receiver enrollment for 120 seconds from acceptance. The popup takes its one-use invitation and automatically acknowledges its own epoch-bound key; the owner page validates and pins the code-derived receipt automatically. No manual fingerprint comparison or Approve browser action remains. It has no externally connectable or web-accessible command facade. Worker restart, reset or transport/revision fencing creates fresh recipient identity requiring a fresh code ceremony; source closure alone can preserve public pairing. Resource/ZIP hashes identify bytes and are not signed attestation or proof of marketplace/Grok installation.
+Run `bun run build:hosted-extension` from the repository root to build the separate `trusted-hosted-receiver-v1` artifact under `.output/hosted-extension/`. The staging install page explicitly opts into publishing its ZIP and resource-hash receipt; default site packaging stays separate. The MV3 artifact uses `tabs`, `webNavigation` and HTTPS content scripts for actual browser identity and field targeting, plus a fixed-origin hosted WebSocket. Successful owner/Grok six-digit code acceptance authorizes one receiver enrollment for 120 seconds from acceptance. The popup takes its one-use invitation and automatically acknowledges its own epoch-bound key; the owner page validates and pins the code-derived receipt automatically. No manual fingerprint comparison or Approve browser action remains. It has no externally connectable or web-accessible command facade. Worker restart, reset or transport/revision fencing creates fresh recipient identity requiring a fresh code ceremony; source closure alone can preserve public pairing. Transport loss includes a half-open socket: the hub answers every 20-second ping, so 60 seconds of silence is treated as loss instead of leaving the popup on ready. A long session does not hit a frame or operation count that forces re-pairing; duplicate frames are suppressed in a window of recent ids, and one-use operation ids are forgotten once their five-second binding has expired. A backwards clock step permanently revokes the current source's fill authority, and the popup then reports the source as locked until the owner page opens a new source. Resource/ZIP hashes identify bytes and are not signed attestation or proof of marketplace/Grok installation.
 
 `ExtensionFillReceiver` remains the stronger protected component: it requires a privately supplied `ProtectedFillBroker` before opening or inserting any item. The separately named trusted hosted receiver uses ordinary browser input under the owner-selected trusted-runtime model. Both consume owner-signed sealed fields, generate TOTP receiver-side and enforce target/generation/deadline/replay checks; only the protected profile claims independent observation exclusion. A real Chromium regression shows that ordinary page observers can copy inserted values. Neither profile submits the form or reports successful sign-in from a fill receipt. See [the staging proposal](../../docs/adr/0042-staging-hosted-owner-extension-transport.md) and [website-passkey design](../../docs/architecture/website-passkeys.md).
 
@@ -52,7 +87,7 @@ Provisional proof resource bounds: 8,192-byte command JSON; 263,164-byte UTF-8 r
 
 Pinned `CredentialData` permits optional `username`, `password`, `totp`, `uri`, `notes`, `credentialId` and `domain` ([source](https://github.com/bitwarden/agent-access/blob/3b000d15af71be5ddcf8893b099f3a66d386be9d/crates/ap-client/src/types.rs)). The proof validates those types, checks URI/domain against the requested registrable domain, retains only required username/password buffers and immediately drops unused notes/IDs/TOTP. Explicit wiping reduces lifetime without proving complete JavaScript heap erasure.
 
-## Build and test
+## How it is tested
 
 ```bash
 bun run packages/browser-receiver/build.ts
@@ -98,7 +133,7 @@ Selection has an unchanged provisional 1.5-second search budget. A completed cla
 
 Our explicitly versioned `gbb-managed-discovery-v1` payloads run inside unchanged authenticated Noise/v0 envelopes. They are sent only after trusted owner management selects that profile for the actual paired peer. Stock or unconfigured profiles return `FEATURE_UNAVAILABLE` without extension traffic. The selected release nests the pinned upstream `query:{id}` request and verifies exact origin, item digest and one-shot fixture decision correlation; no domain-query fallback substitutes another login.
 
-The local peer labels decisions `explicit-owner-fixture`. This is scripted protocol evidence, never verified physical-human approval. Production and `fresh_approval_verified` remain false. Unit/contract tests cover projection, durable quotas, signed challenge replay, opt-out and receiver lifecycle; the compiled native journey and its current status are recorded in the [PR10 handoff](../../docs/plan/pr10-discovery-module-handoff.md). The component-only MV3 fixture is not complete native end-to-end evidence.
+The local peer labels decisions `explicit-owner-fixture`. This is scripted protocol evidence, never verified physical-human approval. Production and `fresh_approval_verified` remain false. Unit/contract tests cover projection, durable quotas, signed challenge replay, opt-out and receiver lifecycle; the compiled native journey and its current status are recorded in the [PR10 handoff](../../docs/archive/plan/pr10-discovery-module-handoff.md). The component-only MV3 fixture is not complete native end-to-end evidence.
 
 ## Test execution and timings
 
@@ -134,6 +169,21 @@ flowchart LR
 
 The receiving browser's private key remains transient. Pairing is distinct from current source authority: the hosted control plane supplies the source identity, and source generation/receiver epoch fences prevent old deliveries from reviving access. The owner remembers only public receipt/pin metadata for the exact key and epoch. The trusted control plane retains the raw invitation solely for retry until use, expiry or reset; retries do not renew it. Receiver replacement cannot enroll from a standing unlocked vault. For this trusted hosted profile, local Allow fill or an active owner-granted allowance authorizes input while Bitwarden remains unlocked. Earlier decision-only allowances require the owner to enable them again once after upgrading. Automatic-use requests and their informational notifications do not grant or extend access. The browser discovers bounded metadata without values, selectors, labels, item names or vault IDs; the agent commits explicit handles instead of passing arbitrary selectors. Same-origin nested frames and open shadow roots are supported; unsupported cross-origin/opaque targets and changed document/form/element/type/action refuse.
 
+### Which fields the hosted receiver can fill
+
+The receiver refuses rather than guesses. These limits are deliberate safety checks, but they decide which real login pages work, so an agent that gets no candidates or a refusal should expect them:
+
+| Limit                                                                                                                                                  | Why it exists                                                                                                           | Effect on real pages                                                                                                                          | Code                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Native form fields require an explicit `post` method and same-origin action. Form-less script-owned inputs bind to their document or open shadow root. | GET forms can put passwords into URLs, history and logs. Form-less input trusts destination scripts under this profile. | Google-style separate steps work with fresh discovery. GET forms, unresolved explicit `form` associations and later form/root changes refuse. | [`trusted-fields.ts`](src/trusted-fields.ts) `#action` and discovery    |
+| Only `text`, `email`, `password` and `tel` inputs are found. TOTP goes only into `text` or `tel`.                                                      | A `number` input can drop leading zeros or accept forms like `1e5`, so a code could change silently.                    | One-time-code fields typed `number` are not offered.                                                                                          | `trusted-fields.ts` discovery and prepare                               |
+| No ancestor may be hidden, inert, transformed, rotated, scaled or translated.                                                                          | Transforms can place a field somewhere other than where its layout says, which defeats the covered/hidden checks.       | Centred modal dialogs that use CSS transforms are refused.                                                                                    | `trusted-fields.ts` `#checkField`                                       |
+| The tab must be active, its window focused and the target document visible, with the field's own document holding focus during input.                  | Input goes only into the page the agent is actually looking at.                                                         | An agent browser running in the background refuses every attempt.                                                                             | [`hosted-browser.ts`](src/hosted-browser.ts), `trusted-fields.ts` input |
+| The content script is declared statically for `https://*/*` at `document_idle`.                                                                        | No `scripting` permission is requested.                                                                                 | Tabs opened before installation, or before an extension reload, have no content script and return no candidates until reloaded.               | [`build-hosted.ts`](build-hosted.ts)                                    |
+| All fields of one fill must share a native form or one form-less document/open shadow root on the exact origin.                                        | One selection covers one stable group; form-less inputs cannot mix with native form fields or another root.             | A username page followed by a password page needs a separate discovery and fill for each step.                                                | `trusted-fields.ts` prepare                                             |
+
+The receiver holds no source lease of its own. It relies on the five-second final binding, its one-use operation ids and the hub's source/receiver context frames to stop an old generation, so it does not reject an old generation independently of the hub.
+
 Run each seam independently:
 
 - `bun test packages/browser-receiver/test/hosted-artifact.test.ts packages/browser-receiver/test/hosted-extension.browser.test.ts` for build/load/popup identity.
@@ -157,3 +207,5 @@ The hosted receiver uses the owner-approved square Grok Bot artwork for Chrome's
 The popup centers its bounded body and shrinks with Chrome's available content width. Real Chrome layout assertions cover equal heading/card insets and no body overflow at 320 and 440 pixels, including the narrow case that previously overflowed the minimum body width.
 
 Chrome may show an unpaired or disconnected Manifest V3 worker as inactive. Opening the popup wakes its runtime listener. While connected, the existing channel exchanges a ping every 20 seconds, within Chrome's documented WebSocket activity window. Worker termination still clears its in-memory identity and requires fresh pairing; neither an idle label nor a developer-tools attachment proves connection health. See [Chrome's lifecycle documentation](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle/).
+
+The hosted receiver uses the shared GBB Orb in Shield app identity in its popup and native 16/32/48/128-pixel Chrome icon slots. Every PNG is covered by the existing build receipt; this visual identity adds no permissions. See the [shared artwork and regeneration instructions](../mcp-plugin/assets/brand/README.md).

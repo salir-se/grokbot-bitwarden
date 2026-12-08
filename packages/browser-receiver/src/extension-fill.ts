@@ -8,7 +8,11 @@ import {
   SecretBytes,
 } from "@salir/gbb-common/browser";
 
-import { type ExtensionFieldRole, prepareExtensionInput } from "./extension-input.ts";
+import {
+  type ExtensionFieldRole,
+  requestedExtensionRoles,
+  runSealedFill,
+} from "./extension-input.ts";
 
 export type { ExtensionFieldRole } from "./extension-input.ts";
 export interface ExtensionFillResult {
@@ -41,8 +45,8 @@ export interface ProtectedFillBroker {
   enter(binding: ExtensionFillBinding): Promise<ProtectedFillWindow | null>;
 }
 
-const ROLES = ["username", "password", "totp"] as const;
 const rejected: ExtensionFillResult = { state: "refused", fields_filled: [] };
+const uncertain: ExtensionFillResult = { state: "input_unknown", fields_filled: [] };
 
 /** One pinned source/recipient epoch, with no credential persistence or reusable fill grant. */
 export class ExtensionFillReceiver {
@@ -76,9 +80,6 @@ export class ExtensionFillReceiver {
   async fill(delivery: unknown, expected: ExtensionFillBinding): Promise<ExtensionFillResult> {
     if (!this.broker) return { state: "unavailable", fields_filled: [] };
     let fence: ProtectedFillWindow | null = null;
-    let item: SecretBytes | undefined;
-    let values: SecretBytes | undefined;
-    let possibleInput = false;
     try {
       const binding = parseExtensionFillBinding(expected);
       if (!this.#current(binding)) return rejected;
@@ -92,32 +93,35 @@ export class ExtensionFillReceiver {
         !this.#current(binding)
       )
         return rejected;
-      item = await this.#inbox.open(delivery, binding);
-      if (!this.#current(binding)) return rejected;
-      const prepared = await prepareExtensionInput(item, binding.fields, this.now());
-      values = prepared.values;
-      item.zeroize();
-      const authorized = () => this.#current(binding) && this.now() < prepared.validUntil;
-      if (!authorized() || !(await fence.recheck()) || !authorized()) return rejected;
-      // Lost acknowledgment after dispatch is uncertain input, never a retryable failure.
-      possibleInput = true;
-      const receipt = await fence.fill(values, authorized);
-      if (receipt.effect === "none" && receipt.fields === 0) return rejected;
-      if (
-        receipt.effect !== "input" ||
-        receipt.fields !== binding.fields ||
-        !["document_destroyed", "quarantined"].includes(receipt.cleanup)
-      )
-        throw new Error("FILL_REFUSED");
-      return {
-        state: "filled",
-        fields_filled: ROLES.filter((_, index) => (binding.fields & (1 << index)) !== 0),
-      };
+      const activeFence = fence;
+      return await runSealedFill({
+        inbox: this.#inbox,
+        delivery,
+        binding,
+        now: this.now,
+        isCurrent: (current) => this.#current(current),
+        recheck: () => activeFence.recheck(),
+        refused: rejected,
+        uncertain,
+        dispatch: async (values, authorized) => {
+          // Lost acknowledgment after dispatch is uncertain input, never a retryable failure.
+          const receipt = await activeFence.fill(values, authorized);
+          if (receipt.effect === "none" && receipt.fields === 0) return rejected;
+          if (
+            receipt.effect !== "input" ||
+            receipt.fields !== binding.fields ||
+            !["document_destroyed", "quarantined"].includes(receipt.cleanup)
+          )
+            throw new Error("FILL_REFUSED");
+          return {
+            state: "filled",
+            fields_filled: requestedExtensionRoles(binding.fields),
+          };
+        },
+      });
     } catch {
-      return possibleInput ? { state: "input_unknown", fields_filled: [] } : rejected;
+      return rejected;
     } finally {
-      item?.zeroize();
-      values?.zeroize();
       // Input cleanup alone never reopens arbitrary DOM, accessibility or screenshot tools.
       try {
         await fence?.quarantine();

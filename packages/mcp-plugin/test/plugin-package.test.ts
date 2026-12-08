@@ -21,6 +21,8 @@ import {
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const REAL_PLUGIN_DIR = resolve(REPO_ROOT, "plugins/grok-bitwarden");
 const REAL_ROOT_PKG = resolve(REPO_ROOT, "package.json");
+const REPO_VERSION = (JSON.parse(readFileSync(REAL_ROOT_PKG, "utf8")) as { version: string })
+  .version;
 
 const SAMPLE_PSK_TOKEN = `${"a".repeat(64)}_${"b".repeat(64)}`;
 const SAMPLE_BW_SESSION = `${"A".repeat(86)}==`;
@@ -53,8 +55,8 @@ describe("plugins/grok-bitwarden thin companion bundle (PR-14a)", () => {
     // Then: all integrity, lockstep, secret, and R4 boundary checks pass with zero issues
     expect(result.ok).toBe(true);
     expect(result.issues).toEqual([]);
-    expect(result.expectedVersion).toBe("0.1.0");
-    expect(result.manifestVersion).toBe("0.1.0");
+    expect(result.expectedVersion).toBe(REPO_VERSION);
+    expect(result.manifestVersion).toBe(REPO_VERSION);
     expect(result.skillLineCount).toBeDefined();
     expect(result.skillLineCount!).toBeGreaterThan(0);
     expect(result.skillLineCount!).toBeLessThan(MAX_SKILL_LINES);
@@ -400,6 +402,6 @@ describe("plugins/grok-bitwarden thin companion bundle (PR-14a)", () => {
     expect(spawnedCode).toBe(0);
     const parsed = JSON.parse(spawnedOut) as { ok: boolean; manifestVersion: string };
     expect(parsed.ok).toBe(true);
-    expect(parsed.manifestVersion).toBe("0.1.0");
+    expect(parsed.manifestVersion).toBe(REPO_VERSION);
   });
 });

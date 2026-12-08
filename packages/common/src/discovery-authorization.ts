@@ -2,6 +2,7 @@
 import { verifyMetadata } from "./bootstrap.ts";
 import { isCanonicalUuid, isValidPrefixedId } from "./ids.ts";
 import { MANAGED_DISCOVERY_PROFILE } from "./managed-peer.ts";
+import { requireExactFields } from "./validators.ts";
 
 export const MAX_DISCOVERY_AUTHORIZATION_MS = 5000;
 export interface DiscoveryAuthorizationBinding {
@@ -64,17 +65,8 @@ function denied(): never {
   throw new Error("DISCOVERY_AUTHORITY_DENIED");
 }
 function record(raw: unknown, fields: readonly string[]): Record<string, unknown> {
-  if (
-    !raw ||
-    typeof raw !== "object" ||
-    Array.isArray(raw) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) ||
-    Reflect.ownKeys(raw).length !== fields.length
-  )
-    denied();
-  const descriptors = Object.getOwnPropertyDescriptors(raw);
-  if (fields.some((field) => !descriptors[field] || !("value" in descriptors[field]!))) denied();
-  return Object.fromEntries(fields.map((field) => [field, descriptors[field]!.value]));
+  const checked = requireExactFields(raw, fields, denied);
+  return Object.fromEntries(fields.map((field) => [field, checked[field]]));
 }
 function validateBinding(binding: Record<string, unknown>) {
   for (const field of [

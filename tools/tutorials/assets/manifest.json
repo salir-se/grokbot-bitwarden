@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "scope": "Immutable approved concept art, bundled GBB fonts/logo and original public-browser source clip. No generated speech, retimed clips or review evidence.",
+  "assets": [
+    {
+      "file": "ask-branding.png",
+      "sha256": "e2c449f713cfa882fc4d47ec72a2e5931428e78a037739726607d3e6d0d239a4",
+      "bytes": 153358
+    },
+    {
+      "file": "device-background.png",
+      "sha256": "16096babec957c78fcef2658c6ece7827b1fb4aaa7e8b4c805106a03d58b8443",
+      "bytes": 18050
+    },
+    {
+      "file": "font-notices.json",
+      "sha256": "8bd89c5afb24d726bc464dea9dde5a98082c00a959a7b5e7e1393c6890689a94",
+      "bytes": 26024
+    },
+    {
+      "file": "grok.webp",
+      "sha256": "9919f05a660d9d727671616d4f8cab6881943deeba104dab6dba2304a021c2d6",
+      "bytes": 14024
+    },
+    {
+      "file": "slab-c0ecd6351c49.woff2",
+      "sha256": "c0ecd6351c499d2b579031a15648e9a1b368897a4af1a3e4ba1e32235592ec9e",
+      "bytes": 18056
+    },
+    {
+      "file": "text-bold-033d8db8d09c.woff2",
+      "sha256": "033d8db8d09cf1169960f9afce707eacfa2615bbe6aa7d7c9de7c7b308ad4296",
+      "bytes": 24396
+    },
+    {
+      "file": "text-d9fbfcd02a1e.woff2",
+      "sha256": "d9fbfcd02a1e88a060e62e78cd1f172a58aecf898c3e5a24f929a4e87ddd7e4b",
+      "bytes": 24856
+    },
+    {
+      "file": "website-browser-10s.mp4",
+      "sha256": "f9346832fea6d705392dbe3e2071eb95c3eba81fbc287e08554ccce33fe7740a",
+      "bytes": 673246
+    }
+  ]
+}

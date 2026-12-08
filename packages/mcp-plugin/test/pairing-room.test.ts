@@ -9,6 +9,7 @@ import {
   INITIAL_PAIRING_TTL_MS,
   MAX_ADMITTED_BROWSERS,
   MAX_BOOTSTRAPS_PER_CLIENT_MINUTE,
+  MAX_LIVE_BOOTSTRAPS,
   PAIRING_CLIENT_HEADER,
   PAIRING_INTERNAL_HEADER,
   PAIRING_ORIGIN,
@@ -739,14 +740,21 @@ describe("anonymous access page sessions", () => {
   });
 
   test("link creation stops once too many unused links exist", async () => {
-    // Given: many different clients that together leave five hundred links unused
-    const h = harness();
-    const clients = Math.ceil(500 / MAX_BOOTSTRAPS_PER_CLIENT_MINUTE);
-    for (let client = 0; client < clients; client += 1) {
-      for (let index = 0; index < MAX_BOOTSTRAPS_PER_CLIENT_MINUTE; index += 1) {
-        expect((await h.room.handle(bootstrapPost(`2001:db8::${client}`))).status).toBe(200);
-      }
-    }
+    // Given: a stored room already holding one unused link fewer than the limit
+    const runtime = new MemoryRuntime();
+    const bootstraps: Record<string, unknown> = {};
+    for (let index = 0; index < MAX_LIVE_BOOTSTRAPS - 1; index += 1)
+      bootstraps[`b.seeded-${index}`] = {
+        expiresAt: START + BOOTSTRAP_TTL_MS,
+        claimedAt: null,
+        sessionId: null,
+        connection: "",
+      };
+    runtime.records.set("room", { bootstraps, sessions: {}, windows: {} });
+    const h = harness(runtime);
+
+    // And: another client takes the last free link through the real request path
+    expect((await h.room.handle(bootstrapPost("2001:db8::2"))).status).toBe(200);
 
     // When: one more client asks for a link
     const response = await h.room.handle(bootstrapPost("198.51.100.9"));
@@ -754,7 +762,7 @@ describe("anonymous access page sessions", () => {
     // Then: it is asked to wait, and every stored link still expires within three minutes
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("180");
-    expect(Object.keys(h.stored().bootstraps)).toHaveLength(500);
+    expect(Object.keys(h.stored().bootstraps)).toHaveLength(MAX_LIVE_BOOTSTRAPS);
   });
 
   test("expired links, used links and idle pages are removed while open pages are kept", async () => {
@@ -1062,6 +1070,10 @@ describe("access page routes in the Worker", () => {
       new Request(`${PAIRING_ORIGIN}/pair/app.js`),
       namespace(h.room),
     );
+    const heartbeat = await mcpWorker.fetch(
+      new Request(`${PAIRING_ORIGIN}/pair/heartbeat-worker.js`),
+      namespace(h.room),
+    );
 
     // Then: the bound room serves the page routes and nothing else is let through
     expect(created.status).toBe(200);
@@ -1069,6 +1081,8 @@ describe("access page routes in the Worker", () => {
     expect(rejected.status).toBe(405);
     expect(bare.status).toBe(404);
     expect(script.status).toBe(200);
+    expect(heartbeat.status).toBe(200);
+    expect(heartbeat.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
   });
 
   test("the routed access-page logo is public and read-only under the existing security policy", async () => {

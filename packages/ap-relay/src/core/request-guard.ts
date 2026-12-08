@@ -4,6 +4,8 @@
  * owner kill-switch enforcement for PresenceBindingDurableObject (M3b / GCI-09).
  */
 
+import { canonicalJsonStringify, isPlainRecord } from "@salir/gbb-common";
+
 export const MAX_REQUEST_HISTORY = 1024;
 export const MAX_IDEMPOTENCY_HISTORY = 1024;
 export const LOOP_WINDOW_MS = 60_000;
@@ -224,10 +226,6 @@ const KEY_BACKOFF_SCOPES = "backoffScopes";
 
 const REQUEST_ID_RE = /^[a-zA-Z0-9_.:-]{1,128}$/;
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function defaultKillSwitch(): KillSwitchState {
   return { active: false, reason: null, activatedAt: null, activatedBy: null };
 }
@@ -255,24 +253,7 @@ async function deleteKey(storage: GuardStorage, key: string): Promise<void> {
   }
 }
 
-export function canonicalizeJsonValue(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => (item === undefined ? "null" : canonicalizeJsonValue(item))).join(",")}]`;
-  }
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const entries: string[] = [];
-  for (const key of keys) {
-    const val = obj[key];
-    if (val !== undefined) {
-      entries.push(`${JSON.stringify(key)}:${canonicalizeJsonValue(val)}`);
-    }
-  }
-  return `{${entries.join(",")}}`;
-}
+export const canonicalizeJsonValue = canonicalJsonStringify;
 
 export async function canonicalRequestFingerprint(intent: RequestIntent): Promise<string> {
   const canonicalPayload = {
@@ -560,84 +541,90 @@ export async function evaluateGuardCheck(
   const fingerprint = await canonicalRequestFingerprint(input.intent);
   const dropCounters = await readDropCounters(storage);
 
-  // 1. Owner kill switch
-  const { state: killSwitch } = readKillSwitch(await storage.get(KEY_KILL_SWITCH));
-  if (killSwitch.active) {
-    dropCounters.kill_switch += 1;
+  const recordDrop = async (
+    counter: keyof DropCounters,
+    code: GuardErrorCode,
+    message: string,
+    options?: {
+      isSafeToRetry?: boolean;
+      retry_after_s?: number;
+      persistRecord?: boolean;
+      beforePersist?: () => Promise<void>;
+    },
+  ): Promise<GuardCheckResult> => {
+    const isSafeToRetry = options?.isSafeToRetry ?? false;
+    const retryAfter = options?.retry_after_s;
+    dropCounters[counter] += 1;
     await storage.put(KEY_DROP_COUNTERS, dropCounters);
-    const message = killSwitch.reason
-      ? `Kill switch is active: ${killSwitch.reason}`
-      : "Kill switch is active";
-    const outcome: StoredOutcome = {
-      ok: false,
-      status: "dropped",
-      code: "KILL_SWITCH_ACTIVE",
-      message,
-      isSafeToRetry: false,
-      request_id: input.request_id,
-      fingerprint,
-      recordedAt: nowMs,
-    };
-    await persistRequestRecord(storage, {
-      request_id: input.request_id,
-      ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}),
-      fingerprint,
-      scope,
-      status: "dropped",
-      createdAt: nowMs,
-      updatedAt: nowMs,
-      outcome,
-    });
+    if (options?.beforePersist) {
+      await options.beforePersist();
+    }
+    if (options?.persistRecord !== false) {
+      const outcome: StoredOutcome = {
+        ok: false,
+        status: "dropped",
+        code,
+        message,
+        isSafeToRetry,
+        ...(retryAfter !== undefined ? { retry_after_s: retryAfter } : {}),
+        request_id: input.request_id,
+        fingerprint,
+        recordedAt: nowMs,
+      };
+      await persistRequestRecord(storage, {
+        request_id: input.request_id,
+        ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}),
+        fingerprint,
+        scope,
+        status: "dropped",
+        createdAt: nowMs,
+        updatedAt: nowMs,
+        outcome,
+      });
+    }
     return {
       ok: false,
       allowed: false,
-      code: "KILL_SWITCH_ACTIVE",
+      code,
       message,
-      isSafeToRetry: false,
+      ...(retryAfter !== undefined ? { retry_after_s: retryAfter } : {}),
+      isSafeToRetry,
       request_id: input.request_id,
       fingerprint,
       dropCounters,
     };
+  };
+
+  const cachedResult = (requestId: string, outcome: StoredOutcome): GuardCheckResult => ({
+    ok: outcome.ok,
+    allowed: false,
+    ...(outcome.code ? { code: outcome.code } : {}),
+    ...(outcome.message ? { message: outcome.message } : {}),
+    ...(outcome.retry_after_s !== undefined ? { retry_after_s: outcome.retry_after_s } : {}),
+    isSafeToRetry: outcome.isSafeToRetry,
+    cached: true,
+    cachedOutcome: outcome,
+    request_id: requestId,
+    fingerprint,
+    dropCounters,
+  });
+
+  // 1. Owner kill switch
+  const { state: killSwitch } = readKillSwitch(await storage.get(KEY_KILL_SWITCH));
+  if (killSwitch.active) {
+    const message = killSwitch.reason
+      ? `Kill switch is active: ${killSwitch.reason}`
+      : "Kill switch is active";
+    return recordDrop("kill_switch", "KILL_SWITCH_ACTIVE", message);
   }
 
   // 2. Fail-closed quiet hours
   const quiet = evaluateQuietHours(await storage.get(KEY_QUIET_HOURS), nowMs);
   if (quiet.active) {
-    dropCounters.quiet_hours += 1;
-    await storage.put(KEY_DROP_COUNTERS, dropCounters);
     const message = quiet.corrupt
       ? "Quiet hours configuration is invalid; failing closed"
       : "Quiet hours are currently active";
-    const outcome: StoredOutcome = {
-      ok: false,
-      status: "dropped",
-      code: "QUIET_HOURS_ACTIVE",
-      message,
-      isSafeToRetry: false,
-      request_id: input.request_id,
-      fingerprint,
-      recordedAt: nowMs,
-    };
-    await persistRequestRecord(storage, {
-      request_id: input.request_id,
-      ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}),
-      fingerprint,
-      scope,
-      status: "dropped",
-      createdAt: nowMs,
-      updatedAt: nowMs,
-      outcome,
-    });
-    return {
-      ok: false,
-      allowed: false,
-      code: "QUIET_HOURS_ACTIVE",
-      message,
-      isSafeToRetry: false,
-      request_id: input.request_id,
-      fingerprint,
-      dropCounters,
-    };
+    return recordDrop("quiet_hours", "QUIET_HOURS_ACTIVE", message);
   }
 
   // 3. Optional caller idempotency_key + canonical SHA-256 fingerprint
@@ -647,55 +634,13 @@ export async function evaluateGuardCheck(
     );
     if (existingIdem) {
       if (existingIdem.fingerprint !== fingerprint) {
-        dropCounters.idempotency_mismatch += 1;
-        await storage.put(KEY_DROP_COUNTERS, dropCounters);
-        const message = "idempotency_key was previously used with a different request intent";
-        const outcome: StoredOutcome = {
-          ok: false,
-          status: "dropped",
-          code: "IDEMPOTENCY_CONFLICT",
-          message,
-          isSafeToRetry: false,
-          request_id: input.request_id,
-          fingerprint,
-          recordedAt: nowMs,
-        };
-        await persistRequestRecord(storage, {
-          request_id: input.request_id,
-          idempotency_key: input.idempotency_key,
-          fingerprint,
-          scope,
-          status: "dropped",
-          createdAt: nowMs,
-          updatedAt: nowMs,
-          outcome,
-        });
-        return {
-          ok: false,
-          allowed: false,
-          code: "IDEMPOTENCY_CONFLICT",
-          message,
-          isSafeToRetry: false,
-          request_id: input.request_id,
-          fingerprint,
-          dropCounters,
-        };
+        return recordDrop(
+          "idempotency_mismatch",
+          "IDEMPOTENCY_CONFLICT",
+          "idempotency_key was previously used with a different request intent",
+        );
       }
-      return {
-        ok: existingIdem.outcome.ok,
-        allowed: false,
-        ...(existingIdem.outcome.code ? { code: existingIdem.outcome.code } : {}),
-        ...(existingIdem.outcome.message ? { message: existingIdem.outcome.message } : {}),
-        ...(existingIdem.outcome.retry_after_s !== undefined
-          ? { retry_after_s: existingIdem.outcome.retry_after_s }
-          : {}),
-        isSafeToRetry: existingIdem.outcome.isSafeToRetry,
-        cached: true,
-        cachedOutcome: existingIdem.outcome,
-        request_id: existingIdem.request_id,
-        fingerprint,
-        dropCounters,
-      };
+      return cachedResult(existingIdem.request_id, existingIdem.outcome);
     }
   }
 
@@ -703,36 +648,16 @@ export async function evaluateGuardCheck(
   const existingReq = await storage.get<StoredRequestRecord>(`req:${input.request_id}`);
   if (existingReq) {
     if (existingReq.fingerprint !== fingerprint) {
-      dropCounters.idempotency_mismatch += 1;
-      await storage.put(KEY_DROP_COUNTERS, dropCounters);
-      return {
-        ok: false,
-        allowed: false,
-        code: "IDEMPOTENCY_CONFLICT",
-        message: "request_id was previously used with a different request intent",
-        isSafeToRetry: false,
-        request_id: input.request_id,
-        fingerprint,
-        dropCounters,
-      };
+      return recordDrop(
+        "idempotency_mismatch",
+        "IDEMPOTENCY_CONFLICT",
+        "request_id was previously used with a different request intent",
+        { persistRecord: false },
+      );
     }
     dropCounters.duplicate_request += 1;
     await storage.put(KEY_DROP_COUNTERS, dropCounters);
-    return {
-      ok: existingReq.outcome.ok,
-      allowed: false,
-      ...(existingReq.outcome.code ? { code: existingReq.outcome.code } : {}),
-      ...(existingReq.outcome.message ? { message: existingReq.outcome.message } : {}),
-      ...(existingReq.outcome.retry_after_s !== undefined
-        ? { retry_after_s: existingReq.outcome.retry_after_s }
-        : {}),
-      isSafeToRetry: existingReq.outcome.isSafeToRetry,
-      cached: true,
-      cachedOutcome: existingReq.outcome,
-      request_id: input.request_id,
-      fingerprint,
-      dropCounters,
-    };
+    return cachedResult(input.request_id, existingReq.outcome);
   }
 
   // 5. Sliding-window loop guard (5/60s per scope, 10/60s per connection)
@@ -753,43 +678,13 @@ export async function evaluateGuardCheck(
     scopeAttempts.length >= MAX_ATTEMPTS_PER_SCOPE ||
     byConnection.length >= MAX_ATTEMPTS_PER_CONNECTION
   ) {
-    dropCounters.loop_guard += 1;
-    await storage.put(KEY_DROP_COUNTERS, dropCounters);
-    await storage.put(KEY_LOOP_WINDOW, { byConnection, byScope: prunedByScope });
     const message =
       scopeAttempts.length >= MAX_ATTEMPTS_PER_SCOPE
         ? "Loop guard triggered: exceeded 5 attempts per 60s for target scope"
         : "Loop guard triggered: exceeded 10 attempts per 60s for connection";
-    const outcome: StoredOutcome = {
-      ok: false,
-      status: "dropped",
-      code: "LOOP_GUARD_TRIGGERED",
-      message,
-      isSafeToRetry: false,
-      request_id: input.request_id,
-      fingerprint,
-      recordedAt: nowMs,
-    };
-    await persistRequestRecord(storage, {
-      request_id: input.request_id,
-      ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}),
-      fingerprint,
-      scope,
-      status: "dropped",
-      createdAt: nowMs,
-      updatedAt: nowMs,
-      outcome,
+    return recordDrop("loop_guard", "LOOP_GUARD_TRIGGERED", message, {
+      beforePersist: () => storage.put(KEY_LOOP_WINDOW, { byConnection, byScope: prunedByScope }),
     });
-    return {
-      ok: false,
-      allowed: false,
-      code: "LOOP_GUARD_TRIGGERED",
-      message,
-      isSafeToRetry: false,
-      request_id: input.request_id,
-      fingerprint,
-      dropCounters,
-    };
   }
 
   byConnection.push(nowMs);
@@ -800,41 +695,15 @@ export async function evaluateGuardCheck(
   const backoff = await storage.get<DenialBackoffState>(`denialBackoff:${scope}`);
   if (backoff && nowMs < backoff.backoffUntil) {
     const retry_after_s = Math.max(1, Math.ceil((backoff.backoffUntil - nowMs) / 1000));
-    dropCounters.post_denial_backoff += 1;
-    await storage.put(KEY_DROP_COUNTERS, dropCounters);
-    const message = "Post-denial backoff active for target scope";
-    const outcome: StoredOutcome = {
-      ok: false,
-      status: "dropped",
-      code: "RATE_LIMITED",
-      message,
-      isSafeToRetry: true,
-      retry_after_s,
-      request_id: input.request_id,
-      fingerprint,
-      recordedAt: nowMs,
-    };
-    await persistRequestRecord(storage, {
-      request_id: input.request_id,
-      ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}),
-      fingerprint,
-      scope,
-      status: "dropped",
-      createdAt: nowMs,
-      updatedAt: nowMs,
-      outcome,
-    });
-    return {
-      ok: false,
-      allowed: false,
-      code: "RATE_LIMITED",
-      message,
-      retry_after_s,
-      isSafeToRetry: true,
-      request_id: input.request_id,
-      fingerprint,
-      dropCounters,
-    };
+    return recordDrop(
+      "post_denial_backoff",
+      "RATE_LIMITED",
+      "Post-denial backoff active for target scope",
+      {
+        isSafeToRetry: true,
+        retry_after_s,
+      },
+    );
   }
 
   // Admitted: persist pending request & optional idempotency record

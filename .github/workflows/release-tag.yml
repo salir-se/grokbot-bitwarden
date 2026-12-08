@@ -1,0 +1,169 @@
+# Release · 0 Create tag — the only way a v* release tag is created. A person dispatches it from
+# main with a branch (main or hotfix/*) or a full commit SHA; the version defaults to package.json.
+#
+#   validate (read-only: release tag policy + green CI result) ──> tag (contents: write)
+#                                                               ──> mark-candidate (PR labels)
+#                                                               ──> assemble (dispatch Release · 2a)
+#
+# Rules and failure codes: docs/architecture/release-candidates.md#release-tags (ADR-0049).
+# Tags pushed with the workflow token start no push-triggered workflow, so `assemble` dispatches
+# Release · 2a at the new tag. Stable tags still need Release · 2b dispatched by a maintainer.
+# Map of every workflow: docs/architecture/ci-cd.md
+name: Release · 0 Create tag
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Source to tag: main, hotfix/NAME, or a full 40-character commit SHA"
+        required: true
+        type: string
+        default: main
+      version:
+        description: "Version without the leading v (default: package.json version at the source)"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Validate only: create no tag and start no release build"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate · release tag policy and green CI for the commit
+    # The policy code always comes from main, never from the commit being tagged.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      sha: ${{ steps.policy.outputs.sha }}
+      version: ${{ steps.policy.outputs.version }}
+      tag: ${{ steps.policy.outputs.tag }}
+      prerelease: ${{ steps.policy.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun-workspace
+        with:
+          install: "false"
+      - name: Apply the release tag policy (SemVer, manifests, existing tags, ancestry, source)
+        id: policy
+        env:
+          REF: ${{ inputs.ref }}
+          VERSION: ${{ inputs.version }}
+        run: bun scripts/release-tag-policy.ts --ref "$REF" --version "$VERSION"
+      - name: Require a successful CI result for the exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.policy.outputs.sha }}
+          CHECK: CI result · all lanes + combined coverage
+        run: |
+          result="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" \
+            -f check_name="$CHECK" -f filter=latest \
+            --jq '[.check_runs[].conclusion] | if length > 0 and all(. == "success") then "success" else "missing" end')"
+          if [ "$result" != success ]; then
+            echo "::error title=Release tag refused (CI_NOT_GREEN)::'$CHECK' has not succeeded for $SHA. See docs/architecture/release-candidates.md#release-tag-codes"
+            exit 1
+          fi
+      - name: Summarize the validated tag
+        env:
+          SHA: ${{ steps.policy.outputs.sha }}
+          TAG: ${{ steps.policy.outputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          echo "### Release · 0 Create tag: \`$TAG\` at \`$SHA\` is allowed (dry run: $DRY_RUN)" >> "$GITHUB_STEP_SUMMARY"
+
+  tag:
+    name: Tag · create the annotated tag on the validated commit
+    needs: validate
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # This job never checks out or runs repository code; it only calls the GitHub API.
+      - name: Re-check the tag is still absent, then create the tag object and its ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --silent 2>/dev/null; then
+            echo "::error title=Release tag refused (TAG_EXISTS)::$TAG was created after validation"
+            exit 1
+          fi
+          object="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$TAG" -f object="$SHA" \
+            -f type=commit -f message="Release $TAG" --jq .sha)"
+          # Creating the ref fails if the tag appeared meanwhile, so it is never overwritten.
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$object" --silent
+          echo "Created \`$TAG\` at \`$SHA\`." >> "$GITHUB_STEP_SUMMARY"
+
+  mark-candidate:
+    name: Mark · label the merged candidate PR for this version as tagged
+    needs: [validate, tag]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      # release-please opens no new candidate while a merged candidate PR stays "autorelease:
+      # pending". Its own release step would relabel it; here tags come from this workflow, so
+      # this job does. It never checks out or runs repository code; it only calls the GitHub API.
+      - name: Swap autorelease pending for tagged on the merged candidate PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          # The version reaches the filter as data ($ENV.VERSION), never as filter text.
+          numbers="$(gh api -X GET "repos/$GH_REPO/issues" -f state=closed -f labels="autorelease: pending" \
+            -f per_page=100 --jq ".[] | select(.pull_request.merged_at != null)
+              | select(.title | endswith(\" release \" + \$ENV.VERSION)) | .number")"
+          for number in $numbers; do
+            gh api -X DELETE "repos/$GH_REPO/issues/$number/labels/autorelease:%20pending" --silent
+            gh api "repos/$GH_REPO/issues/$number/labels" -f "labels[]=autorelease: tagged" --silent
+            echo "Marked candidate PR #$number as \`autorelease: tagged\`." >> "$GITHUB_STEP_SUMMARY"
+          done
+          if [ -z "$numbers" ]; then
+            echo "No merged candidate PR for $VERSION is pending." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  assemble:
+    name: Assemble · dispatch Release · 2a binaries and Release · 2b npm staging at the new tag
+    needs: [validate, tag]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Dispatch the release build and npm staging at the tag and say what remains manual
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+        run: |
+          gh workflow run release-assembly.yml --ref "$TAG" -f release_tag="$TAG"
+          gh workflow run npm-release.yml --ref "$TAG" -f tag="$TAG"
+          if [ "$PRERELEASE" = true ]; then dist_tag=next; else dist_tag=latest; fi
+          {
+            echo "Dispatched **Release · 2a Assemble binaries** at \`$TAG\`; it ends in a draft GitHub Release for review."
+            echo "Dispatched **Release · 2b Publish npm** at \`$TAG\`; it stages the three packages under \`$dist_tag\`. Approve them on npmjs.com (Staged Packages, 2FA)."
+          } >> "$GITHUB_STEP_SUMMARY"

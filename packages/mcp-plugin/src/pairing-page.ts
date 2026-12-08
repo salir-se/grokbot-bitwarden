@@ -1,4 +1,5 @@
 import { COFFEE_BUTTON_STYLE } from "./coffee-button.ts";
+import { HEARTBEAT_WORKER_SCRIPT } from "./heartbeat-worker.bundle.ts";
 import { PAIRING_KDF_WORKER_SCRIPT } from "./kdf-worker.bundle.ts";
 /**
  * Server-rendered HTML for the anonymous access page and its notices.
@@ -49,6 +50,14 @@ export const ACCESS_PAGE_SCRIPT = PAIRING_APP_SCRIPT;
  * through the approved hash-wasm library, and answers with fixed codes only.
  */
 export const ACCESS_PAGE_KDF_WORKER_SCRIPT = PAIRING_KDF_WORKER_SCRIPT;
+
+/**
+ * Browser script of the heartbeat worker, generated from
+ * `packages/mcp-plugin/pairing-app/heartbeat-worker-entry.ts`. It only posts a tick every
+ * 1500 ms so a hidden tab's throttled page timers cannot let the source lease lapse; the page
+ * itself sends each poll and stays the only holder of unlock state.
+ */
+export const ACCESS_PAGE_HEARTBEAT_WORKER_SCRIPT = HEARTBEAT_WORKER_SCRIPT;
 
 export const ACCESS_PAGE_STYLE =
   pageFontCss("/pair/fonts") +
@@ -306,14 +315,20 @@ const ASSETS: Readonly<Record<string, PageAsset>> = {
     body: ACCESS_PAGE_KDF_WORKER_SCRIPT,
     contentType: "text/javascript; charset=utf-8",
   },
+  "/pair/heartbeat-worker.js": {
+    body: ACCESS_PAGE_HEARTBEAT_WORKER_SCRIPT,
+    contentType: "text/javascript; charset=utf-8",
+  },
 };
 
 const COFFEE_LINK = `<footer><p>Grok Bot Bitwarden · Owner access<span class="build-stamp">${escapeHtml(BUILD_LABEL)}</span></p><a class="coffee-button" href="https://buymeacoffee.com/salir" rel="noreferrer noopener"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-2 17H7L5 8Z" fill="#fff"/><path d="m4 4-1 4h18l-1-4H4Zm3-3h10l2 3H5l2-3Z" fill="#fff"/><path d="m6 12 1 9h10l1-9H6Z" fill="#ffdd00"/></svg><span>Buy me a fika</span></a></footer>`;
 const GROK_MARK = `<span class="grok-mark">${pageBrandMark("/pair/brand.png")}</span>`;
 const VAULT_MARK = `<span class="vault-mark"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="6" y="6" width="36" height="34" rx="6"/><rect x="11" y="11" width="25" height="24" rx="3"/><circle cx="23" cy="23" r="6"/><path d="M23 14v3m0 12v3m-9-9h3m12 0h3m-15-6 2 2m8 8 2 2m0-12-2 2m-8 8-2 2M12 40v3h6v-3m13 0v3h6v-3"/></svg></span>`;
-const PAIRED_MARK = `<span class="paired-brand" aria-hidden="true">${GROK_MARK}<span class="brand-link"></span>${VAULT_MARK}</span>`;
+const PAIRED_MARK =
+  '<span class="paired-brand" aria-hidden="true"><img src="/pair/icon.svg" width="36" height="36" alt=""></span>';
 const STYLE_SHEET = '<link rel="stylesheet" href="/pair/app.css">';
 const PAGE_SCRIPT = '<script src="/pair/app.js" defer></script>';
+const ACCESS_LOG_PANEL = `<section id="access-log" aria-labelledby="access-log-heading"><h2 id="access-log-heading">Your access log</h2><p>Save a JSONL record of the latest 1,000 observations in this tab. It includes requests, approvals, allowance changes and reported fill outcomes, without credential values or account emails. Offline periods may be missing; a fill does not prove sign-in.</p><button id="download-access-log" type="button" disabled>Download access log (.jsonl)</button><p id="access-log-status" role="status">Download before closing this tab. Disconnect keeps this history available.</p></section>`;
 
 function escapeHtml(text: string): string {
   return text
@@ -334,7 +349,7 @@ function page(
   const connectionStatus = withScript
     ? '<div class="page-status"><span>Page connection</span><p id="connection" role="status">Connecting</p></div>'
     : "<p>Your access workspace</p>";
-  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#175ddc"><link rel="manifest" href="/pair/manifest.webmanifest"><link rel="apple-touch-icon" href="/pair/icon-192.png"><meta name="robots" content="noindex, nofollow"><title>${escapeHtml(title)}</title>${STYLE_SHEET}</head><body><a class="skip-link" href="#main-content">Skip to access controls</a><div class="blue-shell"><header class="masthead"><a class="wordmark" href="/">${PAIRED_MARK}<span>Grok Bot Bitwarden</span></a>${connectionStatus}</header>${heading}</div>${body}${COFFEE_LINK}${script}</body></html>`;
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#175ddc"><link rel="icon" type="image/svg+xml" href="/pair/icon.svg"><link rel="manifest" href="/pair/manifest.webmanifest"><link rel="apple-touch-icon" href="/pair/icon-192.png"><meta name="robots" content="noindex, nofollow"><title>${escapeHtml(title)}</title>${STYLE_SHEET}</head><body><a class="skip-link" href="#main-content">Skip to access controls</a><div class="blue-shell"><header class="masthead"><a class="wordmark" href="/">${PAIRED_MARK}<span>Grok Bot Bitwarden</span></a>${connectionStatus}</header>${heading}</div>${body}${COFFEE_LINK}${script}</body></html>`;
   return new Response(html, { status, headers: ACCESS_PAGE_HEADERS });
 }
 
@@ -359,7 +374,8 @@ export function accessPage(): Response {
 <details class="vault-details"><summary>How your vault stays protected</summary><p>Type your Bitwarden master password to unlock your vault in this browser. The password and the vault keys stay in this page's memory: nothing is stored on this site or in this browser, and the keys are wiped when you disconnect or close the page. Unlocking a suspended session resumes the connection. Classic accounts with authenticator-app or e-mail second factors work; other sign-in types are refused.</p><p>Unlocking starts connection verification with Grok Bot. A Bitwarden passkey is not available here.</p></details></section>
 
 <section id="approvals" hidden><p class="section-step">Stay in control</p><h2>Access settings</h2><p id="allowance" hidden></p><button id="stop-allowance" type="button" hidden>Stop allowing</button><details id="access-settings" class="access-settings" open><summary>When Grok Bot should ask</summary><p>Choose when this page should ask before a fill. During an allowance, matching account fills can proceed while the source stays unlocked. Multiple accounts need an explicit account handle from Grok Bot. Stop allowing ends automatic access; filling does not submit a form or prove sign-in.</p><fieldset><legend>Approval mode</legend><label><input type="radio" name="approval-mode" id="mode-ask" checked> Ask me every time</label><label><input type="radio" name="approval-mode" id="mode-timed"> Allow everything for a while</label><span id="durations" hidden><label><input type="radio" name="approval-duration" id="duration-10-minutes"> 10 minutes</label><label><input type="radio" name="approval-duration" id="duration-1-hour"> 1 hour</label><label><input type="radio" name="approval-duration" id="duration-1-day"> 1 day</label></span><label><input type="radio" name="approval-mode" id="mode-until"> Allow everything until I disconnect</label><p id="until-warning" hidden>Danger: until disconnect has no timer. It stays on until you stop it here or press Disconnect.</p></fieldset></details><details class="activity-details"><summary>Recent activity</summary><ul id="activity-list"></ul><p class="empty-note">No decisions yet. Approved and denied requests will appear here.</p></details><p class="unavailable">A decision here records your choice only. Nothing is looked up in Bitwarden, released, or delivered, and no entry here means anyone signed in anywhere.</p></section>
-<details class="access-trust"><summary>About this access page</summary><p>This browser stores the page address locally and keeps a live connection open.</p><p>This page uses anonymous session-secret mode with browser admission. Other browsers need its QR code or invitation link.</p></details>
+${ACCESS_LOG_PANEL}
+<details class="access-trust"><summary>About this access page</summary><p>This browser stores the page address locally and keeps a live connection open. Sanitized access-log metadata stays in this tab across refresh and Disconnect; vault keys remain in memory only.</p><p>This page uses anonymous session-secret mode with browser admission. Other browsers need its QR code or invitation link.</p></details>
 </div>
 <div class="support-stack"><details id="handoff-panel" class="handoff-card" open><summary id="handoff-heading"><span class="section-step">Another device</span>Keep your controls close.</summary><p>Scan the QR code or copy its invitation link to admit another browser. Each invitation lasts 30 seconds.</p><div class="qr-frame"><img id="handoff" alt="Invitation code for another browser" width="240" height="240" hidden></div><div class="handoff-actions"><div class="invitation-clock" role="timer" aria-live="off" aria-label="Invitation time remaining"><svg viewBox="0 0 36 36" fill="none" stroke-width="3" aria-hidden="true" focusable="false"><circle class="clock-track" cx="18" cy="18" r="15"/><circle id="handoff-progress" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg><span><strong id="handoff-countdown">0s</strong> remaining</span></div><button id="copy-invitation" type="button" aria-label="Copy invitation link" title="Copy invitation link" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></button></div><p id="invitation-status" role="status"></p><p class="copy-count">Open copies: <span id="pages">1</span></p><p class="private-note">Joined pages share connection status; vault keys stay on their source device. Share only the short-lived invitation with a browser you trust.</p></details><section id="notification-panel" aria-labelledby="notification-heading" hidden><h2 id="notification-heading">Stay informed</h2><p>Get a notification when Grok Bot needs your decision.</p><button id="notification-button" type="button">Enable notifications</button><p id="notification-status" role="status" aria-live="polite"></p><p id="notification-install" hidden></p></section></div></main>`,
     200,
@@ -372,7 +388,7 @@ export function accessPage(): Response {
 export function noticePage(status: 404 | 409 | 410 | 426, heading: string, text: string): Response {
   return page(
     heading,
-    `<main id="main-content" class="notice" tabindex="-1"><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(text)}</p></main>`,
+    `<main id="main-content" class="notice" tabindex="-1"><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(text)}</p>${status === 410 ? ACCESS_LOG_PANEL + PAGE_SCRIPT : ""}</main>`,
     status,
     false,
   );

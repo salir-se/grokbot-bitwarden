@@ -1,0 +1,160 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: "Roboto Slab";
+        font-weight: 550;
+        src: url(fonts/slab-c0ecd6351c49.woff2);
+      }
+      @font-face {
+        font-family: "Roboto Condensed";
+        font-weight: 400;
+        src: url(fonts/text-d9fbfcd02a1e.woff2);
+      }
+      @font-face {
+        font-family: "Roboto Condensed";
+        font-weight: 700;
+        src: url(fonts/text-bold-033d8db8d09c.woff2);
+      }
+      html,
+      body {
+        margin: 0;
+      }
+      .card {
+        width: 1200px;
+        height: 630px;
+        box-sizing: border-box;
+        padding: 64px 80px;
+        background: #175ddc;
+        color: #fff;
+        font-family: "Roboto Condensed", sans-serif;
+        position: relative;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+      .card:before {
+        content: "";
+        position: absolute;
+        width: 760px;
+        height: 760px;
+        border: 1px solid #ffffff2e;
+        border-radius: 50%;
+        right: -260px;
+        top: -300px;
+      }
+      .card:after {
+        content: "";
+        position: absolute;
+        width: 520px;
+        height: 520px;
+        border: 1px solid #ffffff22;
+        border-radius: 50%;
+        right: -120px;
+        top: -170px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        font-weight: 700;
+        font-size: 34px;
+        letter-spacing: -0.02em;
+      }
+      .tile {
+        width: 84px;
+        height: 84px;
+        border-radius: 20px;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+      }
+      .grok {
+        background: #111;
+      }
+      .grok img {
+        width: 84px;
+        height: 84px;
+      }
+      .vault {
+        background: #fff;
+        color: #175ddc;
+      }
+      .vault svg {
+        width: 60px;
+        height: 60px;
+      }
+      .link {
+        width: 56px;
+        border-top: 2px solid #ffffffb0;
+      }
+      .div {
+        opacity: 0.7;
+        margin: 0 6px;
+      }
+      .eyebrow {
+        margin-top: 58px;
+        font-weight: 700;
+        font-size: 22px;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: #e0eaff;
+      }
+      h1 {
+        margin: 14px 0 0;
+        font-family: "Roboto Slab", serif;
+        font-weight: 550;
+        font-size: 76px;
+        line-height: 1.06;
+        letter-spacing: -0.025em;
+      }
+      .foot {
+        margin-top: auto;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 28px;
+        color: #e0eaff;
+      }
+      .pill {
+        border: 2px solid #ffffff80;
+        border-radius: 999px;
+        padding: 8px 22px;
+        font-weight: 700;
+        color: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="brand">
+        <span class="tile grok"><img src="brand-256.webp" alt="" /></span><span class="link"></span>
+        <span class="tile vault"
+          ><svg
+            viewBox="0 0 64 64"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="10" y="8" width="44" height="46" rx="7" />
+            <rect x="16" y="14" width="32" height="34" rx="4" />
+            <circle cx="31" cy="31" r="8" />
+            <circle cx="31" cy="31" r="3" />
+            <path
+              d="M31 19v4m0 16v4m-12-12h4m16 0h4m-20.5-8.5 3 3m11 11 3 3m0-17-3 3m-11 11-3 3M17 54v4h7v-4m17 0v4h7v-4M54 19h3v10h-3"
+            /></svg
+        ></span>
+        <span style="margin-left: 10px">Grok Bot <span class="div">/</span> Bitwarden</span>
+      </div>
+      <div class="eyebrow">Your agent. Your vault. Your say.</div>
+      <h1>Give your agent access.<br />Keep the decisions.</h1>
+      <div class="foot">
+        <span>gbb.salir.one</span><span class="pill">Open source on GitHub</span>
+      </div>
+    </div>
+  </body>
+</html>

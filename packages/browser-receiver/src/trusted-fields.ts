@@ -9,7 +9,13 @@ import type {
   FieldSelection,
 } from "@salir/gbb-common/browser";
 
-import { formControls } from "./dom-controls.ts";
+import {
+  composedParent as parent,
+  deepActive as walkDeepActive,
+  deepHit as walkDeepHit,
+  formControls,
+  hasDisallowedTransform,
+} from "./dom-controls.ts";
 export type {
   FieldRole,
   FieldKind,
@@ -35,8 +41,9 @@ interface Context {
 }
 interface Field {
   input: HTMLInputElement;
-  form: HTMLFormElement;
-  action: string;
+  form: HTMLFormElement | null;
+  root: Document | ShadowRoot;
+  action: string | null;
   kind: string;
   invalid: boolean;
 }
@@ -48,14 +55,6 @@ const ROLES = ["username", "password", "totp"] as const;
 function refuse(): never {
   throw new Error("FIELD_REQUEST_REFUSED");
 }
-function parent(element: Element): Element | null {
-  return (
-    element.assignedSlot ??
-    element.parentElement ??
-    (element.getRootNode() as ShadowRoot).host ??
-    null
-  );
-}
 function contains(ancestor: Node, element: Element): boolean {
   for (let current: Element | null = element, depth = 0; current; current = parent(current)) {
     if (++depth > 4096) refuse();
@@ -63,24 +62,9 @@ function contains(ancestor: Node, element: Element): boolean {
   }
   return false;
 }
-function hit(root: Document | ShadowRoot, x: number, y: number): Element | null {
-  let element = root.elementFromPoint(x, y);
-  for (let depth = 0; element?.shadowRoot; depth++) {
-    if (depth >= 32) refuse();
-    const next = element.shadowRoot.elementFromPoint(x, y);
-    if (!next || next === element) break;
-    element = next;
-  }
-  return element;
-}
-function active(root: Document | ShadowRoot): Element | null {
-  let element = root.activeElement;
-  for (let depth = 0; element?.shadowRoot?.activeElement; depth++) {
-    if (depth >= 32) refuse();
-    element = element.shadowRoot.activeElement;
-  }
-  return element;
-}
+const hit = (root: Document | ShadowRoot, x: number, y: number): Element | null =>
+  walkDeepHit(root, x, y, refuse);
+const active = (root: Document | ShadowRoot): Element | null => walkDeepActive(root, refuse);
 function visible(element: HTMLElement): DOMRect {
   const view = element.ownerDocument.defaultView;
   if (
@@ -91,15 +75,7 @@ function visible(element: HTMLElement): DOMRect {
     refuse();
   for (let current: Element | null = element, depth = 0; current; current = parent(current)) {
     if (++depth > 4096 || current.hasAttribute("inert") || current.hasAttribute("hidden")) refuse();
-    const style = view.getComputedStyle(current);
-    if (
-      style.transform !== "none" ||
-      style.perspective !== "none" ||
-      style.rotate !== "none" ||
-      style.scale !== "none" ||
-      style.translate !== "none"
-    )
-      refuse();
+    if (hasDisallowedTransform(view.getComputedStyle(current))) refuse();
   }
   const rect = element.getBoundingClientRect();
   if (
@@ -190,7 +166,9 @@ export class TrustedFields {
     return current;
   }
 
-  #action(form: HTMLFormElement, origin: string): string {
+  #action(form: HTMLFormElement | null, origin: string): string | null {
+    // Script-owned login inputs have no native submission destination.
+    if (!form) return null;
     try {
       const action = new URL(
         form.getAttribute("action") ?? this.page.location.href,
@@ -224,6 +202,8 @@ export class TrustedFields {
       field.invalid ||
       input.ownerDocument !== this.page ||
       input.form !== field.form ||
+      input.getRootNode() !== field.root ||
+      (!field.form && input.hasAttribute("form")) ||
       input.type !== field.kind ||
       input.matches(":disabled") ||
       input.readOnly ||
@@ -297,7 +277,7 @@ export class TrustedFields {
     this.#observer = new view.MutationObserver((records) => this.#mutations(records));
     const roots: Array<Document | ShadowRoot> = [this.page];
     const fields: DiscoveredField[] = [];
-    const forms = new Map<HTMLFormElement, string>();
+    const forms = new Map<HTMLFormElement | Document | ShadowRoot, string>();
     for (let index = 0; index < roots.length; index++) {
       if (roots.length > 32) refuse();
       const root = roots[index]!;
@@ -308,14 +288,14 @@ export class TrustedFields {
         if (element.shadowRoot) roots.push(element.shadowRoot);
         if (
           !(element instanceof view.HTMLInputElement) ||
-          !["text", "email", "password", "tel"].includes(element.type) ||
-          !element.form
+          !["text", "email", "password", "tel"].includes(element.type)
         )
           continue;
         const field: Field = {
           input: element,
           form: element.form,
-          action: "",
+          root,
+          action: null,
           kind: element.type,
           invalid: false,
         };
@@ -327,14 +307,16 @@ export class TrustedFields {
         }
         if (fields.length >= 64) refuse();
         const fieldHandle = crypto.randomUUID();
-        const formHandle = forms.get(field.form) ?? crypto.randomUUID();
-        forms.set(field.form, formHandle);
+        const group = field.form ?? root;
+        const formHandle = forms.get(group) ?? crypto.randomUUID();
+        forms.set(group, formHandle);
+        const autocomplete = element.autocomplete.split(/\s+/);
         const hints: FieldRole[] =
           element.type === "password"
             ? ["password"]
-            : element.autocomplete === "one-time-code" || element.inputMode === "numeric"
+            : autocomplete.includes("one-time-code") || element.inputMode === "numeric"
               ? ["totp"]
-              : element.autocomplete === "username" ||
+              : autocomplete.includes("username") ||
                   element.type === "email" ||
                   /^(username|email)$/i.test(element.name)
                 ? ["username"]
@@ -421,7 +403,8 @@ export class TrustedFields {
       handles.add(selected.field_handle);
       return { field, role: selected.role };
     });
-    if (fields.some((entry) => entry.field.form !== fields[0]!.field.form)) refuse();
+    const group = fields[0]!.field.form ?? fields[0]!.field.root;
+    if (fields.some(({ field }) => (field.form ?? field.root) !== group)) refuse();
     const prepared = Object.freeze({
       operation_id: operationId,
       discovery_id: selection.discovery_id,

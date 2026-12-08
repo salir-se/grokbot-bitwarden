@@ -1,10 +1,10 @@
 # ADR-029: Browser-session primary journey and optional local CLI access
 
 **Date**: 2026-12-03
-**Status**: Proposed; product journey selected by the owner, technical qualification pending
+**Status**: Proposed; product journey selected by the owner, technical qualification pending. The optional CLI clause was resumed by the owner on 2026-12-07 under [ADR-050](0050-persistent-local-cli-access-source.md).
 **Technology Radar**: ASSESS
 **Supersedes**: Proposed CLI-first onboarding in ADR-001/004 and the exclusive metadata-only future journey in Proposed ADR-028, only for the separately qualified access-coordination profile
-**Superseded by**: None
+**Superseded by**: In part by Accepted [ADR-033](0033-owner-approval-modes-and-time-boxed-allowances.md) for the fresh-approval-per-release clause while an owner-set allowance is active. In part by Proposed [ADR-050](0050-persistent-local-cli-access-source.md) for the deferral of the optional CLI, its handoff and its reconnect rules.
 
 ## Context and Problem Statement
 
@@ -80,11 +80,11 @@ Accepted foundation ADR bodies are unchanged. The Cloudflare-first infrastructur
 - [ ] Freeze and test two-sided principal/source/receiver binding and versioned opaque MCP coordination before advertising account support.
 - [ ] Prove lease expiry, explicit disconnect, background suspension, restart, duplicate tab/mode switching and lost-receipt fencing.
 - [ ] Prove real host receiver isolation, genuine fresh human release approval and usable post-login continuation.
-- [ ] Implement the optional CLI with the same authority and recovery contract only after implementation is resumed.
+- [ ] Implement the optional CLI with the same authority and recovery contract. The owner resumed it on 2026-12-07; [ADR-050](0050-persistent-local-cli-access-source.md) records the MVP scope, handoff, approval modes and reconnect window.
 
 ### Future Considerations
 
-- Standing approval or persistent cloud custody requires its own explicit policy decision; neither is implied by persistent CLI mode.
+- Standing approval or persistent cloud custody requires its own explicit policy decision; neither is implied by persistent CLI mode. [ADR-050](0050-persistent-local-cli-access-source.md) is that explicit decision for owner-set allowances in the CLI; persistent cloud custody remains excluded.
 - Any new runtime flag requires registered configuration and a real cleanup/graduation issue before enablement.
 
 ## Related Decisions
@@ -94,6 +94,7 @@ Accepted foundation ADR bodies are unchanged. The Cloudflare-first infrastructur
 - [Cloudflare-first hosting](0013-cloudflare-first-production-infrastructure.md) remains the hosting baseline; no cloud vault process is required by this journey.
 - [Receiver-owned approved-item fill](0016-extension-backed-approved-item-autofill.md) and [independent live authority](0020-independent-receiver-enrollment-and-live-leases.md) retain their isolation, epoch and expiry boundaries.
 - [Independent pre-effect witnesses](0023-local-receiver-fill-and-independent-effect-witness.md) prevent uncertain submission replay; page closure cannot erase their outcomes.
+- [Persistent local CLI source](0050-persistent-local-cli-access-source.md) resumes the optional CLI with a handoff code, the page's approval modes and a one-minute reconnect window.
 - [Metadata companion integration](0028-authenticated-grok-companion-integration.md) remains the limited profile; this decision proposes a separately qualified access-coordination extension.
 
 ## References

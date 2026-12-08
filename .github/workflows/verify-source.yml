@@ -1,7 +1,7 @@
 # Shared · Verify source — the full local gate (`bun run verify`) at an exact ref.
 #
-# Called by the tag-driven release workflows so they verify the tagged source the same way:
-#   release-assembly.yml (Release · 2a) and npm-release.yml (Release · 2b).
+# Called by the tag-driven release workflows and the Worker deploy so they verify source the same way:
+#   release-assembly.yml (Release · 2a), npm-release.yml (Release · 2b) and deploy.yml.
 # Runs with read-only permissions and no credentials.
 # Map of every workflow: docs/architecture/ci-cd.md
 name: Shared · Verify source
@@ -21,7 +21,7 @@ jobs:
   verify:
     name: Verify · bun run verify at the release source
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -30,5 +30,36 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup-bun-workspace
+      # The same fixtures ci.yml provisions per layer. `bun run verify` runs every layer in one
+      # job, so without them the browser, security, chaos and integration layers cannot pass.
+      - name: Provision pinned Chrome for the browser, security and chaos layers
+        uses: ./.github/actions/setup-cft
+      - name: Provision the pinned Docker Chrome visual fixture
+        run: >-
+          bun -e 'import { DOCKER_CHROMIUM_IMAGE } from "./scripts/docker-chromium.ts";
+          process.exitCode = await Bun.spawn(["docker", "pull", DOCKER_CHROMIUM_IMAGE],
+          {stdout:"inherit",stderr:"inherit"}).exited'
+      - name: Start Vaultwarden for real server probes
+        run: |
+          docker compose -f infra/compose.local.yaml up -d --wait
+          echo "E2E_VAULTWARDEN_URL=http://127.0.0.1:8088" >> "$GITHUB_ENV"
+      - name: Provision the pinned released Agent Access peer
+        run: |
+          fixture_dir="$(mktemp -d -t gbb-aac.XXXXXX)"
+          curl --fail --location --retry 3 --max-time 60 \
+            --output "$fixture_dir/aac.tar.gz" \
+            https://github.com/bitwarden/agent-access/releases/download/v0.11.0/aac-linux-x86_64.tar.gz
+          echo "a05b35bcc2cb9c87bc32c2ffaf83a1e8f29ac32590e609621f92e8b94d86e368  $fixture_dir/aac.tar.gz" | sha256sum --check --status
+          tar -xzf "$fixture_dir/aac.tar.gz" -C "$fixture_dir" -- aac
+          echo "AAC_BIN=$fixture_dir/aac" >> "$GITHUB_ENV"
+          echo "AAC_FIXTURE_DIR=$fixture_dir" >> "$GITHUB_ENV"
       - name: Format, types, all test layers, docs, licenses and SOPS (bun run verify)
         run: bun run verify
+      - name: Tear down Vaultwarden
+        if: always()
+        run: docker compose -f infra/compose.local.yaml down -v
+      - name: Clean up owned browser and peer fixtures
+        if: always()
+        run: |
+          if [ -n "${CHROMIUM_FIXTURE_DIR:-}" ]; then rm -rf -- "$CHROMIUM_FIXTURE_DIR"; fi
+          if [ -n "${AAC_FIXTURE_DIR:-}" ]; then rm -rf -- "$AAC_FIXTURE_DIR"; fi

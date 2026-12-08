@@ -18,7 +18,68 @@ import {
   GROK_CONNECTOR,
   MCP_URL,
   SITE_ORIGIN,
+  SOCIAL_DESCRIPTION,
+  SOURCE_URL,
 } from "./src/content.ts";
+
+test("the page navigation offers a GitHub icon button for the source repository on desktop and phones", async () => {
+  // Given: the public and staging builds of the install page.
+  const sourceSha = "d".repeat(40);
+  const builds = [await buildSite(sourceSha), await buildSite(sourceSha, { staging: true })];
+
+  for (const { html } of builds) {
+    // When: a visitor reads the page navigation.
+    const nav = html.slice(html.indexOf('<nav class="masthead"'), html.indexOf("</nav>"));
+
+    // Then: it links to the GitHub repository with an accessible name.
+    expect(SOURCE_URL).toBe("https://github.com/salir-se/grokbot-bitwarden");
+    expect(nav).toContain(`href="${SOURCE_URL}"`);
+    expect(nav).toContain('aria-label="Source code on GitHub"');
+    // And: it is an icon button with the GitHub mark rather than a text link.
+    const start = nav.indexOf('<a class="masthead-source"');
+    const button = nav.slice(start, nav.indexOf("</a>", start) + 4);
+    expect(button).toContain('<svg aria-hidden="true"');
+    expect(button.replace(/<[^>]+>/g, "").trim()).toBe("");
+    // And: the link is not the navigation's last link, which phones hide.
+    expect(nav.lastIndexOf(`href="${SOURCE_URL}"`)).toBeLessThan(nav.lastIndexOf('href="#facts"'));
+  }
+});
+
+test("shared links show a large preview card with a short summary in chat apps", async () => {
+  // Given: the public and staging builds written to disk.
+  const directory = await mkdtemp(join(tmpdir(), "gbb-social-card-"));
+  try {
+    for (const staging of [false, true]) {
+      const site = await buildSite("e".repeat(40), { staging });
+      await writeSite(site, directory);
+
+      // When: X, Teams, Slack or another messenger reads the page's preview tags.
+      const meta = (key: string) =>
+        new RegExp(`<meta (?:property|name)="${key}" content="([^"]*)">`).exec(site.html)?.[1];
+
+      // Then: they get a large 1200x630 image at an absolute URL, with alt text.
+      expect(meta("og:image")).toBe(`${SITE_ORIGIN}/social-card.png`);
+      expect(meta("og:image:type")).toBe("image/png");
+      expect(meta("og:image:width")).toBe("1200");
+      expect(meta("og:image:height")).toBe("630");
+      expect(meta("og:image:alt")).toContain("Give your agent access. Keep the decisions.");
+      expect(meta("twitter:card")).toBe("summary_large_image");
+      expect(meta("twitter:image")).toBe(`${SITE_ORIGIN}/social-card.png`);
+      expect(meta("twitter:image:alt")).toBe(meta("og:image:alt"));
+      // And: a summary short enough to show whole, the same for both builds.
+      expect(meta("og:description")).toBe(SOCIAL_DESCRIPTION);
+      expect(meta("twitter:description")).toBe(SOCIAL_DESCRIPTION);
+      expect(SOCIAL_DESCRIPTION.length).toBeLessThanOrEqual(160);
+      // And: the image is served as a real 1200x630 PNG.
+      const png = new Uint8Array(await Bun.file(join(directory, "social-card.png")).arrayBuffer());
+      const view = new DataView(png.buffer);
+      expect([...png.slice(1, 4)]).toEqual([0x50, 0x4e, 0x47]);
+      expect([view.getUint32(16), view.getUint32(20)]).toEqual([1200, 630]);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("staging setup offers the actual unpacked receiver while the default site stays unchanged", async () => {
   // Given: the same exact source revision for public/default and explicit staging builds.
@@ -98,7 +159,7 @@ test("install page smoke exposes copyable Grok Bot and CLI instructions with SEO
   const sitemap = site.sitemap;
 
   // Then: the page is the canonical install URL and names one clear topic
-  expect(html).toContain("<title>Install Grok Bot Bitwarden in Grok Bot</title>");
+  expect(html).toContain("<title>Connect Grok Bot to Bitwarden</title>");
   expect(html).toContain(`<link rel="canonical" href="${SITE_ORIGIN}/">`);
   expect(html).toContain('name="description"');
   expect(html).toContain('property="og:title"');
@@ -237,6 +298,7 @@ test("approved connection branding identifies both sides without overstating the
   for (const site of [production, staging]) {
     // Then: the supplied mark replaces the placeholder and both devices have readable labels.
     expect(site.html).toContain('aria-label="Grok Bot / Bitwarden"');
+    expect(site.html).toContain('src="/gbb-icon.svg"');
     expect(site.html).toContain('href="/brand-256.webp"');
     expect(site.html).not.toContain("data:image/png;base64,");
     expect(site.html).toContain('class="connection-route"');
@@ -326,6 +388,8 @@ test("landing ships a usable favicon and a small client without development diag
     expect(site.script.includes("Download the React DevTools")).toBe(false);
     expect(site.html.includes('<link rel="icon" href="/favicon.ico"')).toBe(true);
     const icon = Buffer.from(await Bun.file(join(directory, "favicon.ico")).arrayBuffer());
+    expect(await Bun.file(join(directory, "gbb-icon.svg")).text()).toContain('data-brand="gbb"');
+    expect(await Bun.file(join(directory, "gbb-mark.svg")).text()).toContain('data-brand="gbb"');
 
     // Then: the icon is a complete ICO containing a PNG, not a missing-page HTML response.
     expect(icon.readUInt16LE(0)).toBe(0);

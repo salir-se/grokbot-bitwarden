@@ -6,6 +6,7 @@ import { createDockerChromiumRunner } from "../../../scripts/docker-chromium.ts"
 import { buildSite, writeSite } from "../../../sites/gbb/build.ts";
 import { GROK_CONNECTOR, stagingGrokConnector } from "../../../sites/gbb/src/content.ts";
 import { launchChromium } from "../../fill-executor/src/chromium-pipe.ts";
+import { notificationAsset } from "../../mcp-plugin/src/notification-assets.ts";
 import { accessPage, pairingAsset } from "../../mcp-plugin/src/pairing-page.ts";
 
 const root = resolve(import.meta.dir, "../../..");
@@ -30,6 +31,7 @@ let scratch: string;
 let accessServer: ReturnType<typeof Bun.serve> | undefined;
 let runner: Awaited<ReturnType<typeof createDockerChromiumRunner>> | undefined;
 let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
+const CHROME_START_DEADLINE_MS = 20000;
 const servers = new Map<boolean, ReturnType<typeof Bun.serve>>();
 
 beforeAll(async () => {
@@ -58,6 +60,7 @@ beforeAll(async () => {
             const path = new URL(request.url).pathname;
             if (path === "/") return new Response(Bun.file(join(directory, "index.html")));
             if (
+              path === "/gbb-icon.svg" ||
               path === "/brand.png" ||
               path === "/brand-256.webp" ||
               path === "/favicon.ico" ||
@@ -85,7 +88,7 @@ beforeAll(async () => {
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25"><rect width="25" height="25" fill="white"/><path fill="black" d="M1 1h7v7H1zm16 0h7v7h-7zM1 17h7v7H1zM10 1h3v3h-3zm1 5h4v4h-4zM1 10h4v4H1zm6 0h3v5H7zm6 2h3v3h-3zm5-2h6v4h-6zM10 17h4v7h-4zm7 0h3v3h-3zm4 4h3v3h-3z"/><path fill="white" d="M2 2h5v5H2zm16 0h5v5h-5zM2 18h5v5H2z"/><path fill="black" d="M3 3h3v3H3zm16 0h3v3h-3zM3 19h3v3H3z"/></svg>',
             { headers: { "content-type": "image/svg+xml" } },
           );
-        return pairingAsset(path) ?? new Response(null, { status: 404 });
+        return pairingAsset(path) ?? notificationAsset(path) ?? new Response(null, { status: 404 });
       },
     });
   const extension = join(scratch, "empty-extension");
@@ -97,7 +100,9 @@ beforeAll(async () => {
   browser = await launchChromium(extension, join(scratch, "profile"), runner.env.CHROMIUM_BIN);
   const fixture = await Bun.file(join(root, ".github/actions/setup-cft/action.yml")).text();
   const version = /chrome-for-testing-public\/([^/]+)\//.exec(fixture)?.[1];
-  expect((await browser.call("Browser.getVersion")).product).toBe(`Chrome/${version}`);
+  // launchChromium returns at spawn; a cold start under a loaded lane can outlast the 5 s command default.
+  const startup = await browser.call("Browser.getVersion", {}, undefined, CHROME_START_DEADLINE_MS);
+  expect(startup.product).toBe(`Chrome/${version}`);
 }, 30000);
 
 afterAll(async () => {
@@ -258,7 +263,7 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
       // When: Chrome lays out the full staging or default content at desktop or phone width.
       const hero = await evaluate(
         sessionId,
-        `(()=>{const hero=document.querySelector('.hero'),r=hero.getBoundingClientRect();return {bottom:r.bottom,brand:!!document.querySelector('.masthead image[href="/brand-256.webp"]'),diagram:hero.querySelectorAll('image[href="/brand-256.webp"]').length};})()`,
+        `(()=>{const hero=document.querySelector('.hero'),r=hero.getBoundingClientRect();return {bottom:r.bottom,brand:!!document.querySelector('.masthead img[src="/gbb-icon.svg"]'),diagram:hero.querySelectorAll('image[href="/brand-256.webp"]').length};})()`,
       );
       const heroShot = await snapshot(sessionId, `${scenario.name}-hero`, {
         format: "png",
@@ -454,6 +459,7 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
         q('#binding').textContent='Bitwarden connected on this device';
         if(q('#vault-custody'))q('#vault-custody').hidden=true;
         q('#requests').hidden=true;q('#approvals').hidden=false;
+        q('#download-access-log').disabled=false;q('#access-log-status').textContent='History survives refresh and Disconnect in this tab. Download it before closing the tab.';
         q('#notification-panel').hidden=false;q('#notification-button').textContent='Retry notification setup';q('#notification-status').textContent='Notification settings could not be reached. Try again.';
         const row=document.createElement('li');row.id='hosted-request-r.'+'v'.repeat(22);row.tabIndex=-1;
         const add=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;row.appendChild(node);return node;};
@@ -473,7 +479,7 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
         sessionId,
         `(()=>{
         const q=s=>document.querySelector(s),rect=s=>{const r=q(s).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
-        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead image[href="/pair/brand.png"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),notifications:rect('#notification-panel'),allow:rect('#hosted-fill-list button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list select'),accessSettingsOpen:q('#access-settings').open,formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
+        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead img[src="/pair/icon.svg"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),notifications:rect('#notification-panel'),allow:rect('#hosted-fill-list button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list select'),export:rect('#download-access-log'),log:rect('#access-log'),exportEnabled:!q('#download-access-log').disabled,accessSettingsOpen:q('#access-settings').open,formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
       })()`,
       );
       const name = `access-${scenario.width > 640 ? "desktop" : "mobile"}`;
@@ -492,6 +498,9 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
       expect(layout.allow.height).toBeGreaterThanOrEqual(44);
       expect(layout.deny.height).toBeGreaterThanOrEqual(44);
       expect(layout.chooser.width).toBeLessThanOrEqual(layout.request.width);
+      expect(layout.exportEnabled).toBe(true);
+      expect(layout.export.height).toBeGreaterThanOrEqual(44);
+      expect(layout.export.right).toBeLessThanOrEqual(layout.log.right);
       expect(layout.notifications.y).toBeGreaterThanOrEqual(layout.invitation.bottom);
       if (scenario.width > 640) {
         expect(Math.abs(layout.notifications.x - layout.invitation.x)).toBeLessThan(1);

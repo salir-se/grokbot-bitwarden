@@ -55,6 +55,8 @@ After inspecting new renders, update baselines explicitly (never in CI):
 GBB_UPDATE_VISUALS=1 bun test packages/e2e-tests/test/install-layout.browser.test.ts
 ```
 
+Without a local Docker host, use CI's renders instead. When the visual check fails, the browser lane uploads the pinned-Chrome renders as the `install-layout-renders` artifact (kept 7 days). Inspect them, then commit the ones that should become baselines. CI itself never writes a baseline.
+
 Screenshot approval complements the structural assertions; a passing content/HTML smoke alone does not establish layout correctness. Mobile viewport emulation does not qualify every physical browser or device.
 
 If the CI browser lane fails, it reruns this public-page fixture in isolation to retain its actual setup failure. This fixture uses no account, vault or credential values; credential-bearing browser suites retain their private diagnostics policy.
@@ -72,6 +74,12 @@ GBB_VISUAL_BASE_URL=https://gbb.salir.one bun test packages/e2e-tests/test/insta
 ```
 
 The deployed check runs only the two staging viewports and refuses baseline updates or other remote origins. It does not open an access page or touch vault credentials.
+
+### Link preview card
+
+X, Teams, Slack and other messengers read the page's Open Graph and Twitter tags. Both builds offer `/social-card.png` (1200×630) with alt text, a large-image Twitter card, and `SOCIAL_DESCRIPTION` from `src/content.ts`. That summary stays within 160 characters, so previews show it whole, and it holds for the public and the staging build alike. The longer search description is unchanged.
+
+The card's source is `assets/social-card.html`. It uses the landing fonts and `brand-256.webp` from `assets/`, by relative path. To change the card, edit that file, render it at 1200×630 with device scale factor 1 in any headless Chromium, and replace `assets/social-card.png`. Apps cache previews, so a shared link can show an old card for a while; Teams refreshes on its own schedule.
 
 ### Staging setup and trust language
 
@@ -114,3 +122,15 @@ The page preloads the existing three WOFF2 assets without changing their bytes o
 Release acceptance requires three consecutive clean runs of both desktop and mobile scoring 100 in performance, accessibility, best practices and SEO, using Lighthouse 13.5.0, the desktop preset/default mobile settings, fresh profiles, no extensions and no pre-existing storage. Keep every JSON/HTML report and the exact source stamp. Do not reduce throttling, skip categories or report only the best run. Physical-device or production-network guarantees remain separate from this synthetic acceptance test.
 
 The [landing font variants](assets/fonts/README.md) keep the selected faces and exact heading weight while reducing active font bytes from 136,048 to 67,308. The deployed e10134b7 run scored mobile performance 99 (LCP 2.1 s, CLS 0), so this further optimization is measured against that retained report. Three original fonts remain available for compatibility and the access page keeps its original typography.
+
+## Deploy
+
+CI is the deploy path. A `staging` run of **Deploy · Cloudflare Workers** ([`deploy.yml`](../../.github/workflows/deploy.yml)) publishes this site as `grokbot-bitwarden-install-staging` at `https://gbb.salir.one`, from the same reviewed source SHA as the relay and companion:
+
+1. The credentialless build job runs `buildSite(<source SHA>, { staging: true })` and `writeSite` into the artifact's `install-assets/`, and bundles `src/worker.ts` into one self-contained `install-site.mjs` (`scripts/build-worker-artifacts.ts`).
+2. Every asset's path, length and SHA-256 is listed in the same manifest whose digest the operator reviews. The promotion verifier checks that inventory exactly and generates the Wrangler config itself; it never reads this folder's `wrangler.toml`. A test keeps the generated config equal to `wrangler.toml` (assets rules, `MCP` service binding, custom domain).
+3. The site deploys last, after `mcp-plugin`, because `/mcp`, `/pair/*`, `/vault/*` and `/admin` are forwarded to that companion.
+
+Production has no reviewed domain for this site, so a `production` run does not publish it. The steps, review inputs and prerequisites are in the [promotion runbook](../../docs/runbooks/verified-worker-promotion.md#install-site-in-the-artifact).
+
+`bun sites/gbb/deploy.ts` (local `wrangler deploy` with `wrangler.toml` and the operator's own token) remains a fallback when CI cannot run. It rebuilds the default variant from the current checkout, not the staging variant CI publishes, and it is not bound to a reviewed manifest digest; prefer CI.

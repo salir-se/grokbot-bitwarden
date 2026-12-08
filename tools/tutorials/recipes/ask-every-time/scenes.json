@@ -1,0 +1,93 @@
+[
+  {
+    "scene": "bridge-project",
+    "text": "GBB connects Grok Bot with Bitwarden. You control when the agent can use your sensitive login information.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 1.2
+  },
+  {
+    "scene": "bridge-setup",
+    "text": "For setup instructions, open gbb dot salir dot one. Choose Get the setup prompt for the installation and pairing guide.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 1.2
+  },
+  {
+    "scene": "bridge-notifications",
+    "text": "For this example, Bitwarden is already connected and notifications are enabled. Keep the access page open and unlocked. Notifications bring you back when Grok Bot needs permission, so you can review each request before it continues.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 1.5
+  },
+  {
+    "scene": "navigate",
+    "text": "Scroll to Access settings and open When Grok Bot should ask. Under Approval mode, confirm Ask me every time is selected. It is already selected here. Keep this default when you want to review every request.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 1.2
+  },
+  {
+    "scene": "milestone-1",
+    "text": "One: Ask me every time is confirmed. Each new fill request needs its own decision.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 3
+  },
+  {
+    "scene": "request",
+    "text": "Grok Bot now requests a login for Docker Hub. The sample notification says the request needs your decision.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 1.2
+  },
+  {
+    "scene": "review",
+    "text": "Tap the sample notification to open Allow this fill? on the access page. Check the website and Requested fields: username and password. Continue only if this is the request you intended.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 1.2
+  },
+  {
+    "scene": "allow",
+    "text": "Choose Allow fill to approve this request. Wait for the page to confirm Approved locally.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 1.2
+  },
+  {
+    "scene": "milestone-2",
+    "text": "Two: this request is approved locally. Only this request may continue. Permission is not proof of filled fields or a website sign-in.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 3
+  },
+  {
+    "scene": "separate",
+    "text": "A separate request now asks for a one-time code. Open its sample notification. Under Requested fields, this is labelled T O T P code. The earlier approval does not cover this request.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 1.2
+  },
+  {
+    "scene": "deny",
+    "text": "For this separate request, choose Deny. The page confirms You denied this fill.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 1.2
+  },
+  {
+    "scene": "milestone-3",
+    "text": "Three: the separate request was refused. You have confirmed that each request needs its own decision.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 3
+  },
+  {
+    "scene": "close",
+    "text": "This hosted staging preview trusts the browser Grok Bot controls. During real fills, that browser can observe inserted values. This sample demonstrates permission choices, not a real vault, physical push, or sign-in.",
+    "voice": "ERYeNqTplW8htIcCth1H",
+    "speed": 1,
+    "hold_seconds": 3.2
+  }
+]

@@ -1,6 +1,6 @@
 import { isValidPrefixedId, type ItemRef } from "./ids.ts";
 import { extractRegistrableDomain, normalizeHttpsOrigin } from "./origin.ts";
-import { sanitizeDiscoveryItemName } from "./validators.ts";
+import { requireExactFields, sanitizeDiscoveryItemName } from "./validators.ts";
 
 export interface PublicDiscoveredItem {
   readonly item_ref: ItemRef;
@@ -16,17 +16,7 @@ function invalid(): never {
   throw new Error("PROTOCOL_ERROR");
 }
 function record(raw: unknown, fields: readonly string[]): Record<string, unknown> {
-  if (
-    !raw ||
-    typeof raw !== "object" ||
-    Array.isArray(raw) ||
-    ![Object.prototype, null].includes(Object.getPrototypeOf(raw)) ||
-    Reflect.ownKeys(raw).length !== fields.length
-  )
-    invalid();
-  const descriptors = Object.getOwnPropertyDescriptors(raw);
-  if (fields.some((field) => !descriptors[field] || !("value" in descriptors[field]!))) invalid();
-  return raw as Record<string, unknown>;
+  return requireExactFields(raw, fields, invalid);
 }
 function array(raw: unknown, maximum: number): unknown[] {
   if (

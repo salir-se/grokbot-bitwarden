@@ -129,7 +129,13 @@ describe("PR-14d Grok Bot Companion Outcome Suite (T-GCI-01..14 & R4)", () => {
 
       // Then: the repo plugin bundle passes cleanly while the tampered bundle fails lockstep & secret checks
       expect(valid.ok).toBe(true);
-      expect(valid.manifestVersion).toBe("0.1.0");
+      expect(valid.manifestVersion).toBe(
+        (
+          JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8")) as {
+            version: string;
+          }
+        ).version,
+      );
       expect(valid.skillLineCount).toBeLessThan(150);
       expect(invalid.ok).toBe(false);
       expect(invalid.issues.some((i) => i.code === "MCP_HEADERLESS_VIOLATION")).toBe(true);

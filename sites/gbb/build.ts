@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { ACCESS_ICON_192_BASE64 } from "../../packages/mcp-plugin/src/access-icons.ts";
 import { COFFEE_BUTTON_STYLE } from "../../packages/mcp-plugin/src/coffee-button.ts";
+import { GBB_APP_SVG, GBB_MARK_SVG } from "../../packages/mcp-plugin/src/gbb-brand.ts";
 import { PAGE_BRAND_PNG } from "../../packages/mcp-plugin/src/page-brand.ts";
 import {
   PAGE_FONT_NOTICE,
@@ -24,6 +25,8 @@ import {
   RECEIVER_RECEIPT_PATH,
   RECEIVER_ZIP_PATH,
   SITE_ORIGIN,
+  SOCIAL_DESCRIPTION,
+  SOCIAL_IMAGE_ALT,
   STAGING_FAQ,
   STAGING_GROK_CONNECTOR,
   STAGING_PAGE_DESCRIPTION,
@@ -177,6 +180,8 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${PAGE_TITLE}</title>
   <link rel="icon" href="/favicon.ico" sizes="192x192">
+  <link rel="icon" type="image/svg+xml" href="/gbb-icon.svg" sizes="any">
+  <link rel="apple-touch-icon" href="/icon-192.png">
   <meta name="description" content="${description}">
   <link rel="canonical" href="${SITE_ORIGIN}/">
   <meta name="robots" content="index,follow,max-image-preview:large">
@@ -184,11 +189,18 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   <meta property="og:site_name" content="Grok Bot Bitwarden">
   <meta property="og:url" content="${SITE_ORIGIN}/">
   <meta property="og:title" content="${PAGE_TITLE}">
-  <meta property="og:description" content="${description}">
+  <meta property="og:description" content="${SOCIAL_DESCRIPTION}">
   <meta property="og:locale" content="en">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="${SITE_ORIGIN}/social-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="${SOCIAL_IMAGE_ALT}">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${PAGE_TITLE}">
-  <meta name="twitter:description" content="${description}">
+  <meta name="twitter:description" content="${SOCIAL_DESCRIPTION}">
+  <meta name="twitter:image" content="${SITE_ORIGIN}/social-card.png">
+  <meta name="twitter:image:alt" content="${SOCIAL_IMAGE_ALT}">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="Facts for answer engines">
   <script type="application/ld+json">${jsonForHtml(structuredData(options.staging, setupPrompt))}</script>
   ${LANDING_FONTS.map((font) => `<link rel="preload" href="/fonts/${font.file}" as="font" type="font/woff2" crossorigin>`).join("\n  ")}
@@ -232,6 +244,14 @@ export async function writeSite(
       JSON.stringify(LANDING_FONTS, null, 2),
   );
   await writeFile(join(outDir, "brand.png"), Buffer.from(PAGE_BRAND_PNG, "base64"));
+  await writeFile(join(outDir, "gbb-icon.svg"), GBB_APP_SVG);
+  await writeFile(join(outDir, "gbb-mark.svg"), GBB_MARK_SVG);
+  await writeFile(join(outDir, "icon-192.png"), Buffer.from(ACCESS_ICON_192_BASE64, "base64"));
+  // Link-preview card; its source is assets/social-card.html, rendered at 1200x630.
+  await writeFile(
+    join(outDir, "social-card.png"),
+    new Uint8Array(await Bun.file(join(rootDir, "assets/social-card.png")).arrayBuffer()),
+  );
   await writeFile(
     join(outDir, "brand-256.webp"),
     new Uint8Array(await Bun.file(join(rootDir, "assets/brand-256.webp")).arrayBuffer()),

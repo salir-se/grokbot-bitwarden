@@ -5,11 +5,23 @@ import { join } from "node:path";
 
 import { generateSpec } from "../generate-spec.ts";
 
+/** A spec README whose Files table lists chapters 01..13 (or the given chapter file names). */
+function readme(chapters = chapterNames(), stamp = "Status: DRAFT v4 (target). Date: 2026-12-02.") {
+  const rows = chapters.map((file, index) => `| ${index + 1} | ${file} | Chapter |`);
+  return ["# Sources", "", stamp, "", "| # | File | Contents |", "|---|---|---|", ...rows, ""].join(
+    "\n",
+  );
+}
+
+function chapterNames(count = 13) {
+  return Array.from({ length: count }, (_, i) => `${String(i + 1).padStart(2, "0")}-chapter.md`);
+}
+
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "gbb-spec-"));
   const source = join(root, "docs/spec");
   await mkdir(source, { recursive: true });
-  await writeFile(join(source, "README.md"), "# Sources\nDate: 2026-12-02.\n");
+  await writeFile(join(source, "README.md"), readme());
   for (let chapter = 13; chapter >= 1; chapter--) {
     await writeFile(
       join(source, `${String(chapter).padStart(2, "0")}-chapter.md`),
@@ -34,7 +46,7 @@ test("bundles numbered sources deterministically and rebases only local Markdown
   ].join("\n");
   try {
     await writeFile(join(source, "01-chapter.md"), `# Chapter 1\n${links}\n`);
-    await writeFile(join(source, "14-future.md"), "NOT INCLUDED");
+    await writeFile(join(source, "notes.txt"), "NOT INCLUDED");
 
     // When: the same inputs are generated twice without using the current clock.
     await generateSpec(root);
@@ -91,19 +103,71 @@ test("refuses incomplete or ambiguous source packs instead of overwriting a bund
     const duplicate = join(source, "01-duplicate.md");
     await writeFile(duplicate, "# Duplicate\n");
 
-    // When: generation sees ambiguous ordering, a missing chapter or a missing revision date.
-    await expect(generateSpec(root)).rejects.toThrow("Expected one specification chapter");
+    // When: generation sees an unlisted chapter, a missing chapter, or a missing date or version.
+    await expect(generateSpec(root)).rejects.toThrow("01-duplicate.md is not listed");
     await rm(duplicate);
     await rm(join(source, "13-chapter.md"));
-    await expect(generateSpec(root)).rejects.toThrow("Expected one specification chapter");
+    await expect(generateSpec(root)).rejects.toThrow("13-chapter.md is listed but missing");
     await writeFile(join(source, "13-chapter.md"), "# Chapter 13\n");
-    await writeFile(join(source, "README.md"), "# Undated\n");
+    await writeFile(join(source, "README.md"), readme(chapterNames(), "Status: DRAFT v4."));
     await expect(generateSpec(root)).rejects.toThrow("README must declare Date:");
+    await writeFile(join(source, "README.md"), readme(chapterNames(), "Date: 2026-12-02."));
+    await expect(generateSpec(root)).rejects.toThrow("README must declare Status: DRAFT v");
 
     // Then: validation failures preserve the last generated artifact.
     expect(await readFile(output, "utf8")).toBe(previous);
   } finally {
     // And: the temporary source pack is deleted.
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the header takes its version from the README and its date from the newest chapter stamp", async () => {
+  // Given: a README declaring DRAFT v5 and an older date, and a chapter revised later
+  const { root, source, output } = await fixture();
+  try {
+    await writeFile(
+      join(source, "README.md"),
+      readme(chapterNames(), "Status: DRAFT v5 (next). Date: 2026-12-02."),
+    );
+    await writeFile(join(source, "07-chapter.md"), "# Chapter 7\n\nDate: 2026-12-09.\n");
+    await writeFile(
+      join(source, "13-chapter.md"),
+      "# Chapter 13\n\n**Revision:** DRAFT v5, 2026-12-05.\n",
+    );
+
+    // When: the bundle is generated
+    await generateSpec(root);
+    const header = (await readFile(output, "utf8")).split("\n")[2];
+
+    // Then: the header names the README's draft version and the newest declared date
+    expect(header).toContain("on 2026-12-09 (DRAFT v5)");
+  } finally {
+    // And: the fixture is removed
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the chapter list and order come from the README's Files table", async () => {
+  // Given: a pack whose README lists three chapters, one of them in a later position
+  const { root, source, output } = await fixture();
+  try {
+    for (let chapter = 4; chapter <= 13; chapter++)
+      await rm(join(source, `${String(chapter).padStart(2, "0")}-chapter.md`));
+    await writeFile(
+      join(source, "README.md"),
+      readme(["01-chapter.md", "03-chapter.md", "02-chapter.md"]),
+    );
+
+    // When: the bundle is generated
+    await generateSpec(root);
+    const result = await readFile(output, "utf8");
+
+    // Then: exactly the listed chapters appear, in the README's order
+    const headings = [...result.matchAll(/^# Chapter (\d+)$/gm)].map((match) => Number(match[1]));
+    expect(headings).toEqual([1, 3, 2]);
+  } finally {
+    // And: the fixture is removed
     await rm(root, { recursive: true, force: true });
   }
 });

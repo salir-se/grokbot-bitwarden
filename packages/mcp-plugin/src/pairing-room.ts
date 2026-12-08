@@ -3,14 +3,11 @@ import {
   type AllowanceDuration,
   approvalModeOf,
   decideApproval,
+  decideBitwardenRelease,
   DEFAULT_APPROVAL_POLICY,
   endAllOnDisconnect,
   grantTimedAllowance,
   grantUntilDisconnect,
-  mergeApprovalPolicies,
-  stopAllowance,
-} from "@salir/gbb-common";
-import {
   HOSTED_CHANNEL,
   HOSTED_MAX_FRAME_BYTES,
   HOSTED_RECEIVER_PATH,
@@ -19,15 +16,92 @@ import {
   type HostedFillAllowance,
   type HostedFillCommand,
   isCanonicalUuid,
+  mergeApprovalPolicies,
   parseFieldSelection,
-  parseHostedEnrollmentGrant,
   parseHostedOwnerCommand,
-} from "@salir/gbb-common/browser";
+  stopAllowance,
+} from "@salir/gbb-common";
 import { renderSVG } from "uqr";
 
 import { HostedDeliveryHub } from "./hosted-delivery.ts";
 import { notificationAsset, resumePage } from "./notification-assets.ts";
 import { ACCESS_PAGE_HEADERS, accessPage, noticePage, pairingAsset } from "./pairing-page.ts";
+import {
+  ACCOUNT_LABEL_RE,
+  ASK_FOR_NEW_LINK,
+  BOOTSTRAP_CODE,
+  BOOTSTRAP_PAGE,
+  BOOTSTRAP_TTL_MS,
+  type BootstrapRecord,
+  BROWSER_COOKIE_PREFIX,
+  CLAIMED_LINK_GRACE_MS,
+  CLIENT_ADDRESS_RE,
+  CONFIRMATION_CODE_RE,
+  CONFIRMATION_TTL_MS,
+  connectionHandle,
+  DISCONNECTED_HEADING,
+  emptyState,
+  exactFields,
+  HANDLE_RE,
+  HANDOFF_TTL_MS,
+  IDLE_SESSION_TTL_MS,
+  INITIAL_PAIRING_TTL_MS,
+  INTERNAL_CONFIRM,
+  INTERNAL_REQUEST_LOGIN,
+  INTERNAL_REQUEST_RESULT,
+  INTERNAL_STATUS,
+  isFiniteNumber,
+  isRecord,
+  JOIN_CODE,
+  JOIN_PAGE,
+  LINK_NOT_VALID,
+  LOGIN_REQUEST_STATES,
+  type LoginRequestPortError,
+  type LoginRequestRecord,
+  type LoginRequestState,
+  type LoginRequestView,
+  MAX_ADMITTED_BROWSERS,
+  MAX_BOOTSTRAPS_PER_CLIENT_MINUTE,
+  MAX_CONFIRMATION_ATTEMPTS,
+  MAX_LIVE_BOOTSTRAPS,
+  MAX_LOGIN_REQUESTS_PER_HOUR,
+  MAX_PENDING_LOGIN_REQUESTS,
+  notificationBody,
+  type NotificationSubscription,
+  OPAQUE_TOKEN_RE,
+  PAIRING_CLIENT_HEADER,
+  PAIRING_INTERNAL_HEADER,
+  PAIRING_NAMESPACE_NAME,
+  PAIRING_ORIGIN,
+  PAIRING_SESSION_STATES,
+  type PairingAttemptView,
+  type PairingRoomOptions,
+  type PairingRuntime,
+  type PairingSessionPort,
+  type PairingSessionState,
+  type PairingSocket,
+  type PairingStorage,
+  parseReason,
+  parseWebsite,
+  PLAIN_HEADERS,
+  privateJson,
+  pruneRequests,
+  RATE_HOUR_MS,
+  RATE_WINDOW_MS,
+  readState,
+  REQUEST_ID_RE,
+  REQUEST_TTL_MS,
+  requestView,
+  type RoomState,
+  SESSION_PAGE,
+  SESSION_SOCKET,
+  type SessionRecord,
+  STORAGE_KEY,
+  sweepRequests,
+  token,
+  TOKEN_RE,
+} from "./pairing-state.ts";
+import type { PublicOriginEnv } from "./public-origin.ts";
 import {
   createPushPort,
   type PairingPushPort,
@@ -35,641 +109,42 @@ import {
   type PushDeliverySummary,
   type PushEnv,
   type PushOutcome,
-  type PushSubscription,
 } from "./push.ts";
 
-/**
- * Anonymous access page sessions behind `/pair/...` (ADR-032).
- *
- * One `PairingRoom` holds every pairing link and page address of a deployment. A pairing link
- * lives three minutes unopened and, once opened, redirects to one page address for a short
- * grace period only; the page address is a bearer secret. The room is kept by a Durable
- * Object, which hibernates between page polls instead of running timers.
- */
-
-export const BOOTSTRAP_TTL_MS = 180_000;
-export const CLAIMED_LINK_GRACE_MS = 300_000;
-export const HANDOFF_TTL_MS = 30_000;
-export const INITIAL_PAIRING_TTL_MS = 600_000;
-export const MAX_ADMITTED_BROWSERS = 16;
-export const IDLE_SESSION_TTL_MS = 86_400_000;
-export const PAIRING_NAMESPACE_NAME = "access-pages";
-export const RATE_WINDOW_MS = 60_000;
-export const MAX_BOOTSTRAPS_PER_CLIENT_MINUTE = 20;
-export const MAX_LIVE_BOOTSTRAPS = 500;
-export const PAIRING_ORIGIN = "https://gbb.salir.one";
-/** Carries the caller address Cloudflare reports from the Worker to the room. */
-export const PAIRING_CLIENT_HEADER = "x-pairing-client";
-/**
- * Marks a request the Worker itself sends to the room's internal command paths. The Worker
- * strips this header from every public pairing request, so a client can never issue an
- * internal command; only the deployed Worker, which already knows the room, may send one.
- */
-export const PAIRING_INTERNAL_HEADER = "x-pairing-internal";
-
-/**
- * The access lifecycle of one page session. `opened` is the page as served today;
- * `unlocked` means the page reported that Bitwarden is unlocked in this browser;
- * `awaiting_confirmation` means the owner approved one fresh code; `active` means Grok Bot
- * confirmed that code. `active` becomes `suspended` while no copy of the page is open and
- * returns to `active` only after a fresh unlock report. Every state becomes `revoked`
- * on Disconnect, for good.
- */
-export type PairingSessionState =
-  "opened" | "unlocked" | "awaiting_confirmation" | "active" | "suspended" | "revoked";
-
-export const CONFIRMATION_TTL_MS = 120_000;
-export const MAX_CONFIRMATION_ATTEMPTS = 5;
-/** A pending login request waits exactly three minutes for the owner's decision. */
-export const REQUEST_TTL_MS = 180_000;
-/** At most three requests may wait for the owner at once. */
-export const MAX_PENDING_LOGIN_REQUESTS = 3;
-/** At most twenty requests may be created per rolling hour per session. */
-export const MAX_LOGIN_REQUESTS_PER_HOUR = 20;
-export const RATE_HOUR_MS = 3_600_000;
-
-/** The life of one login request: it is decided by the owner or by an active allowance. */
-export type LoginRequestState = "pending" | "auto_approved" | "approved" | "denied" | "expired";
-
-export const LOGIN_REQUEST_STATES: ReadonlySet<string> = new Set<LoginRequestState>([
-  "pending",
-  "auto_approved",
-  "approved",
-  "denied",
-  "expired",
-]);
-
-/**
- * Everything a login request ever exposes — to the page and to a tool. A request records
- * the owner's decision and nothing else: no credential is looked up, released, or
- * delivered, and no result ever implies that anyone signed in anywhere.
- */
-export interface LoginRequestView {
-  readonly id: string;
-  readonly website: string;
-  readonly reason: string;
-  readonly state: LoginRequestState;
-}
-
-/** The room's own record adds exactly the two times the page's countdowns need. */
-interface LoginRequestRecord extends LoginRequestView {
-  readonly hosted?: true;
-  /** Pending ages to expired in place; the other states are final. */
-  state: LoginRequestState;
-  readonly createdAt: number;
-  readonly expiresAt: number;
-}
-
-/** Why a login-request command failed; `not_active` carries the session's state alone. */
-export type LoginRequestPortError =
-  "not_found" | "not_active" | "limited" | "invalid_website" | "invalid_reason";
-
-/** How Grok Bot's side of the binding reaches the room: confirm, read the state, and ask for a login. */
-export interface PairingSessionPort {
-  readonly hosted?: HostedDeliveryPort;
-  confirm(input: { readonly connection: string; readonly code: string }): Promise<{
-    readonly bound: boolean;
-  }>;
-  status(connection: string): Promise<{ readonly state: PairingSessionState | "unknown" }>;
-  requestLogin(input: {
-    readonly connection: string;
-    readonly website: string;
-    readonly reason?: string;
-  }): Promise<
-    | { readonly ok: true; readonly request: LoginRequestView }
-    | {
-        readonly ok: false;
-        readonly error: LoginRequestPortError;
-        readonly state?: PairingSessionState;
-      }
-  >;
-  requestResult(input: { readonly connection: string; readonly requestId: string }): Promise<
-    | { readonly ok: true; readonly request: LoginRequestView }
-    | {
-        readonly ok: false;
-        readonly error: LoginRequestPortError;
-        readonly state?: PairingSessionState;
-      }
-  >;
-}
-
-export interface PairingAttemptView {
-  readonly pageUrl: string;
-  readonly qrSvgUrl: string;
-  readonly expiresAt: string;
-  readonly ttlSeconds: number;
-  readonly connection: string;
-}
-
-interface BootstrapRecord {
-  expiresAt: number;
-  claimedAt: number | null;
-  sessionId: string | null;
-  connection: string;
-}
-
-interface SessionRecord {
-  handoffCode: string;
-  handoffExpiresAt: number;
-  lastSeenAt: number;
-  pairingDeadlineAt: number | null;
-  terminalReason: "pairing_expired" | null;
-  browserHashes: string[];
-  state: PairingSessionState;
-  connectionHandle: string;
-  accountLabel: string;
-  accountRevision?: number;
-  enrollmentGrant?: HostedEnrollmentGrant | null;
-  confirmationCodeHash: string;
-  confirmationId: string;
-  confirmationExpiresAt: number;
-  wrongAttempts: number;
-  boundAt: number | null;
-  /** The owner's approval policy as plain JSON; corrupt values fail closed to ask every time. */
-  policy: unknown;
-  fillPolicyVersion?: 1;
-  fillPolicyRevision?: number | null;
-  /** The newest requests first, at most the hourly limit, each exactly the record shape. */
-  requests: LoginRequestRecord[];
-  notificationSubscriptions: NotificationSubscription[];
-  notificationIntents: NotificationIntent[];
-}
-
-interface NotificationSubscription {
-  browserHash: string;
-  accountRevision: number;
-  subscription: PushSubscription;
-}
-
-interface NotificationIntent {
-  hash: string;
-  requestId: string;
-  accountRevision: number;
-}
-
-interface ClientWindow {
-  since: number;
-  count: number;
-}
-
-interface RoomState {
-  bootstraps: Record<string, BootstrapRecord>;
-  sessions: Record<string, SessionRecord>;
-  windows: Record<string, ClientWindow>;
-}
-
-/** The part of a hibernating WebSocket the room relies on. */
-export interface PairingSocket {
-  readonly readyState: number;
-  send(data: string): void;
-  close(code?: number, reason?: string): void;
-  serializeAttachment(attachment: unknown): void;
-  deserializeAttachment(): unknown;
-}
-
-/** The part of Durable Object storage the room relies on. */
-export interface PairingStorage {
-  get(key: string): Promise<unknown>;
-  put(key: string, value: unknown): Promise<void>;
-  delete(key: string): Promise<void>;
-  getAlarm(): Promise<number | null>;
-  setAlarm(time: number): Promise<void>;
-  deleteAlarm(): Promise<void>;
-}
-
-/** Where the room keeps its state and finds its live page sockets. */
-export interface PairingRuntime {
-  readonly storage: PairingStorage;
-  sockets(): readonly PairingSocket[];
-  accept(socket: PairingSocket): void;
-  waitUntil?(task: Promise<unknown>): void;
-}
-
-export interface PairingRoomOptions {
-  readonly hosted?: boolean;
-  readonly push?: PairingPushPort;
-  readonly random?: (size: number) => Uint8Array;
-  readonly now?: () => number;
-  /** Exists only in the Cloudflare runtime; tests supply their own pair. */
-  readonly webSocketPair?: () => { 0: PairingSocket; 1: PairingSocket };
-}
-
-const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
-const OPAQUE_TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
-const CLIENT_ADDRESS_RE = /^[0-9a-f:.]{3,64}$/i;
-const STORAGE_KEY = "room";
-const BROWSER_COOKIE_PREFIX = "__Host-gbb-browser-";
-/** Twenty-two characters carry 132 bits, so a link or page address cannot be guessed. */
-const TOKEN_CHARS = 22;
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-/**
- * The connection handle alphabet keeps lowercase letters and digits only, so a handle can
- * never collide with the redaction scanner's dash-shaped rendezvous pattern and can never
- * be mistaken for a page address, which draws from a different alphabet.
- */
-const HANDLE_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
-const HANDLE_RE = /^c\.[0-9a-z]{22}$/;
-/** A display label is plain short text the page provides; it never holds keys or tokens. */
-const ACCOUNT_LABEL_RE = /^(?!$)[^\x00-\x1f\x7f]{1,80}$/;
-/** Six digits, or the same six digits as the page displays them: two groups of three with a dash. */
-const CONFIRMATION_CODE_RE = /^[0-9]{3}-?[0-9]{3}$/;
-/** A request handle is as unguessable as the page address; guessing learns nothing. */
-const REQUEST_ID_RE = /^r\.[A-Za-z0-9_-]{22}$/;
-/** A login names an https origin only: no user info, path, query, or fragment. */
-const WEBSITE_MAX_LENGTH = 2048;
-const REASON_MAX_LENGTH = 200;
-
-const BOOTSTRAP_PAGE = /^\/pair\/(b\.[A-Za-z0-9_-]{16,128})$/;
-const BOOTSTRAP_CODE = /^\/pair\/(b\.[A-Za-z0-9_-]{16,128})\/qr\.svg$/;
-const JOIN_PAGE = /^\/pair\/join\/([A-Za-z0-9_-]{16,128})$/;
-const JOIN_CODE = /^\/pair\/qr\/join\/([A-Za-z0-9_-]{16,128})\.svg$/;
-const SESSION_PAGE = /^\/pair\/(s\.[A-Za-z0-9_-]{16,128})$/;
-const SESSION_SOCKET = /^\/pair\/(s\.[A-Za-z0-9_-]{16,128})\/ws$/;
-const INTERNAL_CONFIRM = "/pair/internal/confirm";
-const INTERNAL_STATUS = "/pair/internal/status";
-/** The Worker's internal commands for login requests; a public request can never carry the header. */
-const INTERNAL_REQUEST_LOGIN = "/pair/internal/request-login";
-const INTERNAL_REQUEST_RESULT = "/pair/internal/request-result";
-
-const SESSION_STATES: ReadonlySet<string> = new Set<PairingSessionState>([
-  "opened",
-  "unlocked",
-  "awaiting_confirmation",
-  "active",
-  "suspended",
-  "revoked",
-]);
-
-/** The states a status reply may name; anything else is reported as unknown. */
-export const PAIRING_SESSION_STATES: ReadonlySet<string> = SESSION_STATES;
-
-const PLAIN_HEADERS: Readonly<Record<string, string>> = {
-  "cache-control": "no-store",
-  "content-type": "text/plain; charset=utf-8",
-  "referrer-policy": "no-referrer",
-  "x-content-type-options": "nosniff",
+export {
+  BOOTSTRAP_TTL_MS,
+  CLAIMED_LINK_GRACE_MS,
+  CONFIRMATION_TTL_MS,
+  HANDOFF_TTL_MS,
+  IDLE_SESSION_TTL_MS,
+  INITIAL_PAIRING_TTL_MS,
+  LOGIN_REQUEST_STATES,
+  type LoginRequestPortError,
+  type LoginRequestState,
+  type LoginRequestView,
+  MAX_ADMITTED_BROWSERS,
+  MAX_BOOTSTRAPS_PER_CLIENT_MINUTE,
+  MAX_CONFIRMATION_ATTEMPTS,
+  MAX_LIVE_BOOTSTRAPS,
+  MAX_LOGIN_REQUESTS_PER_HOUR,
+  MAX_PENDING_LOGIN_REQUESTS,
+  notificationBody,
+  PAIRING_CLIENT_HEADER,
+  PAIRING_INTERNAL_HEADER,
+  PAIRING_NAMESPACE_NAME,
+  PAIRING_ORIGIN,
+  PAIRING_SESSION_STATES,
+  type PairingAttemptView,
+  type PairingRoomOptions,
+  type PairingRuntime,
+  type PairingSessionPort,
+  type PairingSessionState,
+  type PairingSocket,
+  type PairingStorage,
+  RATE_HOUR_MS,
+  RATE_WINDOW_MS,
+  REQUEST_TTL_MS,
 };
-
-const LINK_NOT_VALID = "This page link is not valid";
-const ASK_FOR_NEW_LINK = "Ask Grok Bot for a new pairing link.";
-const DISCONNECTED_HEADING = "This access page was disconnected";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function exactFields(value: unknown, fields: string[]): value is Record<string, unknown> {
-  return (
-    isRecord(value) &&
-    Object.keys(value).length === fields.length &&
-    Object.keys(value).every((key) => fields.includes(key))
-  );
-}
-
-export async function notificationBody(request: Request, maxBytes = 4096): Promise<unknown> {
-  if (
-    request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
-      "application/json" ||
-    !request.body
-  )
-    return null;
-  const reader = request.body.getReader();
-  try {
-    const chunks: Uint8Array[] = [];
-    let length = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      length += value.byteLength;
-      if (length > maxBytes) {
-        void reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  } catch {
-    return null;
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-function privateJson(value: unknown, status = 200): Response {
-  return Response.json(value, {
-    status,
-    headers: {
-      "cache-control": "no-store",
-      "referrer-policy": "no-referrer",
-      "x-content-type-options": "nosniff",
-    },
-  });
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-/**
- * The https origin a request may name: no user info, no path, query, or fragment; the
- * stored value is the normalized origin. Anything else is refused before it is stored.
- */
-function parseWebsite(value: unknown): string | null {
-  if (typeof value !== "string" || value.length === 0 || value.length > WEBSITE_MAX_LENGTH) {
-    return null;
-  }
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  if (
-    url.protocol !== "https:" ||
-    url.username !== "" ||
-    url.password !== "" ||
-    url.search !== "" ||
-    url.hash !== "" ||
-    (url.pathname !== "/" && url.pathname !== "") ||
-    url.hostname === ""
-  ) {
-    return null;
-  }
-  return url.origin;
-}
-
-/** Control characters never reach a request; after removal the reason stays bounded. */
-function parseReason(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > REASON_MAX_LENGTH + REASON_MAX_LENGTH) {
-    return null;
-  }
-  const cleaned = value.replaceAll(/[\u0000-\u001f\u007f]/g, "");
-  return cleaned.length <= REASON_MAX_LENGTH ? cleaned : null;
-}
-
-/** Only a record of the exact shape, with exactly one lifetime, is ever kept. */
-function isLoginRequestRecord(value: unknown): value is LoginRequestRecord {
-  if (!isRecord(value)) return false;
-  const keys = Object.keys(value).sort();
-  const expected = [
-    "createdAt",
-    "expiresAt",
-    "id",
-    "reason",
-    "state",
-    "website",
-    ...(value.hosted === true ? ["hosted"] : []),
-  ].sort();
-  if (keys.length !== expected.length || expected.some((key) => !keys.includes(key))) return false;
-  return (
-    typeof value.id === "string" &&
-    REQUEST_ID_RE.test(value.id) &&
-    parseWebsite(value.website) === value.website &&
-    typeof value.reason === "string" &&
-    value.reason.length <= REASON_MAX_LENGTH &&
-    !/[\u0000-\u001f\u007f]/.test(value.reason) &&
-    typeof value.state === "string" &&
-    LOGIN_REQUEST_STATES.has(value.state) &&
-    isFiniteNumber(value.createdAt) &&
-    isFiniteNumber(value.expiresAt) &&
-    value.expiresAt - value.createdAt === REQUEST_TTL_MS
-  );
-}
-
-/** A pending request past its window reads, and is stored, as expired. */
-function sweepRequests(session: SessionRecord, now: number): boolean {
-  let changed = false;
-  for (const request of session.requests) {
-    if (request.state === "pending" && now >= request.expiresAt) {
-      request.state = "expired";
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-function requestView(record: LoginRequestRecord): LoginRequestView {
-  return { id: record.id, website: record.website, reason: record.reason, state: record.state };
-}
-
-/** The rolling-hour count needs only the newest requests: at most twenty exist per hour. */
-function pruneRequests(session: SessionRecord): void {
-  if (session.requests.length > MAX_LOGIN_REQUESTS_PER_HOUR) {
-    session.requests = session.requests.slice(0, MAX_LOGIN_REQUESTS_PER_HOUR);
-  }
-  session.notificationIntents = session.notificationIntents.filter((intent) =>
-    session.requests.some((request) => request.id === intent.requestId),
-  );
-}
-
-function emptyState(): RoomState {
-  return { bootstraps: {}, sessions: {}, windows: {} };
-}
-
-/** Only well-formed stored records are kept, so a damaged store cannot crash the object. */
-function readState(value: unknown): RoomState {
-  const state = emptyState();
-  if (!isRecord(value)) return state;
-
-  for (const [token, raw] of Object.entries(isRecord(value.bootstraps) ? value.bootstraps : {})) {
-    if (!token.startsWith("b.") || !isRecord(raw) || !isFiniteNumber(raw.expiresAt)) continue;
-    const claimedAt = isFiniteNumber(raw.claimedAt) ? raw.claimedAt : null;
-    const sessionId =
-      typeof raw.sessionId === "string" && raw.sessionId.startsWith("s.") ? raw.sessionId : null;
-    if ((claimedAt === null) !== (sessionId === null)) continue;
-    state.bootstraps[token] = {
-      expiresAt: raw.expiresAt,
-      claimedAt,
-      sessionId,
-      connection:
-        typeof raw.connection === "string" && HANDLE_RE.test(raw.connection) ? raw.connection : "",
-    };
-  }
-
-  for (const [sessionId, raw] of Object.entries(isRecord(value.sessions) ? value.sessions : {})) {
-    if (
-      !sessionId.startsWith("s.") ||
-      !isRecord(raw) ||
-      !isFiniteNumber(raw.handoffExpiresAt) ||
-      !isFiniteNumber(raw.lastSeenAt) ||
-      (raw.accountRevision !== undefined &&
-        (typeof raw.accountRevision !== "number" ||
-          !Number.isSafeInteger(raw.accountRevision) ||
-          raw.accountRevision < 0))
-    ) {
-      continue;
-    }
-    const recordedState = typeof raw.state === "string" ? raw.state : "opened";
-    const restoredState = PAIRING_SESSION_STATES.has(recordedState as PairingSessionState)
-      ? (recordedState as PairingSessionState)
-      : "opened";
-    const restoredBoundAt = isFiniteNumber(raw.boundAt) ? raw.boundAt : null;
-    const completedBinding =
-      (restoredState === "active" || restoredState === "suspended") && restoredBoundAt !== null;
-    const originalClaim = Object.values(state.bootstraps).find(
-      (entry) => entry.sessionId === sessionId,
-    )?.claimedAt;
-    const recordedDeadline =
-      (restoredState === "revoked" || completedBinding) && raw.pairingDeadlineAt === null
-        ? null
-        : isFiniteNumber(raw.pairingDeadlineAt) && raw.pairingDeadlineAt >= 0
-          ? raw.pairingDeadlineAt
-          : typeof originalClaim === "number"
-            ? originalClaim + INITIAL_PAIRING_TTL_MS
-            : 0;
-    state.sessions[sessionId] = {
-      handoffCode:
-        typeof raw.handoffCode === "string" && TOKEN_RE.test(raw.handoffCode)
-          ? raw.handoffCode
-          : "",
-      handoffExpiresAt: raw.handoffExpiresAt,
-      lastSeenAt: raw.lastSeenAt,
-      pairingDeadlineAt: recordedDeadline,
-      terminalReason: raw.terminalReason === "pairing_expired" ? "pairing_expired" : null,
-      browserHashes:
-        Array.isArray(raw.browserHashes) &&
-        raw.browserHashes.length <= MAX_ADMITTED_BROWSERS &&
-        raw.browserHashes.every((hash) => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))
-          ? [...raw.browserHashes]
-          : [],
-      state: restoredState,
-      connectionHandle:
-        typeof raw.connectionHandle === "string" && HANDLE_RE.test(raw.connectionHandle)
-          ? raw.connectionHandle
-          : "",
-      accountRevision: raw.accountRevision === undefined ? 0 : (raw.accountRevision as number),
-      accountLabel:
-        typeof raw.accountLabel === "string" && ACCOUNT_LABEL_RE.test(raw.accountLabel)
-          ? raw.accountLabel
-          : "",
-      confirmationCodeHash:
-        typeof raw.confirmationCodeHash === "string" &&
-        /^[0-9a-f]{64}$/.test(raw.confirmationCodeHash)
-          ? raw.confirmationCodeHash
-          : "",
-      confirmationId:
-        typeof raw.confirmationId === "string" && OPAQUE_TOKEN_RE.test(raw.confirmationId)
-          ? raw.confirmationId
-          : "",
-      confirmationExpiresAt: isFiniteNumber(raw.confirmationExpiresAt)
-        ? raw.confirmationExpiresAt
-        : 0,
-      wrongAttempts:
-        isFiniteNumber(raw.wrongAttempts) && raw.wrongAttempts >= 0
-          ? Math.floor(raw.wrongAttempts)
-          : 0,
-      boundAt: completedBinding ? restoredBoundAt : null,
-      // A stored policy is kept only when the approval module accepts its shape; anything
-      // else fails closed to ask every time.
-      policy:
-        isRecord(raw.policy) && decideApproval(raw.policy, { nowMs: 0 }).reason !== "invalid_policy"
-          ? raw.policy
-          : DEFAULT_APPROVAL_POLICY,
-      requests: Array.isArray(raw.requests)
-        ? raw.requests
-            .flatMap((entry) => (isLoginRequestRecord(entry) ? [entry] : []))
-            .slice(0, MAX_LOGIN_REQUESTS_PER_HOUR)
-        : [],
-      notificationSubscriptions: [],
-      notificationIntents: [],
-    };
-    const restored = state.sessions[sessionId]!;
-    if (raw.fillPolicyVersion === 1) {
-      restored.fillPolicyVersion = 1;
-      restored.fillPolicyRevision =
-        typeof raw.fillPolicyRevision === "number" &&
-        Number.isSafeInteger(raw.fillPolicyRevision) &&
-        raw.fillPolicyRevision >= 0
-          ? raw.fillPolicyRevision
-          : null;
-    }
-    restored.enrollmentGrant = null;
-    try {
-      const grant = parseHostedEnrollmentGrant(raw.enrollmentGrant);
-      if (
-        completedBinding &&
-        grant.connection === restored.connectionHandle &&
-        grant.account_revision === restored.accountRevision &&
-        grant.issued_at_ms === restored.boundAt
-      )
-        restored.enrollmentGrant = grant;
-    } catch {
-      /* Legacy bindings cannot enroll a new receiver without another code. */
-    }
-    if (restored.boundAt !== null && ["active", "suspended"].includes(restored.state)) {
-      const subscriptions = raw.notificationSubscriptions;
-      if (Array.isArray(subscriptions) && subscriptions.length <= MAX_ADMITTED_BROWSERS) {
-        const parsed = subscriptions.map((entry) => {
-          if (
-            !exactFields(entry, ["browserHash", "accountRevision", "subscription"]) ||
-            typeof entry.browserHash !== "string" ||
-            !restored.browserHashes.includes(entry.browserHash) ||
-            entry.accountRevision !== (restored.accountRevision ?? 0)
-          )
-            return null;
-          const subscription = parsePushSubscription(entry.subscription);
-          return subscription
-            ? {
-                browserHash: entry.browserHash,
-                accountRevision: entry.accountRevision as number,
-                subscription,
-              }
-            : null;
-        });
-        if (
-          parsed.every((entry) => entry !== null) &&
-          new Set(parsed.map((entry) => entry.browserHash)).size === parsed.length
-        )
-          restored.notificationSubscriptions = parsed;
-      }
-      const intents = raw.notificationIntents;
-      if (
-        Array.isArray(intents) &&
-        intents.length <= MAX_LOGIN_REQUESTS_PER_HOUR &&
-        intents.every(
-          (entry) =>
-            exactFields(entry, ["hash", "requestId", "accountRevision"]) &&
-            typeof entry.hash === "string" &&
-            /^[0-9a-f]{64}$/.test(entry.hash) &&
-            entry.accountRevision === (restored.accountRevision ?? 0) &&
-            restored.requests.some((request) => request.id === entry.requestId),
-        )
-      )
-        restored.notificationIntents = intents.map((entry) => ({
-          hash: entry.hash,
-          requestId: entry.requestId,
-          accountRevision: entry.accountRevision,
-        }));
-    }
-  }
-
-  for (const [client, raw] of Object.entries(isRecord(value.windows) ? value.windows : {})) {
-    if (client.length > 80 || !isRecord(raw) || !isFiniteNumber(raw.since)) continue;
-    state.windows[client] = {
-      since: raw.since,
-      count: isFiniteNumber(raw.count) ? raw.count : 0,
-    };
-  }
-
-  return state;
-}
-
-function token(random: (size: number) => Uint8Array, alphabet = ALPHABET): string {
-  let text = "";
-  for (const byte of random(TOKEN_CHARS)) text += alphabet[byte % alphabet.length]!;
-  return text;
-}
-
-/** The opaque connection handle Grok Bot's side uses to refer to this pairing connection. */
-function connectionHandle(random: (size: number) => Uint8Array): string {
-  return `c.${token(random, HANDLE_ALPHABET)}`;
-}
 
 async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -861,6 +336,7 @@ export class PairingRoom {
                 accountRevision: session.accountRevision ?? 0,
                 bound: this.#bound(session),
                 unlocked: this.#socketUnlocked(socket, session),
+                sourceLive: this.#sourceLive(id!, session, socket),
               };
             },
             connection: (connection) => {
@@ -912,20 +388,21 @@ export class PairingRoom {
             automateRequest: async (connection, id, allowanceRevision) => {
               const session = this.#sessionOf(connection);
               const record = session?.requests.find((record) => record.id === id);
+              const sessionId = Object.keys(this.#state.sessions).find(
+                (id) => this.#state.sessions[id] === session,
+              );
               if (
                 !session ||
+                !sessionId ||
                 !record?.hosted ||
                 record.state !== "pending" ||
                 this.#fillAllowance(session)?.revision !== allowanceRevision ||
                 this.#now() >= record.expiresAt ||
-                session.state !== "active"
+                this.#effectiveState(sessionId, session) !== "active"
               )
                 return;
               record.state = "auto_approved";
               await this.#save();
-              const sessionId = Object.keys(this.#state.sessions).find(
-                (id) => this.#state.sessions[id] === session,
-              );
               if (sessionId) {
                 this.#broadcast(sessionId, this.#now());
                 await this.#notify(sessionId, session, record, session.accountRevision ?? 0);
@@ -938,10 +415,12 @@ export class PairingRoom {
                 !session ||
                 !record ||
                 record.state !== "pending" ||
-                this.#now() >= record.expiresAt
+                this.#now() >= record.expiresAt ||
+                (decision === "approve" && this.#effectiveStateOf(session) !== "active")
               )
                 return;
-              record.state = decision === "approve" ? "approved" : "denied";
+              record.state =
+                decision === "approve" ? "approved" : decision === "denied" ? "denied" : "expired";
               await this.#save();
               const sessionId = Object.keys(this.#state.sessions).find(
                 (id) => this.#state.sessions[id] === session,
@@ -974,6 +453,7 @@ export class PairingRoom {
       path === "/pair/app.js" ||
       path === "/pair/app.css" ||
       path === "/pair/kdf-worker.js" ||
+      path === "/pair/heartbeat-worker.js" ||
       path === "/pair/brand.png" ||
       path.startsWith("/pair/fonts/")
     ) {
@@ -1032,7 +512,9 @@ export class PairingRoom {
         exactFields(body, ["action", "connection", "website"]) &&
         parseWebsite(body.website) === body.website
       ) {
-        return privateJson(await this.#hosted.accounts(body.connection, body.website as string));
+        const result = await this.#hosted.accounts(body.connection, body.website as string);
+        await this.#armAlarm();
+        return privateJson(result);
       }
       if (body.action === "fill") {
         const { action, ...command } = body;
@@ -1264,6 +746,8 @@ export class PairingRoom {
     session.lastSeenAt = now;
     switch (parsed.type) {
       case "poll":
+        // The heartbeat: only an unlocked, non-passive copy proves the source is still there.
+        if (this.#socketUnlocked(socket, session)) this.#markProof(socket, now);
         if (!session.handoffCode || now >= session.handoffExpiresAt) {
           session.handoffCode = token(this.#random);
           session.handoffExpiresAt = now + HANDOFF_TTL_MS;
@@ -1275,6 +759,8 @@ export class PairingRoom {
         return;
       case "unlocked": {
         this.#markUnlocked(socket, revision);
+        // The unlock report is the source's first proof, so a fresh unlock is never suspended.
+        this.#markProof(socket, now);
         if (session.state === "active" || session.state === "awaiting_confirmation") return;
         const resumeConfirmation =
           session.state === "opened" && this.#confirmationCurrent(session, now);
@@ -1420,7 +906,9 @@ export class PairingRoom {
           request.state === "pending" &&
           now < request.expiresAt &&
           session.boundAt !== null &&
-          (parsed.decision === "denied" || this.#socketUnlocked(socket, session)) &&
+          (parsed.decision === "denied" ||
+            (this.#socketUnlocked(socket, session) &&
+              this.#sourceLive(sessionId, session, socket))) &&
           (session.state === "active" ||
             (session.state === "suspended" && parsed.decision === "denied"))
         ) {
@@ -1524,7 +1012,7 @@ export class PairingRoom {
     current.count += 1;
     await this.#save();
 
-    const pageUrl = `${PAIRING_ORIGIN}/pair/${link}`;
+    const pageUrl = `${new URL(request.url).origin}/pair/${link}`;
     return Response.json(
       {
         pageUrl,
@@ -1560,17 +1048,18 @@ export class PairingRoom {
         ? plainText(410, "This pairing link has expired.")
         : noticePage(410, "This pairing link has expired", ASK_FOR_NEW_LINK);
     }
-    if (record.sessionId !== null) return this.#redirect(record.sessionId);
-    if (wantsCode) return svg(renderSVG(`${PAIRING_ORIGIN}/pair/${link}`, { ecc: "M", border: 2 }));
-    return this.#claim(record, now);
+    const origin = new URL(request.url).origin;
+    if (record.sessionId !== null) return this.#redirect(origin, record.sessionId);
+    if (wantsCode) return svg(renderSVG(`${origin}/pair/${link}`, { ecc: "M", border: 2 }));
+    return this.#claim(origin, record, now);
   }
 
   /** The first open turns the link into one page address with its first handoff code. */
-  async #claim(record: BootstrapRecord, now: number): Promise<Response> {
+  async #claim(origin: string, record: BootstrapRecord, now: number): Promise<Response> {
     const cookie = token(this.#random);
     const browserHash = await sha256Hex(cookie);
     // Hashing yields: another request may already have reserved this pairing attempt.
-    if (record.sessionId !== null) return this.#redirect(record.sessionId);
+    if (record.sessionId !== null) return this.#redirect(origin, record.sessionId);
     if (this.#now() > record.expiresAt)
       return noticePage(410, "This pairing link has expired", ASK_FOR_NEW_LINK);
     const sessionId = `s.${token(this.#random)}`;
@@ -1600,7 +1089,7 @@ export class PairingRoom {
     await this.#expireDue();
     return this.#ended(sessionId)
       ? this.#disconnected(this.#state.sessions[sessionId])
-      : this.#redirect(sessionId, cookie);
+      : this.#redirect(origin, sessionId, cookie);
   }
 
   async #join(
@@ -1611,6 +1100,7 @@ export class PairingRoom {
     now: number,
   ): Promise<Response> {
     if (request.method !== "GET") return plainText(405, "Use GET.", { allow: "GET" });
+    const origin = new URL(request.url).origin;
     const sessionId = Object.entries(state.sessions).find(
       ([, session]) => session.handoffCode === code && now < session.handoffExpiresAt,
     )?.[0];
@@ -1618,11 +1108,13 @@ export class PairingRoom {
     const session = state.sessions[sessionId]!;
     if (session.state === "revoked") return this.#codeChanged(wantsCode);
     if (wantsCode) {
-      return svg(renderSVG(`${PAIRING_ORIGIN}/pair/join/${code}`, { ecc: "M", border: 2 }));
+      return svg(renderSVG(`${origin}/pair/join/${code}`, { ecc: "M", border: 2 }));
     }
     if (await this.#browserAdmitted(request, sessionId)) {
       await this.#expireDue();
-      return this.#ended(sessionId) ? this.#disconnected(session) : this.#redirect(sessionId);
+      return this.#ended(sessionId)
+        ? this.#disconnected(session)
+        : this.#redirect(origin, sessionId);
     }
     const cookie = token(this.#random);
     const browserHash = await sha256Hex(cookie);
@@ -1643,7 +1135,7 @@ export class PairingRoom {
     await this.#expireDue();
     if (this.#ended(sessionId)) return this.#disconnected(session);
     this.#broadcast(sessionId, this.#now());
-    return this.#redirect(sessionId, cookie);
+    return this.#redirect(origin, sessionId, cookie);
   }
 
   async #openSocket(sessionId: string, now: number, browserHash: string): Promise<Response> {
@@ -1893,7 +1385,7 @@ export class PairingRoom {
     const session = Object.values(this.#state.sessions).find(
       (candidate) => candidate.connectionHandle === connection,
     );
-    return session?.state ?? "unknown";
+    return session ? this.#effectiveStateOf(session) : "unknown";
   }
 
   /** The session a connection handle names, or null; the handle is checked first. */
@@ -1919,7 +1411,8 @@ export class PairingRoom {
       if (session.state === "revoked" || !this.#liveSession(id, this.#now())) continue;
       if (!(await this.#browserAdmitted(request, id))) continue;
       await this.#expireDue();
-      if (!this.#ended(id) && this.#liveSession(id, this.#now())) return this.#redirect(id);
+      if (!this.#ended(id) && this.#liveSession(id, this.#now()))
+        return this.#redirect(new URL(request.url).origin, id);
     }
     return resumePage();
   }
@@ -2182,11 +1675,14 @@ export class PairingRoom {
     const now = this.#now();
 
     const aged = sweepRequests(session, now);
+    // A stored active state counts only while the source lease is live (UL-03); a stale lease
+    // is treated exactly as a suspended connection, judged now rather than by an alarm.
+    const state = this.#effectiveState(sessionId, session);
     if (
       !this.#liveSession(sessionId, now) ||
-      (session.state !== "active" &&
+      (state !== "active" &&
         !(
-          session.state === "suspended" &&
+          state === "suspended" &&
           this.#bound(session) &&
           (hosted ||
             (this.#push &&
@@ -2198,7 +1694,7 @@ export class PairingRoom {
         ))
     ) {
       if (aged) await this.#save();
-      return { error: { code: "SESSION_NOT_ACTIVE", state: session.state } };
+      return { error: { code: "SESSION_NOT_ACTIVE", state } };
     }
     const pending = session.requests.filter((request) => request.state === "pending");
     const withinHour = session.requests.filter((request) => request.createdAt > now - RATE_HOUR_MS);
@@ -2214,16 +1710,16 @@ export class PairingRoom {
     const automatic = hosted && allowanceRevision !== undefined;
     if (
       automatic &&
-      (session.state !== "active" || this.#fillAllowance(session)?.revision !== allowanceRevision)
+      (state !== "active" || this.#fillAllowance(session)?.revision !== allowanceRevision)
     )
-      return { error: { code: "SESSION_NOT_ACTIVE", state: session.state } };
+      return { error: { code: "SESSION_NOT_ACTIVE", state } };
     const record: LoginRequestRecord = {
       id: `r.${token(this.#random)}`,
       website: origin,
       reason: cleanReason,
       state: automatic
         ? "auto_approved"
-        : hosted || session.state === "suspended" || decision.promptOwner
+        : hosted || state !== "active" || decision.promptOwner
           ? "pending"
           : "auto_approved",
       ...(hosted ? { hosted: true as const } : {}),
@@ -2309,7 +1805,11 @@ export class PairingRoom {
   #markUnlocked(socket: PairingSocket, revision: number | null): void {
     const attachment: unknown = socket.deserializeAttachment();
     if (isRecord(attachment))
-      socket.serializeAttachment({ ...attachment, unlockedRevision: revision });
+      socket.serializeAttachment({
+        ...attachment,
+        unlockedRevision: revision,
+        ...(revision === null ? { proofAt: null } : {}),
+      });
   }
 
   #socketUnlocked(socket: PairingSocket, session: SessionRecord): boolean {
@@ -2333,6 +1833,81 @@ export class PairingRoom {
       .some(
         (socket) => this.#attachment(socket) === sessionId && this.#socketUnlocked(socket, session),
       );
+  }
+
+  /** Records the server-received time of a source proof on the socket that sent it. */
+  #markProof(socket: PairingSocket, now: number): void {
+    const attachment: unknown = socket.deserializeAttachment();
+    if (isRecord(attachment)) socket.serializeAttachment({ ...attachment, proofAt: now });
+  }
+
+  /** Only called for sockets that `#socketUnlocked` has already read without error. */
+  #proofAt(socket: PairingSocket): number | null {
+    const attachment: unknown = socket.deserializeAttachment();
+    return isRecord(attachment) &&
+      typeof attachment.proofAt === "number" &&
+      Number.isFinite(attachment.proofAt)
+      ? attachment.proofAt
+      : null;
+  }
+
+  /**
+   * The source lease (UL-03 / CLI-10), judged at decision time by the shared access decision:
+   * the given socket, or else the unlocked copy with the freshest proof, is the one webpage
+   * source, and it is live while that proof is at most five seconds old on the server clock.
+   */
+  #sourceLive(sessionId: string, session: SessionRecord, socket?: PairingSocket): boolean {
+    const candidates = (
+      socket
+        ? [socket]
+        : this.#runtime.sockets().filter((candidate) => this.#attachment(candidate) === sessionId)
+    ).filter((candidate) => this.#socketUnlocked(candidate, session));
+    if (candidates.length === 0) return false;
+    const source = candidates.reduce((best, candidate) =>
+      (this.#proofAt(candidate) ?? -Infinity) > (this.#proofAt(best) ?? -Infinity)
+        ? candidate
+        : best,
+    );
+    const generation = session.accountRevision ?? 0;
+    return decideBitwardenRelease({
+      nowMs: this.#now(),
+      retained: {
+        connectionId: session.connectionHandle,
+        sourceMode: "webpage",
+        sourceGeneration: generation,
+        submitted: false,
+      },
+      mcpTokenPresent: false,
+      reconnected: false,
+      sources: [
+        {
+          mode: "webpage",
+          generation,
+          authoritative: true,
+          explicitlySelected: false,
+          closed: false,
+          locked: false,
+          unlockWithdrawn: false,
+          lastProofAtMs: this.#proofAt(source),
+          fenced: false,
+        },
+      ],
+      unlockProof: { kind: "live_source", current: true },
+    }).allowed;
+  }
+
+  /** The stored state, except that an active connection whose lease is stale reads suspended. */
+  #effectiveState(sessionId: string, session: SessionRecord): PairingSessionState {
+    return session.state === "active" && !this.#sourceLive(sessionId, session)
+      ? "suspended"
+      : session.state;
+  }
+
+  #effectiveStateOf(session: SessionRecord): PairingSessionState {
+    const id = Object.keys(this.#state.sessions).find(
+      (key) => this.#state.sessions[key] === session,
+    );
+    return id === undefined ? session.state : this.#effectiveState(id, session);
   }
 
   /** Source liveness, never a stored active flag, controls access after wake or withdrawal. */
@@ -2546,11 +2121,11 @@ export class PairingRoom {
     );
   }
 
-  #redirect(sessionId: string, browserToken?: string): Response {
+  #redirect(origin: string, sessionId: string, browserToken?: string): Response {
     return new Response(null, {
       status: 302,
       headers: {
-        location: `${PAIRING_ORIGIN}/pair/${sessionId}`,
+        location: `${origin}/pair/${sessionId}`,
         ...(browserToken
           ? {
               "set-cookie": `${browserCookieName(sessionId)}=${browserToken}; Path=/; Secure; HttpOnly; SameSite=Lax`,
@@ -2587,7 +2162,10 @@ declare const WebSocketPair: { new (): { 0: PairingSocket; 1: PairingSocket } };
 export class PairingSessionDurableObject {
   readonly #room: PairingRoom;
 
-  constructor(context: PairingObjectContext, env?: PushEnv & { readonly APP_ENV?: string }) {
+  constructor(
+    context: PairingObjectContext,
+    env?: PushEnv & PublicOriginEnv & { readonly APP_ENV?: string },
+  ) {
     const push = createPushPort(env ?? {});
     this.#room = new PairingRoom(
       {

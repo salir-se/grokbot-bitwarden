@@ -23,52 +23,7 @@ Usable effect authority is bounded by the minimum of source lease, original cred
 | Owner-side vault client: open access page by default, local CLI optionally | Vault authentication/unlock, selection, fresh human approval and source-signed live authority; browser profile unqualified | One approved item through E2E transport; no cloud vault-unlocking capability |
 | External key authority | Receiver bootstrap/unwrap authorization independent of mutable cloud metadata | Reviewed receiver-bound key delivery; production mechanism gated |
 
-```mermaid
-flowchart LR
-  subgraph AG["Agent trust domain - untrusted for secrets"]
-    LLM[Agent / LLM]
-    SK[computerUse subagent]
-  end
-  subgraph CF["Cloudflare metadata and companion plane"]
-    TS["Tool Service - cursor.keychain"]
-    PR[CredentialProvider registry]
-    BP[BitwardenProvider]
-    CS[(Connection and encrypted key envelopes)]
-    GS[(Grant metadata and outbox)]
-    AU[(Audit Log)]
-    CARD[Card / Settings UI]
-    RELAY[[Blind WebSocket relay]]
-  end
-  subgraph HOST["Trusted host control plane"]
-    FC[Fill Controller]
-    BROKER[Browser Broker - observation exclusion]
-  end
-  subgraph BR["Managed browser - agent cannot access private profile/control"]
-    RX[Restricted Extension Credential Receiver]
-    MEM[(Transient approved items and raw mappings)]
-    PAGE[Bound page document and frame]
-  end
-  KMS[External key authority - bootstrap gated]
-  UC["Owner UserClient - vault unlock and fresh approval"]
-  VS[(Bitwarden server - US / EU / self-hosted)]
-  LLM --> TS
-  SK --> BROKER
-  TS --> PR --> BP
-  BP --> CS
-  BP --> GS
-  BP --> AU
-  CARD --> BP
-  BP <-->|Opaque operations and metadata| FC
-  FC <-->|Authenticated private commands and receipts| RX
-  FC --> BROKER
-  BROKER --> PAGE
-  RX <--> MEM
-  RX -->|Receiver internal fill and cleanup| PAGE
-  RX <-->|Noise ciphertext| RELAY
-  RELAY <-->|Noise ciphertext| UC
-  UC <--> VS
-  KMS -.->|Reviewed receiver only key delivery| RX
-```
+The component diagram for this table lives in one place, the [C4 architecture and hosting map](../architecture/hosting-map.md): see its [trust domains and tool-service components](../architecture/hosting-map.md#c4-level-3--trust-domains-and-tool-service-components) view, plus the [containers and hosting](../architecture/hosting-map.md#c4-level-2--containers-and-hosting) view.
 
 Boundaries: the agent cannot read controller/receiver memory, browser profile or private CDP/extension channel (SEC-3). The receiver and UserClient exchange pinned `Noise_NNpsk2_25519_ChaChaPoly_SHA256` handshake messages and custom XChaCha20-Poly1305 transport ciphertext through the blind relay. Grok Bot never contacts the vault server directly (A-4). The receiver is inside the hosted browser and therefore still inside Grok Bot infrastructure; approved plaintext is confined to that receiver/browser fill boundary, not the host controller or Cloudflare services. The controller may reach the extension worker and trusted tab metadata over private CDP, but sends no password-typing arguments. A standard full-vault extension login, CLI credential stdout and raw-CDP password input are not implicit fallbacks.
 
@@ -535,7 +490,7 @@ Ordinary host IPC relays only strict search/selection commands, public projectio
 
 A selected release is one correlated `credential-release` request containing exact origin, approval nonce and the pinned upstream `credential_request` with `query:{id}`. The reply must match its full binding and selected-ID digest. Registrable search hosts cannot widen the peer's actual stored exact HTTPS destination. Only the private peer management fixture can supply its explicit one-shot decision; it has no cached or automatic approval path. Scripted success retains `production:false` and `fresh_approval_verified:false`. Unknown cancellation/authority cleanup remains unknown; old references and delayed replies cannot resurrect cancelled work.
 
-The [implementation decision](../adr/0025-local-managed-discovery-and-targeted-release.md), [handoff](../plan/pr10-discovery-module-handoff.md) and [consent/profile graduation issue](https://github.com/salir-se/grokbot-bitwarden/issues/26) record remaining qualification. Physical-human approval in real Bitwarden, hosted platform support and production activation are separate gates.
+The [implementation decision](../adr/0025-local-managed-discovery-and-targeted-release.md), [handoff](../archive/plan/pr10-discovery-module-handoff.md) and [consent/profile graduation issue](https://github.com/salir-se/grokbot-bitwarden/issues/26) record remaining qualification. Physical-human approval in real Bitwarden, hosted platform support and production activation are separate gates.
 
 ## Proposed authenticated companion control plane
 

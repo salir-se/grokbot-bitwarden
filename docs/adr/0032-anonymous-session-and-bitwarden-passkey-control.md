@@ -4,7 +4,7 @@
 **Status**: Proposed
 **Technology Radar**: ASSESS
 **Supersedes**: None
-**Superseded by**: None
+**Superseded by**: In part by Accepted [ADR-033](0033-owner-approval-modes-and-time-boxed-allowances.md) for the fresh-approval-per-release clause while an owner-set allowance is active.
 
 ## Context and Problem Statement
 

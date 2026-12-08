@@ -90,17 +90,36 @@ registry, and TypeScript + `arktype` validation remain the runtime safety gate.
 - **`mise`** ([`mise.toml`](../../.mise.toml), `ADR-010`/`ADR-011`) for pinned tool/runtime versions
   (`bun`, `lefthook`, `sops`, `age`, `wrangler`, OpenTofu `1.12.6`) and env bootstrap, so developers and GitHub Actions
   (`jdx/mise-action`, `ADR-012`) use identical versions and env-loading shapes.
-- **sops + age** ([`.sops.yaml`](../../.sops.yaml), [`secrets/README.md`](../../secrets/README.md))
-  for encrypted JSON secret files (`secrets/*.enc.json`) versioned as repository artifacts. Plaintext
-  secrets must never be committed; the project-unique decryption key lives outside git at
-  `.secrets/age.key` (`SOPS_AGE_KEY_FILE = "{{config_root}}/.secrets/age.key"`).
-- **Operator secret source.** Human operators store backup copies of the project `.secrets/age.key`
-  and bootstrap tokens in the team's password manager and materialize them into `.secrets/age.key`
-  locally or GitHub Environment Secrets in CI.
+- **sops + age** for encrypted operator secret files, with the project-unique key outside git at
+  `.secrets/age.key`. Where those files live, how they are decrypted in CI and how they are rotated
+  is the topic of [Environment & Secrets](./environment-and-secrets.md) and
+  [`secrets/README.md`](../../secrets/README.md).
 - **Provider-agnostic app code.** Keep the migration path to another secret backend (e.g. `fnox`,
   Cloudflare Secrets Store, external KMS) open by never coupling application code to a single vault
   delivery mechanism. App code consumes validated env config — it never invokes `sops`, `age`, or
   `mise` directly.
+
+## Where Each Kind Of Value Lives
+
+| Layer | Purpose | Where | Sensitivity |
+|---|---|---|---|
+| `wrangler.toml` `[env.<env>]` | Static per-Worker config (routes, Durable Object bindings, D1/KV IDs, non-secret vars, EU/US jurisdiction hints) | Repo, plain TOML | Non-secret |
+| `.env.example.d/*.env` | Canonical configuration registry (metadata, sensitivity, scope, owner, defaults) | Repo, plain text | Non-secret (placeholders only) |
+| GitHub Vars (per Environment) | Non-secret CI/deploy parameters that vary per environment | GitHub UI | Non-secret |
+| GitHub Secrets (per Environment) | `ci-only` secrets — `SOPS_AGE_KEY` / `WORKER_SECRETS_AGE_KEY`, deploy/release tokens | GitHub UI, per Environment | Secret |
+| `.env.global.enc.json`, `.env.staging.enc.json`, `.env.production.enc.json`, `.env.ci.enc.json` | SOPS + age encrypted operator secret store. `.env.ci.enc.json` is the set shared with GitHub Actions. | Repo root, SOPS-encrypted JSON | Secret |
+| `.secrets/age.key` | Local project-unique `age` private key | Developer machine (git-ignored) | Secret |
+
+When adding a new per-environment value:
+- **Is it an end-user Bitwarden credential?** → **Stop.** Never put it in env vars, `wrangler.toml`,
+  GitHub Secrets, or root `*.enc.json` (`SEC-1`..`SEC-4`).
+- **Is it an operator/Worker secret?** → Document in `.env.example.d/*.env`, add placeholder to
+  `secrets/example.json`, seal real values in `.env.global.enc.json` or the matching environment file
+  (and GitHub Environment Secrets only if `ci-only`). How to encrypt, deploy and rotate it is in
+  [Environment & Secrets](./environment-and-secrets.md).
+- **Is it a static per-Worker binding/route/non-secret var?** → `wrangler.toml` `[env.<env>]` +
+  `.env.example.d/*.env`.
+- **Is it a non-secret CI parameter?** → GitHub Environment Vars + `.env.example.d/*.env`.
 
 ## Principles
 
@@ -255,9 +274,9 @@ Use predictable suffixes and include units: `_URL`, `_BASE_URL`, `_TOKEN`, `_SEC
 
 Variable names are **environment-neutral** — never suffix a variable name with `_DEV`, `_STAGING`,
 or `_PRODUCTION`. A credential keeps one canonical name (e.g. `CLOUDFLARE_API_TOKEN`,
-`AXIOM_API_TOKEN`) everywhere; the active environment (`secrets/dev.enc.json`,
-`.env.staging.enc.json`, `.env.production.enc.json`, or the GitHub Environment) supplies the
-environment-specific value.
+`AXIOM_API_TOKEN`) everywhere; the active environment (`.env.staging.enc.json`, `.env.production.enc.json`, or the GitHub
+Environment) supplies the environment-specific value. Never create `*_DEV`, `*_STAGING`, or
+`*_PRODUCTION`-suffixed variables.
 
 ### 12. No Hidden Defaults For Dangerous Values
 
@@ -401,4 +420,4 @@ Before merging a configuration change, verify:
 
 The existing `allow_item_name_discovery` consent defaults to false. In the local managed profile its authoritative realization is independent key-authority owner management: `setDiscoveryPolicy` takes the exact owner/connection, `profile:"gbb-managed-discovery-v1"`, `enabled` and `expected_revision`. There is no ordinary HTTP policy setter, environment boolean or model command that grants consent. A D1/application copy is metadata only and cannot authorize peer traffic or reset quota. Enabling binds the actual paired fingerprint; a different peer needs explicit trusted reconfiguration.
 
-The custom profile, signed five-second checks and persistent 30-attempt/hour ledger require qualification before graduation. [Issue #26](https://github.com/salir-se/grokbot-bitwarden/issues/26) tracks removal/graduation and permanent explicit consent, not automatic activation. Real-vault approval, hosted compatibility and production remain off. Unknown/stock profiles fail unavailable without speculative probes; explicitly disabled configured profiles fail disabled.
+The custom profile, signed five-second checks and persistent 30-attempt/hour ledger require qualification before graduation. [Issue #26](https://github.com/salir-se/grokbot-bitwarden/issues/26) tracks removal/graduation and permanent explicit consent, not automatic activation; its evidence checklist is in the [flag registration](../reference/feature-flags/allow-item-name-discovery.md). Real-vault approval, hosted compatibility and production remain off. Unknown/stock profiles fail unavailable without speculative probes; explicitly disabled configured profiles fail disabled.

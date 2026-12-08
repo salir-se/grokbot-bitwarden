@@ -2,7 +2,7 @@
  * Standalone Cloudflare Tail Worker for SEC-1-safe log scrubbing and optional OTLP forwarding
  * (ADR-013, SEC-1, SEC-12, NFR-9).
  *
- * Deployed/attached independently of packages/ap-relay/src/worker.ts so the verified 2-bundle
+ * Deployed/attached independently of packages/ap-relay/src/worker.ts so the verified Worker
  * deployment manifest remains invariant. Strips all non-allowlisted fields, drops raw headers,
  * URLs, and exception stacks, and triggers a canary scrubber alert event if a token/canary leaks.
  */

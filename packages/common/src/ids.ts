@@ -81,3 +81,19 @@ export function isCanonicalUuid(value: unknown): value is string {
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
   );
 }
+
+export const CONNECTION_HANDLE_RE = /^c\.[0-9a-z]{22}$/;
+export const REQUEST_HANDLE_RE = /^r\.[A-Za-z0-9_-]{22}$/;
+export const HEX_64_RE = /^[0-9a-f]{64}$/;
+
+export function isConnectionHandle(value: unknown): value is string {
+  return typeof value === "string" && CONNECTION_HANDLE_RE.test(value);
+}
+
+export function isRequestHandle(value: unknown): value is string {
+  return typeof value === "string" && REQUEST_HANDLE_RE.test(value);
+}
+
+export function isHex64(value: unknown): value is string {
+  return typeof value === "string" && HEX_64_RE.test(value);
+}

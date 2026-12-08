@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "purpose": "Quiet instructional narration bed; starting settings, retime and measure per film",
+  "narration_gain": 1.0,
+  "narration_speed": 1.0,
+  "narration_normalization": "none; preserve source narrator amplitude",
+  "music_gain_under_speech": 0.015,
+  "music_gain_between_speech_max": 0.04,
+  "duck_attack_seconds": 0.5,
+  "duck_release_seconds": 1.2,
+  "fade_in_seconds": 1.2,
+  "fade_out_seconds": 3.0,
+  "loop_crossfade_seconds": 4.0,
+  "loop_crossfade_curve": "equal-power sin/cos",
+  "channel_policy": "Preserve original narration channel count; this mono source uses averaged stereo music",
+  "minimum_speech_over_music_db_target": 24,
+  "measurement": "RMS of separate post-gain stems over each actual voiced interval; not proof of intelligibility",
+  "actual_listening_required": true
+}

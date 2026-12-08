@@ -3,11 +3,12 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { ABRUPT_LOSS_CEILING_MS, decideBitwardenRelease } from "@salir/gbb-common";
 import { renderSVG } from "uqr";
 
 import { launchChromium } from "../../fill-executor/src/chromium-pipe.ts";
 import { notificationAsset } from "../src/notification-assets.ts";
-import { accessPage, pairingAsset } from "../src/pairing-page.ts";
+import { accessPage, noticePage, pairingAsset } from "../src/pairing-page.ts";
 import { tokenResponseFor } from "./fixtures/unlock-token.ts";
 
 /**
@@ -21,7 +22,9 @@ import { tokenResponseFor } from "./fixtures/unlock-token.ts";
  * fixed wrong-credentials answer, reconnects after the server closes the socket,
  * still connects where the browser refuses IndexedDB, and does all of it without a
  * single content-security-policy violation — the narrow `'wasm-unsafe-eval'` addition
- * is the only relaxation and nothing else trips the policy. Skipped when no Chromium
+ * is the only relaxation and nothing else trips the policy. It also hides the page's tab
+ * for real and measures that the heartbeat worker keeps the polls arriving about every
+ * 1.5 s for at least 30 s, inside the five-second source lease. Skipped when no Chromium
  * binary is available.
  */
 
@@ -53,6 +56,8 @@ const relay: {
   tokenReply: Record<string, unknown> | null;
   connections: number;
   messages: string[];
+  /** Server arrival time of every poll, with the connection it came over. */
+  polls: Array<{ connection: number; at: number }>;
   sockets: Array<{ close(): void; send(message: string): void }>;
   requests: Array<{ method: string; path: string }>;
   /** The session state the stand-in room reports; tests move it as the room moves. */
@@ -69,6 +74,7 @@ const relay: {
   tokenReply: null,
   connections: 0,
   messages: [],
+  polls: [],
   sockets: [],
   requests: [],
   state: "opened",
@@ -123,6 +129,7 @@ const CHROMIUM = await resolveChromium();
 let scratch: string;
 let server: ReturnType<typeof Bun.serve> | undefined;
 let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
+let pageExpired = false;
 
 /**
  * Serves the real page assets with the real headers on an ephemeral loopback port,
@@ -199,7 +206,10 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         return new Response(renderSVG("https://example.com/synthetic-ui-review"), {
           headers: { "content-type": "image/svg+xml" },
         });
-      if (path === PAGE_PATH) return accessPage();
+      if (path === PAGE_PATH)
+        return pageExpired
+          ? noticePage(410, "Pairing expired", "Start a new pairing to reconnect.")
+          : accessPage();
       if (path === `${PAGE_PATH}/notifications`)
         return Response.json({
           available: false,
@@ -237,6 +247,7 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
         }
         if ((parsed.accountRevision ?? 0) !== relay.accountRevision) return;
         if (parsed.type === "poll") {
+          relay.polls.push({ connection: Number(ws.data), at: Date.now() });
           ws.send(JSON.stringify(stateMessage()));
         } else if (parsed.type === "unlocked") {
           unlockedSockets.add(ws);
@@ -329,6 +340,257 @@ afterAll(async () => {
   server?.stop(true);
   await rm(scratch, { recursive: true, force: true }).catch(() => {});
 });
+
+for (const viewport of [
+  { name: "desktop", width: 1440, height: 1000 },
+  { name: "mobile", width: 390, height: 844 },
+]) {
+  test.skipIf(!CHROMIUM)(
+    `access-log download survives refresh and Disconnect on ${viewport.name}`,
+    async () => {
+      // Given: the real shipped access page in Chrome, with a metadata-only stand-in room.
+      const active = await ensureBrowser();
+      relay.state = "active";
+      relay.account = "de***mo@example.invalid";
+      const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
+      const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
+      const evaluate = async (expression: string) =>
+        (
+          await active.call(
+            "Runtime.evaluate",
+            { expression, returnByValue: true, awaitPromise: true },
+            sessionId,
+          )
+        ).result.value;
+      const downloads = join(scratch, `log-downloads-${viewport.name}`);
+      await mkdir(downloads);
+      const finished: string[] = [];
+      const unsubscribe = active.onEvent!((event) => {
+        if (event.method === "Browser.downloadProgress" && event.params?.state === "completed")
+          finished.push(event.params.guid);
+      });
+      try {
+        await active.call("Browser.setDownloadBehavior", {
+          behavior: "allowAndName",
+          downloadPath: downloads,
+          eventsEnabled: true,
+        });
+        await active.call("Page.enable", {}, sessionId);
+        await active.call(
+          "Page.addScriptToEvaluateOnNewDocument",
+          { source: COLLECTORS_SOURCE },
+          sessionId,
+        );
+        await active.call(
+          "Emulation.setDeviceMetricsOverride",
+          {
+            width: viewport.width,
+            height: viewport.height,
+            deviceScaleFactor: 1,
+            mobile: viewport.name === "mobile",
+          },
+          sessionId,
+        );
+        await active.call(
+          "Page.navigate",
+          { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
+          sessionId,
+        );
+        await waitFor(
+          "the page socket",
+          async () =>
+            await evaluate(
+              "!!window.__gbbPairingPage && document.getElementById('connection').textContent === 'Connected'",
+            ),
+          5000,
+        );
+        relay.state = "active";
+        relay.account = "de***mo@example.invalid";
+        relay.broadcastState();
+        await waitFor(
+          "the live log controls",
+          async () =>
+            await evaluate(
+              "!!window.__gbbPairingPage && !!document.getElementById('disconnect')?.getClientRects().length",
+            ),
+          5000,
+        );
+        const requestId = "r.abcdefghijklmnopqrstuv";
+        const operationId = "12345678-1234-4234-8234-123456789012";
+        const frame = {
+          channel: "gbb-hosted-v1",
+          kind: "context",
+          connection: "c.abcdefghijklmnopqrstuv",
+          accountRevision: relay.accountRevision,
+          receiver: null,
+          source: null,
+          requests: [
+            {
+              operation_id: operationId,
+              request_id: requestId,
+              website: "https://example.com",
+              reason: "PRIVATE_REASON",
+              fields: 3,
+              mode: "login",
+              expires_at_ms: Date.now() + 120000,
+              state: "ready",
+              fields_filled: [],
+              allowance_revision: 3,
+            },
+          ],
+          receipts: [] as object[],
+        };
+        const logRecords = () =>
+          evaluate(
+            "JSON.parse(sessionStorage.getItem('gbb-access-log:'+location.pathname))?.records ?? []",
+          );
+        for (const socket of relay.sockets) socket.send(JSON.stringify(frame));
+        await waitFor(
+          "the requested role metadata",
+          async () =>
+            (await logRecords()).some(
+              (record: any) => record.entry.event === "fill" && record.entry.state === "ready",
+            ),
+          5000,
+        );
+        frame.requests = [];
+        frame.receipts = [
+          {
+            operation_id: operationId,
+            request_id: requestId,
+            state: "filled",
+            fields_filled: ["username", "password"],
+          },
+        ];
+        for (const socket of relay.sockets) socket.send(JSON.stringify(frame));
+        await waitFor(
+          "the reported fill",
+          async () =>
+            (await logRecords()).some(
+              (record: any) => record.entry.event === "fill" && record.entry.state === "filled",
+            ),
+          5000,
+        );
+
+        // When: this tab refreshes, the owner presses Disconnect, then refreshes again.
+        const connectionsBeforeReload = relay.connections;
+        await active.call("Page.reload", {}, sessionId);
+        await waitFor(
+          "the replacement transport",
+          () => relay.connections > connectionsBeforeReload,
+          5000,
+        );
+        await waitFor(
+          "the reloaded socket",
+          async () =>
+            await evaluate(
+              "!!window.__gbbPairingPage && document.getElementById('connection').textContent === 'Connected'",
+            ),
+          5000,
+        );
+        relay.state = "active";
+        relay.account = "de***mo@example.invalid";
+        relay.broadcastState();
+        await waitFor(
+          "the refreshed connected page",
+          async () =>
+            await evaluate(
+              "!!window.__gbbPairingPage && !!document.getElementById('disconnect')?.getClientRects().length",
+            ),
+          5000,
+        );
+        const revision = relay.accountRevision;
+        await evaluate("document.getElementById('disconnect').click()");
+        await waitFor(
+          "the real disconnect acknowledgement",
+          () => relay.accountRevision > revision,
+          5000,
+        );
+        await active.call("Page.reload", {}, sessionId);
+        await waitFor(
+          "the disconnected log control",
+          async () =>
+            await evaluate(
+              "!!window.__gbbPairingPage && !!document.getElementById('download-access-log')?.getClientRects().length && !!document.getElementById('unlock-form')?.getClientRects().length",
+            ),
+          5000,
+        );
+        await evaluate("document.getElementById('download-access-log').click()");
+        await waitFor("the actual JSONL file download", () => finished.length === 1, 5000);
+
+        // Then: Chrome saves a real JSONL file retaining both input evidence and the cutoff.
+        const content = await Bun.file(join(downloads, finished[0]!)).text();
+        const rows = content
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        expect(rows[0]).toMatchObject({
+          type: "access_log",
+          scope: "this_tab",
+          refresh_retention: "session_storage",
+        });
+        expect(
+          rows.some(
+            (row) =>
+              row.event === "fill" &&
+              row.state === "filled" &&
+              row.fields_filled.join() === "username,password",
+          ),
+        ).toBe(true);
+        expect(rows.some((row) => row.event === "disconnect" && row.state === "requested")).toBe(
+          true,
+        );
+        expect(content).not.toContain("PRIVATE_REASON");
+        expect(content).not.toContain("example.invalid");
+        expect(content).not.toContain(PAGE_PATH);
+        expect(content).not.toContain(operationId);
+        expect(await evaluate("document.documentElement.scrollWidth <= innerWidth")).toBe(true);
+        expect(
+          await evaluate(
+            "window.__cspViolations.length+window.__pageErrors.length+window.__unhandledRejections.length",
+          ),
+        ).toBe(0);
+
+        // And: expiry cannot strand that tab's retained evidence or revive its connection.
+        pageExpired = true;
+        const connectionsBeforeExpiry = relay.connections;
+        const vaultRequestsBeforeExpiry = relay.requests.filter((request) =>
+          request.path.startsWith("/vault/"),
+        ).length;
+        await active.call("Page.reload", {}, sessionId);
+        await waitFor(
+          "the read-only expired page",
+          async () =>
+            await evaluate(
+              "document.getElementById('download-access-log')?.disabled === false && !document.getElementById('unlock') && !window.__gbbPairingPage",
+            ),
+          5000,
+        );
+        await evaluate("document.getElementById('download-access-log').click()");
+        await waitFor("the expired-page JSONL download", () => finished.length === 2, 5000);
+        const expiredRows = (await Bun.file(join(downloads, finished[1]!)).text())
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        expect(expiredRows.some((row) => row.event === "fill" && row.state === "filled")).toBe(
+          true,
+        );
+        expect(relay.connections).toBe(connectionsBeforeExpiry);
+        expect(relay.requests.filter((request) => request.path.startsWith("/vault/")).length).toBe(
+          vaultRequestsBeforeExpiry,
+        );
+      } finally {
+        pageExpired = false;
+        unsubscribe();
+        await active.call("Browser.setDownloadBehavior", { behavior: "default" });
+        await active.call("Target.closeTarget", { targetId });
+        relay.state = "opened";
+        relay.account = null;
+      }
+    },
+    25000,
+  );
+}
 
 describe("the access page in the pinned browser", () => {
   test.skipIf(!CHROMIUM)(
@@ -996,7 +1258,8 @@ test.skipIf(!CHROMIUM)(
         if(path.startsWith('/vault/')) window.__custody.vaultRequests++;
         return originalFetch.call(this,input,init);
       };
-      window.Worker = new Proxy(window.Worker,{construct(target,args){window.__custody.workers++;return Reflect.construct(target,args);}});
+      // Every tab runs the tick-only heartbeat worker; custody is about any other worker.
+      window.Worker = new Proxy(window.Worker,{construct(target,args){if(String(args[0])!=='/pair/heartbeat-worker.js')window.__custody.workers++;return Reflect.construct(target,args);}});
       const originalSend = WebSocket.prototype.send;
       WebSocket.prototype.send = function(data) {
         try { if(JSON.parse(data).type === 'unlocked') window.__custody.unlockReports++; } catch {}
@@ -1280,4 +1543,169 @@ test.skipIf(!CHROMIUM)(
     }
   },
   25_000,
+);
+
+/**
+ * Whether the room would judge this page's source lease live at `nowMs`, given the last poll
+ * the server received: the same shared decision the room runs, with the page as the one
+ * unlocked webpage source. The stand-in does not run the room, so this applies the room's
+ * rule to the measured arrival times.
+ */
+function leaseLiveAt(nowMs: number, lastPollAtMs: number): boolean {
+  return decideBitwardenRelease({
+    nowMs,
+    retained: { connectionId: "c", sourceMode: "webpage", sourceGeneration: 0, submitted: false },
+    mcpTokenPresent: false,
+    reconnected: false,
+    sources: [
+      {
+        mode: "webpage",
+        generation: 0,
+        authoritative: true,
+        explicitlySelected: false,
+        closed: false,
+        locked: false,
+        unlockWithdrawn: false,
+        lastProofAtMs: lastPollAtMs,
+        fenced: false,
+      },
+    ],
+    unlockProof: { kind: "live_source", current: true },
+  }).allowed;
+}
+
+/** How long the tab stays hidden while its polls are measured. */
+const HIDDEN_WINDOW_MS = 32_000;
+
+test.skipIf(!CHROMIUM)(
+  "a hidden tab keeps its heartbeat polls arriving about every 1.5 s, so its source lease stays live",
+  async () => {
+    // Given: the real access page connected in the pinned browser in its own window
+    const active = await ensureBrowser();
+    const origin = `http://127.0.0.1:${server!.port}`;
+    relay.state = "opened";
+    relay.account = null;
+    relay.challenge = null;
+    const requestsBefore = relay.requests.length;
+    const opened: string[] = [];
+    const { targetId } = await active.call("Target.createTarget", {
+      url: "about:blank",
+      newWindow: true,
+    });
+    opened.push(targetId);
+    const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
+    const evaluate = async (expression: string) =>
+      (
+        await active.call(
+          "Runtime.evaluate",
+          { expression, returnByValue: true, awaitPromise: true },
+          sessionId,
+        )
+      ).result.value;
+    try {
+      await active.call("Page.enable", {}, sessionId);
+      await active.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {
+          source:
+            COLLECTORS_SOURCE +
+            "window.__visibility=[document.visibilityState];document.addEventListener('visibilitychange',()=>window.__visibility.push(document.visibilityState));",
+        },
+        sessionId,
+      );
+      await active.call("Page.navigate", { url: origin + PAGE_PATH }, sessionId);
+      await waitFor(
+        "the page to connect",
+        async () =>
+          await evaluate("document.getElementById('connection')?.textContent==='Connected'"),
+        5_000,
+      );
+
+      // And: the page fetched its same-origin heartbeat worker
+      await waitFor(
+        "the heartbeat worker to load",
+        () =>
+          relay.requests
+            .slice(requestsBefore)
+            .some(
+              (request) => request.method === "GET" && request.path === "/pair/heartbeat-worker.js",
+            ),
+        5_000,
+      );
+      const connection = relay.connections - 1;
+      const connectionsBefore = relay.connections;
+
+      // When: the tab is really hidden — another tab is brought to the front, and if that is
+      // not enough the page's window is minimized
+      const cover = await active.call("Target.createTarget", { url: "about:blank" });
+      opened.push(cover.targetId);
+      await active.call("Target.activateTarget", { targetId: cover.targetId });
+      const hidden = async () => (await evaluate("document.visibilityState")) === "hidden";
+      let hiddenBy = "a tab in front";
+      try {
+        await waitFor("the tab to be hidden behind another tab", hidden, 2_000);
+      } catch {
+        hiddenBy = "a minimized window";
+        const { windowId } = await active.call("Browser.getWindowForTarget", { targetId });
+        await active.call("Browser.setWindowBounds", {
+          windowId,
+          bounds: { windowState: "minimized" },
+        });
+        await waitFor("the minimized tab to be hidden", hidden, 3_000);
+      }
+      const hiddenAt = Date.now();
+      await Bun.sleep(HIDDEN_WINDOW_MS);
+      const shownAt = Date.now();
+
+      // Then: the tab really stayed hidden the whole time and never reconnected
+      expect({ hiddenBy, state: await evaluate("document.visibilityState") }).toEqual({
+        hiddenBy,
+        state: "hidden",
+      });
+      const transitions = (await evaluate("window.__visibility")) as string[];
+      expect(transitions.slice(transitions.indexOf("hidden"))).toEqual(["hidden"]);
+      expect(relay.connections).toBe(connectionsBefore);
+
+      // And: polls kept arriving about every 1.5 s while hidden, never near the 5 s lease
+      const arrivals = relay.polls
+        .filter((poll) => poll.connection === connection && poll.at >= hiddenAt - 2_000)
+        .map((poll) => poll.at);
+      const during = arrivals.filter((at) => at >= hiddenAt && at <= shownAt);
+      expect(shownAt - hiddenAt).toBeGreaterThanOrEqual(30_000);
+      expect(during.length).toBeGreaterThanOrEqual(Math.floor(HIDDEN_WINDOW_MS / POLL_MS) - 2);
+      const gaps = arrivals.slice(1).map((at, index) => at - arrivals[index]!);
+      expect(Math.max(...gaps)).toBeLessThan(ABRUPT_LOSS_CEILING_MS / 2);
+      // The page may add an immediate poll of its own (for example when the 30 s invitation
+      // expires); the heartbeat cadence is measured without those.
+      const beats = arrivals.filter((at, index) => index === 0 || at - arrivals[index - 1]! >= 500);
+      const beatGaps = beats.slice(1).map((at, index) => at - beats[index]!);
+      const meanBeat = beatGaps.reduce((sum, gap) => sum + gap, 0) / beatGaps.length;
+      // A throttled hidden page timer lands on whole seconds (about 2 s for 1.5 s); the
+      // worker's does not.
+      expect(meanBeat).toBeGreaterThan(POLL_MS - 150);
+      expect(meanBeat).toBeLessThan(POLL_MS + 150);
+
+      // And: the room's lease rule, applied to those arrivals, held at every moment of the hidden
+      // window: just before each poll and at the end. Two polls can arrive in the same
+      // millisecond (an immediate page poll beside a heartbeat), so "just before" is never
+      // earlier than the previous arrival.
+      for (const [index, at] of arrivals.entries())
+        if (index > 0 && at >= hiddenAt) {
+          const previous = arrivals[index - 1]!;
+          expect(leaseLiveAt(Math.max(at - 1, previous), previous)).toBe(true);
+        }
+      expect(leaseLiveAt(shownAt, arrivals.at(-1)!)).toBe(true);
+
+      // And: nothing on the page broke the policy or threw
+      expect(
+        await evaluate(
+          "window.__cspViolations.length+window.__pageErrors.length+window.__unhandledRejections.length",
+        ),
+      ).toBe(0);
+    } finally {
+      for (const id of opened.reverse())
+        await active.call("Target.closeTarget", { targetId: id }).catch(() => {});
+    }
+  },
+  90_000,
 );

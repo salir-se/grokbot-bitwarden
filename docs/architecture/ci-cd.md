@@ -6,13 +6,14 @@ Every workflow name starts with its phase, so the Actions tab lists them in pipe
 
 | Workflow (Actions tab name) | File | Trigger | What it produces |
 | --- | --- | --- | --- |
-| **CI · Checks** | `ci.yml` | Pull request to `main` or to a stacked `train/*` branch, push to `main`, manual | Pass/fail for docs, static checks and nine test layers; combined coverage |
+| **CI · Checks** | `ci.yml` | Pull request to `main`, a stacked `train/*` or a `hotfix/*` branch, push to `main` or a `hotfix/*` branch, manual | Pass/fail for docs, static checks and nine test layers; combined coverage |
 | **CI · E2E** | `e2e.yml` | Nightly 03:00 UTC, manual, or the `run-e2e` label on a pull request | End-to-end evidence against local Vaultwarden + pinned Chrome |
+| **Release · 0 Create tag** | `release-tag.yml` | Manual, from `main` only | One validated annotated `v*` tag on a `main` or `hotfix/*` commit with a green CI result, then a dispatch of 2a at that tag |
 | **Release · 1 Candidate PR** | `release.yml` | Push to `main` | A **draft** pull request bumping to the next `0.1.0-rc.N`. No tag, no release |
-| **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; a draft GitHub Release on tags |
-| **Release · 2b Publish npm** | `npm-release.yml` | Push of a stable `vX.Y.Z` tag, manual recovery | Three public npm packages, published with OIDC |
-| **Deploy · Cloudflare Workers** | `deploy.yml` | Manual only | A credential-free dry run, or publication of the exact verified Worker bundles |
-| **Shared · Verify source** | `verify-source.yml` | Called by 2a and 2b | `bun run verify` at the exact release source |
+| **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, dispatch at the tag by 0, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; on tags a draft GitHub Release with seven files (one ZIP per audience) and generated notes |
+| **Release · 2b Publish npm** | `npm-release.yml` | Dispatch from Release · 0 at every new tag, push of a `v*` tag by a person, manual dispatch for an existing tag | Three public npm packages, staged with OIDC for a maintainer's 2FA approval |
+| **Deploy · Cloudflare Workers** | `deploy.yml` | Manual only | A credential-free dry run, or publication of the exact verified Worker bundles; on `staging` also the install site at `gbb.salir.one` |
+| **Shared · Verify source** | `verify-source.yml` | Called by 2a, 2b and the Worker deploy | `bun run verify` at the exact release or deploy source, with the same Chrome, Docker Chrome, Vaultwarden and Agent Access fixtures `ci.yml` gives each layer |
 
 ## How a change travels
 
@@ -23,30 +24,35 @@ flowchart LR
   checks -->|merge| main[(main)]
   main --> checks
   main --> rc[Release · 1 Candidate PR]
-  rc -->|human merges draft PR, then tags| tag{{v* tag}}
-  tag --> assemble[Release · 2a Assemble binaries]
-  tag -->|stable vX.Y.Z only| npm[Release · 2b Publish npm]
+  rc -->|human merges draft PR| main
+  main -->|human dispatches| create[Release · 0 Create tag]
+  create -->|validated| tag{{v* tag}}
+  create -->|dispatch at the tag| assemble[Release · 2a Assemble binaries]
+  create -->|dispatch at the tag| npm[Release · 2b Publish npm]
   assemble --> verify[Shared · Verify source]
   npm --> verify
+  deploy --> verify
   main -->|operator dispatch| deploy[Deploy · Cloudflare Workers]
 ```
 
-Tagging and deploying are human steps. No workflow creates a tag, and nothing deploys on push.
+Starting a release and deploying are human steps. Only **Release · 0 Create tag** creates a tag, after its checks pass; a draft release is published by a person, and nothing deploys on push.
 
 ## Inside each workflow
 
 Each workflow file starts with a comment that shows its job graph. Summary:
 
-- **CI · Checks:** `changes` decides which lanes a pull request needs. `Docs`, `Static` and `Tests · <layer>` (nine layers, `fail-fast: false`) run in parallel. `CI result` joins the static and test lanes, enforces the combined coverage floor, and writes a per-lane table to the run page. On push to `main`, every lane runs.
+- **CI · Checks:** `changes` decides which lanes a pull request needs. Any Markdown change (root files, `docs/`, `.github/` templates and the READMEs under `packages/`, `plugins/`, `schemas/`, `sites/` and `tools/`) or a change to the docs-check or spec-generator script selects `Docs`. `Docs`, `Static` and `Tests · <layer>` (nine layers, `fail-fast: false`) run in parallel. `CI result` joins the static and test lanes, enforces the combined coverage floor, and writes a per-lane table to the run page. On push to `main`, every lane runs.
+- **Release · 0 Create tag:** `Validate` (read-only) runs the [release tag policy](release-candidates.md#release-tags) from `main`'s own checkout and requires a green `CI result` for the commit. `Tag` is the only job with `contents: write`; it checks out nothing and creates the annotated tag through the GitHub API. Tags created with the workflow token start no push-triggered workflow, so `Assemble` (`actions: write`) dispatches 2a at the tag. `dry_run` stops after `Validate`.
 - **Release · 1 Candidate PR:** `Policy` qualifies the pinned release-please offline, freezes the next candidate and dry-runs it read-only. `Proposal` is a fresh job with write identity that never checks out the repository. See [the runbook](release-candidates.md).
-- **Release · 2a Assemble binaries:** `Verify` → `Gates` (plugin bundle, notices drift, Worker dry-runs, Track 1 default-off) → `Build · linux-x64 / linux-arm64` (one matrix, each with a no-system-Bun smoke) → `Assemble` (merge, provenance, checksums, retention bundle, draft release).
-- **Release · 2b Publish npm:** `Tag` accepts only `vX.Y.Z` → `Verify` → `npm` builds, smoke-tests and publishes. The file name `npm-release.yml` is part of the npm trusted-publisher grant: do not rename it.
-- **Deploy · Cloudflare Workers:** `Build` verifies and bundles without credentials. Then `Dry run` (default) or `Promote` (protected environment, exact source SHA and manifest digest) runs.
+- **Release · 2a Assemble binaries:** `Verify` → `Gates` (plugin bundle, notices drift, Worker dry-runs, Track 1 default-off) → `Build · linux-x64 / linux-arm64` (one matrix, each with a no-system-Bun smoke) → `Assemble` (merge, provenance, checksums, retention bundle, then package the published ZIPs, title and notes, and draft the release).
+- **Release · 2b Publish npm:** `Tag` accepts `vX.Y.Z` (dist-tag `latest`) or `vX.Y.Z-rc.N` (dist-tag `next`) → `Verify` → `npm` builds, smoke-tests and stages with `npm stage publish`. Nothing is installable until a maintainer approves the staged versions on npmjs.com with 2FA. The file name `npm-release.yml` is part of the npm trusted-publisher grant: do not rename it.
+- **Deploy · Cloudflare Workers:** `Verify` runs the shared full gate (`verify-source.yml`) at the dispatched commit, then `Build` audits and bundles without credentials: `ap-relay`, `mcp-plugin` and the staging variant of the install site (`sites/gbb`), whose static assets travel as a hashed inventory in the same digest-bound manifest. Then `Dry run` (default) or `Promote` (protected environment, exact source SHA and manifest digest) runs. Both deploy `ap-relay`, then `mcp-plugin`, then, for `staging` only, the install site, which forwards connector and access-page paths to the companion. Production has no reviewed site domain, so it never publishes the site. See [the promotion runbook](../runbooks/verified-worker-promotion.md#install-site-in-the-artifact).
 
 ## Conventions
 
-- **One toolchain preamble.** Jobs that check out the repository use [`setup-bun-workspace`](../../.github/actions/setup-bun-workspace/action.yml): pinned mise tools, the Bun download cache and `bun install --frozen-lockfile`. Jobs that hold `contents: write`, `id-token: write` or build deployable bundles turn both caches off, so no restored state reaches them.
-- **Logic lives in scripts.** Multi-line programs belong in `scripts/` or `scripts/ci/`, with tests in `scripts/test/`. There are two reviewed exceptions: the release proposal adapter (`release.yml`) and the promotion verifier (`deploy.yml`). Both run in jobs with write or deploy identity that must never execute repository code, so the workflow file itself is the reviewed source. `scripts/test/ci-workflows.test.ts` enforces this list.
+- **One toolchain preamble.** Jobs that check out the repository use [`setup-bun-workspace`](../../.github/actions/setup-bun-workspace/action.yml): pinned mise tools, the Bun download cache and `bun install --frozen-lockfile`. Jobs that hold `contents: write`, `id-token: write` or build deployable bundles turn both caches off, so no restored state reaches them. The deploy `Dry run` and `Promote` jobs are the exception: they check out a single file, the promotion verifier, and install nothing from the repository (see the next point).
+- **Logic lives in scripts.** Multi-line programs belong in `scripts/` or `scripts/ci/`, with tests in `scripts/test/`. There is one reviewed exception: the release proposal adapter (`release.yml`). It runs in a job with write identity that must never check out repository code, so the workflow file itself is the reviewed source. `scripts/test/ci-workflows.test.ts` enforces this list.
+  The promotion verifier used to be a second inline exception. It now lives in [`scripts/ci/promotion-verifier.ts`](../../scripts/ci/promotion-verifier.ts). `Dry run` and `Promote` check out exactly that file from the workflow's own commit (`github.sha`, so it is trusted exactly as much as the workflow file was), without keeping the checkout token, and run it with `bun --no-install --no-env-file`. Bun is safe to run here for three reasons. First, its version is pinned through mise in the workflow-written tool directory, next to Node and Wrangler, so it is never taken from the repository or the artifact. Second, `--no-install` turns off Bun's automatic download of npm packages and `--no-env-file` turns off `.env` loading; the step also runs from that tool directory, which holds no `package.json`, `bunfig.toml` or `.env`. Third, the script imports only `node:` built-ins, never an npm package, repository module or relative file, and a test enforces that. They never install dependencies, run bundles or touch any other repository code, so the Cloudflare token still never shares a runner with repository dependencies or tests. `scripts/test/worker-promotion.test.ts` checks both jobs for this.
 - **Failures say what broke.** Scripts print a plain-language reason. The credentialed release adapter prints one fixed code and never upstream output ([codes](release-candidates.md#failure-codes)). Run pages carry a job-summary table written by `scripts/ci/job-summary.ts`.
 - **Names.** A workflow name is `<Phase> · <what>`. A job name is `<Stage> · <what it checks or produces>`. Every job has a name, so no check shows a bare job id.
 

@@ -22,6 +22,7 @@ export function testLayer(file: string): TestLayer {
     return "security";
   if (/scripts\/test\/(?:run-tests|test-coverage)\.test/.test(file)) return "unit";
   if (file.startsWith("scripts/") || file.endsWith("/artifact-build.test.ts")) return "tooling";
+  if (file.startsWith("sites/") && !/\.integration\./.test(file)) return "tooling";
   if (
     /fill-executor\/test\/(?:browser-host|clients|private-ipc)\.test|login-lab\/test\/|discovery-quota\.contract/.test(
       file,
@@ -48,7 +49,10 @@ export function testLayer(file: string): TestLayer {
 
 export function discoverTests(root = resolve(import.meta.dir, "..")) {
   return [
-    ...new Bun.Glob("{packages,scripts}/**/*.test.ts").scanSync({ cwd: root, onlyFiles: true }),
+    ...new Bun.Glob("{packages,scripts,sites}/**/*.test.{ts,tsx}").scanSync({
+      cwd: root,
+      onlyFiles: true,
+    }),
   ]
     .filter((file) => !/(?:^|\/)(?:node_modules|dist|\.output)\//.test(file))
     .sort();

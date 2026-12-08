@@ -73,8 +73,12 @@ export async function sendAdminTestNotification(
   let url: URL;
   try {
     url = new URL(endpoint);
+    // The page must live on the admin endpoint's own origin: the hosted domain by default, or a
+    // self-hosted deployment's public origin. A page anywhere else is never sent.
+    const page = /^\/pair\/s\.[A-Za-z0-9_-]{16,128}$/;
     if (
-      !/^https:\/\/gbb\.salir\.one\/pair\/s\.[A-Za-z0-9_-]{16,128}$/.test(pageUrl) ||
+      !pageUrl.startsWith(url.origin + "/") ||
+      !page.test(pageUrl.slice(url.origin.length)) ||
       !/^[A-Za-z0-9_-]{32,256}$/.test(token) ||
       url.username ||
       url.password ||
@@ -136,7 +140,7 @@ if (import.meta.main) {
     });
     if (values.help)
       console.log(
-        "bun scripts/test-admin-notification.ts [--endpoint https://gbb.salir.one/admin/notifications/test]\nReads one private access-page URL from stdin and MCP_ADMIN_TOKEN from the environment. Paste the URL, then press Ctrl-D. Keep both out of shell arguments/history.\nEnable notifications on the paired page first. Sends one decision-only test request under normal quotas; no vault access or fill. No automatic retries. Provider diagnostics distinguish accepted-for-delivery from rejection or transport failure; device receipt remains unverified.",
+        "bun scripts/test-admin-notification.ts [--endpoint https://gbb.salir.one/admin/notifications/test]\nReads one private access-page URL on the endpoint's own origin from stdin and MCP_ADMIN_TOKEN from the environment. A self-hosted deployment passes its own /admin/notifications/test endpoint. Paste the URL, then press Ctrl-D. Keep both out of shell arguments/history.\nEnable notifications on the paired page first. Sends one decision-only test request under normal quotas; no vault access or fill. No automatic retries. Provider diagnostics distinguish accepted-for-delivery from rejection or transport failure; device receipt remains unverified.",
       );
     else {
       const reader = Bun.stdin.stream().getReader();

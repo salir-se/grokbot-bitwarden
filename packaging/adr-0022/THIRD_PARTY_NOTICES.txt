@@ -1,6 +1,6 @@
 ================================================================================
 THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
-Product: @salir/gbb v0.1.0 (Apache-2.0)
+Product: @salir/gbb v0.1.0-rc.4 (Apache-2.0)
 Pinned Bun Runtime: 1.4.5+a7733435c (a7733435cf40429e3b35c36072769df2052b80f1)
 Candidate Input Source: docs/analysis/bun-1.4.5-runtime-candidate-inputs.json
 ================================================================================
@@ -29,7 +29,7 @@ Workspace Packages:
 - @salir/gbb-mcp-plugin@0.1.0 (packages/mcp-plugin) | License: Apache-2.0
 - @salir/gbb-install-site@0.1.0 (sites/gbb) | License: Apache-2.0
 
-Locked npm Packages (90 entries from bun.lock):
+Locked npm Packages (89 entries from bun.lock):
 - @block65/webcrypto-web-push -> @block65/webcrypto-web-push@2.0.0 | License: MIT | Scope: runtime | Integrity: sha512-BMrw8hABq5krABWPy3zFJvBC73HeRkyT/GTZ2AD7wqzo9hd9vO56MstBqjGMIxIw3e4lbRUbYxgihCcfhoTI2g==
 - @cloudflare/workers-types -> @cloudflare/workers-types@5.20261201.1 | License: MIT OR Apache-2.0 | Scope: dev/tooling | Integrity: sha512-L34Vr3QDacBmZY9nVxyqU/dj6XNgl/c+MduZDcxlwE9f4qH7uifcyIfDHmdekn6XFL0VMzpj6Z7QVnuFZ30pug==
 - @drizzle-team/brocli -> @drizzle-team/brocli@0.10.2 | License: Apache-2.0 | Scope: dev/tooling | Integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==
@@ -72,7 +72,6 @@ Locked npm Packages (90 entries from bun.lock):
 - @types/react-dom -> @types/react-dom@19.2.3 | License: MIT | Scope: dev/tooling | Integrity: sha512-jp2L/eY6fn+KgVVQAOqYItbF0VY/YApe5Mz2F0aykSO8gx31bYCZyvSeYxCHKvzHG5eZjc+zyaS5BrBWya2+kQ==
 - buffer-from -> buffer-from@1.1.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-E+XQCRwSbaaiChtv6k6Dwgc+bx+Bs6vuKJHHl5kox/BaKbhiXzqQOwK4cO22yElGp2OCmjwVhT3HmxgyPGnJfQ==
 - bun-types -> bun-types@1.4.5 | License: MIT | Scope: dev/tooling | Integrity: sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg==
-- cborg -> cborg@7.0.0 | License: Apache-2.0 | Scope: runtime | Integrity: sha512-YYXJ+ozY26INm46oz2P+iOww/LhrfgPz2CuHaskDcitt0rKyh6LlWhNCfMlxxcdD+k7m0TspkRvcPPXAGYzZ8w==
 - csstype -> csstype@3.2.4 | License: MIT | Scope: dev/tooling | Integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==
 - drizzle-kit -> drizzle-kit@0.31.11 | License: MIT | Scope: dev/tooling | Integrity: sha512-YCYqxTLIB2OCqf6w9/Vef13baBVbwQIPcbT4Y56AfO6B9ajZhDhD8Jkveg/hJvT/iuMloKD/IYYkyMMNhr7Kqg==
 - drizzle-orm -> drizzle-orm@0.45.4 | License: Apache-2.0 | Scope: runtime | Integrity: sha512-NiM1YZpJ2UxyeE67DpDDZ+Tsw4YLX3trSlkNT7Tm9eKoUNb1LvaAaQzXgYQsWs+AQ9TUmmwMmBOCXuqqxUWKKQ==

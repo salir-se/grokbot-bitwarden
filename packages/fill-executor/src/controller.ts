@@ -12,13 +12,18 @@ import {
   type FillWitnessStatus,
   isCanonicalUuid,
   isValidPrefixedId,
+  managedScopeDigest,
   normalizeHttpsOrigin,
+  parseDiscoveryAuthorizationEnvelope,
+  parseDiscoveryAuthorizationRequestEnvelope,
+  parseDiscoveryOutput,
   parseFillBinding,
   parseFillPermit,
   parseFillReceipt,
   parsePreparedFill,
   publicFillResult,
   redactLeakedTokens,
+  requireExactFields,
   type SignedBootstrapCapsule,
   type SignedCheckpointAck,
   type SignedFillPermit,
@@ -27,19 +32,13 @@ import {
   type SignedPreparedFill,
   validateFillCredentialInput,
   validateRequestBitwardenLoginsInput,
+  validateSearchBitwardenItemsInput,
   verifyMetadata,
 } from "@salir/gbb-common";
 import type {
   DiscoveryAuthorizationResult,
   SignedDiscoveryAuthorizationRequest,
-} from "@salir/gbb-common/browser";
-import {
-  managedScopeDigest,
-  parseDiscoveryAuthorizationEnvelope,
-  parseDiscoveryAuthorizationRequestEnvelope,
-  parseDiscoveryOutput,
-  validateSearchBitwardenItemsInput,
-} from "@salir/gbb-common/browser";
+} from "@salir/gbb-common";
 import type {
   CredentialRepository,
   OwnerContext,
@@ -142,15 +141,7 @@ function refuse(code: ErrorCode = "INVALID_ARGUMENT"): never {
   throw new Refused(code);
 }
 function exact(value: unknown, fields: string[]): Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).length !== fields.length ||
-    fields.some((key) => !Object.hasOwn(value, key))
-  )
-    refuse();
-  return value as Record<string, unknown>;
+  return requireExactFields(value, fields, refuse);
 }
 const text = (value: unknown) => {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) refuse();
@@ -649,341 +640,336 @@ export class OpaqueController {
         exact(raw, ["operation"]);
         return this.#connect();
       }
-      if (operation === "search") {
-        const value = exact(raw, ["operation", "context_ref", "input"]),
-          owner = this.#owner(value.context_ref);
-        const input = validateSearchBitwardenItemsInput(value.input);
-        if (!input.ok) refuse(input.code);
-        if (input.value.connection_id && input.value.connection_id !== this.#options.connection_id)
-          refuse("NOT_CONNECTED");
+      if (operation === "search") return this.#search(raw);
+      if (operation === "request") return this.#request(raw);
+      if (operation === "status") return this.#status(raw);
+      if (operation === "events") return this.#events(raw);
+      if (operation === "ackEvent") return this.#ackEvent(raw);
+      if (operation === "cancel") return this.#cancel(raw);
+      if (operation === "disconnect") return this.#disconnect(raw);
+      refuse();
+    });
+  }
+  async #search(raw: unknown): Promise<Reply> {
+    const value = exact(raw, ["operation", "context_ref", "input"]),
+      owner = this.#owner(value.context_ref);
+    const input = validateSearchBitwardenItemsInput(value.input);
+    if (!input.ok) refuse(input.code);
+    if (input.value.connection_id && input.value.connection_id !== this.#options.connection_id)
+      refuse("NOT_CONNECTED");
+    await this.#live();
+    const revision = await this.#discoveryRevision(),
+      host_intent_id = crypto.randomUUID();
+    const operation_id = deriveReceiverRequestId(this.#context(owner), host_intent_id);
+    const searchBudgetMs = 5000,
+      pollIntervalMs = 5;
+    const deadline = this.#now() + searchBudgetMs;
+    const monotonicDeadline = this.#timing.monotonic() + searchBudgetMs;
+    const maximumPolls = Math.ceil(searchBudgetMs / pollIntervalMs) + 1;
+    let publicationExpiresAt: number | undefined;
+    const started = await this.#call({
+      operation: "startDiscovery",
+      context: this.#context(owner),
+      input: input.value,
+      host_intent_id,
+      policy_revision: revision,
+    });
+    if (started.operation_id !== operation_id) refuse("PROTOCOL_ERROR");
+    for (
+      let count = 0;
+      count < maximumPolls &&
+      this.#now() < deadline &&
+      this.#timing.monotonic() < monotonicDeadline;
+      count++
+    ) {
+      const current = await this.#discoveryStep(owner, operation_id);
+      if (current.authorizationExpiresAt !== undefined && current.operationExpiresAt !== undefined)
+        publicationExpiresAt = Math.min(
+          deadline,
+          current.authorizationExpiresAt,
+          current.operationExpiresAt,
+        );
+      if (current.state.state === "complete") {
         await this.#live();
-        const revision = await this.#discoveryRevision(),
-          host_intent_id = crypto.randomUUID();
-        const operation_id = deriveReceiverRequestId(this.#context(owner), host_intent_id);
-        const searchBudgetMs = 5000,
-          pollIntervalMs = 5;
-        const deadline = this.#now() + searchBudgetMs;
-        const monotonicDeadline = this.#timing.monotonic() + searchBudgetMs;
-        const maximumPolls = Math.ceil(searchBudgetMs / pollIntervalMs) + 1;
-        let publicationExpiresAt: number | undefined;
-        const started = await this.#call({
-          operation: "startDiscovery",
-          context: this.#context(owner),
-          input: input.value,
-          host_intent_id,
-          policy_revision: revision,
+        if (this.#owner(value.context_ref) !== owner) refuse("GRANT_GONE");
+        if (
+          publicationExpiresAt === undefined ||
+          this.#now() >= publicationExpiresAt ||
+          this.#timing.monotonic() >= monotonicDeadline
+        )
+          refuse("FEATURE_UNAVAILABLE");
+        return { ...parseDiscoveryOutput(current.state.result) };
+      }
+      if (current.state.state === "error") {
+        const code = current.state.code;
+        refuse(
+          typeof code === "string" && ERROR_CODES.includes(code as ErrorCode)
+            ? (code as ErrorCode)
+            : "FEATURE_UNAVAILABLE",
+        );
+      }
+      await this.#timing.delay(pollIntervalMs);
+    }
+    refuse("USER_CLIENT_OFFLINE");
+  }
+  async #request(raw: unknown): Promise<Reply> {
+    const value = exact(raw, ["operation", "context_ref", "input"]);
+    const owner = this.#owner(value.context_ref);
+    await this.#live();
+    const parsed = validateRequestBitwardenLoginsInput(value.input);
+    if (!parsed.ok) refuse(parsed.code);
+    if (parsed.value.connection_id && parsed.value.connection_id !== this.#options.connection_id)
+      refuse("NOT_CONNECTED");
+    const request_id = createRequestId(this.#now());
+    const grants = [];
+    for (const login of parsed.value.logins) {
+      const normalized = normalizeHttpsOrigin(login.website);
+      if (!normalized.ok) refuse(normalized.code);
+      if (login.keywords || login.repick) {
+        grants.push({
+          entry_id: createGrantId(this.#now()),
+          website: normalized.origin,
+          state: "error",
+          error: { code: "FEATURE_UNAVAILABLE" },
         });
-        if (started.operation_id !== operation_id) refuse("PROTOCOL_ERROR");
-        for (
-          let count = 0;
-          count < maximumPolls &&
-          this.#now() < deadline &&
-          this.#timing.monotonic() < monotonicDeadline;
-          count++
-        ) {
-          const current = await this.#discoveryStep(owner, operation_id);
-          if (
-            current.authorizationExpiresAt !== undefined &&
-            current.operationExpiresAt !== undefined
-          )
-            publicationExpiresAt = Math.min(
-              deadline,
-              current.authorizationExpiresAt,
-              current.operationExpiresAt,
-            );
-          if (current.state.state === "complete") {
-            await this.#live();
-            if (this.#owner(value.context_ref) !== owner) refuse("GRANT_GONE");
-            if (
-              publicationExpiresAt === undefined ||
-              this.#now() >= publicationExpiresAt ||
-              this.#timing.monotonic() >= monotonicDeadline
-            )
-              refuse("FEATURE_UNAVAILABLE");
-            return { ...parseDiscoveryOutput(current.state.result) };
-          }
-          if (current.state.state === "error") {
-            const code = current.state.code;
+        continue;
+      }
+      const pending = [...this.#tracked.values()].find(
+        (item) =>
+          item.contextRef === value.context_ref &&
+          item.origin === normalized.origin &&
+          item.itemRef === login.item_ref &&
+          item.state === "pending",
+      );
+      if (pending) {
+        grants.push({
+          entry_id: pending.entryId,
+          website: normalized.origin,
+          state: "pending",
+        });
+        continue;
+      }
+      const entry_id = createGrantId(this.#now());
+      const host_intent_id = crypto.randomUUID();
+      const protocol_request_id = deriveReceiverRequestId(this.#context(owner), host_intent_id);
+      const reserved = await this.#journal.repository.createGrant(owner, {
+        entryId: entry_id,
+        requestId: request_id,
+        connectionId: this.#options.connection_id,
+        websiteOrigin: normalized.origin,
+        queryKind: login.item_ref ? "item_ref" : "domain",
+        reason: login.reason,
+        protoRequestId: protocol_request_id,
+        now: this.#iso(),
+      });
+      if (!reserved) {
+        grants.push({
+          entry_id,
+          website: normalized.origin,
+          state: "error",
+          error: {
+            code:
+              (await this.#journal.repository.requestAdmission(
+                owner,
+                this.#options.connection_id,
+                normalized.origin,
+                this.#iso(),
+              )) ?? "RATE_LIMITED",
+          },
+        });
+        continue;
+      }
+      const tracked: Tracked = {
+        ...(login.item_ref ? { managed: true, itemRef: login.item_ref } : {}),
+        owner,
+        contextRef: String(value.context_ref),
+        origin: normalized.origin,
+        requestId: request_id,
+        protocolRequestId: protocol_request_id,
+        entryId: entry_id,
+        state: "pending",
+      };
+      this.#tracked.set(entry_id, tracked);
+      try {
+        if (this.#fenced) refuse("NOT_CONNECTED");
+        await this.#call({
+          operation: login.item_ref ? "beginManagedRequest" : "beginRequest",
+          context: this.#context(owner),
+          website: normalized.origin,
+          entry_id,
+          host_intent_id,
+          ...(login.item_ref
+            ? { item_ref: login.item_ref, policy_revision: await this.#discoveryRevision() }
+            : {}),
+        });
+        if (login.item_ref) {
+          const managed = await this.#advanceManaged(owner, protocol_request_id);
+          if (managed.state === "error") {
+            const code = managed.code;
             refuse(
               typeof code === "string" && ERROR_CODES.includes(code as ErrorCode)
                 ? (code as ErrorCode)
                 : "FEATURE_UNAVAILABLE",
             );
           }
-          await this.#timing.delay(pollIntervalMs);
         }
-        refuse("USER_CLIENT_OFFLINE");
+        grants.push({ entry_id, website: normalized.origin, state: "pending" });
+      } catch (error) {
+        const code = error instanceof Refused ? error.code : "FEATURE_UNAVAILABLE";
+        const terminal =
+          login.item_ref && code === "APPROVAL_DENIED"
+            ? "denied"
+            : login.item_ref && code === "APPROVAL_TIMEOUT"
+              ? "timed_out"
+              : login.item_ref && code === "CREDENTIAL_NOT_FOUND"
+                ? "not_found"
+                : "error";
+        await this.#journal.repository.transitionGrant(owner, entry_id, 1, {
+          state: terminal,
+          errorCode: code,
+          now: this.#iso(),
+        });
+        tracked.state = terminal;
+        grants.push({
+          entry_id,
+          website: normalized.origin,
+          state: "error",
+          error: { code: error instanceof Refused ? error.code : "FEATURE_UNAVAILABLE" },
+        });
       }
-      if (operation === "request") {
-        const value = exact(raw, ["operation", "context_ref", "input"]);
-        const owner = this.#owner(value.context_ref);
-        await this.#live();
-        const parsed = validateRequestBitwardenLoginsInput(value.input);
-        if (!parsed.ok) refuse(parsed.code);
-        if (
-          parsed.value.connection_id &&
-          parsed.value.connection_id !== this.#options.connection_id
-        )
-          refuse("NOT_CONNECTED");
-        const request_id = createRequestId(this.#now());
-        const grants = [];
-        for (const login of parsed.value.logins) {
-          const normalized = normalizeHttpsOrigin(login.website);
-          if (!normalized.ok) refuse(normalized.code);
-          if (login.keywords || login.repick) {
-            grants.push({
-              entry_id: createGrantId(this.#now()),
-              website: normalized.origin,
-              state: "error",
-              error: { code: "FEATURE_UNAVAILABLE" },
-            });
-            continue;
-          }
-          const pending = [...this.#tracked.values()].find(
-            (item) =>
-              item.contextRef === value.context_ref &&
-              item.origin === normalized.origin &&
-              item.itemRef === login.item_ref &&
-              item.state === "pending",
-          );
-          if (pending) {
-            grants.push({
-              entry_id: pending.entryId,
-              website: normalized.origin,
-              state: "pending",
-            });
-            continue;
-          }
-          const entry_id = createGrantId(this.#now());
-          const host_intent_id = crypto.randomUUID();
-          const protocol_request_id = deriveReceiverRequestId(this.#context(owner), host_intent_id);
-          const reserved = await this.#journal.repository.createGrant(owner, {
-            entryId: entry_id,
-            requestId: request_id,
-            connectionId: this.#options.connection_id,
-            websiteOrigin: normalized.origin,
-            queryKind: login.item_ref ? "item_ref" : "domain",
-            reason: login.reason,
-            protoRequestId: protocol_request_id,
-            now: this.#iso(),
-          });
-          if (!reserved) {
-            grants.push({
-              entry_id,
-              website: normalized.origin,
-              state: "error",
-              error: {
-                code:
-                  (await this.#journal.repository.requestAdmission(
-                    owner,
-                    this.#options.connection_id,
-                    normalized.origin,
-                    this.#iso(),
-                  )) ?? "RATE_LIMITED",
+    }
+    if (!grants.some((entry) => entry.state === "pending"))
+      return { ok: false, error: grants[0]?.error ?? { code: "INVALID_ARGUMENT" } };
+    return {
+      ok: true,
+      request_id,
+      status: "pending_approval",
+      approval_timeout_s: 180,
+      grants,
+    };
+  }
+  async #status(raw: unknown): Promise<Reply> {
+    const value = exact(raw, ["operation", "context_ref", "entry_id"]);
+    const owner = this.#owner(value.context_ref);
+    if (typeof value.entry_id !== "string" || !isValidPrefixedId("grant", value.entry_id)) refuse();
+    const row = await this.#journal.repository.getGrant(owner, value.entry_id);
+    if (!row) refuse("GRANT_GONE");
+    if (row.errorCode === "SUBMISSION_UNKNOWN")
+      return {
+        ok: true,
+        entry_id: value.entry_id,
+        state: "consumed",
+        error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
+      };
+    const tracked = this.#tracked.get(value.entry_id);
+    if (!tracked || tracked.contextRef !== value.context_ref) {
+      const recovered = await this.#recoverNotification(owner, value.entry_id);
+      if ((recovered?.error as { code?: string } | undefined)?.code === "SUBMISSION_UNKNOWN")
+        return recovered!;
+      refuse("GRANT_GONE");
+    }
+    if (tracked.state === "pending") await this.#poll(tracked);
+    return this.#snapshot(tracked);
+  }
+  async #events(raw: unknown): Promise<Reply> {
+    const value = exact(raw, ["operation", "context_ref"]);
+    const owner = this.#owner(value.context_ref);
+    await this.#pollAll();
+    const pending = await this.#journal.repository.pendingNotifications(owner);
+    const events = [];
+    for (const event of pending) {
+      const tracked = this.#tracked.get(event.entryId);
+      if (tracked && tracked.contextRef !== value.context_ref) continue;
+      try {
+        const snapshot = tracked
+          ? await this.#snapshot(tracked)
+          : await this.#recoverNotification(owner, event.entryId);
+        if (snapshot) events.push({ event_id: event.eventId, ...snapshot });
+      } catch {
+        // Withhold unsafe live state without stranding another terminal receipt; nothing is acknowledged.
+      }
+    }
+    return { ok: true, events };
+  }
+  async #ackEvent(raw: unknown): Promise<Reply> {
+    const value = exact(raw, ["operation", "context_ref", "event_id"]);
+    const owner = this.#owner(value.context_ref);
+    if (typeof value.event_id !== "string" || value.event_id.length > 200) refuse();
+    return {
+      ok: true,
+      acknowledged: await this.#journal.repository.acknowledgeNotification(
+        owner,
+        value.event_id,
+        this.#iso(),
+      ),
+    };
+  }
+  async #cancel(raw: unknown): Promise<Reply> {
+    const value = exact(raw, ["operation", "context_ref"]);
+    const owner = this.#owner(value.context_ref);
+    this.#contexts.delete(String(value.context_ref));
+    let cleanup_pending = false;
+    try {
+      for (const tracked of this.#tracked.values())
+        if (tracked.contextRef === value.context_ref) {
+          tracked.state = "cancelled";
+          const row = await this.#journal.repository.getGrant(owner, tracked.entryId);
+          if (row && ["pending", "granted"].includes(row.state)) {
+            const uncertain =
+              row.submissionIntentAt !== null &&
+              (!row.submissionOutcome || row.submissionOutcome === "pending");
+            const changed = await this.#journal.repository.transitionGrant(
+              owner,
+              tracked.entryId,
+              row.revision,
+              {
+                state: uncertain ? "consumed" : row.state === "pending" ? "cancelled" : "revoked",
+                errorCode: uncertain ? "SUBMISSION_UNKNOWN" : "GRANT_GONE",
+                now: this.#iso(),
               },
-            });
-            continue;
-          }
-          const tracked: Tracked = {
-            ...(login.item_ref ? { managed: true, itemRef: login.item_ref } : {}),
-            owner,
-            contextRef: String(value.context_ref),
-            origin: normalized.origin,
-            requestId: request_id,
-            protocolRequestId: protocol_request_id,
-            entryId: entry_id,
-            state: "pending",
-          };
-          this.#tracked.set(entry_id, tracked);
-          try {
-            if (this.#fenced) refuse("NOT_CONNECTED");
-            await this.#call({
-              operation: login.item_ref ? "beginManagedRequest" : "beginRequest",
-              context: this.#context(owner),
-              website: normalized.origin,
-              entry_id,
-              host_intent_id,
-              ...(login.item_ref
-                ? { item_ref: login.item_ref, policy_revision: await this.#discoveryRevision() }
-                : {}),
-            });
-            if (login.item_ref) {
-              const managed = await this.#advanceManaged(owner, protocol_request_id);
-              if (managed.state === "error") {
-                const code = managed.code;
-                refuse(
-                  typeof code === "string" && ERROR_CODES.includes(code as ErrorCode)
-                    ? (code as ErrorCode)
-                    : "FEATURE_UNAVAILABLE",
-                );
-              }
-            }
-            grants.push({ entry_id, website: normalized.origin, state: "pending" });
-          } catch (error) {
-            const code = error instanceof Refused ? error.code : "FEATURE_UNAVAILABLE";
-            const terminal =
-              login.item_ref && code === "APPROVAL_DENIED"
-                ? "denied"
-                : login.item_ref && code === "APPROVAL_TIMEOUT"
-                  ? "timed_out"
-                  : login.item_ref && code === "CREDENTIAL_NOT_FOUND"
-                    ? "not_found"
-                    : "error";
-            await this.#journal.repository.transitionGrant(owner, entry_id, 1, {
-              state: terminal,
-              errorCode: code,
-              now: this.#iso(),
-            });
-            tracked.state = terminal;
-            grants.push({
-              entry_id,
-              website: normalized.origin,
-              state: "error",
-              error: { code: error instanceof Refused ? error.code : "FEATURE_UNAVAILABLE" },
-            });
-          }
-        }
-        if (!grants.some((entry) => entry.state === "pending"))
-          return { ok: false, error: grants[0]?.error ?? { code: "INVALID_ARGUMENT" } };
-        return {
-          ok: true,
-          request_id,
-          status: "pending_approval",
-          approval_timeout_s: 180,
-          grants,
-        };
-      }
-      if (operation === "status") {
-        const value = exact(raw, ["operation", "context_ref", "entry_id"]);
-        const owner = this.#owner(value.context_ref);
-        if (typeof value.entry_id !== "string" || !isValidPrefixedId("grant", value.entry_id))
-          refuse();
-        const row = await this.#journal.repository.getGrant(owner, value.entry_id);
-        if (!row) refuse("GRANT_GONE");
-        if (row.errorCode === "SUBMISSION_UNKNOWN")
-          return {
-            ok: true,
-            entry_id: value.entry_id,
-            state: "consumed",
-            error: { code: "SUBMISSION_UNKNOWN", next_action: "ask_user" },
-          };
-        const tracked = this.#tracked.get(value.entry_id);
-        if (!tracked || tracked.contextRef !== value.context_ref) {
-          const recovered = await this.#recoverNotification(owner, value.entry_id);
-          if ((recovered?.error as { code?: string } | undefined)?.code === "SUBMISSION_UNKNOWN")
-            return recovered!;
-          refuse("GRANT_GONE");
-        }
-        if (tracked.state === "pending") await this.#poll(tracked);
-        return this.#snapshot(tracked);
-      }
-      if (operation === "events") {
-        const value = exact(raw, ["operation", "context_ref"]);
-        const owner = this.#owner(value.context_ref);
-        await this.#pollAll();
-        const pending = await this.#journal.repository.pendingNotifications(owner);
-        const events = [];
-        for (const event of pending) {
-          const tracked = this.#tracked.get(event.entryId);
-          if (tracked && tracked.contextRef !== value.context_ref) continue;
-          try {
-            const snapshot = tracked
-              ? await this.#snapshot(tracked)
-              : await this.#recoverNotification(owner, event.entryId);
-            if (snapshot) events.push({ event_id: event.eventId, ...snapshot });
-          } catch {
-            // Withhold unsafe live state without stranding another terminal receipt; nothing is acknowledged.
-          }
-        }
-        return { ok: true, events };
-      }
-      if (operation === "ackEvent") {
-        const value = exact(raw, ["operation", "context_ref", "event_id"]);
-        const owner = this.#owner(value.context_ref);
-        if (typeof value.event_id !== "string" || value.event_id.length > 200) refuse();
-        return {
-          ok: true,
-          acknowledged: await this.#journal.repository.acknowledgeNotification(
-            owner,
-            value.event_id,
-            this.#iso(),
-          ),
-        };
-      }
-      if (operation === "cancel") {
-        const value = exact(raw, ["operation", "context_ref"]);
-        const owner = this.#owner(value.context_ref);
-        this.#contexts.delete(String(value.context_ref));
-        let cleanup_pending = false;
-        try {
-          for (const tracked of this.#tracked.values())
-            if (tracked.contextRef === value.context_ref) {
-              tracked.state = "cancelled";
-              const row = await this.#journal.repository.getGrant(owner, tracked.entryId);
-              if (row && ["pending", "granted"].includes(row.state)) {
-                const uncertain =
-                  row.submissionIntentAt !== null &&
-                  (!row.submissionOutcome || row.submissionOutcome === "pending");
-                const changed = await this.#journal.repository.transitionGrant(
-                  owner,
-                  tracked.entryId,
-                  row.revision,
-                  {
-                    state: uncertain
-                      ? "consumed"
-                      : row.state === "pending"
-                        ? "cancelled"
-                        : "revoked",
-                    errorCode: uncertain ? "SUBMISSION_UNKNOWN" : "GRANT_GONE",
-                    now: this.#iso(),
-                  },
-                );
-                if (!changed) refuse("GRANT_GONE");
-              }
-            }
-          await this.#call({ operation: "cancelSubcontext", context: this.#context(owner) });
-        } catch {
-          cleanup_pending = true;
-          this.#fenced = true;
-          this.#cancelRenewal?.();
-          void this.#revokeReceiver();
-        }
-        return { ok: true, cancelled: true, cleanup_pending };
-      }
-
-      if (operation === "disconnect") {
-        exact(raw, ["operation"]);
-        this.#fenced = true;
-        const row = await this.#journal.repository.getConnection(
-          this.#options.user_id,
-          this.#options.connection_id,
-        );
-        if (row)
-          await this.#journal.repository.revokeConnection(
-            this.#options.user_id,
-            this.#options.connection_id,
-            row.stateVersion,
-            "user_disconnect",
-            this.#iso(),
-          );
-        // Metadata revocation commits first; unavailable remote work cannot roll it back.
-        await this.#revokeReceiver();
-        let cleanup_pending = true;
-        if (this.#capsule) {
-          try {
-            const result = await this.#options.authority.revoke(
-              this.#options.enrollment_ref,
-              this.#capsule.generation,
             );
-            cleanup_pending = result.cleanup_pending;
-          } catch {
-            /* Independent lease expiry still fences the receiver; cleanup remains pending. */
+            if (!changed) refuse("GRANT_GONE");
           }
         }
-        return { ok: true, revoked: true, cleanup_pending };
+      await this.#call({ operation: "cancelSubcontext", context: this.#context(owner) });
+    } catch {
+      cleanup_pending = true;
+      this.#fenced = true;
+      this.#cancelRenewal?.();
+      void this.#revokeReceiver();
+    }
+    return { ok: true, cancelled: true, cleanup_pending };
+  }
+  async #disconnect(raw: unknown): Promise<Reply> {
+    exact(raw, ["operation"]);
+    this.#fenced = true;
+    const row = await this.#journal.repository.getConnection(
+      this.#options.user_id,
+      this.#options.connection_id,
+    );
+    if (row)
+      await this.#journal.repository.revokeConnection(
+        this.#options.user_id,
+        this.#options.connection_id,
+        row.stateVersion,
+        "user_disconnect",
+        this.#iso(),
+      );
+    // Metadata revocation commits first; unavailable remote work cannot roll it back.
+    await this.#revokeReceiver();
+    let cleanup_pending = true;
+    if (this.#capsule) {
+      try {
+        const result = await this.#options.authority.revoke(
+          this.#options.enrollment_ref,
+          this.#capsule.generation,
+        );
+        cleanup_pending = result.cleanup_pending;
+      } catch {
+        /* Independent lease expiry still fences the receiver; cleanup remains pending. */
       }
-      refuse();
-    });
+    }
+    return { ok: true, revoked: true, cleanup_pending };
   }
   async #fill(raw: unknown): Promise<Reply> {
     const encoded = JSON.stringify(raw);

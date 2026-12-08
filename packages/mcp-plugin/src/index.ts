@@ -1,4 +1,4 @@
-import type { HostedDeliveryPort } from "@salir/gbb-common/browser";
+import type { HostedDeliveryPort } from "@salir/gbb-common";
 
 import { fetchAdmin } from "./admin.ts";
 /**
@@ -29,6 +29,7 @@ import {
   JSON_RPC_INTERNAL_ERROR,
   SECURITY_RESPONSE_HEADERS,
 } from "./protocol.ts";
+import { resolvePublicOrigin } from "./public-origin.ts";
 import { MCP_PLUGIN_TRACK } from "./tools.ts";
 import { createVaultRelay, VAULT_RELAY_CLIENT_HEADER } from "./vault-relay.ts";
 
@@ -169,10 +170,15 @@ async function fetchVaultRelay(request: Request): Promise<Response> {
   return await vaultRelay.handle(new Request(request, { headers }));
 }
 
-/** Serves the access pages, or refuses when the deployment has no pairing binding. */
+/**
+ * Serves the access pages, or refuses when the deployment has no pairing binding or its
+ * configured public origin is invalid. The room builds links and checks origins from the URL
+ * it receives, so the request reaches it on this deployment's public origin.
+ */
 export function fetchPairing(request: Request, env?: McpPluginEnv): Promise<Response> {
   const sessions = env?.PAIRING_SESSIONS;
-  if (!sessions) {
+  const origin = resolvePublicOrigin(env, request.url);
+  if (!sessions || origin === null) {
     return Promise.resolve(
       jsonWithSecurityHeaders(
         {
@@ -193,7 +199,11 @@ export function fetchPairing(request: Request, env?: McpPluginEnv): Promise<Resp
   const headers = new Headers(request.headers);
   headers.set(PAIRING_CLIENT_HEADER, request.headers.get("cf-connecting-ip")?.trim() ?? "");
   headers.delete(PAIRING_INTERNAL_HEADER);
-  const forwarded = new Request(request, { headers });
+  const url = new URL(request.url);
+  const forwarded = new Request(
+    origin === url.origin ? request : new Request(`${origin}${url.pathname}${url.search}`, request),
+    { headers },
+  );
   return sessions.get(sessions.idFromName(PAIRING_NAMESPACE_NAME) as never).fetch(forwarded);
 }
 
@@ -253,6 +263,8 @@ function pairingSessionPort(env?: McpPluginEnv): PairingSessionPort | null {
   if (!sessions) return null;
   const room = () => sessions.get(sessions.idFromName(PAIRING_NAMESPACE_NAME) as never);
   const command = async (path: string, body: unknown): Promise<Record<string, unknown> | null> => {
+    // Internal commands never leave the Worker and name no public address, so they use the
+    // fixed base; only the bootstrap below carries the deployment's public origin.
     const response = await room().fetch(
       new Request(`${PAIRING_ORIGIN}${path}`, {
         method: "POST",
@@ -334,8 +346,11 @@ async function createPairingAttempt(
   env?: McpPluginEnv,
 ): Promise<PairingAttemptView | null> {
   const address = request.headers.get("cf-connecting-ip")?.trim() ?? "";
+  // The link is issued on the origin of the /mcp request itself, or the configured one.
+  const origin = resolvePublicOrigin(env, request.url);
+  if (origin === null) return null;
   const response = await fetchPairing(
-    new Request(`${PAIRING_ORIGIN}/pair/bootstrap`, {
+    new Request(`${origin}/pair/bootstrap`, {
       method: "POST",
       headers: { [PAIRING_CLIENT_HEADER]: address },
     }),

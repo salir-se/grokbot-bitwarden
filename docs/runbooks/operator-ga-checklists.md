@@ -40,9 +40,10 @@ Verify these controls using GitHub Settings or `gh api` before promoting or tagg
 - [ ] **Verify `can_approve_pull_request_reviews` & self-review prevention:**
   - Confirm GitHub Actions cannot approve pull requests (`default_workflow_permissions: read`, `can_approve_pull_request_reviews: false` at repo/org settings).
   - Verify both `staging` and `production` GitHub Environments have **Required reviewers** enabled and **`prevent_self_review: true`** (`deploy.yml` queries the GitHub Environments API and aborts promotion if `prevent_self_review !== true`).
-- [ ] **Register `credential_provider_bitwarden` feature-flag tracking issue:**
-  - Run the `gh issue create` command documented in [`docs/plan/feature-flag-credential-provider-bitwarden.md`](../plan/feature-flag-credential-provider-bitwarden.md#3-operator-registration-command-gh-issue-create).
-  - Replace the `TODO(#<issue-number>)` placeholder in `docs/plan/feature-flag-credential-provider-bitwarden.md` with the live issue reference.
+- [x] **Register feature-flag tracking issues:**
+  - `credential_provider_bitwarden`: [#24](https://github.com/salir-se/grokbot-bitwarden/issues/24), with the [registration and graduation checklist](../reference/feature-flags/credential-provider-bitwarden.md).
+  - `allow_item_name_discovery`: [#26](https://github.com/salir-se/grokbot-bitwarden/issues/26), with the [registration and graduation checklist](../reference/feature-flags/allow-item-name-discovery.md).
+- [ ] **Open the `local_cli_source` tracking issue** before any code reads the flag, then link it from its [registration and graduation checklist](../reference/feature-flags/local-cli-source.md).
 
 ---
 
@@ -74,7 +75,7 @@ Execute only after all repo-local gates and `PR-11`/`PR-12`/`PR-13`/`PR-14` arti
   actionlint
   ```
 - [ ] **Verify release assembly & ADR-0022 qualification artifacts:**
-  - Confirm multi-arch target inventories (`linux-x64`, `linux-arm64`), `gbb-browser-receiver-mv3.zip`, `grok-bitwarden-plugin.zip`, SPDX/CycloneDX SBOMs, `THIRD_PARTY_NOTICES.txt`, official ICU 78.3 correspondence, relink retention bundle, `CHECKSUMS.sha256`, and `provenance.intoto.jsonl` are generated and verified.
+  - Confirm multi-arch target inventories (`linux-x64`, `linux-arm64`), `gbb-browser-receiver-mv3.zip`, `grok-bitwarden-plugin.zip`, SPDX/CycloneDX SBOMs, `THIRD_PARTY_NOTICES.txt`, official ICU 78.3 correspondence, relink retention bundle, `CHECKSUMS.sha256`, and `provenance.intoto.jsonl` are generated and verified, and that the release page publishes them packaged as described in [release asset names](../architecture/release-candidates.md#release-asset-names).
   - Confirm `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED` remains `"false"` by default in released artifacts unless Gates A–C are explicitly closed.
 - [ ] **Verify Cloudflare Workers promotion (`deploy.yml`):**
   - Dispatch `dry_run=true` on exact `main` SHA, verify `manifest_sha256`, then dispatch `dry_run=false` for `staging` and `production` after required reviewer approval.

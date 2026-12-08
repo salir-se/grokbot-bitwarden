@@ -7,7 +7,7 @@
 #   the synthetic IDs from protected GitHub Environment variables (`CLOUDFLARE_ACCOUNT_ID`,
 #   `CLOUDFLARE_D1_DATABASE_ID`, `CLOUDFLARE_STATUS_KV_ID`) and preserves all 3 DO bindings/migrations.
 # - The standalone SEC-1 Tail Worker (`src/tail-worker.ts`) is deployed and attached separately as a
-#   Tail Consumer (see docs/runbooks/RB-RELAY-01.md) so the 2-bundle promotion manifest stays fixed.
+#   Tail Consumer (see docs/runbooks/RB-RELAY-01.md) so the fixed promotion manifest stays unchanged.
 
 name = "grokbot-bitwarden-ap-relay"
 main = "src/worker.ts"

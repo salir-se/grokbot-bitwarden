@@ -450,3 +450,23 @@ test("informational automatic-request push encrypts only its factual metadata fl
     informational: true,
   });
 });
+
+test("an unset VAPID subject names the deployment's own public origin when it is a public host", async () => {
+  // Given: self-hosted push settings without a contact subject, on a public and a loopback origin
+  const { WEB_PUSH_SUBJECT: _unset, ...withoutSubject } = env;
+  const subjects: string[] = [];
+  const capture = (publicOrigin: string) =>
+    createPushPort({ ...withoutSubject, PUBLIC_ORIGIN: publicOrigin }, async (_endpoint, init) => {
+      const authorization = new Headers(init.headers).get("authorization")!;
+      const claims = /^vapid t=[^.]+\.([^.]+)\./.exec(authorization)![1]!;
+      subjects.push(JSON.parse(new TextDecoder().decode(decode(claims))).sub);
+      return new Response(null, { status: 201 });
+    })!;
+
+  // When: each deployment sends one wake-up intent
+  await capture("https://vault.example.com").send(subscription(), INTENT, 60);
+  await capture("http://127.0.0.1:8787").send(subscription(), INTENT, 60);
+
+  // Then: the public deployment names itself, and loopback development keeps the project contact
+  expect(subjects).toEqual(["https://vault.example.com/", "https://gbb.salir.one/"]);
+});

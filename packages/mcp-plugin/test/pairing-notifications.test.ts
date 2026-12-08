@@ -288,7 +288,8 @@ test("the admin CLI accepts a private page on stdin and reaches the real room ov
       ],
       {
         env: { MCP_ADMIN_TOKEN: token },
-        stdin: new Blob([PAIRING_ORIGIN + f.page.path + "\n"]),
+        // The page lives on the origin this local deployment serves, as on any self-hosted one.
+        stdin: new Blob([server.url.origin + f.page.path + "\n"]),
         stdout: "pipe",
         stderr: "pipe",
       },

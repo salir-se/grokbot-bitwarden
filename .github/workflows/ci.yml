@@ -1,4 +1,5 @@
-# CI · Checks — runs on every pull request to main or to a stacked `train/*` branch, and on every push to main.
+# CI · Checks — runs on every pull request to main, a stacked `train/*` or a `hotfix/*` branch, and on
+# every push to main or a `hotfix/*` branch (Release · 0 Create tag requires its result).
 #
 #   changes ──┬─> docs ───────────────────────────┐
 #             ├─> static (format, types, audits…) ─┼─> result (static + tests green,
@@ -11,9 +12,9 @@ name: CI · Checks
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main, "train/*"]
+    branches: [main, "train/*", "hotfix/*"]
   push:
-    branches: [main]
+    branches: [main, "hotfix/*"]
 
 permissions:
   contents: read
@@ -39,11 +40,27 @@ jobs:
         with:
           filters: |
             docs:
+              - "*.md"
               - "docs/**"
-              - "packages/**/README.md"
+              - "packages/**/*.md"
+              - "plugins/**/*.md"
+              - "schemas/**/*.md"
+              - "sites/**/*.md"
+              - "tools/**/*.md"
+              - ".github/**/*.md"
               - "scripts/check-docs-links.ts"
+              - "scripts/generate-spec.ts"
             code:
               - "packages/**"
+              - "sites/**"
+              - "drizzle.config.ts"
+              - ".env.example"
+              - ".env.*.enc.json"
+              - ".sops.yaml"
+              - ".lefthook.yml"
+              - ".gitignore"
+              - ".mise.*.toml"
+              - ".miserc.toml"
               - "plugins/**"
               - "packaging/**"
               - "infra/**"
@@ -61,6 +78,8 @@ jobs:
               - ".mise.toml"
               - ".release-please-*.json"
               - "tools/release-please/**"
+              - "tools/tutorials/**"
+              - "docs/tutorials/assets/**"
 
   docs-check:
     name: Docs · links, Mermaid & package READMEs
@@ -155,6 +174,17 @@ jobs:
       - name: Diagnose the isolated public install-page fixture after browser failure
         if: failure() && matrix.layer == 'browser'
         run: bun test packages/e2e-tests/test/install-layout.browser.test.ts
+      # The pinned-Chrome renders of the public pages (no account or vault data). A person
+      # inspects them before committing any as new baselines; CI never updates baselines.
+      - name: Retain the install-page renders after a browser failure for baseline review
+        if: failure() && matrix.layer == 'browser'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: install-layout-renders
+          overwrite: true
+          path: .output/ui-review/install-layout/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Retain every test above 100ms and partial coverage even on failure
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

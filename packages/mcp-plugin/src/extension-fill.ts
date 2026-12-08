@@ -1,4 +1,9 @@
-import { isCanonicalUuid, normalizeHttpsOrigin } from "@salir/gbb-common/browser";
+import {
+  isCanonicalUuid,
+  isConnectionHandle,
+  isRequestHandle,
+  normalizeHttpsOrigin,
+} from "@salir/gbb-common";
 
 import { type AuthContext, isValidTrustedNativeContext, recheckAuthContext } from "./auth.ts";
 import type { McpPluginEnv, TrustedNativeContext } from "./metadata-port.ts";
@@ -118,10 +123,8 @@ export async function executeExtensionFill(
   if (
     Object.keys(args).length !== keys.length ||
     keys.some((key) => !Object.hasOwn(args, key)) ||
-    typeof args.connection !== "string" ||
-    !/^c\.[0-9a-z]{22}$/.test(args.connection) ||
-    typeof args.request !== "string" ||
-    !/^r\.[A-Za-z0-9_-]{22}$/.test(args.request) ||
+    !isConnectionHandle(args.connection) ||
+    !isRequestHandle(args.request) ||
     typeof args.website !== "string" ||
     args.website.length > 2048 ||
     !origin?.ok ||

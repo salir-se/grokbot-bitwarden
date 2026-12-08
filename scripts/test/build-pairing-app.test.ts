@@ -2,9 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 
 import {
+  buildHeartbeatWorkerScript,
   buildKdfWorkerScript,
   buildPairingAppScript,
+  HEARTBEAT_OUTPUT,
   renderBundleModule,
+  renderHeartbeatBundleModule,
   renderWorkerBundleModule,
 } from "../build-pairing-app.ts";
 
@@ -42,6 +45,7 @@ describe("the generated access page bundle", () => {
     expect(script).toContain("notifyBitwardenUnlocked");
     expect(script).toContain("notifyBitwardenLocked");
     expect(script).toContain("/pair/kdf-worker.js");
+    expect(script).toContain("/pair/heartbeat-worker.js");
     expect(script).not.toContain("Approve Grok Bot");
     expect(() => new Function(script)).not.toThrow();
   });
@@ -69,5 +73,37 @@ describe("the generated access page bundle", () => {
     expect(script).not.toContain("indexedDB");
     expect(script).not.toContain("WebSocket");
     expect(script).not.toContain("localStorage");
+  });
+
+  test("the committed heartbeat worker bundle is exactly a fresh build", async () => {
+    // Given: the heartbeat worker source and the bundle the page actually serves
+    const committed = await Bun.file(HEARTBEAT_OUTPUT).text();
+
+    // When: the source is built and wrapped again
+    const fresh = renderHeartbeatBundleModule(await buildHeartbeatWorkerScript());
+
+    // Then: they are byte for byte the same
+    expect(committed).toBe(fresh);
+  });
+
+  test("the heartbeat worker bundle only ticks and reaches nothing of the page", async () => {
+    // Given: the committed heartbeat worker script text
+    const { HEARTBEAT_WORKER_SCRIPT } = await import(HEARTBEAT_OUTPUT);
+    const script = HEARTBEAT_WORKER_SCRIPT as string;
+
+    // Then: it parses as one program, ticks, and has no socket, storage, network or key code
+    expect(() => new Function(script)).not.toThrow();
+    expect(script).toContain('type: "tick"');
+    for (const forbidden of [
+      "WebSocket",
+      "indexedDB",
+      "localStorage",
+      "sessionStorage",
+      "fetch(",
+      "crypto",
+      "argon2",
+      "poll",
+    ])
+      expect(script).not.toContain(forbidden);
   });
 });

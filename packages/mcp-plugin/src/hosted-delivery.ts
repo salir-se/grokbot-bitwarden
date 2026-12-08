@@ -3,13 +3,15 @@ import {
   extensionReceiverFingerprint,
   hashBytes,
   isCanonicalUuid,
+  isConnectionHandle,
+  isRequestHandle,
   metadataBytes,
   normalizeHttpsOrigin,
   parseExtensionFillBinding,
   parseExtensionReceiverOffer,
   parseSignedExtensionDelivery,
   verifyMetadata,
-} from "@salir/gbb-common/browser";
+} from "@salir/gbb-common";
 
 import {
   type FieldRole,
@@ -49,9 +51,14 @@ import {
 import type { PairingRuntime, PairingSocket } from "./pairing-room.ts";
 
 export interface HostedDeliveryHooks {
-  owner(
-    socket: PairingSocket,
-  ): { connection: string; accountRevision: number; bound: boolean; unlocked: boolean } | null;
+  owner(socket: PairingSocket): {
+    connection: string;
+    accountRevision: number;
+    bound: boolean;
+    unlocked: boolean;
+    /** The source lease is live: a proof from this source at most five seconds old (UL-03). */
+    sourceLive: boolean;
+  } | null;
   allowance?(connection: string): HostedFillAllowance | null;
   enrollment?(connection: string): HostedEnrollmentGrant | null;
   connection(connection: string): { accountRevision: number; bound: boolean } | null;
@@ -63,7 +70,12 @@ export interface HostedDeliveryHooks {
     allowanceRevision?: number,
   ): Promise<{ id: string; expires_at_ms: number } | null>;
   automateRequest?(connection: string, id: string, allowanceRevision: number): Promise<void>;
-  decideRequest(connection: string, id: string, decision: "approve" | "denied"): Promise<void>;
+  /** "expired" withdraws an undecided owner request whose hosted operation already ended. */
+  decideRequest(
+    connection: string,
+    id: string,
+    decision: "approve" | "denied" | "expired",
+  ): Promise<void>;
 }
 interface Receiver extends HostedReceiverInfo {
   socketId: string;
@@ -118,15 +130,22 @@ interface PendingDiscovery {
 }
 const INDEX = "hosted-delivery:index";
 const key = (connection: string) => `hosted-delivery:${connection}`;
-const connectionId = (value: unknown): value is string =>
-  typeof value === "string" && /^c\.[0-9a-z]{22}$/.test(value);
-const requestId = (value: unknown): value is string =>
-  typeof value === "string" && /^r\.[A-Za-z0-9_-]{22}$/.test(value);
+const connectionId = isConnectionHandle;
+const requestId = isRequestHandle;
 const integer = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;
 const roles = ["username", "password", "totp"] as const;
 const terminal = (state: HostedFillState) =>
   !["pending", "ready", "preparing", "releasing", "delivering"].includes(state);
+/** Per-connection history caps; both must match the stored-record validator below. */
+const MAX_OPERATIONS = 128;
+const MAX_RETIRED_SOURCES = 128;
+/**
+ * A finished operation stays answerable to same-key polls for this long after its intent
+ * expired. Afterwards it is dropped so a long session never fills its history: a reused key
+ * then starts a new intent, which needs fresh owner consent like any other.
+ */
+const FINISHED_OPERATION_RETENTION_MS = 10 * 60_000;
 const comparable = (value: unknown): string => {
   if (Array.isArray(value)) return "[" + value.map(comparable).join(",") + "]";
   if (value && typeof value === "object")
@@ -219,6 +238,28 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       this.#contexts(record);
     }
   }
+  #awaitQuery<TEntry extends { finish(result: TResult): void }, TResult>(
+    map: Map<string, TEntry>,
+    id: string,
+    socket: PairingSocket,
+    frame: unknown,
+    timeoutMs: number,
+    fallback: TResult,
+    createEntry: (finish: (result: TResult) => void) => TEntry,
+  ): Promise<TResult> {
+    return new Promise<TResult>((resolve) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const finish = (result: TResult) => {
+        if (map.get(id)?.finish !== finish) return;
+        map.delete(id);
+        clearTimeout(timer);
+        resolve(result);
+      };
+      timer = setTimeout(() => finish(fallback), timeoutMs);
+      map.set(id, createEntry(finish));
+      this.#send(socket, frame);
+    });
+  }
   async accounts(connection: string, website: string): Promise<HostedAccountsResult> {
     try {
       if (!validOrigin(website) || this.#accounts.size >= 32) return { state: "unavailable" };
@@ -230,15 +271,11 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       const id = crypto.randomUUID(),
         revision = record.revision,
         deadline = this.now() + 5000;
-      const result = await new Promise<HostedAccountsResult>((resolve) => {
-        const timer = setTimeout(() => finish({ state: "unavailable" }), 5000);
-        const finish = (result: HostedAccountsResult) => {
-          clearTimeout(timer);
-          this.#accounts.delete(id);
-          resolve(result);
-        };
-        this.#accounts.set(id, { connection, revision, source, socket, deadline, finish });
-        this.#send(socket, {
+      const result = await this.#awaitQuery(
+        this.#accounts,
+        id,
+        socket,
+        {
           channel: HOSTED_CHANNEL,
           kind: "accounts.query",
           accountRevision: revision,
@@ -246,8 +283,11 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           website,
           source_generation: source.value.generation,
           expires_at_ms: deadline,
-        });
-      });
+        },
+        5000,
+        { state: "unavailable" } as HostedAccountsResult,
+        (finish) => ({ connection, revision, source, socket, deadline, finish }),
+      );
       if (
         !this.#valid(record) ||
         record.revision !== revision ||
@@ -267,6 +307,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     }
   }
   readonly #retiredRecords = new WeakSet<RecordState>();
+  readonly #withdrawn = new WeakSet<Operation>();
   readonly #retiring = new Set<string>();
   readonly #enrollmentQueue = new Map<string, Promise<unknown>>();
 
@@ -503,10 +544,10 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       raw.connection !== connection ||
       !integer(raw.revision) ||
       !Array.isArray(raw.operations) ||
-      raw.operations.length > 128 ||
+      raw.operations.length > MAX_OPERATIONS ||
       !Array.isArray(raw.discoveries) ||
       !Array.isArray(raw.retiredSources) ||
-      raw.retiredSources.length > 128 ||
+      raw.retiredSources.length > MAX_RETIRED_SOURCES ||
       !raw.retiredSources.every(isCanonicalUuid) ||
       (raw.spentEnrollmentId !== undefined &&
         raw.spentEnrollmentId !== null &&
@@ -675,6 +716,22 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         }
       : null;
     const source = this.#sourceSocket(record) ? record.source!.value : null;
+    // An operation that ended without an owner decision (expired, refused, needs_account,
+    // source or receiver loss) must not keep its owner request pending: it would still count
+    // against the room's pending and hourly request limits. The room ignores requests that are
+    // no longer pending, so repeating this after hibernation changes nothing.
+    for (const operation of record.operations)
+      if (
+        terminal(operation.state) &&
+        operation.state !== "denied" &&
+        operation.requestId &&
+        !this.#withdrawn.has(operation)
+      ) {
+        this.#withdrawn.add(operation);
+        void this.hooks
+          .decideRequest(record.connection, operation.requestId, "expired")
+          .catch(() => {});
+      }
     const requests: HostedFillIntent[] = record.operations
       .filter((operation) => !terminal(operation.state) && !operation.creating)
       .map((operation) => ({
@@ -717,8 +774,12 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       });
   }
   #retireSource(record: RecordState): void {
-    if (record.source && !record.retiredSources.includes(record.source.value.generation))
+    if (record.source && !record.retiredSources.includes(record.source.value.generation)) {
       record.retiredSources.push(record.source.value.generation);
+      // Keep the newest generations only: a page always opens a fresh random generation, so
+      // the window fences replays of recent sources without ending the session at a cap.
+      record.retiredSources.splice(0, record.retiredSources.length - MAX_RETIRED_SOURCES);
+    }
     record.source = null;
   }
   async #sync(record: RecordState): Promise<void> {
@@ -784,6 +845,28 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       record.invitation = null;
       changed = true;
     }
+    // The receiver acknowledges its own key automatically once the code is accepted. One that
+    // has not done so when the code's enrollment window closes never will: release it so the
+    // agent sees confirmation_required (a fresh code) instead of waiting_confirmation forever.
+    const enrollment = record.receiver?.enrollment;
+    if (
+      record.receiver &&
+      !record.receiver.receiver_confirmed &&
+      enrollment &&
+      now >= enrollment.expires_at_ms
+    ) {
+      const socket = this.#receiver(record);
+      this.#send(socket, {
+        channel: HOSTED_CHANNEL,
+        kind: "revoke",
+        accountRevision: record.revision,
+      });
+      socket?.close(1000, "Enrollment expired");
+      record.receiver = null;
+      this.#retireSource(record);
+      record.discoveries = [];
+      changed = true;
+    }
     const discoveries = record.discoveries.filter(
       (candidate) => now < candidate.discovery.expires_at_ms,
     );
@@ -818,6 +901,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       return await this.#serializeEnrollment(connection, async (): Promise<HostedPairResult> => {
         const record = await this.#record(connection);
         if (!record || !this.#valid(record)) return { state: "unavailable" };
+        await this.#sync(record);
         if (record.receiver)
           return {
             state: this.#paired(record) ? "paired" : "waiting_confirmation",
@@ -982,7 +1066,12 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         return;
       }
       if (command.kind === "receiver.confirm") {
-        if (command.fingerprint !== record.receiver!.fingerprint) return;
+        const enrollment = record.receiver!.enrollment;
+        if (
+          command.fingerprint !== record.receiver!.fingerprint ||
+          (enrollment && this.now() >= enrollment.expires_at_ms)
+        )
+          return;
         record.receiver = { ...record.receiver!, receiver_confirmed: true };
         await this.#save(record);
         if (this.#valid(record) && this.#receiver(record) === socket) this.#contexts(record);
@@ -1056,25 +1145,22 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       const revision = record.revision,
         socketId = record.receiver!.socketId,
         deadline = this.now() + 5_000;
-      const result = await new Promise<HostedReceiverResult | null>((resolve) => {
-        let timer: ReturnType<typeof setTimeout>;
-        const finish = (result: HostedReceiverResult | null) => {
-          if (this.#discovery.get(id)?.finish !== finish) return;
-          this.#discovery.delete(id);
-          clearTimeout(timer);
-          resolve(result);
-        };
-        timer = setTimeout(() => finish(null), 5_000);
-        this.#discovery.set(id, { connection, revision, socketId, deadline, finish });
-        this.#send(socket, {
+      const result = await this.#awaitQuery<PendingDiscovery, HostedReceiverResult | null>(
+        this.#discovery,
+        id,
+        socket,
+        {
           channel: HOSTED_CHANNEL,
           kind: "discover",
           accountRevision: revision,
           id,
           website,
           expires_at_ms: deadline,
-        });
-      });
+        },
+        5_000,
+        null,
+        (finish) => ({ connection, revision, socketId, deadline, finish }),
+      );
       await this.#sync(record);
       if (
         !result ||
@@ -1253,8 +1339,13 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         )
       )
         return this.#failure(id, "needs_fields");
+      const now = this.now();
+      record.operations = record.operations.filter(
+        (value) =>
+          !terminal(value.state) || value.expiresAt + FINISHED_OPERATION_RETENTION_MS > now,
+      );
       if (
-        record.operations.length >= 128 ||
+        record.operations.length >= MAX_OPERATIONS ||
         record.operations.filter((value) => !terminal(value.state)).length >= 3
       )
         return this.#failure(id, "refused");
@@ -1383,11 +1474,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           (record.source.socketId !== socketId || !identical(record.source.value, source))
         )
           return;
-        if (
-          !record.source &&
-          (record.retiredSources.includes(source.generation) || record.retiredSources.length >= 128)
-        )
-          return;
+        if (!record.source && record.retiredSources.includes(source.generation)) return;
         record.source = { value: source, socketId };
         await this.#save(record);
         if (this.#valid(record) && this.#sourceSocket(record) === socket)
@@ -1433,6 +1520,12 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         return;
       }
       if (this.#sourceSocket(record) !== socket || !current.unlocked) return;
+      // Approval and signed release need a live source lease, checked now, not by an alarm.
+      if (
+        (command.kind === "fill.ready" || command.kind === "source.delivery") &&
+        !current.sourceLive
+      )
+        return;
       if (command.kind === "fill.ready") {
         if (
           operation.state !== "pending" ||
@@ -1447,6 +1540,14 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         operation.sourceGeneration = record.source!.value.generation;
         operation.receiverEpoch = record.receiver!.offer.receiver_epoch;
         await this.#save(record);
+        // Recheck the lease after the awaited save: nothing is approved yet, so a lapse refuses
+        // and the saved readiness is replaced by the terminal refusal.
+        if (this.#current(record, operation, "ready") && !this.hooks.owner(socket)?.sourceLive) {
+          this.#finish(operation, "refused");
+          await this.#save(record);
+          this.#contexts(record);
+          return;
+        }
         if (!this.#current(record, operation, "ready")) {
           await this.#sync(record);
           return;
@@ -1472,6 +1573,16 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         operation.state = "delivering";
         operation.rpcId = crypto.randomUUID();
         await this.#save(record);
+        // Recheck the lease after the awaited save: nothing has been sent yet, so a lapse refuses.
+        if (
+          this.#current(record, operation, "delivering") &&
+          !this.hooks.owner(socket)?.sourceLive
+        ) {
+          this.#finish(operation, "refused");
+          await this.#save(record);
+          this.#contexts(record);
+          return;
+        }
         if (!this.#current(record, operation, "delivering")) {
           await this.#sync(record);
           return;
@@ -1494,12 +1605,20 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     const attachment = this.#attachment(socket);
     for (const pending of [...this.#accounts.values()])
       if (pending.socket === socket) pending.finish({ state: "unavailable" });
+    // Owner-page and unpaired sockets carry no receiver id, and receiver sockets carry no
+    // source id. Compare only ids the closing socket actually holds: an absent id must never
+    // match a connection that simply has no receiver or source yet.
+    const receiverSocket = isCanonicalUuid(attachment?.socketId) ? attachment.socketId : null;
+    const sourceSocket = isCanonicalUuid(attachment?.hostedSourceSocketId)
+      ? attachment.hostedSourceSocketId
+      : null;
+    if (!receiverSocket && !sourceSocket) return;
     const index = await this.#indexValues();
     if (!index) return;
     for (const connection of index) {
       const record = await this.#record(connection, false);
       if (!record) continue;
-      if (record.receiver?.socketId === attachment?.socketId) {
+      if (receiverSocket && record.receiver?.socketId === receiverSocket) {
         record.receiver = null;
         this.#retireSource(record);
         record.invitation = null;
@@ -1509,7 +1628,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
             this.#finish(op, op.state === "delivering" ? "input_unknown" : "refused");
         await this.#save(record);
         this.#contexts(record);
-      } else if (record.source?.socketId === attachment?.hostedSourceSocketId) {
+      } else if (sourceSocket && record.source?.socketId === sourceSocket) {
         this.#retireSource(record);
         for (const op of record.operations)
           if (!terminal(op.state) && (op.state !== "pending" || op.allowanceRevision !== null))
@@ -1519,7 +1638,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       }
     }
     for (const pending of [...this.#discovery.values()])
-      if (pending.socketId === attachment?.socketId) pending.finish(null);
+      if (receiverSocket && pending.socketId === receiverSocket) pending.finish(null);
   }
   async invalidate(connection: string): Promise<void> {
     for (const pending of [...this.#accounts.values()])

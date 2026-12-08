@@ -4,17 +4,7 @@ Decision status: **DRAFT v4 — verification specification.** The repository con
 
 ## 9.1 Test layers
 
-| Layer | Tooling | Scope |
-|-------|---------|-------|
-| Unit | Bun for shared/host code; Chromium-native runtime proof for receiver | schema validation (all 6.x schemas), routing algorithm, state machines (exhaustive transition tables), host-binding/eTLD+1 logic, error mapping, TTL/zeroize |
-| Contract | JSON Schema + golden files | every tool input/output/error against `06-tool-contracts.md`; approval-note schema; additive-only change check on `FillCredential` |
-| Protocol | Fake UserClient + Agent Access SDK | handshake (PSK), request/response, replay, rekey, clock skew, malformed frames, unknown types |
-| Integration | Managed project receiver + pinned shared codec + local Wrangler/workerd relay + synthetic/example UserClient | Real relay/browser transport, authenticated private controller channel, capability readiness and request/status/opaque grant flow; no real vault |
-| Browser E2E | Restricted managed receiver + local "login-lab" (9.2) in the box browser | Extension fill/cleanup receipts, two-step original TTL, SPA, iframe, redirect, captcha stub, method picker and observation exclusion |
-| Security | canary + memory-scan + isolation tests | T-SEC-* below |
-| Chaos | Relay kill, peer drop, receiver/MV3 suspension/restart, controller restart, KMS/bootstrap error | Epoch fencing, durable intent, uncertain submit/cleanup, revocation and restore recovery |
-| Load | k6/custom | NFR-3, NFR-6, NFR-7 |
-| Manual UAT | real Bitwarden account + `aac listen` + `bw` | smoke before beta; uses sample data only (alpha warning [V]) |
+The test layers, their tooling and their scope are policy and live in one place: the [testing strategy's test pyramid](../architecture/testing-strategy.md#test-pyramid). This chapter maps acceptance criteria, security gates and the definition of done onto those layers. Manual UAT against a real account, with sample data only, is §9.7.
 
 ## 9.2 Fixtures
 - **Fake UserClient (FUC)**: implements UserClient side of protocol v0; scriptable: approve/deny/delay/not-found/ambiguous/locked/garbage; returns canary credentials.
@@ -204,7 +194,7 @@ These suites run locally against repo-local fixtures without weakening `SEC-1`, 
 
 ## Companion integration qualification — proposed
 
-The cases below are planned; no new runtime tests were executed by this specification change. The [PR-14 plan](../plan/pr14-grok-companion-integration.md) owns sequencing, prerequisites and qualification receipts. Use only owned disposable accounts/fixtures until separate real-account actions are explicitly authorized. Keep raw tokens, transcripts, screenshots and secret-bearing failure diagnostics out of evidence artifacts; report fixed outcomes and candidate identities.
+The cases below are planned; no new runtime tests were executed by this specification change. The [PR-14 plan](../archive/plan/pr14-grok-companion-integration.md) owns sequencing, prerequisites and qualification receipts. Use only owned disposable accounts/fixtures until separate real-account actions are explicitly authorized. Keep raw tokens, transcripts, screenshots and secret-bearing failure diagnostics out of evidence artifacts; report fixed outcomes and candidate identities.
 
 | Test | Required observable outcome | Trace |
 | --- | --- | --- |
@@ -242,30 +232,31 @@ The owner-selected [browser-default/local-CLI journey](../architecture/browser-s
 | T-BSA-07 | Reload, back/forward cache, refresh-token/account-session recovery, source/server restart and restored metadata cannot revive permission or replay old credential requests. | BSA-07 / AC-26.7 |
 | T-BSA-08 | Fresh human decision provenance is enforced for each release; cached decisions, standing scope, forged browser events and CLI availability fail as substitutes. A real supported UserClient surface is tested separately from scripted fixtures. | BSA-08 / AC-26.8 |
 | T-BSA-09 | Actual supported Grok MCP/native context and enrolled receiver deliver only opaque intents/outcomes; absent or substituted receiver/context refuses with zero raw secret return or private-control forwarding. Existing metadata companion refusal tests continue to pass. | BSA-09 / AC-26.9 |
-| T-BSA-10 | Actual local process plus browser fixtures prove optional CLI availability, page closure in each mode, duplicate tabs, lock/sleep/exit/reconnect, interrupted transfer and exactly one authoritative source. | BSA-10 / AC-26.10 / AC-27.1..4 |
+| T-BSA-10 | Actual local process plus browser fixtures prove optional CLI availability, page closure in each mode, duplicate tabs, lock/sleep/exit/reconnect, interrupted transfer and exactly one authoritative source. | BSA-10 / AC-26.10 / AC-27.1..13 |
 | T-BSA-11 | A source-bound real host journey obtains approval, fills the exact site, verifies sign-in separately and continues the original task; status remains truthful under close and lost submission receipts, with no automatic repeat effect. | BSA-11 / AC-26.11 |
 | T-BSA-12 | Source-bound compatibility matrix records actual CORS/auth/2FA/KDF/cloud/EU/self-hosted/browser/host results, resource/lifecycle measurements and licensed artifacts; unsupported profiles refuse. No hosted-decryption fallback or KDF downgrade is selected. | BSA-12 / AC-26.12 |
 | T-UL-01 | A retained record, MCP token, or reconnect yields no secret and no new release. | UL-01 / AC-28.1 |
 | T-UL-02 | Observed webpage close, vault lock, and unlock withdrawal fence immediately. | UL-02 / AC-28.2 |
-| T-UL-03 | Abrupt loss remains allowed at five seconds and expires on the next millisecond. | UL-03 / AC-28.3 |
+| T-UL-03 | Abrupt loss remains allowed at five seconds and expires on the next millisecond. For the access page this runs against the room with a controlled clock (`packages/mcp-plugin/test/pairing-source-lease.test.ts`): request creation, allowance auto-approval, Approve and hosted fill readiness/delivery at 5000 and 5001 ms, passive and locked copies not refreshing, and recovery on the next heartbeat. The page's cadence is covered by `heartbeat.test.ts` and `pairing-socket.test.ts` (worker ticks drive the 1500 ms polls, page-timer fallback) and by `pairing-page.browser.test.ts` in pinned Chrome: the tab is really hidden for 32 s and heartbeats must keep arriving about every 1.5 s, with the room's rule held at every arrival. That browser test uses a stand-in server, not the room, and does not reach Chrome's five-minute intensive throttling. | UL-03 / AC-28.3 |
 | T-UL-04 | An already submitted website login stays submitted. | UL-04 / AC-28.4 |
 | T-UL-05 | Explicit CLI selection fences the webpage first and survives a later page close; two authoritative sources are refused. | UL-05 / AC-28.5 |
 | T-UL-06 | Reserved hardware-key, Google-authentication, and Bitwarden Authenticator proofs are refused without a provider call. | UL-06 / AC-28.6 |
+| T-CLI-01 | With `local_cli_source` off, CLI admission, handoff codes and resumption get one fixed refusal, and the page shows no **Use local CLI**. | CLI-01 / AC-27.5 |
+| T-CLI-02 | With a controlled clock: a handoff code works at 29,999 ms and is refused at 30,000 ms; reuse, the sixth wrong attempt and a code from a locked or passive copy are refused identically; storage holds only its hash. | CLI-02 / AC-27.6 |
+| T-CLI-03 | Accepting a code fences the page before the CLI's first unlock proof: page approval, allowance and undecided requests end, and no interleaving yields two authoritative sources. An abandoned handoff leaves access suspended, not open. | CLI-03 / AC-27.7 / AC-28.5 |
+| T-CLI-04 | **Use this page instead** fences the CLI generation first; later CLI messages and approvals are refused and the CLI reports it was replaced. | CLI-04 / AC-27.7 |
+| T-CLI-05 | Driven through a pseudo-terminal and through pipes: prompts work only on a terminal, secrets are not echoed, and redirected input or output refuses before any network call or decision. | CLI-05 / AC-27.8 |
+| T-CLI-06 | Canary values placed in arguments, environment variables and files are never read or used; after lock, disconnect and exit a scan of the configuration directory and temporary files finds no canary; the device identifier file is mode 0600. | CLI-06 / AC-27.8 |
+| T-CLI-07 | Against fixture US and EU servers: authenticator and e-mail second factors unlock directly without the page relay; SSO and other factors get the fixed refusal; reserved kinds are refused with zero provider calls. | CLI-07 / AC-27.9 / AC-28.6 |
+| T-CLI-08 | Each mode in the terminal matches the page's exact durations and absolute expiry; an allowance never approves while the lease is stale or the CLI is locked; a refusal wins. | CLI-08 / AC-27.10 |
+| T-CLI-09 | Disconnect, lock, switch back to the page and a 60,000 ms loss each end the allowance; handoff in either direction starts at ask every time; nothing extends the original expiry. | CLI-09 / AC-27.10 |
+| T-CLI-10 | With a controlled clock: a heartbeat 5000 ms old allows and at 5001 ms no approval, automatic approval or hosted release goes through and new requests follow the suspended rules; status shows suspended; heartbeats from locked or passive copies do not refresh the lease; only a fresh heartbeat restores active. Page and CLI send every 1500 ms. | CLI-10 / AC-27.11 / AC-28.3 |
+| T-CLI-11 | A running, unlocked CLI that reconnects at 59,999 ms with its resume proof resumes the same generation with allowances intact; earlier undecided requests are not replayed; a wrong or absent resume proof is refused. | CLI-11 / AC-27.12 |
+| T-CLI-12 | Reconnecting at 60,000 ms is refused and needs a fresh unlock; a restarted process needs a new handoff code. | CLI-12 / AC-27.12 |
+| T-CLI-13 | The packed tarball prints the unchanged version line bare and with `--version`, contains one bundled ESM file, and exposes only `connect`, `status`, `lock` and `disconnect`; `status` output contains no canary. | CLI-13 / AC-27.13 |
 
-Measure background liveness and false suspensions before selecting heartbeat cadence; five seconds remains a provisional qualification ceiling, not a passed latency claim. Unit/contract fixtures cover bindings and parsers, real local integration covers Worker/DO and source lifecycle, browser tests cover memory/storage/lifecycle and cryptographic release, and actual qualified Grok host E2E covers receiving browser isolation and post-login continuation. Browser events cannot make physical-close revocation instantaneous, and successful website logout is not an acceptance requirement of page closure.
+CLI-10 sets the heartbeat cadence at 1500 ms for both sources ([CLI-10](04-requirements.md#423-persistent-local-cli-access-source)): three heartbeats fit in the five-second lease, so one late or lost heartbeat does not suspend a healthy source. Background liveness and false suspensions must still be measured before that cadence is claimed for hidden or mobile tabs; five seconds remains a provisional qualification ceiling, not a passed latency claim. Unit/contract fixtures cover bindings and parsers, real local integration covers Worker/DO and source lifecycle, browser tests cover memory/storage/lifecycle and cryptographic release, and actual qualified Grok host E2E covers receiving browser isolation and post-login continuation. Browser events cannot make physical-close revocation instantaneous, and successful website logout is not an acceptance requirement of page closure.
 
 ## Independent execution and performance evidence
 
-The owner-selected [test-pyramid execution decision](../adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md)
-requires independent unit, contract, protocol/FUC, integration/Vaultwarden, browser, security canary,
-chaos and load/soak CI jobs, plus separate tooling qualification. All implemented security, refusal,
-canary and recovery cases remain required. The load/soak inventory currently has no implemented suite;
-its visible job does not close load or production latency acceptance.
-
-Acceptance requires every discovered suite to execute exactly once, complete revision-bound lane
-reports, all implemented lanes passing, and the unchanged configured line/function coverage floors
-(at least 85%). Native JUnit metadata supplies an inventory of **every test above 100 ms**. Reports
-retain file/name/status/duration and fixed setup/cleanup phases; coverage artifacts add source hashes
-and numeric function ranges. Raw failure bodies, source text, function names and credential values are excluded. Compare serial same-scope before/after runs and disclose host contention. Named
-browser/DOM matrix cases and clock-controlled controller tests must also pass randomized execution;
-broker cases keep authorities and profiles fresh; DOM/native matrices preserve fresh tabs/contexts and grants inside an owned fixture, and destructive restore uses a separate authority/profile.
+The execution lanes, timing reports and suite hygiene rules are policy in the [testing strategy](../architecture/testing-strategy.md#execution-lanes-and-timing-evidence), following the owner-selected [test-pyramid execution decision](../adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md). For acceptance: every discovered suite executes exactly once, lane reports are complete and bound to the revision, all implemented lanes pass, and the configured line and function coverage floors (at least 85%) hold. All implemented security, refusal, canary and recovery cases remain required. The load/soak lane has no implemented suite yet, so it does not close load or production latency acceptance.

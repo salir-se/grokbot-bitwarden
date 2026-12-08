@@ -4,7 +4,7 @@
 **Status**: Accepted (owner approved this binding ceremony on 2026-12-04)
 **Technology Radar**: TRIAL
 **Supersedes**: None
-**Superseded by**: None
+**Superseded by**: In part by Accepted [ADR-036](0036-unlocking-bitwarden-on-the-access-page.md) for the unwired page-unlock clause, and by Proposed [ADR-040](0040-mobile-confirmation-and-opt-in-web-push.md) for pending-code invalidation on source lock or last source close; no acceptance of ADR-040 implied.
 
 ## Context and Problem Statement
 

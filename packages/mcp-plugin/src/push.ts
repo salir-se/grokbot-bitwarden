@@ -1,5 +1,11 @@
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 
+import {
+  configuredPublicOrigin,
+  HOSTED_PUBLIC_ORIGIN,
+  type PublicOriginEnv,
+} from "./public-origin.ts";
+
 export interface PushEnv {
   readonly WEB_PUSH_PUBLIC_KEY?: string;
   readonly WEB_PUSH_PRIVATE_KEY?: string;
@@ -139,14 +145,19 @@ function subjectUrl(value: unknown): string | null {
 
 /** Provider acceptance means accepted for delivery, never notification receipt or approval. */
 export function createPushPort(
-  env: PushEnv,
+  env: PushEnv & PublicOriginEnv,
   fetcher: PushFetcher = (endpoint, init) => fetch(endpoint, init),
 ): PairingPushPort | null {
   const publicKey = env.WEB_PUSH_PUBLIC_KEY;
   const privateKey = env.WEB_PUSH_PRIVATE_KEY;
   const publicBytes = decodeKey(publicKey, 65);
   const privateBytes = decodeKey(privateKey, 32);
-  const subject = subjectUrl(env.WEB_PUSH_SUBJECT ?? "https://gbb.salir.one");
+  // An unset subject names this deployment's own public origin when push services accept it
+  // as a contact URL; otherwise, and on the hosted deployment, the project's own site.
+  const subject =
+    env.WEB_PUSH_SUBJECT !== undefined
+      ? subjectUrl(env.WEB_PUSH_SUBJECT)
+      : (subjectUrl(configuredPublicOrigin(env)) ?? subjectUrl(HOSTED_PUBLIC_ORIGIN));
   const privateValid = privateBytes !== null && privateBytes.some((byte) => byte !== 0);
   privateBytes?.fill(0);
   if (!publicBytes || publicBytes[0] !== 4 || !privateValid || !subject) return null;
