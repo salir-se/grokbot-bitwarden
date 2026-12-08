@@ -1,0 +1,115 @@
+{
+  "source": "Approved V5R3 canonical text groups only; all prior timestamps discarded",
+  "by_scene": {
+    "bridge-project": [
+      "Grok Bot Bitwarden, or GBB, connects\nGrok Bot with your Bitwarden vault. Grok",
+      "Bot can fill website logins, while you",
+      "control access from a page on your own\ndevice."
+    ],
+    "bridge-job": [
+      "You can let matching requests proceed\nautomatically for a limited time. But",
+      "imagine that you allow one hour, then\nnotice Grok Bot using an account you did",
+      "not intend. You do not have to wait for\nthat hour to end. Open your GBB access",
+      "page and choose Disconnect first."
+    ],
+    "roadmap": [
+      "We\u2019ll walk through that response:\nwithdraw access, save a record of what",
+      "happened, then decide what needs\nchecking before you reconnect."
+    ],
+    "bridge-setup": [
+      "This walkthrough starts with Bitwarden\nalready connected. If you need the",
+      "installation and pairing instructions\nfirst, open gbb dot salir dot one and",
+      "choose Get the setup prompt. Once setup\nis complete, return to your own access",
+      "page. That is where this illustrated",
+      "example begins; the activity is sample\ndata."
+    ],
+    "urgent": [
+      "Our one-hour allowance is still active,\nand we have noticed the wrong account",
+      "being used. Leaving the allowance\nrunning would let further matching",
+      "requests proceed. So the first action is\nto withdraw that permission."
+    ],
+    "locate": ["On the access page, find the Bitwarden\nconnected card and press Disconnect."],
+    "reset": ["Keep the page open while the connection\nreset completes."],
+    "milestone-1": [
+      "In our illustrated example, the reset\nhas now been acknowledged and the page",
+      "offers Connect Bitwarden again. That is\nour first checkpoint: the connection is",
+      "reset. It does not undo credentials that\nwere already entered."
+    ],
+    "agent": [
+      "That distinction matters because Grok\nBot might still be working in a website",
+      "where it is already signed in.\nDisconnect withdraws permission for",
+      "further credential delivery through GBB;\nit does not stop Grok Bot itself. If the",
+      "task is still running, switch back to\nGrok Bot and stop it using Grok Bot\u2019s",
+      "own controls. Then return to the access\npage."
+    ],
+    "log-bridge": [
+      "With further access withdrawn, the next\nquestion is what may already have",
+      "happened. Before investigating, save the\ninformation available on that page. Here",
+      "is that next step in the real",
+      "access-page interface, using sample\nactivity."
+    ],
+    "log-instructions": [
+      "Keep the same tab open. Find Your access\nlog and choose Download access log. Save",
+      "the JSON Lines file on your device."
+    ],
+    "milestone-2": [
+      "Once the download finishes, we reach the",
+      "second checkpoint: the log is saved for\nlater review."
+    ],
+    "log-data": [
+      "The file records what this tab observed:\nwebsite origins, requested field types,",
+      "approval mode and reported outcomes. It\ncontains no passwords or account names.",
+      "That gives you a starting point for the\ninvestigation, rather than a complete",
+      "account history."
+    ],
+    "evidence-meaning": [
+      "For each concerning request, ask whether\nthe log reports an approval, a fill, or",
+      "an unconfirmed outcome. Those mean\ndifferent things. Approval alone does",
+      "not establish that credentials were\ndelivered. A fill report says values",
+      "were entered into fields; it does not\nestablish a successful sign-in. An",
+      "informative notification can arrive\nafter a fill, so receiving it does not",
+      "mean you can still prevent that fill."
+    ],
+    "milestone-3": [
+      "The saved entry in this example reports\nan unconfirmed outcome.",
+      "That is our third checkpoint:",
+      "we have identified an uncertainty that\nneeds checking.",
+      "We have not proved that the request\nsucceeded or failed."
+    ],
+    "investigate": [
+      "To resolve that uncertainty, compare the\nentry with the Grok Bot conversation,",
+      "what you observed in its browser, and\nthe affected website\u2019s account or",
+      "activity history where available.\nBecause the log omits account names, use",
+      "those other sources to identify the\naccount. If you still cannot establish",
+      "the outcome, leave it marked as unknown."
+    ],
+    "log-limits": [
+      "The log also has limits: it retains this\ntab\u2019s latest thousand observations, and",
+      "gaps are possible. Refresh and\nDisconnect normally preserve it, but if",
+      "browser storage is unavailable, download\nbefore refreshing. Saving the file now",
+      "keeps the available observations in your\nhands."
+    ],
+    "next": [
+      "What you learn from that review\ndetermines the next action. Using the",
+      "wrong account on a trusted website does\nnot, by itself, prove password exposure.",
+      "If a password may have reached an\nunintended recipient, change it on the",
+      "affected website from a trusted device,\nthen update Bitwarden. If the website",
+      "offers session revocation, use its own\ncontrols to end affected sessions.",
+      "Disconnecting GBB cannot do that for\nyou."
+    ],
+    "recovery": [
+      "Only after reviewing the account should\nyou consider reconnecting.",
+      "If you decide to resume, unlock\nBitwarden on your own access page",
+      "and complete fresh pairing with Grok\nBot.",
+      "Then scroll to Access settings and open\nWhen Grok Bot should ask.",
+      "Under Approval mode, choose\nAsk me every time",
+      "so that each new fill request waits for\nyour decision while you check",
+      "that Grok Bot is using the intended\naccount."
+    ],
+    "close": [
+      "You have a response you can follow:\nwithdraw access first, preserve the",
+      "available evidence, then use that",
+      "evidence to guide recovery. Your vault.\nYour decision."
+    ]
+  }
+}

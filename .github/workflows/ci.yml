@@ -78,6 +78,8 @@ jobs:
               - ".mise.toml"
               - ".release-please-*.json"
               - "tools/release-please/**"
+              - "tools/tutorials/**"
+              - "docs/tutorials/assets/**"
 
   docs-check:
     name: Docs · links, Mermaid & package READMEs

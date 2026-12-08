@@ -1,0 +1,789 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Don’t wait for the timer — illustrated review</title>
+    <style>
+      @font-face {
+        font-family: Slab;
+        src: url("/assets/slab-c0ecd6351c49.woff2");
+      }
+      @font-face {
+        font-family: Text;
+        src: url("/assets/text-d9fbfcd02a1e.woff2");
+      }
+      @font-face {
+        font-family: Text;
+        src: url("/assets/text-bold-033d8db8d09c.woff2");
+        font-weight: 700;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f4f7fc;
+        color: #10243b;
+        font:
+          22px/1.42 Text,
+          sans-serif;
+        overflow: hidden;
+      }
+      header {
+        height: 92px;
+        background: #1656cf;
+        color: #fff;
+        padding: 22px 26px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header img {
+        width: 39px;
+        height: 39px;
+        border-radius: 10px;
+      }
+      header svg {
+        width: 37px;
+        height: 37px;
+      }
+      header .link {
+        width: 16px;
+        height: 1px;
+        background: #b8d5ff;
+      }
+      header strong {
+        font-size: 20px;
+        letter-spacing: -0.3px;
+      }
+      .heading {
+        padding: 21px 26px 15px;
+        height: 154px;
+      }
+      .chapter {
+        color: #1753b0;
+        text-transform: uppercase;
+        letter-spacing: 1.6px;
+        font-size: 15px;
+        font-weight: 700;
+        margin: 0 0 9px;
+      }
+      h1 {
+        font:
+          700 36px/1.13 Slab,
+          serif;
+        letter-spacing: -0.7px;
+        margin: 0;
+      }
+      #stage {
+        height: calc(100vh - 420px);
+        padding: 0 26px 20px;
+        overflow: auto;
+        scroll-behavior: smooth;
+        scrollbar-width: none;
+      }
+      #stage::-webkit-scrollbar {
+        display: none;
+      }
+      .appcard {
+        background: #fff;
+        border: 1px solid #d3deed;
+        border-radius: 17px;
+        padding: 24px;
+        margin-bottom: 20px;
+      }
+      .appcard h2 {
+        font: 700 25px/1.2 Slab;
+        margin: 5px 0 19px;
+      }
+      .appcard h3 {
+        font-size: 22px;
+        margin: 12px 0;
+        overflow-wrap: anywhere;
+      }
+      .kicker {
+        color: #1957b8;
+        font-size: 14px;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+        font-weight: 700;
+        margin: 0 0 8px;
+      }
+      .detail {
+        color: #4b617a;
+        font-size: 20px;
+        margin: 12px 0;
+      }
+      .account {
+        font-weight: 700;
+        font-size: 23px;
+        margin: 18px 0;
+      }
+      .example-note {
+        color: #5d5060;
+        background: #fff2eb;
+        border-left: 3px solid #b65b35;
+        padding: 9px 13px;
+        font-size: 18px;
+        margin-bottom: 18px;
+      }
+      .scope {
+        font-size: 17px;
+        color: #4b617a;
+        margin: 13px 0;
+      }
+      .timer {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        font-size: 18px;
+        color: #274d83;
+        margin: 0 0 16px;
+      }
+      .timer i {
+        height: 19px;
+        width: 19px;
+        border: 3px solid #c9d9f7;
+        border-right-color: #1758cf;
+        border-radius: 50%;
+      }
+      .vault {
+        text-align: center;
+      }
+      .vault svg {
+        height: 42px;
+        width: 42px;
+        color: #1758cf;
+        margin-bottom: 12px;
+      }
+      .vault .detail {
+        font-size: 19px;
+      }
+      .danger {
+        color: #a12233;
+        background: #fff5f5;
+        border: 1px solid #edbdc5;
+        border-radius: 25px;
+        padding: 12px 25px;
+        font: 700 19px Text;
+        min-height: 48px;
+        cursor: pointer;
+      }
+      .danger:focus {
+        outline: 3px solid #1758cf;
+        outline-offset: 4px;
+      }
+      .spacer {
+        height: 54px;
+      }
+      .formlabel {
+        font-size: 17px;
+        text-align: left;
+        display: block;
+        margin: 10px 0 3px;
+      }
+      .emptyinput {
+        border: 1px solid #9aacc3;
+        background: #f9fbfe;
+        border-radius: 8px;
+        height: 36px;
+        width: 100%;
+        display: block;
+      }
+      .unlock {
+        color: #fff;
+        background: #1758cf;
+        width: 100%;
+        padding: 11px;
+        border: 0;
+        border-radius: 8px;
+        font: 700 18px Text;
+        margin-top: 16px;
+      }
+      .unlock:disabled {
+        background: #8aaeea;
+      }
+      .proof {
+        margin: 6px 0 18px;
+        border-left: 3px solid #1758cf;
+        padding: 8px 13px;
+        color: #1753b0;
+        font-size: 17px;
+      }
+      .proof strong {
+        display: block;
+        color: #10243b;
+        font-size: 18px;
+      }
+      .concept {
+        padding: 8px 2px;
+      }
+      .concept h2 {
+        font: 700 30px/1.22 Slab;
+        margin: 10px 0 20px;
+      }
+      .concept p {
+        margin: 14px 0;
+        color: #415b77;
+      }
+      .big-icon {
+        width: 86px;
+        height: 86px;
+        display: block;
+        color: #1758cf;
+        margin: 14px 0 22px;
+      }
+      .line {
+        padding: 18px 0;
+        border-bottom: 1px solid #d1ddeb;
+        display: flex;
+        align-items: start;
+        gap: 15px;
+      }
+      .line:last-child {
+        border-bottom: 0;
+      }
+      .line b {
+        font-size: 24px;
+        min-width: 28px;
+        color: #1758cf;
+      }
+      .line strong {
+        font-size: 24px;
+        display: block;
+      }
+      .line small {
+        font-size: 19px;
+        color: #4b617a;
+        display: block;
+        margin-top: 5px;
+      }
+      .pill {
+        display: inline-block;
+        background: #e8effb;
+        color: #194e9c;
+        border-radius: 22px;
+        padding: 7px 14px;
+        font-size: 18px;
+        margin-top: 7px;
+      }
+      .unknown {
+        font: 700 46px Slab;
+        color: #1758cf;
+        margin: 24px 0 17px;
+      }
+      .tableline {
+        border-bottom: 1px solid #d1ddeb;
+        padding: 15px 0;
+      }
+      .tableline span {
+        font-size: 16px;
+        color: #4b617a;
+        display: block;
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+      }
+      .tableline strong {
+        font-size: 24px;
+        overflow-wrap: anywhere;
+      }
+      .boundary {
+        display: grid;
+        grid-template-columns: 42px 1fr;
+        gap: 14px;
+        align-items: center;
+        margin: 26px 0;
+      }
+      .boundary svg {
+        width: 39px;
+        height: 39px;
+        color: #1758cf;
+      }
+      .boundary strong {
+        display: block;
+      }
+      .boundary small {
+        font-size: 19px;
+        color: #4b617a;
+      }
+      .exposure {
+        font-size: 18px;
+        color: #8b4b1f;
+        border-bottom: 1px solid #e6d3bd;
+        padding-bottom: 12px;
+        margin: 0 0 18px;
+      }
+      .radioline {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        border: 1px solid #d1ddeb;
+        border-radius: 8px;
+        padding: 13px;
+        margin: 12px 0;
+        font-size: 20px;
+      }
+      .radioline.selected {
+        border-color: #1758cf;
+        background: #eef4ff;
+      }
+      .radioline i {
+        width: 19px;
+        height: 19px;
+        border: 1px solid #98a7bb;
+        border-radius: 50%;
+        display: block;
+        flex: 0 0 auto;
+      }
+      .radioline.selected i {
+        border: 5px solid #1758cf;
+        background: white;
+      }
+      .subheading {
+        font-weight: 700;
+        font-size: 20px;
+        margin: 15px 0 8px;
+      }
+      .caption {
+        position: fixed;
+        left: 22px;
+        right: 22px;
+        bottom: 67px;
+        min-height: 80px;
+        color: #fff;
+        background: #102840;
+        border-radius: 12px;
+        padding: 12px 18px;
+        text-align: center;
+        font: 23px/1.27 Text;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        white-space: pre-line;
+      }
+      .caption:empty {
+        background: transparent;
+      }
+      footer {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        min-height: 43px;
+        background: #e9eff8;
+        border-top: 1px solid #d0ddee;
+        color: #3e5874;
+        text-align: center;
+        padding: 11px 8px;
+        font: 14px/1.4 Text;
+      }
+      .close {
+        background: #1656cf;
+        color: #fff;
+      }
+      .close .heading {
+        display: none;
+      }
+      .close #stage {
+        height: calc(100vh - 270px);
+        padding: 50px 35px;
+      }
+      .close #stage h1 {
+        font-size: 54px;
+        line-height: 1.13;
+        color: #fff;
+      }
+      .close #stage p {
+        color: #e2edff;
+        font-size: 23px;
+      }
+      .close .chapter {
+        color: #c6ddff;
+      }
+      .close footer {
+        background: #1656cf;
+        border-color: #6292e6;
+        color: #edf4ff;
+      }
+      .close .big-icon {
+        color: #fff;
+      }
+      .close .caption {
+        background: #103c91;
+      }
+      #actual-frame {
+        position: fixed;
+        left: 26px;
+        top: 246px;
+        width: calc(100vw - 52px);
+        height: calc(100vh - 420px);
+        border: 0;
+        display: none;
+        background: #f5f8fe;
+      }
+      body.actual #actual-frame {
+        display: block;
+      }
+      body.actual #stage {
+        visibility: hidden;
+      }
+      .mono {
+        font: 18px/1.5 monospace;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        background: #fff;
+        border-left: 3px solid #1758cf;
+        padding: 14px;
+      }
+      .log-label {
+        font-size: 17px;
+        color: #4b617a;
+        margin: 10px 0;
+      }
+      .log-field {
+        padding: 10px 0;
+        border-bottom: 1px solid #d1ddeb;
+      }
+      .log-field span {
+        font-size: 17px;
+        color: #4b617a;
+        display: block;
+      }
+      .log-field strong {
+        font-size: 24px;
+        overflow-wrap: anywhere;
+      }
+      #pointer {
+        position: fixed;
+        width: 56px;
+        height: 56px;
+        border: 3px solid #1758cf;
+        border-radius: 50%;
+        background: #1758cf13;
+        display: none;
+        pointer-events: none;
+        z-index: 99;
+      }
+      #brand-frame {
+        position: fixed;
+        inset: 0;
+        width: 1080px;
+        height: 1920px;
+        border: 0;
+        transform: scale(0.5);
+        transform-origin: top left;
+        display: none;
+      }
+      #setup-video {
+        position: fixed;
+        left: 7vw;
+        top: 4px;
+        width: 86vw;
+        height: 86vh;
+        object-fit: contain;
+        display: none;
+        background: #edf3f9;
+        border-radius: 12px;
+      }
+      #quick-tip {
+        position: fixed;
+        top: 363px;
+        left: 45px;
+        right: 40px;
+        color: #fff;
+        font: 700 19px/1.3 Text;
+        display: none;
+      }
+      body.branding #brand-frame {
+        display: block;
+      }
+      body.branding > header,
+      body.branding > .heading,
+      body.branding > #stage,
+      body.branding > footer {
+        display: none;
+      }
+      body.product #quick-tip {
+        display: block;
+      }
+      body.browser #setup-video {
+        display: block;
+      }
+      body.browser > header,
+      body.browser > .heading,
+      body.browser > #stage {
+        visibility: hidden;
+      }
+      body.browser .caption {
+        bottom: 43px;
+      }
+      #tutorial-proof {
+        position: fixed;
+        bottom: 166px;
+        left: 22px;
+        right: 22px;
+        z-index: 11001;
+        background: #fff8e9;
+        border: 2px solid #ae7543;
+        border-radius: 16px;
+        box-shadow: 0 4px 18px #10263b24;
+        padding: 12px 16px;
+        display: grid;
+        grid-template-columns: 48px minmax(0, 1fr);
+        align-items: center;
+        gap: 14px;
+        color: #332113;
+        font: 700 19px/1.3 Text;
+        box-sizing: border-box;
+        pointer-events: none;
+      }
+      #tutorial-proof[hidden] {
+        display: none;
+      }
+      #tutorial-proof .medal {
+        display: grid;
+        place-items: center;
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        background: #c18d54;
+        border: 3px solid #704824;
+        color: #23190f;
+        box-sizing: border-box;
+        font: 800 25px/1 Text;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <img src="/assets/grok.webp" alt="Grok Bot" /><span class="link"></span
+      ><svg
+        viewBox="0 0 48 48"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <rect x="6" y="6" width="36" height="34" rx="6" />
+        <rect x="11" y="11" width="25" height="24" rx="3" />
+        <circle cx="23" cy="23" r="6" />
+        <path
+          d="M23 14v3m0 12v3m-9-9h3m12 0h3m-15-6 2 2m8 8 2 2m0-12-2 2m-8 8-2 2M12 40v3h6v-3m13 0v3h6v-3"
+        /></svg
+      ><strong>Grok Bot / Bitwarden</strong>
+    </header>
+    <div class="heading">
+      <p class="chapter" id="chapter">1 / Stop the bleeding</p>
+      <h1 id="title">Disconnect first.</h1>
+    </div>
+    <main id="stage"></main>
+    <iframe
+      id="brand-frame"
+      title="Approved concept branding, Emergency reaction"
+      src="/branding.html"
+    ></iframe
+    ><video
+      id="setup-video"
+      src="/assets/setup-retimed.mp4"
+      muted
+      preload="auto"
+      playsinline
+    ></video>
+    <p id="quick-tip">If access looks wrong: Disconnect first.</p>
+    <aside id="tutorial-proof" hidden>
+      <span class="medal"></span><span class="achievement"></span>
+    </aside>
+    <iframe
+      id="actual-frame"
+      title="Actual local access page with stand-in metadata"
+      src="/pair/s.illustratedlocalexample22"
+    ></iframe>
+    <div id="caption" class="caption"></div>
+    <footer>Illustrated example · Fictional accounts</footer>
+    <div id="pointer"></div>
+    <script>
+      const stage = document.getElementById("stage");
+      const vault =
+        '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="36" height="34" rx="6"/><rect x="11" y="11" width="25" height="24" rx="3"/><circle cx="23" cy="23" r="6"/><path d="M23 14v3m0 12v3m-9-9h3m12 0h3m-15-6 2 2m8 8 2 2m0-12-2 2m-8 8-2 2"/></svg>';
+      const pause =
+        '<svg class="big-icon" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><circle cx="40" cy="40" r="32"/><path d="M32 25v30M48 25v30"/></svg>';
+      const shield =
+        '<svg class="big-icon" viewBox="0 0 80 80" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M40 8L65 18v22c0 16-12 26-25 32C27 66 15 56 15 40V18z"/><path d="M28 39l9 9 17-20"/></svg>';
+      let revision = 0,
+        pendingReset = false,
+        clicked = false,
+        logSample = null;
+      const context = () =>
+        `<p class="timer"><i></i><strong>1-hour allowance active</strong></p><p class="scope">Matching requests across this connection</p><div class="example-note">Illustrated task: use <strong>Work</strong></div><section class="appcard"><p class="kicker">Read-only progress</p><h2>Automatic fill activity</h2><h3>https://login.example.test</h3><p class="detail">Requested fields: username, password</p><p class="detail">Sign in for the work task</p><p class="account">Account: Personal</p><p class="detail">Allowed by your fill allowance.</p></section><div class="spacer"></div><section id="vault-card" class="appcard vault">${vault}<p class="kicker">Your vault connection</p><h2>Bitwarden connected</h2><p class="detail">Illustrated connected source</p><button class="danger" id="disconnect">Disconnect</button><p class="detail">Access active while this page is connected</p></section>`;
+      const locked = () =>
+        `<section class="appcard vault">${vault}<p class="kicker">Your vault connection</p><h2>Connect Bitwarden</h2><label class="formlabel">E-mail</label><span class="emptyinput"></span><label class="formlabel">Master password</label><span class="emptyinput"></span><button class="unlock" ${pendingReset ? "disabled" : ""}>Unlock Bitwarden</button></section><aside class="proof"><strong>Illustrated account-reset check</strong>${pendingReset ? "Waiting for the reset response…" : "Reset acknowledged · allowance ended<br>New request on old binding: refused"}</aside>`;
+      function attachDisconnect() {
+        document.getElementById("disconnect").onclick = () => {
+          clicked = true;
+          pendingReset = true;
+          window.demo.trace.push("local-lock");
+          stage.innerHTML = locked();
+          stage.scrollTop = 0;
+          setTimeout(() => {
+            revision = 1;
+            pendingReset = false;
+            window.demo.trace.push("account-reset-ack", "old-binding-new-request-refused");
+            stage.innerHTML = locked();
+          }, 1100);
+        };
+      }
+      function show(id) {
+        document.body.classList.toggle("branding", ["branding", "bridge-project"].includes(id));
+        document.body.classList.toggle("product", id === "bridge-project");
+        document.body.classList.toggle("browser", id === "bridge-setup");
+        document.getElementById("tutorial-proof").hidden = !id.startsWith("milestone-");
+        document.body.classList.toggle("close", id === "close");
+        document.body.classList.toggle(
+          "actual",
+          ["log-open", "log-find", "log-download", "milestone-2"].includes(id),
+        );
+        document.querySelector("footer").textContent =
+          id === "bridge-setup"
+            ? "Recorded public setup · Guide, not a new pairing"
+            : ["log-open", "log-find", "log-download", "milestone-2"].includes(id)
+              ? "Actual local UI · Stand-in room · Fictional activity"
+              : "Illustrated example · Fictional accounts";
+        const chapter = ["branding", "bridge-project", "bridge-setup", "bridge-job"].includes(id)
+          ? "Emergency reaction"
+          : [
+                "urgent",
+                "locate",
+                "disconnect",
+                "reset",
+                "milestone-1",
+                "agent",
+                "boundary",
+              ].includes(id)
+            ? "1 / Stop the bleeding"
+            : [
+                  "log-open",
+                  "log-find",
+                  "log-download",
+                  "milestone-2",
+                  "log-data",
+                  "milestone-3",
+                  "log-limits",
+                  "impact",
+                  "evidence",
+                  "unknown",
+                  "limits",
+                ].includes(id)
+              ? "2 / Control the impact"
+              : "3 / Know your next move";
+        document.getElementById("chapter").textContent = chapter;
+        const titles = {
+          "milestone-1": "Reset confirmed, in this example.",
+          "milestone-2": "Keep the saved log.",
+          "milestone-3": "Keep the uncertainty visible.",
+          "bridge-job": "When an allowance goes wrong.",
+          urgent: "Disconnect first.",
+          locate: "Find your vault connection.",
+          disconnect: "Withdraw this connection.",
+          reset: "Keep the page open.",
+          agent: "Stop the agent’s task, too.",
+          boundary: "Two controls. Two scopes.",
+          "log-open": "Keep the tab open.",
+          "log-find": "Find Your access log.",
+          "log-download": "Download before closing.",
+          "log-data": "Read the metadata.",
+          "log-limits": "A bounded record.",
+          impact: "What actually happened?",
+          evidence: "Use available evidence.",
+          unknown: "Unknown stays unknown.",
+          limits: "Disconnect is not undo.",
+          next: "Act on suspected exposure.",
+          sessions: "At the affected service.",
+          recovery: "Check before reconnecting.",
+          ask: "Resume with fresh decisions.",
+          close: "Your vault. Your decision.",
+        };
+        document.getElementById("title").textContent = titles[id];
+        if (["branding", "bridge-project", "bridge-setup"].includes(id)) return;
+        if (["log-open", "log-find", "log-download", "milestone-2"].includes(id)) return;
+        if (id === "milestone-1") {
+          const proof = stage.querySelector(".proof");
+          if (proof)
+            proof.innerHTML =
+              "<strong>Illustrated account-reset check</strong>Reset acknowledged · allowance ended";
+          return;
+        }
+        if (id === "milestone-3") return;
+        if (id === "urgent") {
+          stage.innerHTML = context();
+          stage.scrollTop = 0;
+          attachDisconnect();
+          return;
+        }
+        if (id === "locate" || id === "disconnect") return;
+        if (id === "reset") {
+          if (!clicked) throw Error("RESET_BEFORE_ACTION");
+          return;
+        }
+        const content = {
+          "bridge-job": `<div class="concept"><p class="timer"><i></i><strong>1-hour allowance active</strong></p><p class="example-note">Fictional example · intended Work, observed Personal</p><div class="line"><b>1</b><div><strong>Disconnect</strong><small>Stop further credential delivery through this connection.</small></div></div><div class="line"><b>2</b><div><strong>Save the access log</strong><small>Keep this tab open after cutoff.</small></div></div><div class="line"><b>3</b><div><strong>Review the next move</strong><small>Use bounded evidence; keep unknowns visible.</small></div></div></div>`,
+          "log-data": `<div class="concept"><p class="kicker">Selected metadata · actual local export</p><p class="log-label">GBB access log · .jsonl</p><div class="log-field"><span>origin</span><strong>${logSample?.origin ?? "https://login.example.test"}</strong></div><div class="log-field"><span>fields_requested</span><strong>${logSample?.fields_requested?.join(" · ") ?? "username · password"}</strong></div><div class="log-field"><span>approval</span><strong>${logSample?.approval ?? "allowance"}</strong></div><div class="log-field"><span>state</span><strong>${logSample?.state ?? "outcome_unconfirmed"}</strong></div><p class="scope">Role names only. No passwords or account names.</p></div>`,
+          "log-limits": `<div class="concept"><div class="line"><b>1</b><div><strong>Latest 1,000 observations</strong><small>Rolling history from this tab only.</small></div></div><div class="line"><b>2</b><div><strong>Normally retained on refresh</strong><small>If storage is unavailable, download before refreshing.</small></div></div><div class="line"><b>3</b><div><strong>Gaps remain possible</strong><small>Not a complete or trusted service audit.</small></div></div></div>`,
+          agent: `<div class="concept">${pause}<h2>Use Grok Bot’s own controls.</h2><p>Conceptual instruction — this is not a Grok Bot interface or button.</p><p class="pill">The agent can still be acting.</p></div>`,
+          boundary: `<div class="concept"><div class="boundary">${vault}<div><strong>GBB credential delivery</strong><small>Withdrawn through this connection</small></div></div><div class="boundary">${pause}<div><strong>Grok Bot task</strong><small>Stop with the agent’s own controls</small></div></div><p>Disconnect does not stop the agent itself.</p></div>`,
+          impact: `<div class="concept"><div class="tableline"><span>Intended account</span><strong>Work</strong></div><div class="tableline"><span>Observed activity</span><strong>Personal</strong></div><div class="tableline"><span>Destination</span><strong>login.example.test</strong></div><div class="tableline"><span>Requested fields</span><strong>Username · Password</strong></div><p><strong>Service actions?</strong><br>Check what actually happened.</p></div>`,
+          evidence: `<div class="concept"><div class="line"><b>1</b><div><strong>What you observed</strong><small>Account, destination and fields</small></div></div><div class="line"><b>2</b><div><strong>Grok conversation</strong><small>Intent and reported actions</small></div></div><div class="line"><b>3</b><div><strong>Service history, if available</strong><small>Check what changed at the service</small></div></div><p class="scope">The downloaded log omits account identities.</p><p class="pill">Identify the account from other evidence</p></div>`,
+          unknown: `<div class="concept"><p class="kicker">Delivery result</p><div class="unknown">Unknown</div><p>Approval ≠ proof of delivery.<br>Reported fill ≠ completed sign-in.</p><p>A notification can arrive after a fill.</p><p>Keep uncertainty visible.<br>Do not assume the credential was never delivered.</p></div>`,
+          limits: `<div class="concept"><div class="line"><b>↳</b><div><strong>Inserted values may remain</strong><small>They cannot be recalled by Disconnect.</small></div></div><div class="line"><b>↳</b><div><strong>Website sessions may remain</strong><small>Manage them at the service.</small></div></div><p>Wrong account at a trusted site does not, by itself, prove password exposure.</p></div>`,
+          next: `<div class="concept"><p class="exposure">If password exposure is suspected</p>${shield}<p class="kicker">Use a trusted device</p><div class="line"><b>1</b><div><strong>Change it on the service</strong><small>Use the affected service’s account controls.</small></div></div><div class="line"><b>2</b><div><strong>Update Bitwarden</strong><small>Save the changed password in the right login.</small></div></div></div>`,
+          sessions: `<div class="concept">${shield}<h2>End affected sessions, where offered.</h2><p>Use the service’s own session or device controls.</p><p>Disconnecting GBB does not sign you out there.</p><p class="scope">Conditional recovery plan — no real account changes are performed.</p></div>`,
+          recovery: `<div class="concept"><p class="kicker">Optional recovery plan</p><div class="line"><b>1</b><div><strong>Review the affected account</strong><small>Keep GBB disconnected while checking.</small></div></div><div class="line"><b>2</b><div><strong>Unlock and pair again</strong><small>A fresh pairing is required.</small></div></div><div class="line"><b>3</b><div><strong>Review new requests</strong><small>Resume deliberately, when you are ready.</small></div></div></div>`,
+          ask: `<p class="kicker">Recovery plan · after fresh unlock and pairing</p><section class="appcard"><p class="kicker">Stay in control</p><h2>Access settings</h2><details id="recovery-settings"><summary class="subheading">When Grok Bot should ask</summary><p class="detail">Approval mode</p><div class="radioline selected"><i></i>Ask me every time</div><div class="radioline"><i></i>Allow everything for a while</div><div class="radioline"><i></i>Allow everything until I disconnect</div></details></section>`,
+          close: `<div class="concept"><p class="chapter">Controlled sharing with AI agents</p><h1>Your vault.<br>Your decision.</h1>${shield}<p>Stop the bleeding.<br>Control the impact.<br>Know your next move.</p></div>`,
+        };
+        stage.innerHTML = content[id];
+        stage.scrollTop = 0;
+      }
+      window.demo = {
+        trace: [],
+        show,
+        medal(number, label) {
+          const el = document.getElementById("tutorial-proof");
+          el.querySelector(".medal").textContent = String(number);
+          el.querySelector(".achievement").textContent = label;
+          el.hidden = false;
+        },
+        setLogSample(sample) {
+          logSample = sample;
+        },
+        caption(text) {
+          document.getElementById("caption").textContent = text;
+        },
+        async scrollVault() {
+          document
+            .getElementById("vault-card")
+            .scrollIntoView({ behavior: "smooth", block: "center" });
+        },
+        get state() {
+          return { revision, pendingReset, clicked };
+        },
+      };
+      const baseShow = window.demo.show;
+      window.demo.show = function (id) {
+        if (id === "milestone-3") baseShow("log-data");
+        const alias = {
+          roadmap: "bridge-job",
+          "log-bridge": "evidence",
+          "log-instructions": "log-find",
+          "evidence-meaning": "unknown",
+          investigate: "evidence",
+        };
+        baseShow(alias[id] ?? id);
+        if (id === "log-bridge")
+          document.getElementById("title").textContent = "Preserve what this tab observed.";
+      };
+      show("branding");
+    </script>
+  </body>
+</html>

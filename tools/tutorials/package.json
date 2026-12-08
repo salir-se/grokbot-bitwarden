@@ -1,0 +1,14 @@
+{
+  "name": "@salir/gbb-tutorial-tools",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@argo-video/cli": "0.39.1",
+    "@huggingface/transformers": "3.5.1",
+    "@playwright/test": "1.59.1",
+    "kokoro-js": "1.2.1",
+    "playwright": "1.59.1"
+  }
+}
