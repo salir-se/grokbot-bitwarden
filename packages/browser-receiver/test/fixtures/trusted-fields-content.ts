@@ -17,6 +17,107 @@ function inputs(): HTMLInputElement[] {
   return found;
 }
 
+function formlessScenario(scenario: string) {
+  // Google desktop preloads a hidden password step without native form owners.
+  document.body.innerHTML = `<main><section id="identifier-step"><input name="identifier" autocomplete="username webauthn"></section><section id="password-step" hidden><input name="Passwd" type="password" autocomplete="current-password"></section><button type="button">Next</button></main>`;
+  const username = document.querySelector<HTMLInputElement>("input")!;
+  const password = document.querySelector<HTMLInputElement>('input[type="password"]')!;
+  const fields = new TrustedFields(document);
+  const select = (...roles: Array<"username" | "password">) => {
+    const discovery = fields.discover();
+    const frame = discovery.frames[0]!;
+    const selected = roles.map((role) => {
+      const field = frame.fields.find((entry) => entry.role_hints.includes(role));
+      if (!field) throw new Error("FIELD_MISSING");
+      return { field_handle: field.field_handle, role };
+    });
+    const operation = crypto.randomUUID();
+    fields.prepare(
+      {
+        discovery_id: discovery.discovery_id,
+        frame_handle: frame.frame_handle,
+        fields: selected,
+      },
+      operation,
+      Date.now() + 5_000,
+    );
+    return { operation, discovery };
+  };
+  if (scenario === "formless-orphan") {
+    username.setAttribute("form", "missing-form");
+    return { fields: fields.discover().frames[0]!.fields.length };
+  }
+  if (["formless-same-root", "formless-shadow", "formless-mixed-roots"].includes(scenario)) {
+    password.parentElement!.hidden = false;
+    if (scenario !== "formless-same-root") {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = host.attachShadow({ mode: "open" });
+      root.append(password);
+      if (scenario === "formless-shadow") root.prepend(username);
+    }
+    try {
+      const selected = select("username", "password");
+      const filled = fields.fill(
+        selected.operation,
+        SecretBytes.fromUtf8('{"username":"synthetic-user","password":"synthetic-password"}'),
+        () => true,
+      );
+      return { ok: true, fields_filled: filled, matched: password.value === "synthetic-password" };
+    } catch (error) {
+      return {
+        ok: false,
+        code: error instanceof Error ? error.message : "FIELD_REQUEST_REFUSED",
+        input_count: Number(username.value !== "") + Number(password.value !== ""),
+      };
+    }
+  }
+  const first = select("username");
+  const hiddenPasswordExcluded = first.discovery.frames[0]!.fields.length === 1;
+  fields.fill(first.operation, SecretBytes.fromUtf8('{"username":"synthetic-user"}'), () => true);
+
+  document.querySelector<HTMLElement>("#identifier-step")!.hidden = true;
+  document.querySelector<HTMLElement>("#password-step")!.hidden = false;
+  history.pushState({}, "", "/google-password-step");
+  let form: HTMLFormElement | undefined;
+  if (scenario !== "formless-google-steps") {
+    form = document.createElement("form");
+    form.method = scenario === "formless-associate-post" ? "post" : "get";
+    form.id = "new-form";
+    document.body.append(form);
+  }
+  const selected = select("password");
+  const safeMetadata = !JSON.stringify(selected.discovery).includes("synthetic-user");
+  if (form) {
+    const owner = form;
+    if (scenario === "formless-associate-get") password.setAttribute("form", form.id);
+    else if (scenario === "formless-on-input")
+      password.addEventListener("input", () => owner.append(password), { once: true });
+    else form.append(password);
+  }
+  try {
+    const filled = fields.fill(
+      selected.operation,
+      SecretBytes.fromUtf8('{"password":"synthetic-password"}'),
+      () => true,
+    );
+    return {
+      ok: true,
+      fields_filled: filled,
+      hidden_password_excluded: hiddenPasswordExcluded,
+      new_discovery: selected.discovery.discovery_id !== first.discovery.discovery_id,
+      matched: username.value === "synthetic-user" && password.value === "synthetic-password",
+      safe_metadata: safeMetadata,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      code: error instanceof Error ? error.message : "FIELD_REQUEST_REFUSED",
+      password_input: password.value !== "",
+    };
+  }
+}
+
 chrome.runtime.onMessage.addListener(
   (message: any, sender: any, reply: (value: unknown) => void) => {
     if (
@@ -33,6 +134,14 @@ chrome.runtime.onMessage.addListener(
     }
     if (message.kind === "ready") {
       reply({ ready: true });
+      return;
+    }
+    if (message.scenario?.startsWith("formless-")) {
+      try {
+        reply(formlessScenario(message.scenario));
+      } catch {
+        reply({ ok: false, code: "FIELD_MISSING" });
+      }
       return;
     }
     const existing = inputs();

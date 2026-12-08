@@ -41,8 +41,9 @@ interface Context {
 }
 interface Field {
   input: HTMLInputElement;
-  form: HTMLFormElement;
-  action: string;
+  form: HTMLFormElement | null;
+  root: Document | ShadowRoot;
+  action: string | null;
   kind: string;
   invalid: boolean;
 }
@@ -165,7 +166,9 @@ export class TrustedFields {
     return current;
   }
 
-  #action(form: HTMLFormElement, origin: string): string {
+  #action(form: HTMLFormElement | null, origin: string): string | null {
+    // Script-owned login inputs have no native submission destination.
+    if (!form) return null;
     try {
       const action = new URL(
         form.getAttribute("action") ?? this.page.location.href,
@@ -199,6 +202,8 @@ export class TrustedFields {
       field.invalid ||
       input.ownerDocument !== this.page ||
       input.form !== field.form ||
+      input.getRootNode() !== field.root ||
+      (!field.form && input.hasAttribute("form")) ||
       input.type !== field.kind ||
       input.matches(":disabled") ||
       input.readOnly ||
@@ -272,7 +277,7 @@ export class TrustedFields {
     this.#observer = new view.MutationObserver((records) => this.#mutations(records));
     const roots: Array<Document | ShadowRoot> = [this.page];
     const fields: DiscoveredField[] = [];
-    const forms = new Map<HTMLFormElement, string>();
+    const forms = new Map<HTMLFormElement | Document | ShadowRoot, string>();
     for (let index = 0; index < roots.length; index++) {
       if (roots.length > 32) refuse();
       const root = roots[index]!;
@@ -283,14 +288,14 @@ export class TrustedFields {
         if (element.shadowRoot) roots.push(element.shadowRoot);
         if (
           !(element instanceof view.HTMLInputElement) ||
-          !["text", "email", "password", "tel"].includes(element.type) ||
-          !element.form
+          !["text", "email", "password", "tel"].includes(element.type)
         )
           continue;
         const field: Field = {
           input: element,
           form: element.form,
-          action: "",
+          root,
+          action: null,
           kind: element.type,
           invalid: false,
         };
@@ -302,14 +307,16 @@ export class TrustedFields {
         }
         if (fields.length >= 64) refuse();
         const fieldHandle = crypto.randomUUID();
-        const formHandle = forms.get(field.form) ?? crypto.randomUUID();
-        forms.set(field.form, formHandle);
+        const group = field.form ?? root;
+        const formHandle = forms.get(group) ?? crypto.randomUUID();
+        forms.set(group, formHandle);
+        const autocomplete = element.autocomplete.split(/\s+/);
         const hints: FieldRole[] =
           element.type === "password"
             ? ["password"]
-            : element.autocomplete === "one-time-code" || element.inputMode === "numeric"
+            : autocomplete.includes("one-time-code") || element.inputMode === "numeric"
               ? ["totp"]
-              : element.autocomplete === "username" ||
+              : autocomplete.includes("username") ||
                   element.type === "email" ||
                   /^(username|email)$/i.test(element.name)
                 ? ["username"]
@@ -396,7 +403,8 @@ export class TrustedFields {
       handles.add(selected.field_handle);
       return { field, role: selected.role };
     });
-    if (fields.some((entry) => entry.field.form !== fields[0]!.field.form)) refuse();
+    const group = fields[0]!.field.form ?? fields[0]!.field.root;
+    if (fields.some(({ field }) => (field.form ?? field.root) !== group)) refuse();
     const prepared = Object.freeze({
       operation_id: operationId,
       discovery_id: selection.discovery_id,
