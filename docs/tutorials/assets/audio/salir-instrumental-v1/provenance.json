@@ -1,0 +1,32 @@
+{
+  "asset_id": "salir-instrumental-v1",
+  "composition": "Original Salir score v3; warm modern melodic instrumental, C-major harmony,124BPM",
+  "source_repository": "salir-se/salir",
+  "source_commit": "f753433e8b0118eaed1845b42738602005037111",
+  "source_files": {
+    "design/video/render-score.py": "54c5528fe9b5f8a947961ea04dc8938cea1e8849e851fb03ebddeabdb7457d2a",
+    "design/video/README.md": "37730958865f269e1d5c3649eb4495f9d79e1881d3edc257524b81cb5cc324cb"
+  },
+  "committed_source_hashes_verified": true,
+  "rights_evidence": "Salir design/video/README.md identifies these generators as original NumPy synthesis with no third-party rights; script uses mathematical oscillators/noise and no sampled audio. No external stock/CC0 license is asserted.",
+  "owner_authorization": "Owner explicitly selected: Use the Salir instrumental, save it for reuse, and add it quietly under the narration in the first video. Render a cut for review before re-uploading. Keep the second video unchanged. (2026-12-07)",
+  "future_reuse": "Owner requested persistent reusable music; each future mix still requires timing/level review and separate publication authorization.",
+  "attribution": "Original instrumental from the Salir project; retain this provenance with reuse.",
+  "duration_seconds": 69.5,
+  "sample_rate": 48000,
+  "master_channels": 2,
+  "master_file": "salir-instrumental-v1.flac",
+  "master_sha256": "6a621fab85a4ed0bf80fb0aa334ce57340a537f35ca35fd2fd4df2dad36157ec",
+  "preview_file": "salir-instrumental-v1-preview.mp3",
+  "preview_sha256": "5116fbdf31a9b65dec46c9ca2e2ae1814883d6fed1b863a6c4b8a929b4290d09",
+  "generator_file": "render-score.py",
+  "generator_sha256": "54c5528fe9b5f8a947961ea04dc8938cea1e8849e851fb03ebddeabdb7457d2a",
+  "lossless_master_verified_against_generated_pcm": true,
+  "render_versions": {
+    "python": "3.14.7",
+    "numpy": "2.4.4",
+    "ffmpeg": "ffmpeg version n8.1.2-44-g7c533d0f86-20260816 Copyright (c) 2000-2026 the FFmpeg developers"
+  },
+  "no_paid_provider": true,
+  "not_extracted_from_mixed_video": true
+}

@@ -667,6 +667,10 @@ The JSONL SHALL begin with versioned export metadata, an observations-only/gaps-
 
 Corrupt or oversized retained data SHALL be discarded with an explicit history-unavailable observation. Storage refusal/quota failure SHALL preserve the current in-memory export and show that refresh retention is unavailable, without blocking Disconnect. Repeated snapshots SHALL not duplicate unchanged observations. Downloading SHALL neither clear history nor make a server request. This is a bounded record observed by one tab, not a complete or tamper-evident audit. See the [JSONL format and evidence limits](architecture/access-log.md).
 
+## GBB-owned tutorial production
+
+Maintainers can reconstruct both GBB tutorial setups from this repository: approved narration and source scenarios, isolated development tooling, reusable source assets and the selected original Salir instrumental. Local review is the default; generated media and model/provider caches remain under ignored `.output/tutorials/`. The setup imports no sibling Salir checkout and neither copies secrets nor modifies existing uploads. Premium narration and publishing require explicit opt-in. Publication additionally requires owner approval of the exact media hash and observed channel, processing, English captions, playlist membership and public status. See [production instructions](tutorials/README.md) and [repository ownership rationale](adr/0052-gbb-owned-tutorial-production.md).
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -1810,6 +1814,18 @@ As a visitor, I can read the connection labels, address the brand link through s
 - **AC-57.6**: Given corrupt/oversized retained history or storage refusal/quota exhaustion, when the owner disconnects or downloads, then disconnect remains usable, invalid data cannot enter the export, history loss is recorded, and unavailable refresh retention has fixed visible feedback.
 - **AC-57.7**: Given an in-flight fill without its receiver receipt, when this tab disconnects, loses its transport or reloads, then the journal marks the outcome unconfirmed without claiming prior input was recalled. A later receipt can still report its actual observed result.
 - **AC-57.8**: Given desktop and mobile-width Chromium with the actual page assets and fixture room metadata, when the owner downloads after refresh/disconnect and again after expiry, then real JSONL files are saved, controls do not overflow, and expiry performs no vault traffic or new socket connection. This does not constitute a physical-phone filesystem or real-vault qualification.
+
+## US-58: Reproduce GBB tutorial production from this repository
+
+As a maintainer, I want GBB video source and tools versioned with GBB, so I can revise a film without access to another project's checkout.
+
+- Given a GBB checkout and the documented media toolchain, when a new tutorial run is prepared, then its scenarios, approved voice settings, source assets and run ownership come from GBB and no existing run is overwritten.
+- Given local recording, when the child process starts, then infrastructure and provider credentials are absent from its environment.
+- Given no explicit premium/publication opt-in, when the operator runs review commands, then no paid narration or publication is permitted.
+- Given an uncertain premium request or upload, when the command is repeated, then no blind duplicate request is sent.
+- Given an owner-approved release manifest, when its media bytes have changed or the OAuth channel is wrong, then publication is refused before any upload.
+- Given successful publication, when it is reported public, then processing, the named English caption track, playlist membership and public status have been checked; existing videos are not deleted or changed.
+- Given the saved Salir instrumental, when another film reuses it, then its clean master, generator, provenance and mix settings remain available and listening review is repeated for that film.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 

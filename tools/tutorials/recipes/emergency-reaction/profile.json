@@ -1,0 +1,12 @@
+{
+  "engine": "ElevenLabs",
+  "voice": "ERYeNqTplW8htIcCth1H",
+  "voice_name": "Jacob L. \u2014 Authentic UGC & Social Media",
+  "model": "eleven_v4",
+  "stability": 0.65,
+  "similarity_boost": 0.75,
+  "speed": 1,
+  "speech_policy": "Exact owner-approved continuous768word narration SHA088fac5b6c50a5dff19253583e67bdd4a3dd31b013cb047a899f16a9916cd391; no auditions or textual rewrites",
+  "cache_policy": "SHA256 of full exact profile plus spoken text",
+  "paid_scene_limit": 20
+}

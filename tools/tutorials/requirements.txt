@@ -1,0 +1,2 @@
+# Media math only; never bundled with application artifacts.
+numpy==2.4.4

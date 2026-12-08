@@ -176,6 +176,8 @@ test("every tracked file that a CI gate reads selects the code lanes", () => {
     "sites/gbb/src/InstallPage.tsx",
     "sites/gbb/src/worker.ts",
     "sites/gbb/build.ts",
+    "tools/tutorials/recipes/ask-every-time/scenes.json",
+    "docs/tutorials/assets/audio/salir-instrumental-v1/salir-instrumental-v1.flac",
   ])
     expect(`${path}: ${matches(filters.code, path)}`).toBe(`${path}: true`);
 });
