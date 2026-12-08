@@ -10,13 +10,29 @@ import {
   type PairingRuntime,
   type PairingSocket,
 } from "../src/pairing-room.ts";
-import type { PairingPushPort, PushSubscription } from "../src/push.ts";
+import {
+  createPushPort,
+  type PairingPushPort,
+  type PushEnv,
+  type PushSubscription,
+} from "../src/push.ts";
 
 let subscription: PushSubscription;
+let vapid: PushEnv;
 beforeAll(async () => {
   const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
     "deriveBits",
   ]);
+  const signer = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+    "sign",
+    "verify",
+  ]);
+  vapid = {
+    WEB_PUSH_PUBLIC_KEY: Buffer.from(
+      await crypto.subtle.exportKey("raw", signer.publicKey),
+    ).toString("base64url"),
+    WEB_PUSH_PRIVATE_KEY: (await crypto.subtle.exportKey("jwk", signer.privateKey)).d!,
+  };
   subscription = {
     endpoint: "https://fcm.googleapis.com/wp/synthetic",
     keys: {
@@ -49,6 +65,7 @@ class Socket implements PairingSocket {
 async function fixture(
   options: {
     send?: PairingPushPort["send"];
+    push?: PairingPushPort;
     unavailable?: boolean;
     background?: boolean;
     unbound?: boolean;
@@ -60,14 +77,14 @@ async function fixture(
   const sockets: Socket[] = [];
   const delivered: string[] = [];
   const jobs: Promise<unknown>[] = [];
-  const push: PairingPushPort = {
+  const push: PairingPushPort = options.push ?? {
     publicKey: "synthetic-public-vapid-key",
     send:
       options.send ??
       (async (_sub, intent, _ttl, current = () => true) => {
-        if (!current()) return "failed";
+        if (!current()) return { outcome: "failed", failure: "fenced" };
         delivered.push(intent);
-        return "accepted";
+        return { outcome: "accepted", status: 201 };
       }),
   };
   const runtime: PairingRuntime = {
@@ -229,6 +246,7 @@ test("the admin page-link diagnostic crosses both Workers and sends only an opaq
   expect(await response.json()).toEqual({
     requestState: "pending",
     notificationDelivery: "not_verified",
+    providerDelivery: { accepted: 1, gone: 0, failed: 0, httpStatuses: { "201": 1 }, failures: {} },
   });
   expect(f.delivered).toHaveLength(1);
   expect(f.state().requests).toHaveLength(1);
@@ -285,6 +303,13 @@ test("the admin CLI accepts a private page on stdin and reaches the real room ov
     expect(JSON.parse(output)).toEqual({
       requestState: "pending",
       notificationDelivery: "not_verified",
+      providerDelivery: {
+        accepted: 1,
+        gone: 0,
+        failed: 0,
+        httpStatuses: { "201": 1 },
+        failures: {},
+      },
     });
     expect(output.includes(token)).toBe(false);
     expect(output.includes(f.page.path)).toBe(false);
@@ -333,7 +358,7 @@ test("admin tests preserve background delivery, allowance information and normal
   const f = await fixture({
     send: async (_subscription, _intent, _ttl, current, metadata) => {
       if (current?.()) kinds.push(metadata?.informational === true);
-      return "accepted";
+      return { outcome: "accepted", status: 201 };
     },
   });
   await f.subscribe();
@@ -399,7 +424,7 @@ test("the developer script reaches the real request and push path in both approv
     send: async (_subscription, intent, _ttl, current, metadata) => {
       expect(current!()).toBe(true);
       pushes.push({ intent, informational: metadata?.informational === true });
-      return "accepted";
+      return { outcome: "accepted", status: 201 };
     },
   });
   await f.subscribe();
@@ -572,9 +597,9 @@ test("reset during notification delivery withdraws the push and its private reso
     send: async (_sub, _intent, _ttl, current) => {
       entered();
       await held;
-      if (!current!()) return "failed";
+      if (!current!()) return { outcome: "failed", failure: "fenced" };
       dispatched++;
-      return "accepted";
+      return { outcome: "accepted", status: 201 };
     },
   });
   await f.subscribe();
@@ -606,7 +631,7 @@ test("a stale gone result cannot delete a replacement subscription", async () =>
     send: async () => {
       entered();
       await held;
-      return "gone";
+      return { outcome: "gone", status: 410 };
     },
   });
   await f.subscribe();
@@ -706,9 +731,9 @@ test("production background delivery is withdrawn when notifications are disable
     background: true,
     send: async (_sub, _intent, _ttl, current) => {
       await held;
-      if (!current!()) return "failed";
+      if (!current!()) return { outcome: "failed", failure: "fenced" };
       dispatched++;
-      return "accepted";
+      return { outcome: "accepted", status: 201 };
     },
   });
   await f.subscribe();
@@ -766,7 +791,7 @@ test("reset during streamed subscription input cannot register stale account set
 
 test("a current gone subscription is removed without altering the pending request", async () => {
   // Given: a push provider has permanently discarded the registered subscription.
-  const f = await fixture({ send: async () => "gone" });
+  const f = await fixture({ send: async () => ({ outcome: "gone", status: 410 }) });
   await f.subscribe();
 
   // When: the pending decision's wake-up is rejected as gone.
@@ -873,10 +898,10 @@ test("automatic requests dispatch factual metadata and resolve read-only activit
   const intents: string[] = [];
   const f = await fixture({
     send: async (_subscription, intent, _ttl, current, metadata) => {
-      if (!current!()) return "failed";
+      if (!current!()) return { outcome: "failed", failure: "fenced" };
       intents.push(intent);
       notices.push(metadata);
-      return "accepted";
+      return { outcome: "accepted", status: 201 };
     },
   });
   await f.subscribe();
@@ -892,4 +917,232 @@ test("automatic requests dispatch factual metadata and resolve read-only activit
   });
   f.advance(180_000);
   expect((await f.resolve(intents[0]!)).status).toBe(410);
+});
+
+test("admin diagnostics await bounded provider results while ordinary requests stay asynchronous", async () => {
+  // Given: an opted-in browser and a provider whose response has not arrived.
+  let finish!: (value: { outcome: "failed"; status: number }) => void;
+  let started!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const f = await fixture({
+    background: true,
+    send: async () => {
+      started();
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    },
+  });
+  await f.subscribe();
+  let replied = false;
+
+  // When: an authenticated operator asks to test the delivery path.
+  const pending = f.admin().then((response) => {
+    replied = true;
+    return response;
+  });
+  await ready;
+  await Promise.resolve();
+
+  // Then: the request card exists, but operator diagnostics await the provider response.
+  expect(f.state().requests).toHaveLength(1);
+  expect(replied).toBe(false);
+  finish({ outcome: "failed", status: 403 });
+  const response = await pending;
+  expect(response.status).toBe(202);
+  expect(await response.json()).toEqual({
+    requestState: "pending",
+    notificationDelivery: "not_verified",
+    providerDelivery: { accepted: 0, gone: 0, failed: 1, httpStatuses: { "403": 1 }, failures: {} },
+  });
+  expect(f.state().notificationSubscriptions).toHaveLength(1);
+});
+
+test.each(["timeout", "network", "crypto", "fenced", "invalid_input", "redirect"] as const)(
+  "operator diagnostics expose only safe failure classification %s",
+  async (failure) => {
+    // Given: a subscribed browser and a failed encrypted delivery.
+    const f = await fixture({
+      background: true,
+      send: async () => ({ outcome: "failed", failure }),
+    });
+    await f.subscribe();
+
+    // When: the admin endpoint completes its bounded diagnostic.
+    const response = await f.admin();
+
+    // Then: provider failure is distinct from the pending request and physical receipt.
+    expect(await response.json()).toEqual({
+      requestState: "pending",
+      notificationDelivery: "not_verified",
+      providerDelivery: {
+        accepted: 0,
+        gone: 0,
+        failed: 1,
+        httpStatuses: {},
+        failures: { [failure]: 1 },
+      },
+    });
+    expect(f.state().requests).toHaveLength(1);
+  },
+);
+
+test("operator diagnostics prune gone subscriptions and suppress adapter exception details", async () => {
+  // Given: an expired subscription and a transport exception with private diagnostics.
+  const gone = await fixture({ send: async () => ({ outcome: "gone", status: 410 }) });
+  const broken = await fixture({
+    send: async () => {
+      throw new Error("private provider endpoint or key");
+    },
+  });
+  await gone.subscribe();
+  await broken.subscribe();
+
+  // When: each is tested through the operator-only route.
+  const goneResult = await (await gone.admin()).json();
+  const brokenResult = await (await broken.admin()).json();
+
+  // Then: only gone registrations are removed, and exceptions become a fixed classification.
+  expect(goneResult.providerDelivery).toEqual({
+    accepted: 0,
+    gone: 1,
+    failed: 0,
+    httpStatuses: { "410": 1 },
+    failures: {},
+  });
+  expect(gone.state().notificationSubscriptions).toHaveLength(0);
+  expect(brokenResult.providerDelivery).toEqual({
+    accepted: 0,
+    gone: 0,
+    failed: 1,
+    httpStatuses: {},
+    failures: { transport: 1 },
+  });
+  expect(JSON.stringify(brokenResult)).not.toContain("private");
+});
+
+test("the real encrypted sender aggregates mixed provider statuses across admitted browsers", async () => {
+  // Given: three admitted browsers with subscriptions and a real RFC 8291/VAPID sender.
+  const statuses = [201, 403, 410];
+  const bodies: RequestInit[] = [];
+  const f = await fixture({
+    background: true,
+    push: createPushPort(vapid, async (_endpoint, init) => {
+      bodies.push(init);
+      return new Response("private endpoint, authorization and provider body", {
+        status: statuses[bodies.length - 1]!,
+      });
+    })!,
+  });
+  await f.subscribe();
+  for (let index = 0; index < 2; index++) {
+    const path = f.page.socket.messages.at(-1)!.handoffSvgPath as string;
+    const invitation = path.replace("/pair/qr/join/", "/pair/join/").replace(/\.svg$/, "");
+    const joined = await f.room.handle(new Request(PAIRING_ORIGIN + invitation));
+    const cookie = joined.headers.get("set-cookie")!.split(";")[0]!;
+    const response = await f.room.handle(
+      new Request(PAIRING_ORIGIN + f.page.path + "/notifications", {
+        method: "POST",
+        headers: { ...f.headers(), cookie },
+        body: JSON.stringify({ accountRevision: 0, subscription }),
+      }),
+    );
+    expect(response.status).toBe(200);
+  }
+
+  // When: the admin route waits for all parallel encrypted deliveries.
+  const response = await f.admin();
+  const body = await response.text();
+
+  // Then: only aggregate provider evidence is returned, and an expired subscription is removed.
+  expect(response.status).toBe(202);
+  expect(JSON.parse(body)).toEqual({
+    requestState: "pending",
+    notificationDelivery: "not_verified",
+    providerDelivery: {
+      accepted: 1,
+      gone: 1,
+      failed: 1,
+      httpStatuses: { "201": 1, "403": 1, "410": 1 },
+      failures: {},
+    },
+  });
+  expect(bodies).toHaveLength(3);
+  expect(f.state().notificationSubscriptions).toHaveLength(2);
+  expect(body).not.toContain(subscription.endpoint);
+  expect(body).not.toContain(subscription.keys.auth);
+  expect(body).not.toContain(f.page.path);
+  expect(body).not.toContain("private");
+  expect(JSON.stringify(f.state())).not.toContain("providerDelivery");
+});
+
+test("disable during an admin send fences delivery without claiming provider acceptance", async () => {
+  // Given: an opted-in browser whose delivery is waiting for its final current-consent check.
+  let resume!: () => void;
+  let entered!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const f = await fixture({
+    background: true,
+    send: async (_subscription, _intent, _ttl, current) => {
+      entered();
+      await new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      return current!()
+        ? { outcome: "accepted", status: 201 }
+        : { outcome: "failed", failure: "fenced" };
+    },
+  });
+  await f.subscribe();
+
+  // When: the browser disables notifications before outbound authorization is checked.
+  const pending = f.admin();
+  await ready;
+  await f.request("DELETE", { accountRevision: 0 });
+  resume();
+
+  // Then: the request remains visible while operator evidence records a fenced attempt.
+  expect((await (await pending).json()).providerDelivery).toEqual({
+    accepted: 0,
+    gone: 0,
+    failed: 1,
+    httpStatuses: {},
+    failures: { fenced: 1 },
+  });
+  expect(f.state().notificationSubscriptions).toHaveLength(0);
+});
+
+test("account reset during an admin send cannot return successful delivery diagnostics", async () => {
+  // Given: a delivery waits for its final consent check.
+  let resume!: () => void;
+  let entered!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const f = await fixture({
+    background: true,
+    send: async (_subscription, _intent, _ttl, current) => {
+      entered();
+      await new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      expect(current!()).toBe(false);
+      return { outcome: "failed", failure: "fenced" };
+    },
+  });
+  await f.subscribe();
+
+  // When: the account is disconnected while the diagnostic is pending.
+  const pending = f.admin();
+  await ready;
+  await f.send({ type: "account.disconnect" });
+  resume();
+
+  // Then: the admin route refuses the withdrawn target rather than reporting acceptance.
+  expect((await pending).status).toBe(409);
+  expect(f.state().notificationSubscriptions).toHaveLength(0);
 });

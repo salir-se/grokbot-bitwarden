@@ -148,6 +148,31 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
     };
   }
 
+  function publicKeyBytes(publicKey: string): Uint8Array<ArrayBuffer> {
+    if (!/^[A-Za-z0-9_-]+={0,2}$/.test(publicKey)) throw new Error("UNAVAILABLE");
+    const encoded = publicKey.replaceAll("-", "+").replaceAll("_", "/");
+    const bytes = Uint8Array.from(
+      browser.atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "=")),
+      (char) => char.charCodeAt(0),
+    );
+    if (bytes.length !== 65 || bytes[0] !== 4) throw new Error("UNAVAILABLE");
+    return bytes;
+  }
+
+  function subscriptionMatches(subscription: PushSubscription, publicKey: string): boolean {
+    try {
+      const expected = publicKeyBytes(publicKey);
+      const saved = subscription.options.applicationServerKey;
+      return (
+        saved !== null &&
+        saved.byteLength === expected.length &&
+        new Uint8Array(saved).every((byte, index) => byte === expected[index])
+      );
+    } catch {
+      return false;
+    }
+  }
+
   async function update(
     method: "POST" | "DELETE",
     revision: number,
@@ -234,9 +259,13 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
           ? await existingSubscription(epoch, revision)
           : null;
       if (!current(epoch, revision)) return;
-      deviceSubscribed = subscription !== null;
       deviceOff = optOut() !== null;
-      if (deviceOff || notifications.permission !== "granted" || !subscription) {
+      let outdated =
+        value.available &&
+        subscription !== null &&
+        !subscriptionMatches(subscription, value.publicKey);
+      deviceSubscribed = subscription !== null && (!outdated || deviceOff);
+      if (deviceOff || notifications.permission !== "granted" || !subscription || outdated) {
         if (value.enabled) value = await update("DELETE", revision);
         if (!current(epoch, revision)) return;
         disableFailed = deviceOff && deviceSubscribed;
@@ -244,6 +273,12 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
         // Reuse only remembered browser consent. Never prompt, register a worker or subscribe here.
         value = await update("POST", revision, subscription);
         if (!current(epoch, revision) || optOut() !== null) return;
+        outdated = !value.available || !subscriptionMatches(subscription, value.publicKey);
+        if (outdated) {
+          value = await update("DELETE", revision);
+          if (!current(epoch, revision) || optOut() !== null) return;
+          deviceSubscribed = false;
+        }
       }
       settings = value;
       if (deviceOff) disabledStatus();
@@ -253,9 +288,11 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
             ? "Notifications are blocked in browser settings."
             : !value.available
               ? "Notifications are not configured on this server."
-              : value.enabled
-                ? "Notifications are enabled for this access page."
-                : "Enable notifications to hear when a request needs your decision.",
+              : outdated
+                ? "Notification setup has changed. Enable notifications again on this device."
+                : value.enabled
+                  ? "Notifications are enabled for this access page."
+                  : "Enable notifications to hear when a request needs your decision.",
         );
     } catch {
       if (current(epoch, revision)) {
@@ -331,13 +368,7 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
         return;
       }
       const publicKey = settings.publicKey;
-      if (!/^[A-Za-z0-9_-]+={0,2}$/.test(publicKey)) throw new Error("UNAVAILABLE");
-      const encoded = publicKey.replaceAll("-", "+").replaceAll("_", "/");
-      const bytes = Uint8Array.from(
-        browser.atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "=")),
-        (char) => char.charCodeAt(0),
-      );
-      if (bytes.length !== 65 || bytes[0] !== 4) throw new Error("UNAVAILABLE");
+      const bytes = publicKeyBytes(publicKey);
       registration = await bounded(
         platform.serviceWorker.register("/pair/sw.js", { scope: "/pair/" }),
       );
@@ -346,12 +377,30 @@ export function wireNotifications(page: NotificationPageHooks, browser: Window =
       if (!unchanged()) return;
       let subscription = await bounded(registration.pushManager.getSubscription());
       if (!unchanged()) return;
+      if (subscription && !subscriptionMatches(subscription, publicKey)) {
+        if (!(await bounded(subscription.unsubscribe()))) throw new Error("UNAVAILABLE");
+        if (!unchanged()) return;
+        subscription = null;
+      }
       subscription ??= await bounded(
         registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes }),
       );
       if (!unchanged()) return;
-      const value = await update("POST", revision, subscription);
+      if (!subscriptionMatches(subscription, publicKey)) throw new Error("UNAVAILABLE");
+      let value = await update("POST", revision, subscription);
       if (!unchanged()) return;
+      if (!value.available || !subscriptionMatches(subscription, value.publicKey)) {
+        value = await update("DELETE", revision);
+        if (!unchanged()) return;
+        settings = value;
+        deviceSubscribed = false;
+        say(
+          value.available
+            ? "Notification setup has changed. Enable notifications again on this device."
+            : "Notifications are not configured on this server.",
+        );
+        return;
+      }
       browser.localStorage.removeItem(OPT_OUT);
       deviceOff = false;
       deviceSubscribed = true;

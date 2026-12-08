@@ -106,7 +106,9 @@ import {
   createPushPort,
   type PairingPushPort,
   parsePushSubscription,
+  type PushDeliverySummary,
   type PushEnv,
+  type PushOutcome,
 } from "./push.ts";
 
 export {
@@ -594,10 +596,20 @@ export class PairingRoom {
         )
       )
         return privateJson({ error: "NOTIFICATION_TARGET_UNAVAILABLE" }, 409);
+      const providerDelivery: PushDeliverySummary = {
+        accepted: 0,
+        gone: 0,
+        failed: 0,
+        httpStatuses: {},
+        failures: {},
+      };
       const result = await this.#requestLogin(
         session.connectionHandle,
         "https://example.com",
         "Developer notification test. No credentials are requested or released.",
+        false,
+        undefined,
+        providerDelivery,
       );
       if ("error" in result)
         return privateJson(
@@ -605,7 +617,11 @@ export class PairingRoom {
           result.error.code === "LOGIN_REQUEST_LIMITED" ? 429 : 409,
         );
       return privateJson(
-        { requestState: result.request.state, notificationDelivery: "not_verified" },
+        {
+          requestState: result.request.state,
+          notificationDelivery: "not_verified",
+          providerDelivery,
+        },
         202,
       );
     }
@@ -1545,22 +1561,35 @@ export class PairingRoom {
     session: SessionRecord,
     request: LoginRequestRecord,
     revision: number,
+    diagnostics?: PushDeliverySummary,
   ): Promise<void> {
+    const collect = (result: PushOutcome): void => {
+      if (!diagnostics) return;
+      diagnostics[result.outcome]++;
+      if ("status" in result)
+        diagnostics.httpStatuses[result.status] =
+          (diagnostics.httpStatuses[result.status] ?? 0) + 1;
+      else diagnostics.failures[result.failure] = (diagnostics.failures[result.failure] ?? 0) + 1;
+    };
     const informational = request.state === "auto_approved";
     if (
       !this.#push ||
       (!informational && request.state !== "pending") ||
       session.notificationSubscriptions.length === 0
-    )
+    ) {
+      collect({ outcome: "failed", failure: "fenced" });
       return;
+    }
     const value = token(this.#random);
     const hash = await sha256Hex(value);
     if (
       !this.#requestOwned(id, session, request, revision) ||
       (informational ? request.state !== "auto_approved" : request.state !== "pending") ||
       this.#now() >= request.expiresAt
-    )
+    ) {
+      collect({ outcome: "failed", failure: "fenced" });
       return;
+    }
     session.notificationIntents.unshift({ hash, requestId: request.id, accountRevision: revision });
     pruneRequests(session);
     await this.#save();
@@ -1569,31 +1598,38 @@ export class PairingRoom {
       session.notificationSubscriptions.map(async (entry) => {
         const current = () =>
           this.#pushCurrent(id, session, request, revision, entry, informational);
-        if (!current()) return;
+        if (!current()) {
+          collect({ outcome: "failed", failure: "fenced" });
+          return;
+        }
+        let outcome: PushOutcome;
         try {
-          const outcome = await push.send(
+          outcome = await push.send(
             entry.subscription,
             value,
             Math.min(180, Math.ceil((request.expiresAt - this.#now()) / 1000)),
             current,
             ...(informational ? [{ informational: true as const }] : []),
           );
-          if (
-            outcome === "gone" &&
-            session.notificationSubscriptions.includes(entry) &&
-            entry.accountRevision === (session.accountRevision ?? 0)
-          ) {
-            session.notificationSubscriptions = session.notificationSubscriptions.filter(
-              (candidate) => candidate !== entry,
-            );
-            await this.#save();
-          }
         } catch {
-          /* Notification transport failures never change the request or escape into diagnostics. */
+          // A faulty adapter cannot reflect endpoint, authorization or provider exception text.
+          outcome = { outcome: "failed", failure: "transport" };
+        }
+        collect(outcome);
+        if (
+          outcome.outcome === "gone" &&
+          session.notificationSubscriptions.includes(entry) &&
+          entry.accountRevision === (session.accountRevision ?? 0)
+        ) {
+          session.notificationSubscriptions = session.notificationSubscriptions.filter(
+            (candidate) => candidate !== entry,
+          );
+          // Failed cleanup must not change an already observed provider outcome.
+          await this.#save().catch(() => {});
         }
       }),
     );
-    if (this.#runtime.waitUntil) this.#runtime.waitUntil(delivery);
+    if (this.#runtime.waitUntil && !diagnostics) this.#runtime.waitUntil(delivery);
     else await delivery;
   }
 
@@ -1609,6 +1645,7 @@ export class PairingRoom {
     reason?: unknown,
     hosted = false,
     allowanceRevision?: number,
+    deliveryDiagnostics?: PushDeliverySummary,
   ): Promise<
     | { request: LoginRequestView }
     | {
@@ -1696,7 +1733,7 @@ export class PairingRoom {
     if (!this.#requestOwned(sessionId, session, record, revision))
       return { error: { code: "REQUEST_NOT_FOUND" } };
     this.#broadcast(sessionId, this.#now());
-    await this.#notify(sessionId, session, record, revision);
+    await this.#notify(sessionId, session, record, revision, deliveryDiagnostics);
     if (!this.#requestOwned(sessionId, session, record, revision))
       return { error: { code: "REQUEST_NOT_FOUND" } };
     sweepRequests(session, this.#now());

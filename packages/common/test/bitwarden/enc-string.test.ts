@@ -393,8 +393,8 @@ describe("RSA-OAEP decryption (types 3 to 6)", () => {
   });
 
   test("refuses a null symmetric key, a wrong piece count, and a padding failure after a valid MAC", async () => {
-    // Given: no key at all; a type 2 string with only two pieces; and a ciphertext
-    // byte flipped under a freshly computed MAC, so the MAC passes but AES padding fails
+    // Given: no key at all, a type 2 string with only two pieces, and a valid-MAC ciphertext
+    // whose final padding byte is forced outside the PKCS#7 range by changing the preceding CBC block.
     const userKey = new Uint8Array(randomBytes(64));
     const key = splitSymmetricKey(userKey);
     const iv = randomBytes(16);
@@ -405,7 +405,9 @@ describe("RSA-OAEP decryption (types 3 to 6)", () => {
     );
     const plaintext = Buffer.from("padding-probe-payload".repeat(4), "utf8");
     const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-    ciphertext[ciphertext.length - 1] = ciphertext[ciphertext.length - 1]! ^ 0xff;
+    // And: XOR changes the known final padding byte from 1..16 to 239..254, so refusal is deterministic.
+    const previousBlockLastByte = ciphertext.length - 17;
+    ciphertext[previousBlockLastByte] = ciphertext[previousBlockLastByte]! ^ 0xff;
     const macInput = Buffer.concat([Buffer.from(iv), ciphertext]);
     const badPadding = `2.${b64(new Uint8Array(iv))}|${b64(new Uint8Array(ciphertext))}|${b64(hmac(userKey.subarray(32), macInput))}`;
 

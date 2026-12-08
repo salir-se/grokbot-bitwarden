@@ -41,7 +41,7 @@ Accept at most 1,024 actual body bytes and only the canonical `https://gbb.salir
 
 The room requires a completed active or suspended binding, an unexpired session, configured Web Push and at least one opted-in admitted browser registration at the current account revision. It resolves the link locally and invokes the existing decision-only request path for `https://example.com`, with the reason `Developer notification test. No credentials are requested or released.` No hosted fill request or vault operation is created. All currently subscribed admitted copies may be notified. A suspended binding remains pending; an active owner allowance yields informational activity. Existing limits remain three pending requests, twenty requests per hour and an original 180-second request lifetime.
 
-Return HTTP 202 with only `{requestState, notificationDelivery:"not_verified"}` after request acceptance. The sender may run in `waitUntil`; neither provider acceptance nor device receipt is inferred. Fixed failures do not expose tokens, links, subscriptions or provider bodies. Reset, opt-out, stale revisions and expiry retain existing send/click fences. The response is never cacheable.
+Return HTTP 202 with `{requestState, notificationDelivery:"not_verified", providerDelivery}` after request acceptance and bounded parallel provider sends. The operator-only providerDelivery contains aggregate accepted/gone/failed counts, HTTP status counts and fixed failure-classification counts; it contains no endpoint, response body, private URL or per-device identifier. Normal requests retain asynchronous `waitUntil` delivery and do not expose this diagnostic. Provider acceptance and device receipt remain separate observations. Fixed failures do not expose tokens, links, subscriptions or provider bodies. Reset, opt-out, stale revisions and expiry retain existing send/click fences. The response is never cacheable.
 
 The developer script reads the private URL from stdin and `MCP_ADMIN_TOKEN` from its environment, makes one REST call, disables redirects, bounds its input and uses a ten-second request deadline. It does not retry an uncertain result. The existing MCP connection-handle probe remains compatible.
 
@@ -56,7 +56,8 @@ The developer script reads the private URL from stdin and `MCP_ADMIN_TOKEN` from
 ## Implementation Requirements
 
 - Test authentication before lookup, exact input/byte limits, clean internal forwarding and both public routing layers.
-- Test bound/opted-in requirements, background requests, informational allowances, request limits, private intent resolution and expiry.
+- Test bound/opted-in requirements, background requests, informational allowances, request limits, private intent resolution, expiry, mixed provider outcomes and private failure redaction.
+- Test stale application-server subscription keys and explicit replacement under existing consent/revision fences. Verify native Chrome notification records in foreground/background and permission refusal without stubbing showNotification; synthetic event arrival remains separate from real-provider and physical-device receipt.
 - Exercise the actual CLI over loopback HTTP through the host Worker and room with a captured push port; retain its synthetic provider boundary.
 - Run normal formatting, typechecking, coverage, documentation, license, SOPS and dependency-audit checks before pushing.
 

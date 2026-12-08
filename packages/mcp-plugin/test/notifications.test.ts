@@ -17,6 +17,11 @@ function notificationDevice(permission: NotificationPermission = "default", subs
     permission,
     subscribed,
     unsubscribeFails: false,
+    unsubscribeRejects: false,
+    subscribeFails: false,
+    keyUnreadable: false,
+    applicationServerKey: Uint8Array.from([4, ...new Uint8Array(64).fill(1)])
+      .buffer as ArrayBuffer | null,
     preferences: new Map<string, string>(),
     listeners: new Set<(key: string) => void>(),
   };
@@ -28,7 +33,7 @@ function clientHarness(
     apple?: boolean;
     permission?: NotificationPermission;
     device?: ReturnType<typeof notificationDevice>;
-    stalledSetup?: "registration" | "subscription lookup" | "subscription";
+    stalledSetup?: "registration" | "subscription lookup" | "subscription" | "unsubscribe";
     publicRouting?: boolean;
     serverEnabled?: boolean;
   } = {},
@@ -70,8 +75,16 @@ function clientHarness(
   const publicKey = btoa(String.fromCharCode(4, ...new Uint8Array(64).fill(1)));
   const subscription = {
     endpoint: "https://push.example.invalid/synthetic",
+    options: {
+      get applicationServerKey() {
+        if (device.keyUnreadable) throw new Error("Unavailable");
+        return device.applicationServerKey;
+      },
+    },
     unsubscribe: async () => {
       unsubscribes++;
+      if (options.stalledSetup === "unsubscribe") await setupPause;
+      if (device.unsubscribeRejects) throw new Error("Unavailable");
       if (device.unsubscribeFails) return false;
       device.subscribed = false;
       return true;
@@ -95,10 +108,13 @@ function clientHarness(
         if (options.stalledSetup === "subscription lookup") await setupPause;
         return device.subscribed ? subscription : null;
       },
-      subscribe: async () => {
+      subscribe: async (init: { applicationServerKey: Uint8Array }) => {
         subscriptions++;
         if (options.stalledSetup === "subscription") await setupPause;
+        if (device.subscribeFails) throw new Error("Unavailable");
         device.subscribed = true;
+        device.applicationServerKey = init.applicationServerKey.slice().buffer;
+        device.keyUnreadable = false;
         return subscription;
       },
     },
@@ -236,6 +252,229 @@ function clientHarness(
     click: () => elements.get("notification-button")!.listeners.get("click")?.(),
   };
 }
+
+test.each(["different", "missing", "unreadable", "truncated"] as const)(
+  "a saved subscription with a %s server key is replaced only by explicit Enable",
+  async (key) => {
+    // Given: the room remembers a subscription whose server key cannot match the current setup.
+    const device = notificationDevice("granted", true);
+    device.applicationServerKey =
+      key === "missing"
+        ? null
+        : Uint8Array.from([4, ...new Uint8Array(key === "truncated" ? 63 : 64).fill(2)]).buffer;
+    device.keyUnreadable = key === "unreadable";
+    const h = clientHarness({ device, serverEnabled: true });
+
+    // When: the bound page checks remembered notification consent.
+    h.state("active");
+    await settle();
+
+    // Then: the stale room mapping is removed without replacing the browser subscription automatically.
+    expect(h.requests.map((request) => request.method)).toEqual(["GET", "DELETE"]);
+    expect(h.elements.get("notification-button")!.textContent).toBe("Enable notifications");
+    expect(h.elements.get("notification-status")!.textContent).not.toContain("are enabled");
+    expect(h.unsubscribes()).toBe(0);
+    expect(h.subscriptions()).toBe(0);
+    expect(h.prompts()).toBe(0);
+
+    // When: the owner explicitly enables notifications again.
+    await h.click();
+
+    // Then: the old subscription is removed before subscribing with the current key and registering this room.
+    expect(h.unsubscribes()).toBe(1);
+    expect(h.subscriptions()).toBe(1);
+    expect(new Uint8Array(device.applicationServerKey!)).toEqual(
+      Uint8Array.from([4, ...new Uint8Array(64).fill(1)]),
+    );
+    expect(h.requests.map((request) => request.method)).toEqual(["GET", "DELETE", "POST"]);
+    expect(h.elements.get("notification-status")!.textContent).toBe(
+      "Notifications are enabled for this access page.",
+    );
+    expect(h.prompts()).toBe(0);
+  },
+);
+
+for (const setup of ["automatic", "explicit"] as const)
+  test.each(["rotated key", "unavailable"] as const)(
+    `${setup} registration withdraws its room mapping when the POST response becomes %s`,
+    async (change) => {
+      // Given: browser consent matches the initial settings, but server setup changes during registration.
+      const device = notificationDevice("granted", setup === "automatic");
+      const h = clientHarness({ device });
+      const healthyFetch = h.browser.fetch;
+      h.browser.fetch = async (...args) => {
+        const response = await healthyFetch(...args);
+        if (args[1]?.method === "POST" || args[1]?.method === "DELETE")
+          return Response.json({
+            ...(await response.json()),
+            available: change !== "unavailable",
+            publicKey:
+              change === "unavailable"
+                ? ""
+                : btoa(String.fromCharCode(4, ...new Uint8Array(64).fill(2))),
+          });
+        return response;
+      };
+
+      // When: remembered consent or an explicit Enable registers the initial subscription.
+      h.state("active");
+      await settle();
+      if (setup === "explicit") await h.click();
+      await settle();
+
+      // Then: the mismatched mapping is withdrawn without automatic replacement or a success claim.
+      expect(h.requests.map((request) => request.method)).toEqual(["GET", "POST", "DELETE"]);
+      expect(h.elements.get("notification-status")!.textContent).not.toBe(
+        "Notifications are enabled for this access page.",
+      );
+      expect(h.elements.get("notification-button")!.textContent).toBe("Enable notifications");
+      expect(h.subscriptions()).toBe(setup === "explicit" ? 1 : 0);
+      expect(h.unsubscribes()).toBe(0);
+      expect(h.prompts()).toBe(0);
+    },
+  );
+
+test.each(["unsubscribe", "unsubscribe rejection", "subscribe"] as const)(
+  "a failed stale subscription %s stays disabled and can be retried",
+  async (failure) => {
+    // Given: remembered browser consent uses an old server key, and replacement will fail once.
+    const device = notificationDevice("granted", true);
+    device.applicationServerKey = Uint8Array.from([4, ...new Uint8Array(64).fill(2)]).buffer;
+    device.unsubscribeFails = failure === "unsubscribe";
+    device.unsubscribeRejects = failure === "unsubscribe rejection";
+    device.subscribeFails = failure === "subscribe";
+    const h = clientHarness({ device, serverEnabled: true });
+    h.state("active");
+    await settle();
+
+    // When: the owner requests replacement but the browser cannot finish it.
+    await h.click();
+
+    // Then: no subscription is registered with the room or claimed enabled.
+    expect(h.requests.some((request) => request.method === "POST")).toBe(false);
+    expect(h.elements.get("notification-button")!.textContent).toBe("Enable notifications");
+    expect(h.elements.get("notification-status")!.textContent).toBe(
+      "Notifications could not be updated. Try again.",
+    );
+    if (failure !== "subscribe") expect(h.subscriptions()).toBe(0);
+
+    // When: the browser recovers and the owner explicitly retries.
+    device.unsubscribeFails = device.unsubscribeRejects = device.subscribeFails = false;
+    await h.click();
+
+    // Then: one current subscription is registered without another permission prompt.
+    expect(h.requests.filter((request) => request.method === "POST")).toHaveLength(1);
+    expect(h.elements.get("notification-button")!.textContent).toBe("Disable notifications");
+    expect(h.prompts()).toBe(0);
+  },
+);
+
+test.each(["reset", "revocation", "opt-out"] as const)(
+  "a stale subscription replacement stops after account %s during unsubscribe",
+  async (ending) => {
+    // Given: replacing an old-key browser subscription has paused while removing it.
+    const device = notificationDevice("granted", true);
+    device.applicationServerKey = Uint8Array.from([4, ...new Uint8Array(64).fill(2)]).buffer;
+    const h = clientHarness({ device, stalledSetup: "unsubscribe" });
+    h.state("active");
+    await settle();
+    const enabling = h.click();
+    await settle();
+
+    // When: the owner resets, revokes, or opts out before browser removal completes.
+    if (ending === "reset") h.reset();
+    else if (ending === "revocation") h.state("revoked");
+    else h.browser.localStorage.setItem("gbb.notifications.off", "synthetic-opt-out");
+    h.releaseSetup();
+    await enabling;
+    await settle();
+
+    // Then: stale completion cannot create a replacement, register the room, or erase opt-out.
+    expect(h.subscriptions()).toBe(0);
+    expect(h.requests.some((request) => request.method === "POST")).toBe(false);
+    expect(h.elements.get("notification-status")!.textContent).not.toBe(
+      "Notifications are enabled for this access page.",
+    );
+    if (ending === "opt-out")
+      expect(device.preferences.get("gbb.notifications.off")).toBe("synthetic-opt-out");
+  },
+);
+
+test("an unavailable server never repairs a stale browser subscription automatically", async () => {
+  // Given: this browser remembers notifications but the server has no current push setup.
+  const device = notificationDevice("granted", true);
+  device.applicationServerKey = null;
+  const h = clientHarness({ device });
+  h.browser.fetch = async () =>
+    Response.json({ available: false, enabled: false, publicKey: "", accountRevision: 0 });
+
+  // When: the bound page checks its settings.
+  h.state("active");
+  await settle();
+
+  // Then: it reports unavailable configuration without a permission prompt or browser mutation.
+  expect(h.elements.get("notification-status")!.textContent).toBe(
+    "Notifications are not configured on this server.",
+  );
+  expect(h.elements.get("notification-button")!.textContent).toBe("Disable notifications");
+  expect(h.unsubscribes()).toBe(0);
+  expect(h.subscriptions()).toBe(0);
+  expect(h.prompts()).toBe(0);
+});
+
+test("a stalled stale subscription removal releases Enable at the eight-second bound", async () => {
+  // Given: replacing an old-key browser subscription cannot finish removing it.
+  const device = notificationDevice("granted", true);
+  device.applicationServerKey = null;
+  const h = clientHarness({ device, stalledSetup: "unsubscribe" });
+  h.state("active");
+  await settle();
+  const enabling = h.click();
+  await settle();
+
+  // When: browser removal exceeds the existing setup deadline, then completes late.
+  h.advance(8000);
+  await enabling;
+  h.releaseSetup();
+  await settle();
+
+  // Then: the owner can retry, and late removal does not create or register a replacement.
+  expect(h.elements.get("notification-button")!.disabled).toBe(false);
+  expect(h.elements.get("notification-button")!.textContent).toBe("Enable notifications");
+  expect(h.subscriptions()).toBe(0);
+  expect(h.requests.some((request) => request.method === "POST")).toBe(false);
+});
+
+test.each(["reset", "revocation", "opt-out"] as const)(
+  "a stale subscription replacement cannot register after account %s during subscribe",
+  async (ending) => {
+    // Given: the old subscription was removed but its explicit replacement has not finished.
+    const device = notificationDevice("granted", true);
+    device.applicationServerKey = null;
+    const h = clientHarness({ device, stalledSetup: "subscription" });
+    h.state("active");
+    await settle();
+    const enabling = h.click();
+    await settle();
+
+    // When: account authority or remembered consent changes before subscription completes.
+    if (ending === "reset") h.reset();
+    else if (ending === "revocation") h.state("revoked");
+    else h.browser.localStorage.setItem("gbb.notifications.off", "synthetic-opt-out");
+    h.releaseSetup();
+    await enabling;
+    await settle();
+
+    // Then: the stale account cannot register the browser or overwrite an opt-out.
+    expect(h.unsubscribes()).toBe(1);
+    expect(h.requests.some((request) => request.method === "POST")).toBe(false);
+    expect(h.elements.get("notification-status")!.textContent).not.toBe(
+      "Notifications are enabled for this access page.",
+    );
+    if (ending === "opt-out")
+      expect(device.preferences.get("gbb.notifications.off")).toBe("synthetic-opt-out");
+  },
+);
 
 for (const permission of ["denied", "granted"] as const)
   test(`public notification reconciliation clears stale settings with ${permission} permission`, async () => {

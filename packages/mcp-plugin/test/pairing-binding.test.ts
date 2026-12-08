@@ -873,7 +873,7 @@ describe("mobile approval notifications", () => {
       publicKey,
       async send(_subscription, intent) {
         delivered.push(intent);
-        return "accepted";
+        return { outcome: "accepted", status: 201 };
       },
     };
     const h = harness(push);

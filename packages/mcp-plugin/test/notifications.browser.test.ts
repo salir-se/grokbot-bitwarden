@@ -6,14 +6,13 @@ import { join } from "node:path";
 import { buildNotificationWorkerScript } from "../../../scripts/build-pairing-app.ts";
 import { launchChromium } from "../../fill-executor/src/chromium-pipe.ts";
 
-test("a real service worker handles synthetic push/click metadata without sending a provider push or OS notification", async () => {
-  // Given: a real local worker registration, with OS notification/focus replaced only in the probe.
+test("a real service worker displays native Chrome notifications in foreground and background and routes synthetic clicks", async () => {
+  // Given: a real local worker registration and native notifications, with only click focus instrumented.
   const token = "abcdefghijklmnopqrstuv";
   const ownerPath = `/pair/s.${token}`;
   const bundle = await buildNotificationWorkerScript();
   const probe = `
-self.__notices = []; self.__opened = []; self.__focused = 0; self.__rejectFocus = false;
-self.registration.showNotification = async (title, options) => { self.__notices.push({title, options}); };
+self.__opened = []; self.__focused = 0; self.__rejectFocus = false;
 const actualClients = self.clients.matchAll.bind(self.clients);
 self.clients.matchAll = async (options) => (await actualClients(options)).map(client => ({
   url: client.url, focus: async () => { self.__focused++; if(self.__rejectFocus) throw new Error("Window closed"); }, postMessage: client.postMessage.bind(client)
@@ -63,21 +62,28 @@ ${bundle}`;
       }),
     );
     browser = await launchChromium(extension, join(scratch, "profile"));
-    const target = await browser.call("Target.createTarget", { url: "about:blank" });
+    await browser.call("Browser.grantPermissions", {
+      origin: server.url.origin,
+      permissions: ["notifications"],
+    });
+    const target = await browser.call("Target.createTarget", {
+      url: "about:blank",
+    });
     const attached = await browser.call("Target.attachToTarget", {
       targetId: target.targetId,
       flatten: true,
     });
     await browser.call("Page.enable", {}, attached.sessionId);
     await browser.call("Page.navigate", { url: server.url.origin + ownerPath }, attached.sessionId);
-    const evaluate = async (expression: string, sessionId = attached.sessionId) =>
-      (
-        await browser!.call(
-          "Runtime.evaluate",
-          { expression, awaitPromise: true, returnByValue: true },
-          sessionId,
-        )
-      ).result.value;
+    const evaluate = async (expression: string, sessionId = attached.sessionId) => {
+      const result = await browser!.call(
+        "Runtime.evaluate",
+        { expression, awaitPromise: true, returnByValue: true },
+        sessionId,
+      );
+      if (result.exceptionDetails) throw new Error("NOTIFICATION_BROWSER_EVALUATION");
+      return result.result.value;
+    };
     const wait = async (condition: () => Promise<boolean>) => {
       const deadline = Date.now() + 5000;
       while (Date.now() < deadline) {
@@ -117,15 +123,30 @@ ${bundle}`;
         worker.sessionId,
       );
 
-    // When: a synthetic valid push and click execute in that actual worker.
+    // When: a valid synthetic push reaches the actual worker while its owner page is visible.
+    await browser.call("Page.bringToFront", {}, attached.sessionId);
+    await wait(async () => (await evaluate("document.visibilityState")) === "visible");
+    expect(await evaluate("Notification.permission")).toBe("granted");
     await dispatch("push", JSON.stringify({ v: 1, intent: token }));
+    expect(
+      await evaluate(
+        "self.registration.getNotifications().then(items => items.length)",
+        worker.sessionId,
+      ),
+    ).toBe(1);
+    expect(
+      await evaluate(
+        `self.registration.getNotifications().then(items => items[0].title === 'Grokbot Bitwarden' && items[0].body.includes('needs your decision') && items[0].data.intent === ${JSON.stringify(token)} && Object.keys(items[0].data).length === 1)`,
+        worker.sessionId,
+      ),
+    ).toBe(true);
     await dispatch("notificationclick", JSON.stringify({ intent: token }));
     await wait(async () => (await evaluate("window.__messages.length === 1")) === true);
 
     // Then: generic notification metadata and cookie-protected resolution lead to an opaque page hint.
     expect(
       await evaluate(
-        `self.__notices.length===1 && self.__notices[0].options.data.intent===${JSON.stringify(token)} && Object.keys(self.__notices[0].options.data).length===1`,
+        `self.registration.getNotifications().then(items => items.length===1 && items[0].data.intent===${JSON.stringify(token)} && Object.keys(items[0].data).length===1)`,
         worker.sessionId,
       ),
     ).toBe(true);
@@ -149,8 +170,53 @@ ${bundle}`;
     expect(await evaluate("window.__messages.length === 1")).toBe(true);
 
     // And: extra payload fields are ignored and an expired click opens only neutral resume.
+    await evaluate(
+      "self.registration.getNotifications().then(items => items.forEach(item => item.close()))",
+      worker.sessionId,
+    );
     await dispatch("push", JSON.stringify({ v: 1, intent: token, extra: true }));
-    expect(await evaluate("self.__notices.length === 1", worker.sessionId)).toBe(true);
+    expect(
+      await evaluate(
+        "self.registration.getNotifications().then(items => items.length === 0)",
+        worker.sessionId,
+      ),
+    ).toBe(true);
+
+    // And: a background owner page still gets a real informational notification without a decision prompt.
+    await browser.call("Target.createTarget", { url: "about:blank" });
+    await wait(async () => (await evaluate("document.visibilityState")) === "hidden");
+    await evaluate(
+      "self.registration.getNotifications().then(items => items.forEach(item => item.close()))",
+      worker.sessionId,
+    );
+    await dispatch("push", JSON.stringify({ v: 1, intent: token, informational: true }));
+    expect(
+      await evaluate(
+        `self.registration.getNotifications().then(items => items.length === 1 && items[0].body.includes('allowed by your access setting'))`,
+        worker.sessionId,
+      ),
+    ).toBe(true);
+
+    // And: revoked permission rejects display and never creates a notification record.
+    await evaluate(
+      "self.registration.getNotifications().then(items => items.forEach(item => item.close()))",
+      worker.sessionId,
+    );
+    await browser.call("Browser.setPermission", {
+      origin: server.url.origin,
+      permission: { name: "notifications" },
+      setting: "denied",
+    });
+    await expect(dispatch("push", JSON.stringify({ v: 1, intent: token }))).rejects.toThrow(
+      "NOTIFICATION_BROWSER_EVALUATION",
+    );
+    expect(
+      await evaluate(
+        "self.registration.getNotifications().then(items => items.length)",
+        worker.sessionId,
+      ),
+    ).toBe(0);
+
     expired = true;
     await dispatch("notificationclick", JSON.stringify({ intent: token }));
     expect(
