@@ -105,6 +105,56 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
       input_count: 0,
     });
 
+    // Given: Google-style script-owned inputs with a hidden, form-less password step.
+    // When: the username is filled and the visible password step is discovered afresh.
+    const google = await run("formless-google-steps");
+    // Then: each step receives only its selected role, without exposing credential values.
+    expect(google).toEqual({
+      ok: true,
+      fields_filled: ["password"],
+      hidden_password_excluded: true,
+      new_discovery: true,
+      matched: true,
+      safe_metadata: true,
+    });
+
+    // When: form-less fields share a document or an open shadow root.
+    for (const scenario of ["formless-same-root", "formless-shadow"]) {
+      // Then: one selection can fill both roles within that root.
+      expect(await run(scenario)).toEqual({
+        ok: true,
+        fields_filled: ["username", "password"],
+        matched: true,
+      });
+    }
+    // And: different roots cannot share a selection or an unresolved form association gain eligibility.
+    expect(await run("formless-mixed-roots")).toEqual({
+      ok: false,
+      code: "FIELD_REQUEST_REFUSED",
+      input_count: 0,
+    });
+    expect(await run("formless-orphan")).toEqual({ fields: 0 });
+
+    // When: a prepared form-less input acquires a native form owner before input.
+    for (const scenario of [
+      "formless-move-get",
+      "formless-associate-get",
+      "formless-associate-post",
+    ]) {
+      // Then: both GET and POST ownership changes refuse before password input.
+      expect(await run(scenario)).toEqual({
+        ok: false,
+        code: "FIELD_REQUEST_REFUSED",
+        password_input: false,
+      });
+    }
+    // And: ownership changes caused by an input listener report uncertainty without replay.
+    expect(await run("formless-on-input")).toEqual({
+      ok: false,
+      code: "FIELD_INPUT_UNKNOWN",
+      password_input: true,
+    });
+
     // When: the selection changes, expires, loses approval, or targets unsupported/ambiguous inputs.
     for (const scenario of [
       "replace",
@@ -136,8 +186,8 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
       input_count: 0,
     });
 
-    // When: the target has a hidden/covered ancestor or crosses an origin boundary.
-    for (const path of ["/same-frame-hidden", "/same-frame-covered", "/cross-frame"]) {
+    // When: the target has an unsafe ancestor, crosses an origin boundary or uses a GET form.
+    for (const path of ["/same-frame-hidden", "/same-frame-covered", "/cross-frame", "/get"]) {
       const result = await run("normal", path);
       // Then: an admitted content script cannot inherit authority through that unsafe parent.
       expect(result.ok).toBe(false);
