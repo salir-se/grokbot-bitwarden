@@ -1,85 +1,66 @@
-# Operator GA & Deployment Execution Checklists
+# Operator GA and deployment execution checklists
 
-**Applies to:** Live Cloudflare, GitHub governance, feature-flag issue registration, Track 1 Gates A–C sign-off, and `v0.1.0` release tag/publication (operator-executed actions outside repo-local CI).
-**Related docs:** [Verified Worker Promotion](./verified-worker-promotion.md) · [Track 2 Deployment Runbook](./track2-companion-deployment-and-grok-verification.md) · [Capability Support Matrix](./capability-support-matrix.md)
+**Current source candidate:** `0.1.0-rc.4`, reviewed for the release-readiness train on 2026-12-09. This checklist separates repository evidence from actions that require live infrastructure, accounts or release authorization. An unchecked item is not completed by a unit test, a source version or a successful dry-run.
 
----
+**Related documents:** [scoped release-readiness verification](../reviews/security-audit/release-readiness-2026-12-09.md), [verified Worker promotion](verified-worker-promotion.md), [Track 2 live verification](track2-companion-deployment-and-grok-verification.md), [capability matrix](capability-support-matrix.md), [licensing and attribution](../architecture/licensing-and-attribution.md).
 
-## 1. Cloudflare Infrastructure Provisioning (`staging` & `production`)
+## Repository evidence and candidate status
 
-Complete these steps separately for `staging` and `production` (never combine staging and production environments in one `mise` invocation per [Environment & Secrets](../architecture/environment-and-secrets.md#never-combine-staging-and-production)):
+- [x] The root package and release manifest identify source candidate `0.1.0-rc.4`; this is not evidence that every package/endpoint is published at that version.
+- [x] The default companion, explicit staging trusted-browser profile and gated protected native profile have separate [connection instructions](../guides/grokbot-connection-guide.md) and trust statements.
+- [x] Browser admission is documented as a per-room Secure, HttpOnly, SameSite=Lax `__Host-` cookie with one-time thirty-second invitations and a fixed ten-minute unfinished-setup deadline; a copied long-lived URL alone cannot admit another browser.
+- [x] Feature-flag tracking records exist for the native provider ([issue #24](https://github.com/salir-se/grokbot-bitwarden/issues/24), [graduation checklist](../reference/feature-flags/credential-provider-bitwarden.md)) and optional item-name discovery ([issue #26](https://github.com/salir-se/grokbot-bitwarden/issues/26), [graduation checklist](../reference/feature-flags/allow-item-name-discovery.md)). Their existence does not close activation gates.
+- [ ] Before any implementation reads the planned local CLI flag, register it in typed configuration/docs and create/link its cleanup issue in the [local CLI graduation checklist](../reference/feature-flags/local-cli-source.md). The optional persistent local source is not available in this candidate.
+- [ ] Retain exact-commit integrated `bun run format && bun run verify` and `bun run audit` evidence after the train is assembled. Record test-layer outcomes, combined line/function coverage and all skips/gaps; the load layer's lack of a workload is not a passing load test.
+- [ ] Make documentation failure block release qualification. The current CI aggregate reports `docs-check` but its final success condition explicitly checks only static/test results; require the separate documentation check and correct the aggregate before relying on its success for tagging.
 
-- [ ] **Create Cloudflare D1 database:** `grokbot-bitwarden-db-staging` / `grokbot-bitwarden-db-production` (with explicit EU/US jurisdiction hint per `NFR-12`). Record UUID in GitHub Environment variable `CLOUDFLARE_D1_DATABASE_ID`.
-- [ ] **Apply immutable D1 SQL migrations separately before Worker promotion:**
+The [scoped verification report](../reviews/security-audit/release-readiness-2026-12-09.md) records the source fixes under this train and their remaining qualification limits. It is not approval to deploy, publish a tag or enable native credentials.
+
+## Cloudflare infrastructure and promotion
+
+Complete these steps separately for staging and production. Select exactly one `MISE_ENV`; a fresh local checkout selects neither operator profile. See the [environment separation rule and its purpose](../architecture/environment-and-secrets.md#never-combine-staging-and-production).
+
+- [ ] Provision D1 (`grokbot-bitwarden-db-staging` / `grokbot-bitwarden-db-production`) and record its jurisdiction choice and GitHub Environment ID. Verify the required data residency rather than inferring it from a hostname.
+- [ ] Apply all immutable D1 migrations, including the additive grant-query indexes in this train, before promoting the corresponding Worker. Retain the applied migration list; never rewrite the initial migration.
+
   ```bash
   MISE_ENV=staging mise exec -- wrangler d1 migrations apply grokbot-bitwarden-db-staging --remote
   ```
-  Verify `migrations/` history matches cleanly without modifying `0001_initial_schema.sql` ([Verified Worker Promotion](./verified-worker-promotion.md#separate-sql-migration-procedure)).
-- [ ] **Create Cloudflare KV namespace:** `STATUS_KV` (`retention:last-run` job health only). Record 32-hex ID in GitHub Environment variable `CLOUDFLARE_STATUS_KV_ID`.
-- [ ] **Configure Cloudflare mTLS & Access policy for `POST /control/presence`:**
-  - Enable Cloudflare Client Certificates / mTLS on the `ap-relay` hostname so `request.cf.tlsClientAuth` (`certPresented: "1"`, `certVerified: "SUCCESS"`, `certRevoked: "0"`, `certFingerprintSHA256`) is populated at the edge.
-  - Set GitHub Environment variables `PRESENCE_AUDIENCE` (exact canonical `https://` origin) and `PRESENCE_CONTROLLERS` (JSON map `{ "<controller_id>": { "public_key": "...", "cert_sha256": "...", "users": [...] } }`, zero private keys).
-- [ ] **Provision SOPS-encrypted operator secrets (`.env.global.enc.json`, `.env.staging.enc.json`, `.env.production.enc.json`, `.env.ci.enc.json`):**
-  - Store `CLOUDFLARE_API_TOKEN`, `AXIOM_API_TOKEN`, and external Cloud KMS credentials (`staging` / `production` keys strictly separate).
-  - Verify `bun run check:secrets` passes with zero plaintext files.
-- [ ] **Deploy & attach standalone Tail Worker (`packages/ap-relay/src/tail-worker.ts`):**
-  - Deploy `grokbot-bitwarden-tail-<env>` and attach as Tail Consumer to both `grokbot-bitwarden-ap-relay-<env>` and `grokbot-bitwarden-mcp-plugin-<env>`.
-  - Load [SLO Burn-Rate Alert Rules](../../infra/alerts/slo-burn-rate.json) into Axiom / alerting backend and test paging for `ALERT-CANARY-SCRUBBER-HIT` ([RB-CANARY-01](./RB-CANARY-01.md)).
 
----
+  The [separate migration procedure](verified-worker-promotion.md#separate-sql-migration-procedure) explains why bundle promotion does not apply schema changes.
+- [ ] Provision `STATUS_KV` and record its ID. It stores retention-job health, never peer authorization or live presence. Confirm the scheduled retention job drains eligible rows beyond one batch and observe failure/invalidation behavior with representative staging data.
+- [ ] Configure edge mTLS for `POST /control/presence`. Verify that Cloudflare supplies the validated certificate fingerprint and configure exact `PRESENCE_AUDIENCE` plus the public controller-key/certificate/user map. Verify registered-owner and nonce rejection at the live control boundary without collecting credential material.
+- [ ] Provision operator secrets in the root SOPS-encrypted environment files. Keep staging/production keys separate and application credentials out of evidence/logs. External KMS identities remain separate qualification work; local development authority is not a hosted KMS substitute.
+- [ ] Run **Deploy · Cloudflare Workers** with `dry_run=true` on the exact reviewed source/manifest, inspect the generated target configuration, obtain the configured environment review, then perform explicitly authorized promotion. Staging enables the companion's hosted tools; production must not acquire them implicitly. The relay remains fail-closed under production runtime settings.
+- [ ] Verify on the promoted build that the install site's static requests pass through the Worker and carry CSP, anti-framing, no-sniff and no-referrer headers; the site has no workers.dev fallback. Probe the companion `/health`, OAuth discovery, `/pair` and relay routing separately.
+- [ ] Confirm request-URL invocation logs are disabled for the companion and relay and that no other tracing/proxy sink retains access-page tokens, cookies or vault relay bodies/headers. Source configuration does not prove the live logging policy.
+- [ ] Deploy/attach the standalone Tail Worker to both runtime Workers and verify sanitized OTLP batching, alert routing and failure handling. Load the [burn-rate rules](../../infra/alerts/slo-burn-rate.json), then exercise the [canary alert procedure](RB-CANARY-01.md) using disposable fixtures only. Do not copy real secrets into telemetry to test redaction.
 
-## 2. GitHub Repository & Environment Governance
+## GitHub repository and environment governance
 
-Verify these controls using GitHub Settings or `gh api` before promoting or tagging `v0.1.0`:
+Verify live settings before releasing; files in the repository express intent rather than proof of those settings.
 
-- [ ] **Verify `.github/CODEOWNERS` teams exist:** Confirm `@salir-se/maintainers`, `@salir-se/security`, and `@salir-se/platform` team slugs exist in the `salir-se` GitHub organization.
-- [ ] **Enable branch protection / ruleset on `main`:**
-  - Require pull requests with at least 1–2 approvals and `require_code_owner_reviews: true`.
-  - Require status checks (`code-check`, `docs-check`, E2E where configured) to pass before merge.
-  - Restrict force pushes and deletions.
-- [ ] **Verify `can_approve_pull_request_reviews` & self-review prevention:**
-  - Confirm GitHub Actions cannot approve pull requests (`default_workflow_permissions: read`, `can_approve_pull_request_reviews: false` at repo/org settings).
-  - Verify both `staging` and `production` GitHub Environments have **Required reviewers** enabled and **`prevent_self_review: true`** (`deploy.yml` queries the GitHub Environments API and aborts promotion if `prevent_self_review !== true`).
-- [x] **Register feature-flag tracking issues:**
-  - `credential_provider_bitwarden`: [#24](https://github.com/salir-se/grokbot-bitwarden/issues/24), with the [registration and graduation checklist](../reference/feature-flags/credential-provider-bitwarden.md).
-  - `allow_item_name_discovery`: [#26](https://github.com/salir-se/grokbot-bitwarden/issues/26), with the [registration and graduation checklist](../reference/feature-flags/allow-item-name-discovery.md).
-- [ ] **Open the `local_cli_source` tracking issue** before any code reads the flag, then link it from its [registration and graduation checklist](../reference/feature-flags/local-cli-source.md).
+- [ ] Verify the maintainer, security and platform teams named in `.github/CODEOWNERS` exist and can review the protected paths.
+- [ ] Require reviewed pull requests on `main`, code-owner review, all applicable static/test/documentation checks and restricted force-push/deletion permissions. Record exact required check names and branch/ruleset configuration.
+- [ ] Confirm GitHub Actions cannot approve its own pull requests and that staging/production environments require reviewers with self-review prevented. The promotion verifier checks that environment rule, but the live API result still needs evidence.
+- [ ] Ensure release-tag qualification depends on documentation success as well as code/tests, and review the full exact-SHA workflow run rather than the colour of one aggregate check.
 
----
+## Native activation gates remain open
 
-## 3. Track 1 Native Activation Gates A–C Sign-Off
+Keep `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED=false` in staging/production until all protected-native requirements have signed-off evidence. The staging trusted-browser preview is a separate profile and cannot supply this sign-off.
 
-Keep `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED=false` across staging and production until **all** items below are signed off with recorded evidence:
+- [ ] **Platform and product:** record the actual SpaceXSI/Broker registration contract, managed-browser extension installation/coexistence, private channel identity and supported receiver lifecycle. A plugin manifest, extension ZIP or local fixture is insufficient.
+- [ ] **Fresh human approval:** qualify a real pinned Bitwarden `UserClient` path that requires explicit approval for each protected release and rejects unverified cached approval. The [approval requirements](../spec/04-requirements.md) retain this gate independently of staging allowances.
+- [ ] **Browser isolation and interoperability:** qualify the host/agent CDP separation, receiver-only secret ownership, exact origin/field/grant fencing, concurrent context cancellation, restart and uncertain-submit recovery on the actual managed host. Synthetic successful input does not establish model-observation exclusion.
+- [ ] **Independent authority and data recovery:** provision/verify the selected external KMS and administrator policies, data residency and privacy obligations, independent revocation across D1 restore, cleanup uncertainty and measured live-loss behavior. A same-UID local Unix socket is not verified peer identity or production isolation.
+- [ ] **Retained evidence and clock failure:** follow the [authority recovery procedure](../../packages/key-authority/README.md). Do not clear the discovery clock fence or delete enrollment/revocation/fill witnesses to bypass the row cap. A cap consisting entirely of safety evidence still refuses new work; resumption requires independently fresh provisioning and reconciliation, not restoration of old grants.
 
-- [ ] **Gate A (Platform & Product Baseline):** SpaceXSI first-party platform/Broker API approval recorded; upstream `#166` (native Bitwarden UserClient approval UI) and `#167` (approved-item remote fill) or approved managed receiver profile signed off.
-- [ ] **Gate B (Security & Interoperability):**
-  - Fresh explicit human approval enforced and attested (`NV-01`..`NV-04`, closing `SEC-2`; stock `aac` timed auto-approval cache rejected with `APPROVAL_POLICY_UNVERIFIED`).
-  - `packages/e2e-tests` security canary & lifecycle suite (`PR-11`) passes with zero leaked canary secrets (`T-SEC-01..19`).
-  - Browser CDP control-plane isolation (`ADR-0008`), extension fill fencing, and provisional `SEC-11` denial policy signed off by Security Lead.
-- [ ] **Gate C (Data Handling, Privacy & Recovery):**
-  - External FIPS 140-3 HSM Cloud KMS provisioned and verified (`ADR-0003`, zero `LocalDevKms` in production).
-  - Data residency (`NFR-12`), DPA/privacy disclosures, 5 s live disconnect cleanup (`FR-13`), and D1 restore revocation reconciliation (`RB-KMS-01`) verified.
+## Attribution, artifact qualification and publication
 
----
-
-## 4. `v0.1.0` Release Qualification & Tagging Steps
-
-Execute only after all repo-local gates and `PR-11`/`PR-12`/`PR-13`/`PR-14` artifacts are merged to `main`:
-
-- [ ] **Full local & CI gate green on exact `main` commit SHA:**
-  ```bash
-  bun install --frozen-lockfile
-  bun run format:check
-  bun run verify
-  bun run audit
-  actionlint
-  ```
-- [ ] **Verify release assembly & ADR-0022 qualification artifacts:**
-  - Confirm multi-arch target inventories (`linux-x64`, `linux-arm64`), `gbb-browser-receiver-mv3.zip`, `grok-bitwarden-plugin.zip`, SPDX/CycloneDX SBOMs, `THIRD_PARTY_NOTICES.txt`, official ICU 78.3 correspondence, relink retention bundle, `CHECKSUMS.sha256`, and `provenance.intoto.jsonl` are generated and verified, and that the release page publishes them packaged as described in [release asset names](../architecture/release-candidates.md#release-asset-names).
-  - Confirm `CREDENTIAL_PROVIDER_BITWARDEN_ENABLED` remains `"false"` by default in released artifacts unless Gates A–C are explicitly closed.
-- [ ] **Verify Cloudflare Workers promotion (`deploy.yml`):**
-  - Dispatch `dry_run=true` on exact `main` SHA, verify `manifest_sha256`, then dispatch `dry_run=false` for `staging` and `production` after required reviewer approval.
-- [ ] **Run Track 2 live Grok Bot smoke (`T-GCI-14`):**
-  - Complete [Track 2 Deployment & Grok Verification Runbook](./track2-companion-deployment-and-grok-verification.md) and archive sanitized evidence.
-- [ ] **Tag and publish `v0.1.0`:**
-  - Create signed tag `v0.1.0` on the verified `main` commit and publish release artifacts + retention bundle per operator release authorization.
+- [ ] Resolve the five development skill bundles' missing original grants before distributing those files in source copies/archives, or exclude them. They are outside explicit application package inputs; that does not license their redistribution. Retain the two existing MIT grants and use the [skill inventory](../../.agents/skills/README.md).
+- [ ] Obtain permission/terms for the supplied Grok Bot artwork and its site derivatives, and establish the plugin-logo source/grant, or replace/remove affected assets before publication. The [asset inventory](../architecture/licensing-and-attribution.md) records the affected consumers; dependency-license green is not artwork clearance.
+- [ ] Run exact-source assembly for both `linux-x64` and `linux-arm64`. Verify binaries, receiver/plugin ZIP inventories, license/notice files, SPDX/CycloneDX SBOMs, checksums and target-specific Bun provenance, including the actual arm64 runtime digest.
+- [ ] Complete the pinned Bun 1.4.5 native inventory, applicable license texts, corresponding-source/relink materials and retention evidence required by the [standalone distribution qualification](../adr/0022-standalone-runtime-distribution-policy.md). Adding notice files does not close that gate.
+- [ ] Inspect each public npm tarball and plugin configuration: exact version, numeric Chrome manifest version/full `version_name`, intended entry points, no credentials and no unresolved `.example` endpoint presented as a deployed service. A package descriptor is not a functioning persistent CLI or protected receiver.
+- [ ] Run the real-account Track 2 smoke with disposable accounts and record profile, client/build identity, admission, authentication where configured, tool discovery, owner isolation, source liveness and cancellation. Record staging receiver install/enrollment/input separately from form submission and successful website authentication. No proof is supplied by a made-up-account rejection alone.
+- [ ] After all applicable candidate or GA gates pass and release authorization is given, create the approved exact-SHA tag and publish only the qualified artifacts and required retention material. Source candidate `0.1.0-rc.4` does not authorize a `v0.1.0` GA tag or marketplace submission.

@@ -684,6 +684,14 @@ An authorized field fill tolerates cosmetic class/style changes caused by focus 
 
 Public extension packages use Chrome-compatible numeric versions and retain the complete release label in `version_name`. The public MCP package is `@salir/grokbot-bitwarden-mcp`. Receiver and companion release ZIPs carry `LICENSE`, `NOTICE` and third-party notices; npm tarballs preserve project attribution. Release provenance identifies each compiled architecture's upstream Bun digest. These packaging repairs do not qualify the synthetic receiver ZIP for protected production fill or close native activation gates.
 
+## Release-readiness documentation and evidence boundaries
+
+Public setup/status documentation SHALL identify the source release candidate and distinguish the default decision-only MCP companion, the explicitly enabled staging trusted-browser fill profile, and the protected native profile whose activation gates remain open. Staging input places selected fields in a trusted receiver/destination browser; neither a successful fill nor a local test establishes protection from that host or successful website authentication.
+
+The connection guide SHALL describe implemented per-room Secure, HttpOnly, SameSite=Lax `__Host-` cookie admission: a long-lived page URL alone cannot admit another browser, current one-time invitations last thirty seconds, and unfinished setup has a fixed ten-minute deadline. Documentation SHALL keep browser admission, vault unlock, owner approval, field input, submission and sign-in distinct.
+
+Release-readiness reports and operator checklists SHALL separate inspected source, local tests/dry-runs, owner-reported outcomes and verified deployed/account evidence. A scoped follow-up SHALL disclose its reviewed source, coverage limits and unverified gates without presenting itself as a comprehensive independent audit. Missing original redistribution grants for bundled skills or artwork SHALL remain publication blockers for affected content until permission is recorded or that content is excluded/replaced; passing the application dependency-license gate does not settle those rights. See the [scoped baseline](reviews/security-audit/release-readiness-2026-12-09.md) and [attribution inventory](architecture/licensing-and-attribution.md).
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -1869,6 +1877,16 @@ As an owner, I can fill an authorized login when the page changes its visual sty
 - AC-59.3 Given an invitation outside the companion's lowercase twenty-two-character token grammar, When it is pasted into the receiver, Then no connection attempt sends it; a built popup opens the configured companion origin.
 - AC-59.4 Given a candidate public extension package, When its manifest is packed, Then `version` contains only valid numeric Chrome components and `version_name` preserves the full release label; oversized or all-zero numeric versions refuse packaging.
 - AC-59.5 Given release archives or public npm tarballs, When they are assembled, Then project license and attribution accompany the artifacts, receiver/companion ZIPs include third-party notices, and multi-architecture provenance names each target's own upstream runtime digest. Native publication remains subject to its existing qualification gates.
+
+## US-60: Assess release readiness from accurate setup and evidence records
+
+As a maintainer or Vault Owner, I want setup instructions and release evidence to state the actual profile, trust assumptions and unresolved gates, so I can assess access and publication without treating a local demonstration as deployed assurance.
+
+- **AC-60.1**: Given the README and connection guide, when a reader selects a profile, then they can distinguish the default decision-only companion, explicitly enabled staging trusted-browser fill and protected native activation gates; the preview discloses plaintext in its trusted receiver/destination browser and does not claim malicious-host confidentiality.
+- **AC-60.2**: Given the browser-admission instructions, when another browser has only a long-lived page address, then the documentation states that it still needs admission through the current one-time thirty-second invitation; it also states the per-room Secure, HttpOnly, SameSite=Lax `__Host-` cookie and fixed ten-minute unfinished-setup deadline without equating admission with vault unlock or release approval.
+- **AC-60.3**: Given a source candidate, local test result, dry-run or owner report, when readiness is recorded, then the documentation identifies that evidence level and does not infer a deployed source version, successful real-account journey, credential input, submission or sign-in from it.
+- **AC-60.4**: Given missing original redistribution grants for bundled development skills or artwork, when release attribution is assessed, then the inventory records the affected content and retained evidence, and publication of that content remains blocked until its actual grant is retained or it is excluded/replaced; no license is invented and an application dependency-license pass is not used as rights clearance.
+- **AC-60.5**: Given the scoped security-verification baseline and operator checklist, when a maintainer reviews release status, then reviewed source and coverage limits are disclosed, final exact-source checks and live qualification remain separate gates, and no comprehensive independent-audit or production-activation claim is made.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 

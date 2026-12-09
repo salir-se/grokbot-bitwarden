@@ -1,5 +1,7 @@
 # Security Audit & Design Verification Report
 
+> Historical snapshot from 2026-12-02. Runtime packages now exist; its unimplemented-runtime statements and open-gate descriptions are not a current readiness assessment. See the [2026-12-09 scoped release-readiness follow-up](release-readiness-2026-12-09.md) for revalidation and remaining evidence gaps.
+
 **Methodology:** [`cloudflare/security-audit-skill`](https://github.com/cloudflare/security-audit-skill) (MIT, installed in [`.agents/skills/security-audit/`](../../../.agents/skills/security-audit/SKILL.md)) — **Guidance / Focused Design & Foundation Verification Mode**.
 **Date:** 2026-12-02
 **Reviewed Commit:** `f4f534e` (`main`)

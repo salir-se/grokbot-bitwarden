@@ -61,6 +61,8 @@ Finished handoffs, the early brainstorming analysis and dated snapshots live in 
 - [Grok Bot Platform Integration Analysis](analysis/grokbot-platform-integration-analysis.md) — Analysis of `Grokbot Application Integration Specification.pdf` (1Password Nitro Enclave partner model vs. public MCP + Cursor Plugin framework and direct impact on `grokbot-bitwarden`)
 
 - [Extension Autofill Reference Analysis](analysis/extension-autofill-reference-analysis.md) — bounded static 1Password artifact and pinned Bell evidence, with explicit execution/production limits.
+- [Licensing and attribution inventory](architecture/licensing-and-attribution.md) — retained grants, application/development boundaries, and unresolved supplied-artwork and skill redistribution evidence.
+- [Release-readiness verification baseline](reviews/security-audit/release-readiness-2026-12-09.md) — scoped source follow-up for the current runtime packages; separate from a comprehensive pentest or deployed assurance.
 - [Standalone Runtime Distribution Evidence](analysis/standalone-bun-runtime-distribution.md) — pinned Bun/runtime inventory, owner-selected narrow exception and unfinished publication qualification.
 - [Bun 1.4.5 Native Inventory Evidence](analysis/bun-1.4.5-runtime-inventory-evidence.md) — inspected source and license inputs, GNU runtime exception evidence, separate ICU roles and unresolved artifact gates; includes a candidate/input manifest.
 - [Bun 1.4.5 Source and Replacement Proof](analysis/bun-1.4.5-runtime-relink-evidence.md) — actual x64 source rebuild, native TinyCC replacement and standalone application outcomes, with hashes and remaining publication gates.
