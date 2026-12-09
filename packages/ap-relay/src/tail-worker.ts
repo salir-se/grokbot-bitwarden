@@ -11,7 +11,7 @@ import type { TraceItem } from "@cloudflare/workers-types";
 import {
   createTelemetryEvent,
   createTelemetryEventWithMeta,
-  emitTelemetry,
+  emitTelemetryBatch,
   sanitizeTelemetryString,
   TELEMETRY_ALLOWED_FIELDS,
   type TelemetryEvent,
@@ -252,9 +252,9 @@ export async function handleTail(
   const { endpoint, headers } = resolveOtlpEndpoint(env);
   let otlpExported = 0;
 
-  for (const event of sanitized) {
-    const result = await emitTelemetry(
-      { ...event },
+  for (let offset = 0; offset < sanitized.length; offset += 100) {
+    const result = await emitTelemetryBatch(
+      sanitized.slice(offset, offset + 100).map((event) => ({ ...event })),
       {
         logger: env?.logger,
         otlpEndpoint: endpoint,
@@ -264,9 +264,7 @@ export async function handleTail(
         allowInsecureLocalhost: env?.allowInsecureLocalhost,
       },
     );
-    if (result.otlpExported) {
-      otlpExported++;
-    }
+    otlpExported += result.otlpExported;
   }
 
   return {

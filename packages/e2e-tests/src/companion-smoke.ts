@@ -4,12 +4,7 @@ import { resolve } from "node:path";
 
 import { redactLeakedTokens } from "@salir/gbb-common";
 
-import {
-  bindingStub,
-  controlPresence,
-  internalRequest,
-  type PresenceCommand,
-} from "../../ap-relay/src/core/presence-control.ts";
+import { controlPresence, type PresenceCommand } from "../../ap-relay/src/core/presence-control.ts";
 import {
   type GuardCheckResult,
   type GuardDiagnosticsResult,
@@ -302,8 +297,26 @@ async function createSignedPresenceHarness(): Promise<SignedControlHarness> {
         },
       },
     });
-    return await controlPresence(request, env);
+    return await controlPresence(request, env, () => clockMs);
   }
+
+  const registered = await sendSignedControl({
+    version: 1,
+    action: "register",
+    controller_id: "controllerSmoke",
+    user_id: OWNER_A,
+    connection_id: SAMPLE_CONN_A,
+    receiver: "b".repeat(64),
+    peer: "c".repeat(64),
+    epoch: "epoch-smoke-0123456789",
+    relay_session: "d".repeat(64),
+    generation: 1,
+    issued_at: clockMs,
+    expires_at: clockMs + 90_000,
+    nonce: crypto.randomUUID(),
+    audience,
+  });
+  if (registered.status !== 204) throw new Error("Smoke owner registration failed");
 
   return {
     env,
@@ -457,9 +470,16 @@ export async function runCompanionLocalSmoke(
         };
       }
 
-      const diagRes = await bindingStub(presenceHarness.env, SAMPLE_CONN_A)!.fetch(
-        internalRequest("/guard/diagnostics", {}),
-      );
+      const diagRes = await presenceHarness.sendSignedControl({
+        version: 1,
+        action: "guard_diagnostics",
+        controller_id: "controllerSmoke",
+        user_id: OWNER_A,
+        connection_id: SAMPLE_CONN_A,
+        issued_at: presenceHarness.now(),
+        nonce: crypto.randomUUID(),
+        audience: presenceHarness.audience,
+      });
       const guardDiag = (await diagRes.json()) as GuardDiagnosticsResult;
       const waitCancelled = cancelledWaits.has(targetId);
 
@@ -1011,7 +1031,7 @@ export async function runCompanionLocalSmoke(
       controller_id: "controllerSmoke",
       user_id: OWNER_A,
       connection_id: SAMPLE_CONN_A,
-      issued_at: Date.now(),
+      issued_at: presenceHarness.now(),
       nonce: crypto.randomUUID(),
       audience: presenceHarness.audience,
     });
@@ -1038,7 +1058,7 @@ export async function runCompanionLocalSmoke(
       epoch: "epoch-smoke-0123456789",
       relay_session: "d".repeat(64),
       generation: 1,
-      issued_at: Date.now(),
+      issued_at: presenceHarness.now(),
       expires_at: presenceHarness.now() + 90_000,
       nonce: crypto.randomUUID(),
       audience: presenceHarness.audience,

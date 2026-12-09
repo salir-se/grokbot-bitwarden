@@ -504,11 +504,7 @@ export class LocalKeyAuthority {
             if (policy.user_id !== request.user_id || policy.revision !== request.policy_revision)
               fail();
             if (request.operation === "search") {
-              this.#db
-                .query(
-                  "DELETE FROM discovery_attempt WHERE operation_id IN (SELECT operation_id FROM discovery_attempt WHERE reserved_at<=? LIMIT 100)",
-                )
-                .run(time - 3600000);
+              this.#pruneDiscoveryAttempts(time);
               const previous = this.#db
                 .query("SELECT * FROM discovery_attempt WHERE operation_id=?")
                 .get(request.operation_id) as Record<string, unknown> | null;
@@ -644,7 +640,15 @@ export class LocalKeyAuthority {
       }
     });
   }
+  #pruneDiscoveryAttempts(now: number) {
+    this.#db
+      .query(
+        "DELETE FROM discovery_attempt WHERE (SELECT value FROM metadata WHERE name='discovery-clock-fenced')=X'30' AND operation_id IN (SELECT operation_id FROM discovery_attempt WHERE reserved_at<=? LIMIT 100)",
+      )
+      .run(now - 3600000);
+  }
   #capacity() {
+    this.#pruneDiscoveryAttempts(this.#clock());
     const row = this.#db
       .query(
         "SELECT (SELECT count(*) FROM connections)+(SELECT count(*) FROM enrollments)+(SELECT count(*) FROM fill_witness)+(SELECT count(*) FROM discovery_policy)+(SELECT count(*) FROM discovery_attempt) AS count",

@@ -747,6 +747,22 @@ export async function evaluateGuardCheck(
   };
 }
 
+async function pruneBackoffScopes(storage: GuardStorage, nowMs: number): Promise<string[]> {
+  const scopes = (await storage.get<string[]>(KEY_BACKOFF_SCOPES)) ?? [];
+  const retained: string[] = [];
+  for (const scope of scopes) {
+    const state = await storage.get<DenialBackoffState>(`denialBackoff:${scope}`);
+    // Keep escalation history for a full maximum backoff period after the last denial.
+    if (state && (state.backoffUntil > nowMs || state.lastDeniedAt + BACKOFF_MAX_MS >= nowMs)) {
+      retained.push(scope);
+    } else {
+      await deleteKey(storage, `denialBackoff:${scope}`);
+    }
+  }
+  if (retained.length !== scopes.length) await storage.put(KEY_BACKOFF_SCOPES, retained);
+  return retained;
+}
+
 export async function recordGuardOutcome(
   storage: GuardStorage,
   input: GuardOutcomeInput,
@@ -808,6 +824,7 @@ export async function recordGuardOutcome(
     });
   }
 
+  const scopes = await pruneBackoffScopes(storage, nowMs);
   let backoff: DenialBackoffState | null = null;
   if (input.outcome === "denied") {
     const prev = await storage.get<DenialBackoffState>(`denialBackoff:${scope}`);
@@ -819,13 +836,11 @@ export async function recordGuardOutcome(
       lastDeniedAt: nowMs,
     };
     await storage.put(`denialBackoff:${scope}`, backoff);
-    const scopes = (await storage.get<string[]>(KEY_BACKOFF_SCOPES)) ?? [];
     if (!scopes.includes(scope)) {
       await storage.put(KEY_BACKOFF_SCOPES, [...scopes, scope]);
     }
   } else if (input.outcome === "approved") {
     await deleteKey(storage, `denialBackoff:${scope}`);
-    const scopes = (await storage.get<string[]>(KEY_BACKOFF_SCOPES)) ?? [];
     if (scopes.includes(scope)) {
       await storage.put(
         KEY_BACKOFF_SCOPES,
@@ -900,7 +915,7 @@ export async function getGuardDiagnostics(
           endMinutesUtc: 1439,
         });
   const dropCounters = await readDropCounters(storage);
-  const scopes = (await storage.get<string[]>(KEY_BACKOFF_SCOPES)) ?? [];
+  const scopes = await pruneBackoffScopes(storage, nowMs);
   const activeBackoff: Record<string, ActiveBackoffDiagnostic> = {};
   for (const scope of scopes) {
     const state = await storage.get<DenialBackoffState>(`denialBackoff:${scope}`);

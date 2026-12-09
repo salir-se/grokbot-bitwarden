@@ -20,7 +20,7 @@ Key writes accept encrypted non-empty byte arrays, never plaintext strings. A wi
 
 Revocation atomically records the local tombstone, removes live key rows, invalidates active grants, writes their outbox changes, and audits the revocation. Same-label reconnect uses a new connection ID: its creation may remove only the owner's key-free, fenced terminal metadata whose revocation is already recorded, preserving retained grants via `ON DELETE SET NULL`, audit references and the append-only ledger. This cleanup is within the existing 24-hour metadata-removal bound, not a bypass of revocation.
 
-`purgeRetained(now, batchSize)` removes at most `batchSize` rows per table (default 50, accepted range 1–100): audit older than 90 days; terminal grants/outbox older than 30 days; fenced, key-free terminal connection metadata older than 24 hours. Active grants are excluded even when old. Revocation evidence is never purged here. Calling this primitive does not authorize or implement a production retention Cron; that belongs to the later relay scheduling work.
+`purgeRetained(now, batchSize)` removes at most `batchSize` rows per table (default 50, accepted range 1–100): audit older than 90 days; terminal grants/outbox older than 30 days; fenced, key-free terminal connection metadata older than 24 hours. Failed `unconnected` pairings older than 24 hours are fenced in the append-only revocation ledger and removed in the same transaction only when key and receiver-session rows are absent. Active grants are excluded even when old. Revocation evidence is never purged here. Calling this primitive does not authorize or implement a production retention Cron; that belongs to the later relay scheduling work.
 
 ## Verification
 

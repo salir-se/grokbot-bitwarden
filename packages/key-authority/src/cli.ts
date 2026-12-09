@@ -34,7 +34,6 @@ export async function serveAuthority(authority: LocalKeyAuthority, socket: strin
     maxRequestBodySize: MAX_BYTES,
     createParent: false,
     parentErrorCode: "PRIVATE_PARENT_REQUIRED",
-    checkOwnerAndRealpath: false,
     error() {
       return error(500);
     },

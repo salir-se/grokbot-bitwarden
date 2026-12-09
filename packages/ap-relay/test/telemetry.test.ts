@@ -135,6 +135,9 @@ describe("ap-relay Tail Worker & SLO alert-key contract (testing-strategy.md Rul
     // Then: zero secrets, URLs, headers, or stacks survive, and canary scrubber events fire
     expect(result.processed).toBe(6);
     expect(result.otlpExported).toBe(6);
+    // And: one export carries the whole batch instead of making six network calls
+    expect(otlpPayloads).toHaveLength(1);
+    expect(JSON.parse(otlpPayloads[0]!).resourceLogs).toHaveLength(6);
     expect(combinedOutput).not.toContain(canaryPassword);
     expect(combinedOutput).not.toContain(psk);
     expect(combinedOutput).not.toContain(bwSession);
@@ -149,6 +152,35 @@ describe("ap-relay Tail Worker & SLO alert-key contract (testing-strategy.md Rul
     expect(result.events[3]?.event).toBe("worker_log");
     expect(result.events[4]?.event).toBe("canary_scrubber_triggered");
     expect(result.events[5]?.event).toBe("worker_exception");
+  });
+
+  test("exports bounded log batches and counts only successful exports", async () => {
+    // Given: a large trace has 201 metadata-only log events
+    const trace = {
+      scriptName: "ap-relay",
+      eventTimestamp: 1_764_784_800_000,
+      logs: Array.from({ length: 201 }, () => ({
+        timestamp: 1_764_784_800_000,
+        level: "info",
+        message: [{ event: "relay_connection_checked" }],
+      })),
+    } as Partial<TraceItem>;
+    const batches: number[] = [];
+
+    // When: the destination accepts the first and last batches but refuses the middle one
+    const result = await handleTail([trace], {
+      OTLP_ENDPOINT: "https://collector.example.test/logs",
+      logger: () => {},
+      fetchFn: async (_url, init) => {
+        batches.push(JSON.parse(String(init?.body)).resourceLogs.length);
+        return new Response(null, { status: batches.length === 2 ? 503 : 200 });
+      },
+    });
+
+    // Then: each export stays bounded and failed records are not reported as exported
+    expect(batches).toEqual([100, 100, 1]);
+    expect(result.processed).toBe(201);
+    expect(result.otlpExported).toBe(101);
   });
 
   test("preserves actual ap-relay retention and DO alarm alert event keys through tail sanitization", async () => {
@@ -180,11 +212,7 @@ describe("ap-relay Tail Worker & SLO alert-key contract (testing-strategy.md Rul
       CONNECTION_GATEWAY_DO: {} as RelayEnv["CONNECTION_GATEWAY_DO"],
       DB: {
         prepare: () => mockStatement,
-        batch: async () => [
-          { results: [{ count: 0 }] },
-          { results: [{ count: 0 }] },
-          { results: [{ count: 0 }] },
-        ],
+        batch: async () => Array.from({ length: 4 }, () => ({ results: [] })),
       } as unknown as NonNullable<RelayEnv["DB"]>,
       STATUS_KV: {
         put: async () => {},

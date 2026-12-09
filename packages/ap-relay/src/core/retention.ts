@@ -4,12 +4,20 @@ import { drizzle } from "drizzle-orm/d1";
 import type { RelayEnv } from "../durable-objects.ts";
 
 export const RETENTION_STATUS_KEY = "retention:last-run";
-/** One native D1 batch per tick; KV records job health, never peer authorization or 45-second presence. */
+/** Bounded D1 batches drain eligible metadata; KV records health, never peer authorization. */
 export async function runRetention(env: RelayEnv, scheduledTime: number): Promise<void> {
   try {
     if (!env.DB || !env.STATUS_KV || !Number.isFinite(scheduledTime)) throw new Error();
     const at = new Date(scheduledTime).toISOString();
-    const counts = await createD1Repository(drizzle(env.DB)).purgeRetained(at, 50);
+    const repository = createD1Repository(drizzle(env.DB));
+    const counts = { audit: 0, grants: 0, connections: 0 };
+    let batch: typeof counts;
+    do {
+      batch = await repository.purgeRetained(at, 50);
+      counts.audit += batch.audit;
+      counts.grants += batch.grants;
+      counts.connections += batch.connections;
+    } while (Object.values(batch).some((count) => count === 50));
     await env.STATUS_KV.put(RETENTION_STATUS_KEY, JSON.stringify({ at, counts }), {
       expirationTtl: 172_800,
     });

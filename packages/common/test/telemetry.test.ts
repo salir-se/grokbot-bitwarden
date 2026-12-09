@@ -7,6 +7,7 @@ import {
   createTelemetryEvent,
   createTelemetryEventWithMeta,
   emitTelemetry,
+  emitTelemetryBatch,
   formatOtlpLogRecord,
   TELEMETRY_ALERT_EVENTS,
   TELEMETRY_ALLOWED_FIELDS,
@@ -20,6 +21,27 @@ describe("SEC-1 structured telemetry (@salir/gbb-common/telemetry)", () => {
     while (spies.length > 0) {
       spies.pop()?.mockRestore();
     }
+  });
+
+  test("an empty telemetry batch neither logs nor calls an export destination", async () => {
+    // Given: a batch has no events and a configured collector
+    let calls = 0;
+
+    // When: the shared batch emitter receives that empty batch
+    const result = await emitTelemetryBatch([], {
+      otlpEndpoint: "https://collector.example.test/logs",
+      logger: () => {
+        calls++;
+      },
+      fetchFn: async () => {
+        calls++;
+        return new Response();
+      },
+    });
+
+    // Then: no empty request or log entry is emitted
+    expect(calls).toBe(0);
+    expect(result).toEqual({ events: [], otlpExported: 0 });
   });
 
   test("retains only allowlisted fields and strips all unknown secret-bearing attributes", () => {
