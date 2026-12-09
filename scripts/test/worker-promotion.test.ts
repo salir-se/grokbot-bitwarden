@@ -332,6 +332,16 @@ for (const mode of [
         ]);
         expect(companion.d1_databases).toBeUndefined();
 
+        // And: the companion learns its own target so staging keeps its staging-only tools
+        expect(companion.vars.APP_ENV).toBe(target);
+
+        // And: neither Worker records request URLs, which carry secret-bearing access-page tokens
+        for (const settings of [config, companion])
+          expect(settings.observability).toEqual({
+            enabled: true,
+            logs: { enabled: true, invocation_logs: false },
+          });
+
         // And: the install site is configured only for staging, whose reviewed domain is gbb.salir.one
         const site = Bun.file(join(f.output, "install-site.json"));
         if (target === "production") {

@@ -40,7 +40,7 @@ test("the install host forwards /mcp and /pair to the companion", async () => {
   const mcp = await worker.fetch(new Request("https://gbb.salir.one/mcp"), env);
   const pair = await worker.fetch(new Request("https://gbb.salir.one/pair/b.example"), env);
   const page = await worker.fetch(new Request("https://gbb.salir.one/"), env);
-  const health = await worker.fetch(new Request("https://gbb.salir.one/health"), env);
+  const facts = await worker.fetch(new Request("https://gbb.salir.one/llms.txt"), env);
 
   // Then: the connector path and the secret page path reach the companion
   expect([mcp.status, pair.status]).toEqual([400, 400]);
@@ -51,8 +51,63 @@ test("the install host forwards /mcp and /pair to the companion", async () => {
   ]);
 
   // And: the page and other paths stay on the static site
-  expect([page.status, health.status]).toEqual([200, 200]);
-  expect(assets).toEqual(["GET /", "GET /health"]);
+  expect([page.status, facts.status]).toEqual([200, 200]);
+  expect(assets).toEqual(["GET /", "GET /llms.txt"]);
+});
+
+test("the install host forwards the bare access-page root, health and OAuth discovery to the companion", async () => {
+  // Given: the owned install host, where a client probes the companion's exact public paths
+  const { forwarded, assets, env } = standIns();
+
+  // When: the bare /pair root, the health check and the protected-resource metadata are requested
+  for (const path of ["/pair", "/health", "/.well-known/oauth-protected-resource"])
+    await worker.fetch(new Request(`https://gbb.salir.one${path}`), env);
+
+  // Then: each reaches the companion instead of the static install page
+  expect(forwarded.map((call) => call.path)).toEqual([
+    "/pair",
+    "/health",
+    "/.well-known/oauth-protected-resource",
+  ]);
+
+  // And: nothing is served by the static site
+  expect(assets).toEqual([]);
+});
+
+test("static install pages carry strict security headers because they share an origin with the access pages", async () => {
+  // Given: the owned install host and its static file handler
+  const { env } = standIns();
+
+  // When: a visitor opens the install page
+  const page = await worker.fetch(new Request("https://gbb.salir.one/"), env);
+  const policy = page.headers.get("content-security-policy") ?? "";
+
+  // Then: the page may load only its own script, styles, fonts and images
+  expect(policy).toContain("default-src 'none'");
+  expect(policy).toContain("script-src 'self'");
+  expect(policy).toContain("font-src 'self'");
+  expect(policy).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+
+  // And: it cannot be framed, sniffed or leak its address to linked sites
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect(page.headers.get("x-frame-options")).toBe("DENY");
+  expect(page.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+
+  // And: the static body is passed through unchanged
+  expect(await page.text()).toBe("page");
+});
+
+test("companion responses keep their own headers instead of the static page policy", async () => {
+  // Given: the owned install host, where the companion sets its own access-page policy
+  const { env } = standIns();
+
+  // When: a visitor opens an access page path
+  const pair = await worker.fetch(new Request("https://gbb.salir.one/pair/b.example"), env);
+
+  // Then: the install host does not overwrite the companion's response headers
+  expect(pair.headers.get("content-security-policy")).toBeNull();
+  expect(pair.headers.get("content-type")).toBe("application/json");
 });
 
 test("the install host forwards the vault relay routes to the companion, method and headers intact", async () => {
@@ -84,35 +139,28 @@ test("the install host forwards the vault relay routes to the companion, method 
   expect(assets).toEqual(["POST /vault/other"]);
 });
 
-test("the deployment sends every forwarded path to the Worker before the static file handler", async () => {
-  // Given: the Worker's own routing and the deployment configuration beside it
+test("the deployment runs the Worker before static assets so every response gets security headers", async () => {
+  // Given: the deployment configuration of the install site
   const config = Bun.TOML.parse(await Bun.file(join(import.meta.dir, "wrangler.toml")).text()) as {
-    assets: { run_worker_first: string[] };
+    assets: { run_worker_first: boolean };
   };
-  const sentFirst = (path: string) =>
-    config.assets.run_worker_first.some(
-      (pattern) =>
-        pattern === path || (pattern.endsWith("/*") && path.startsWith(pattern.slice(0, -1))),
-    );
 
-  // When: a POST arrives for each route the Worker code forwards
-  // Then: each reaches the Worker first, because the static file handler only serves GET and POST
-  for (const path of [
-    "/mcp",
-    "/admin",
-    "/admin/notifications/test",
-    "/pair/b.example",
-    "/pair/s.example/ws",
-    "/vault/identity/accounts/prelogin/password",
-    "/vault/identity/connect/token",
-    "/vault/api/sync",
-  ]) {
-    expect(sentFirst(path)).toBe(true);
-  }
+  // When: a browser requests an existing static page or a companion route
+  // Then: both reach the Worker, which adds static headers or forwards to the companion
+  expect(config.assets.run_worker_first).toBe(true);
+});
 
-  // And: nothing else is taken away from the static site
-  expect(sentFirst("/")).toBe(false);
-  expect(sentFirst("/vault/other")).toBe(false);
+test("the install site is reachable only at its reviewed custom domain", async () => {
+  // Given: the deployment configuration of the install site
+  const config = Bun.TOML.parse(await Bun.file(join(import.meta.dir, "wrangler.toml")).text()) as {
+    workers_dev: boolean;
+    routes: Array<{ pattern: string; custom_domain: boolean }>;
+  };
+
+  // When: its public addresses are listed
+  // Then: the workers.dev fallback is off and the custom domain is the only route
+  expect(config.workers_dev).toBe(false);
+  expect(config.routes).toEqual([{ pattern: "gbb.salir.one", custom_domain: true }]);
 });
 
 test("every route the companion's relay serves is reachable through the host", async () => {

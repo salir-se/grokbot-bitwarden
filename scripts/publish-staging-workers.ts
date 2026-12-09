@@ -62,7 +62,8 @@ export function buildStagingWorkerConfig(input: StagingConfigInput): Record<stri
     workers_dev: true,
     compatibility_date: id === "ap-relay" ? "2025-07-01" : "2026-12-01",
     compatibility_flags: ["nodejs_compat"],
-    observability: { enabled: true },
+    // Request URLs of access pages carry secret-bearing tokens: keep console logs, drop invocation logs.
+    observability: { enabled: true, logs: { enabled: true, invocation_logs: false } },
     vars: {
       APP_ENV: "staging",
       PRESENCE_AUDIENCE: "",

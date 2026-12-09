@@ -464,6 +464,36 @@ function jsonWithSecurityHeaders(
   });
 }
 
+/**
+ * Minimal landing for a standalone companion deployment (no install site in front of it).
+ * The access page links back to `/`, so a self-hosted companion answers it with a plain
+ * static page instead of a raw JSON 404. It names no session, token or secret.
+ */
+export const STANDALONE_LANDING_HTML = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Grok Bot Bitwarden companion</title></head>
+<body>
+<h1>Grok Bot Bitwarden companion</h1>
+<p>This host serves the Grok Bot Bitwarden MCP connector at <code>/mcp</code>. Add that address as a custom connector in Grok Bot, then open the access page link Grok Bot shows you on your own device.</p>
+<p>The connector never asks for your Bitwarden master password in chat.</p>
+</body>
+</html>
+`;
+
+function standaloneLandingResponse(method: string): Response {
+  return new Response(method === "HEAD" ? null : STANDALONE_LANDING_HTML, {
+    status: 200,
+    headers: {
+      ...SECURITY_RESPONSE_HEADERS,
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy":
+        "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "referrer-policy": "no-referrer",
+      "x-frame-options": "DENY",
+    },
+  });
+}
+
 function badQueryResponse(): Response {
   return jsonWithSecurityHeaders(
     {
@@ -628,6 +658,10 @@ export default {
 
       if (url.pathname.startsWith("/vault/identity/") || url.pathname.startsWith("/vault/api/")) {
         return await fetchVaultRelay(request, env);
+      }
+
+      if (url.pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
+        return standaloneLandingResponse(request.method);
       }
 
       const auth = await authenticateMcpRequest(request, env);

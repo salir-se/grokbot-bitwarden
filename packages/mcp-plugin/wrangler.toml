@@ -6,6 +6,11 @@ compatibility_flags = ["nodejs_compat"]
 [observability]
 enabled = true
 
+# Invocation logs record request URLs, which may carry secret-bearing tokens; keep console logs only.
+[observability.logs]
+enabled = true
+invocation_logs = false
+
 # Anonymous access page sessions (ADR-032). The Worker refuses /pair routes without this binding.
 [[durable_objects.bindings]]
 name = "PAIRING_SESSIONS"
