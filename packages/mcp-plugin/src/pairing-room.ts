@@ -44,8 +44,10 @@ import {
   exactFields,
   HANDLE_RE,
   HANDOFF_TTL_MS,
+  HEARTBEAT_PERSIST_INTERVAL_MS,
   IDLE_SESSION_TTL_MS,
   INITIAL_PAIRING_TTL_MS,
+  INTERNAL_BROWSER_ADMITTED,
   INTERNAL_CONFIRM,
   INTERNAL_REQUEST_LOGIN,
   INTERNAL_REQUEST_RESULT,
@@ -64,6 +66,7 @@ import {
   MAX_BOOTSTRAPS_PER_CLIENT_MINUTE,
   MAX_CONFIRMATION_ATTEMPTS,
   MAX_LIVE_BOOTSTRAPS,
+  MAX_LIVE_SESSIONS,
   MAX_LOGIN_REQUESTS_PER_HOUR,
   MAX_PENDING_LOGIN_REQUESTS,
   notificationBody,
@@ -88,14 +91,19 @@ import {
   pruneRequests,
   RATE_HOUR_MS,
   RATE_WINDOW_MS,
+  readSessionRecord,
   readState,
+  reconstructStoredRoom,
   REQUEST_ID_RE,
   REQUEST_TTL_MS,
   requestView,
+  REVOKED_SESSION_TTL_MS,
   type RoomState,
   SESSION_PAGE,
   SESSION_SOCKET,
+  SESSION_STORAGE_PREFIX,
   type SessionRecord,
+  sessionStorageKey,
   STORAGE_KEY,
   sweepRequests,
   token,
@@ -116,8 +124,10 @@ export {
   CLAIMED_LINK_GRACE_MS,
   CONFIRMATION_TTL_MS,
   HANDOFF_TTL_MS,
+  HEARTBEAT_PERSIST_INTERVAL_MS,
   IDLE_SESSION_TTL_MS,
   INITIAL_PAIRING_TTL_MS,
+  INTERNAL_BROWSER_ADMITTED,
   LOGIN_REQUEST_STATES,
   type LoginRequestPortError,
   type LoginRequestState,
@@ -126,6 +136,7 @@ export {
   MAX_BOOTSTRAPS_PER_CLIENT_MINUTE,
   MAX_CONFIRMATION_ATTEMPTS,
   MAX_LIVE_BOOTSTRAPS,
+  MAX_LIVE_SESSIONS,
   MAX_LOGIN_REQUESTS_PER_HOUR,
   MAX_PENDING_LOGIN_REQUESTS,
   notificationBody,
@@ -143,7 +154,11 @@ export {
   type PairingStorage,
   RATE_HOUR_MS,
   RATE_WINDOW_MS,
+  reconstructStoredRoom,
   REQUEST_TTL_MS,
+  REVOKED_SESSION_TTL_MS,
+  SESSION_STORAGE_PREFIX,
+  sessionStorageKey,
 };
 
 async function sha256Hex(text: string): Promise<string> {
@@ -297,6 +312,10 @@ function svg(image: string): Response {
 export class PairingRoom {
   #state: RoomState = emptyState();
   #loading: Promise<void> | null = null;
+  #persistedRoot = "";
+  readonly #persistedSessions = new Map<string, string>();
+  readonly #persistedLastSeen = new Map<string, number>();
+  #lastHostedSweepAt = -Infinity;
   readonly #runtime: PairingRuntime;
   readonly #random: (size: number) => Uint8Array;
   readonly #now: () => number;
@@ -545,6 +564,32 @@ export class PairingRoom {
       }
       return this.#notValid();
     }
+    if (path === INTERNAL_BROWSER_ADMITTED) {
+      if (!request.headers.has(PAIRING_INTERNAL_HEADER)) return this.#notValid();
+      if (request.method !== "POST") return plainText(405, "Use POST.", { allow: "POST" });
+      const body = (await request.json().catch(() => null)) as unknown;
+      if (
+        !isRecord(body) ||
+        typeof body.sessionId !== "string" ||
+        !SESSION_PAGE.test(`/pair/${body.sessionId}`) ||
+        typeof body.token !== "string" ||
+        !OPAQUE_TOKEN_RE.test(body.token)
+      ) {
+        return privateJson({ admitted: false });
+      }
+      await this.#load();
+      const session = this.#liveSession(body.sessionId, this.#now());
+      if (!session || session.state === "revoked" || session.browserHashes.length === 0) {
+        return privateJson({ admitted: false });
+      }
+      const digest = await sha256Hex(body.token);
+      let admitted = false;
+      for (const stored of session.browserHashes) {
+        if (sameDigest(stored, digest)) admitted = true;
+      }
+      return privateJson({ admitted });
+    }
+
     if (path === INTERNAL_CONFIRM || path === INTERNAL_STATUS) {
       if (!request.headers.has(PAIRING_INTERNAL_HEADER)) return this.#notValid();
       if (request.method !== "POST") return plainText(405, "Use POST.", { allow: "POST" });
@@ -746,18 +791,24 @@ export class PairingRoom {
     if (revision !== (session.accountRevision ?? 0)) return;
     session.lastSeenAt = now;
     switch (parsed.type) {
-      case "poll":
+      case "poll": {
         // The heartbeat: only an unlocked, non-passive copy proves the source is still there.
         if (this.#socketUnlocked(socket, session)) this.#markProof(socket, now);
+        let dirty = false;
         if (!session.handoffCode || now >= session.handoffExpiresAt) {
           session.handoffCode = token(this.#random);
           session.handoffExpiresAt = now + HANDOFF_TTL_MS;
+          dirty = true;
         }
         // A poll is also when a pending request visibly ages past its window.
-        sweepRequests(session, now);
-        await this.#save();
+        if (sweepRequests(session, now)) dirty = true;
+        const lastSaved = this.#persistedLastSeen.get(sessionId) ?? -Infinity;
+        if (dirty || now - lastSaved >= HEARTBEAT_PERSIST_INTERVAL_MS) {
+          await this.#save();
+        }
         socket.send(JSON.stringify(this.#stateMessage(sessionId, now)));
         return;
+      }
       case "unlocked": {
         this.#markUnlocked(socket, revision);
         // The unlock report is the source's first proof, so a fresh unlock is never suspended.
@@ -948,8 +999,12 @@ export class PairingRoom {
     const session = this.#state.sessions[sessionId];
     if (!session || !this.#socketAdmitted(socket, session)) return;
 
+    session.lastSeenAt = this.#now();
     this.#markUnlocked(socket, null);
-    await this.#reconcileSources();
+    const saved = await this.#reconcileSources();
+    if (!saved && this.#openCopies(sessionId) === 0) {
+      await this.#save();
+    }
   }
 
   /** Removes what has expired and re-arms itself while anything is left to remove later. */
@@ -960,7 +1015,50 @@ export class PairingRoom {
 
   async #load(cleanup = false): Promise<RoomState> {
     const loading = (this.#loading ??= (async () => {
-      this.#state = readState(await this.#runtime.storage.get(STORAGE_KEY));
+      this.#persistedRoot = "";
+      this.#persistedSessions.clear();
+      this.#persistedLastSeen.clear();
+      const rawRoom = await this.#runtime.storage.get(STORAGE_KEY);
+      let legacyInline = false;
+      if (isRecord(rawRoom) && Array.isArray(rawRoom.sessionIds) && !isRecord(rawRoom.sessions)) {
+        const state = readState({ bootstraps: rawRoom.bootstraps, windows: rawRoom.windows });
+        const ids: string[] = [];
+        const seen = new Set<string>();
+        for (const candidate of rawRoom.sessionIds) {
+          if (
+            typeof candidate === "string" &&
+            !seen.has(candidate) &&
+            SESSION_PAGE.test(`/pair/${candidate}`)
+          ) {
+            seen.add(candidate);
+            ids.push(candidate);
+            if (ids.length >= MAX_LIVE_SESSIONS) break;
+          }
+        }
+        const rawSessions = await Promise.all(
+          ids.map((id) => this.#runtime.storage.get(sessionStorageKey(id))),
+        );
+        for (let i = 0; i < ids.length; i += 1) {
+          const id = ids[i]!;
+          const parsed = readSessionRecord(id, rawSessions[i], state.bootstraps);
+          if (parsed !== null) {
+            state.sessions[id] = parsed;
+            this.#persistedSessions.set(id, JSON.stringify(parsed));
+            this.#persistedLastSeen.set(id, parsed.lastSeenAt);
+          }
+        }
+        this.#state = state;
+        if (rawRoom.sessionIds.length === Object.keys(state.sessions).length) {
+          this.#persistedRoot = JSON.stringify({
+            bootstraps: state.bootstraps,
+            windows: state.windows,
+            sessionIds: Object.keys(state.sessions),
+          });
+        }
+      } else {
+        this.#state = readState(rawRoom);
+        legacyInline = isRecord(rawRoom) && isRecord(rawRoom.sessions);
+      }
       let migrated = false;
       if (this.#hosted)
         for (const session of Object.values(this.#state.sessions))
@@ -974,7 +1072,7 @@ export class PairingRoom {
             session.fillPolicyRevision = null;
             migrated = true;
           }
-      if (migrated) await this.#runtime.storage.put(STORAGE_KEY, this.#snapshot());
+      if (legacyInline || migrated) await this.#writeShardedSnapshot(this.#snapshot());
     })());
     try {
       await loading;
@@ -985,7 +1083,10 @@ export class PairingRoom {
     await this.#expireDue();
     await this.#reconcileSources();
     if (cleanup) await this.#cleanup();
-    await this.#hosted?.sweep();
+    if (this.#hosted && (cleanup || this.#now() - this.#lastHostedSweepAt >= 5_000)) {
+      this.#lastHostedSweepAt = this.#now();
+      await this.#hosted.sweep();
+    }
     return this.#state;
   }
 
@@ -1070,6 +1171,30 @@ export class PairingRoom {
     if (record.sessionId !== null) return this.#redirect(origin, record.sessionId);
     if (this.#now() > record.expiresAt)
       return noticePage(410, "This pairing link has expired", ASK_FOR_NEW_LINK);
+    if (Object.keys(this.#state.sessions).length >= MAX_LIVE_SESSIONS) {
+      await this.#cleanup();
+    }
+    if (Object.keys(this.#state.sessions).length >= MAX_LIVE_SESSIONS) {
+      let evictId: string | null = null;
+      let oldestSeen = Infinity;
+      for (const [id, existing] of Object.entries(this.#state.sessions)) {
+        if (
+          existing.state === "revoked" &&
+          this.#openCopies(id) === 0 &&
+          existing.lastSeenAt < oldestSeen
+        ) {
+          oldestSeen = existing.lastSeenAt;
+          evictId = id;
+        }
+      }
+      if (evictId !== null) {
+        delete this.#state.sessions[evictId];
+      } else {
+        return plainText(503, "Too many active pairing sessions. Try again in a moment.", {
+          "retry-after": "60",
+        });
+      }
+    }
     const sessionId = `s.${token(this.#random)}`;
     record.claimedAt = now;
     record.sessionId = sessionId;
@@ -1919,7 +2044,7 @@ export class PairingRoom {
   }
 
   /** Source liveness, never a stored active flag, controls access after wake or withdrawal. */
-  async #reconcileSources(): Promise<void> {
+  async #reconcileSources(): Promise<boolean> {
     const changed: string[] = [];
     for (const [id, session] of Object.entries(this.#state.sessions)) {
       if (
@@ -1931,9 +2056,10 @@ export class PairingRoom {
       if (session.state === "opened") session.accountLabel = "";
       changed.push(id);
     }
-    if (changed.length === 0) return;
+    if (changed.length === 0) return false;
     await this.#save();
     for (const id of changed) this.#broadcast(id, this.#now());
+    return true;
   }
 
   async #expireDue(): Promise<void> {
@@ -1958,7 +2084,11 @@ export class PairingRoom {
       .filter((socket) => socket.readyState === 1 && this.#attachment(socket) === sessionId).length;
   }
 
-  /** A page exists while it has an open copy, or for a day after its last use. */
+  #idleTtl(session: SessionRecord): number {
+    return session.state === "revoked" ? REVOKED_SESSION_TTL_MS : IDLE_SESSION_TTL_MS;
+  }
+
+  /** A page exists while it has an open copy, or for a day after its last use (15m if revoked). */
   #liveSession(sessionId: string, now: number): SessionRecord | undefined {
     const session = this.#state.sessions[sessionId];
     if (!session) return undefined;
@@ -1969,7 +2099,7 @@ export class PairingRoom {
     )
       return undefined;
     if (this.#openCopies(sessionId) > 0) return session;
-    return session.lastSeenAt + IDLE_SESSION_TTL_MS >= now ? session : undefined;
+    return session.lastSeenAt + this.#idleTtl(session) >= now ? session : undefined;
   }
 
   #attachment(socket: PairingSocket): string | null {
@@ -1998,7 +2128,7 @@ export class PairingRoom {
       }
     }
     for (const [sessionId, session] of Object.entries(state.sessions)) {
-      if (this.#openCopies(sessionId) === 0 && session.lastSeenAt + IDLE_SESSION_TTL_MS < now) {
+      if (this.#openCopies(sessionId) === 0 && session.lastSeenAt + this.#idleTtl(session) < now) {
         delete state.sessions[sessionId];
         removed = true;
       }
@@ -2013,6 +2143,34 @@ export class PairingRoom {
     if (removed) await this.#save();
   }
 
+  async #writeShardedSnapshot(snapshot: RoomState): Promise<void> {
+    for (const [id, session] of Object.entries(snapshot.sessions)) {
+      const serialized = JSON.stringify(session);
+      if (this.#persistedSessions.get(id) !== serialized) {
+        await this.#runtime.storage.put(sessionStorageKey(id), session);
+        this.#persistedSessions.set(id, serialized);
+        this.#persistedLastSeen.set(id, session.lastSeenAt);
+      }
+    }
+    const rootDoc = {
+      bootstraps: snapshot.bootstraps,
+      windows: snapshot.windows,
+      sessionIds: Object.keys(snapshot.sessions),
+    };
+    const serializedRoot = JSON.stringify(rootDoc);
+    if (this.#persistedRoot !== serializedRoot) {
+      await this.#runtime.storage.put(STORAGE_KEY, rootDoc);
+      this.#persistedRoot = serializedRoot;
+    }
+    for (const oldId of [...this.#persistedSessions.keys()]) {
+      if (!(oldId in snapshot.sessions)) {
+        await this.#runtime.storage.delete(sessionStorageKey(oldId));
+        this.#persistedSessions.delete(oldId);
+        this.#persistedLastSeen.delete(oldId);
+      }
+    }
+  }
+
   async #save(
     confirmation?: {
       session: SessionRecord;
@@ -2020,7 +2178,7 @@ export class PairingRoom {
     },
     fillPolicy?: { session: SessionRecord; revision: number },
   ): Promise<void> {
-    await this.#runtime.storage.put(STORAGE_KEY, this.#snapshot(confirmation, fillPolicy));
+    await this.#writeShardedSnapshot(this.#snapshot(confirmation, fillPolicy));
     if (
       fillPolicy &&
       this.#pendingFillPolicies.get(fillPolicy.session) === fillPolicy.revision &&
@@ -2048,7 +2206,7 @@ export class PairingRoom {
         if (session.state !== "revoked" && session.pairingDeadlineAt !== null)
           next = Math.min(next, session.pairingDeadlineAt);
         if (this.#openCopies(id) === 0)
-          next = Math.min(next, session.lastSeenAt + IDLE_SESSION_TTL_MS + 1);
+          next = Math.min(next, session.lastSeenAt + this.#idleTtl(session) + 1);
       }
       for (const entry of Object.values(this.#state.bootstraps))
         next = Math.min(

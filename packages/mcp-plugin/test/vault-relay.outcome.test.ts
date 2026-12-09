@@ -179,4 +179,36 @@ describe("vault relay routing in the Cloudflare runtime", () => {
     expect(tooLarge.status).toBe(413);
     expect(((await tooLarge.json()) as RelayErrorBody).error.code).toBe("VAULT_PAYLOAD_TOO_LARGE");
   }, 15_000);
+
+  test("refuses unauthenticated and cross-origin vault relay calls with 403 before any upstream call", async () => {
+    // Given: valid-route, valid-region requests without an admitted access-page browser cookie or with a foreign Origin
+    const unauthenticated = await fetch(`${origin}${RELAY_ORIGIN_PATHS.token}`, {
+      method: "POST",
+      headers: {
+        [VAULT_REGION_HEADER]: "us",
+        origin,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: "grant_type=password",
+    });
+    const foreignOrigin = await fetch(`${origin}${RELAY_ORIGIN_PATHS.token}`, {
+      method: "POST",
+      headers: {
+        [VAULT_REGION_HEADER]: "us",
+        origin: "https://evil.example",
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: "grant_type=password",
+    });
+
+    // Then: the Worker refuses both with 403 before any upstream Bitwarden call happens
+    expect(unauthenticated.status).toBe(403);
+    expect(((await unauthenticated.json()) as RelayErrorBody).error.code).toBe(
+      "VAULT_SESSION_REQUIRED",
+    );
+    expect(foreignOrigin.status).toBe(403);
+    expect(((await foreignOrigin.json()) as RelayErrorBody).error.code).toBe(
+      "VAULT_ORIGIN_FORBIDDEN",
+    );
+  }, 15_000);
 });

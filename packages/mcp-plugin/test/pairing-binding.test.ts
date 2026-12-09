@@ -12,6 +12,7 @@ import {
   type PairingRuntime,
   type PairingSessionState,
   type PairingSocket,
+  reconstructStoredRoom,
 } from "../src/pairing-room.ts";
 import type { PairingPushPort, PushSubscription } from "../src/push.ts";
 
@@ -183,7 +184,7 @@ function harness(push?: PairingPushPort): Harness {
     },
     lastState: (server) => JSON.parse(server.received.at(-1)!) as StateMessage,
     stored: () =>
-      (runtime.records.get("room") ?? { bootstraps: {}, sessions: {} }) as {
+      reconstructStoredRoom(runtime.records) as unknown as {
         bootstraps: Record<string, Record<string, unknown>>;
         sessions: Record<string, Record<string, unknown>>;
       },

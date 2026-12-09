@@ -21,6 +21,8 @@ export const VAULT_CLIENT_VERSION = "0.1.0";
 /** Request bodies are capped at 64 KiB; anything larger is refused with 413. */
 export const VAULT_RELAY_BODY_CAP_BYTES = 65_536;
 export const VAULT_RATE_WINDOW_MS = 60_000;
+export const MAX_VAULT_RATE_WINDOWS = 4_096;
+export const VAULT_UPSTREAM_TIMEOUT_MS = 15_000;
 export const VAULT_RATE_LIMITS_PER_MINUTE = {
   preloginPassword: 30,
   connectToken: 10,
@@ -45,6 +47,8 @@ export const VAULT_RELAY_ERROR_CODES = {
   bodyUnreadable: "VAULT_BODY_UNREADABLE",
   payloadTooLarge: "VAULT_PAYLOAD_TOO_LARGE",
   rateLimited: "VAULT_RATE_LIMITED",
+  sessionRequired: "VAULT_SESSION_REQUIRED",
+  originForbidden: "VAULT_ORIGIN_FORBIDDEN",
   upstreamUnavailable: "VAULT_UPSTREAM_UNAVAILABLE",
 } as const;
 
@@ -109,10 +113,16 @@ export interface VaultRelayOptions {
   /** Injected by tests so no test ever touches the network; defaults to the global fetch. */
   readonly upstreamFetch?: typeof fetch;
   readonly now?: () => number;
+  readonly authorize?: (request: Request) => Promise<boolean>;
+  readonly upstreamTimeoutMs?: number;
+}
+
+export interface VaultRelayHandleOptions {
+  readonly authorize?: (request: Request) => Promise<boolean>;
 }
 
 export interface VaultRelay {
-  handle(request: Request): Promise<Response>;
+  handle(request: Request, options?: VaultRelayHandleOptions): Promise<Response>;
 }
 
 interface ClientWindow {
@@ -123,6 +133,7 @@ interface ClientWindow {
 export function createVaultRelay(options: VaultRelayOptions = {}): VaultRelay {
   const upstreamFetch = options.upstreamFetch ?? ((input, init) => fetch(input, init));
   const now = options.now ?? (() => Date.now());
+  const upstreamTimeoutMs = options.upstreamTimeoutMs ?? VAULT_UPSTREAM_TIMEOUT_MS;
   // Best-effort limiter state lives in memory for this isolate only and is never persisted.
   const windows = new Map<string, ClientWindow>();
 
@@ -193,7 +204,10 @@ export function createVaultRelay(options: VaultRelayOptions = {}): VaultRelay {
     );
   }
 
-  async function handle(request: Request): Promise<Response> {
+  async function handle(
+    request: Request,
+    handleOptions?: VaultRelayHandleOptions,
+  ): Promise<Response> {
     const url = new URL(request.url);
 
     // 1. Path and method allow-list: anything else is refused before anything else happens.
@@ -240,7 +254,21 @@ export function createVaultRelay(options: VaultRelayOptions = {}): VaultRelay {
     const windowKey = `${route.name}|${address}`;
     const current = now();
     const window = windows.get(windowKey);
-    if (!window || current - window.since >= VAULT_RATE_WINDOW_MS) {
+    if (!window) {
+      if (windows.size >= 256) {
+        for (const [key, entry] of windows) {
+          if (current - entry.since >= VAULT_RATE_WINDOW_MS) {
+            windows.delete(key);
+          }
+        }
+      }
+      while (windows.size >= MAX_VAULT_RATE_WINDOWS) {
+        const oldest = windows.keys().next().value;
+        if (oldest === undefined) break;
+        windows.delete(oldest);
+      }
+      windows.set(windowKey, { since: current, count: 0 });
+    } else if (current - window.since >= VAULT_RATE_WINDOW_MS) {
       windows.set(windowKey, { since: current, count: 0 });
     }
     const active = windows.get(windowKey)!;
@@ -267,6 +295,45 @@ export function createVaultRelay(options: VaultRelayOptions = {}): VaultRelay {
           );
     }
 
+    // 5b. Same-origin and admitted browser-session enforcement before any upstream call.
+    const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase() ?? "";
+    if (secFetchSite !== "" && secFetchSite !== "same-origin") {
+      return fixedError(
+        403,
+        VAULT_RELAY_ERROR_CODES.originForbidden,
+        "Cross-site vault requests are forbidden.",
+        false,
+      );
+    }
+    const originHeader = request.headers.get("origin")?.trim() ?? "";
+    if (originHeader !== "" && originHeader !== url.origin) {
+      return fixedError(
+        403,
+        VAULT_RELAY_ERROR_CODES.originForbidden,
+        "Cross-origin vault requests are forbidden.",
+        false,
+      );
+    }
+    const authorize = handleOptions?.authorize ?? options.authorize;
+    if (authorize) {
+      if (request.method === "POST" && originHeader !== url.origin) {
+        return fixedError(
+          403,
+          VAULT_RELAY_ERROR_CODES.originForbidden,
+          "Same-origin Origin header is required.",
+          false,
+        );
+      }
+      if (!(await authorize(request))) {
+        return fixedError(
+          403,
+          VAULT_RELAY_ERROR_CODES.sessionRequired,
+          "An active access-page browser session is required.",
+          false,
+        );
+      }
+    }
+
     // 6. Build the upstream request: a fresh Headers object so every header not on the
     //    allow-list - cookies, origin, cf-*, our internal headers, unknown names - is dropped.
     const upstreamHeaders = new Headers();
@@ -283,7 +350,12 @@ export function createVaultRelay(options: VaultRelayOptions = {}): VaultRelay {
     upstreamHeaders.set("accept", "application/json");
 
     const origin = REGION_ORIGINS[region][route.upstream];
-    const upstreamInit: RequestInit = { method: route.method, headers: upstreamHeaders };
+    const upstreamInit: RequestInit = {
+      method: route.method,
+      headers: upstreamHeaders,
+      redirect: "error",
+      signal: AbortSignal.timeout(upstreamTimeoutMs),
+    };
     if (route.method === "POST") upstreamInit.body = body.bytes;
 
     // 7. One upstream attempt, never retried. A transport failure becomes a fixed 502.

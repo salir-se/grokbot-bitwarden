@@ -25,10 +25,13 @@ export const HANDOFF_TTL_MS = 30_000;
 export const INITIAL_PAIRING_TTL_MS = 600_000;
 export const MAX_ADMITTED_BROWSERS = 16;
 export const IDLE_SESSION_TTL_MS = 86_400_000;
+export const REVOKED_SESSION_TTL_MS = 900_000;
+export const HEARTBEAT_PERSIST_INTERVAL_MS = 60_000;
 export const PAIRING_NAMESPACE_NAME = "access-pages";
 export const RATE_WINDOW_MS = 60_000;
 export const MAX_BOOTSTRAPS_PER_CLIENT_MINUTE = 20;
 export const MAX_LIVE_BOOTSTRAPS = 500;
+export const MAX_LIVE_SESSIONS = 500;
 /**
  * The fixed base of the Worker's internal room commands, which never leave the Worker and name
  * no public address. Links, QR codes and redirects use the origin of the request the room
@@ -235,6 +238,10 @@ export const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 export const OPAQUE_TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
 export const CLIENT_ADDRESS_RE = /^[0-9a-f:.]{3,64}$/i;
 export const STORAGE_KEY = "room";
+export const SESSION_STORAGE_PREFIX = "room:session:";
+export function sessionStorageKey(sessionId: string): string {
+  return SESSION_STORAGE_PREFIX + sessionId;
+}
 export const BROWSER_COOKIE_PREFIX = "__Host-gbb-browser-";
 /** Twenty-two characters carry 132 bits, so a link or page address cannot be guessed. */
 export const TOKEN_CHARS = 22;
@@ -253,7 +260,7 @@ export const CONFIRMATION_CODE_RE = /^[0-9]{3}-?[0-9]{3}$/;
 /** A request handle is as unguessable as the page address; guessing learns nothing. */
 export const REQUEST_ID_RE = REQUEST_HANDLE_RE;
 /** A login names an https origin only: no user info, path, query, or fragment. */
-export const WEBSITE_MAX_LENGTH = 2048;
+export const WEBSITE_MAX_LENGTH = 270;
 export const REASON_MAX_LENGTH = 200;
 
 export const BOOTSTRAP_PAGE = /^\/pair\/(b\.[A-Za-z0-9_-]{16,128})$/;
@@ -267,6 +274,7 @@ export const INTERNAL_STATUS = "/pair/internal/status";
 /** The Worker's internal commands for login requests; a public request can never carry the header. */
 export const INTERNAL_REQUEST_LOGIN = "/pair/internal/request-login";
 export const INTERNAL_REQUEST_RESULT = "/pair/internal/request-result";
+export const INTERNAL_BROWSER_ADMITTED = "/pair/internal/browser-admitted";
 
 const SESSION_STATES: ReadonlySet<string> = new Set<PairingSessionState>([
   "opened",
@@ -372,7 +380,8 @@ export function parseWebsite(value: unknown): string | null {
     url.search !== "" ||
     url.hash !== "" ||
     (url.pathname !== "/" && url.pathname !== "") ||
-    url.hostname === ""
+    url.hostname === "" ||
+    url.hostname.length > 253
   ) {
     return null;
   }
@@ -447,6 +456,193 @@ export function emptyState(): RoomState {
   return { bootstraps: {}, sessions: {}, windows: {} };
 }
 
+export function readSessionRecord(
+  sessionId: string,
+  raw: unknown,
+  bootstraps: Record<string, BootstrapRecord>,
+): SessionRecord | null {
+  if (
+    !sessionId.startsWith("s.") ||
+    !isRecord(raw) ||
+    !isFiniteNumber(raw.handoffExpiresAt) ||
+    !isFiniteNumber(raw.lastSeenAt) ||
+    (raw.accountRevision !== undefined &&
+      (typeof raw.accountRevision !== "number" ||
+        !Number.isSafeInteger(raw.accountRevision) ||
+        raw.accountRevision < 0))
+  ) {
+    return null;
+  }
+  const recordedState = typeof raw.state === "string" ? raw.state : "opened";
+  const restoredState = PAIRING_SESSION_STATES.has(recordedState as PairingSessionState)
+    ? (recordedState as PairingSessionState)
+    : "opened";
+  const restoredBoundAt = isFiniteNumber(raw.boundAt) ? raw.boundAt : null;
+  const completedBinding =
+    (restoredState === "active" || restoredState === "suspended") && restoredBoundAt !== null;
+  const originalClaim = Object.values(bootstraps).find(
+    (entry) => entry.sessionId === sessionId,
+  )?.claimedAt;
+  const recordedDeadline =
+    (restoredState === "revoked" || completedBinding) && raw.pairingDeadlineAt === null
+      ? null
+      : isFiniteNumber(raw.pairingDeadlineAt) && raw.pairingDeadlineAt >= 0
+        ? raw.pairingDeadlineAt
+        : typeof originalClaim === "number"
+          ? originalClaim + INITIAL_PAIRING_TTL_MS
+          : 0;
+  const restored: SessionRecord = {
+    handoffCode:
+      typeof raw.handoffCode === "string" && TOKEN_RE.test(raw.handoffCode) ? raw.handoffCode : "",
+    handoffExpiresAt: raw.handoffExpiresAt,
+    lastSeenAt: raw.lastSeenAt,
+    pairingDeadlineAt: recordedDeadline,
+    terminalReason: raw.terminalReason === "pairing_expired" ? "pairing_expired" : null,
+    browserHashes:
+      Array.isArray(raw.browserHashes) &&
+      raw.browserHashes.length <= MAX_ADMITTED_BROWSERS &&
+      raw.browserHashes.every((hash) => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))
+        ? [...raw.browserHashes]
+        : [],
+    state: restoredState,
+    connectionHandle:
+      typeof raw.connectionHandle === "string" && HANDLE_RE.test(raw.connectionHandle)
+        ? raw.connectionHandle
+        : "",
+    accountRevision: raw.accountRevision === undefined ? 0 : (raw.accountRevision as number),
+    accountLabel:
+      typeof raw.accountLabel === "string" && ACCOUNT_LABEL_RE.test(raw.accountLabel)
+        ? raw.accountLabel
+        : "",
+    confirmationCodeHash:
+      typeof raw.confirmationCodeHash === "string" &&
+      /^[0-9a-f]{64}$/.test(raw.confirmationCodeHash)
+        ? raw.confirmationCodeHash
+        : "",
+    confirmationId:
+      typeof raw.confirmationId === "string" && OPAQUE_TOKEN_RE.test(raw.confirmationId)
+        ? raw.confirmationId
+        : "",
+    confirmationExpiresAt: isFiniteNumber(raw.confirmationExpiresAt)
+      ? raw.confirmationExpiresAt
+      : 0,
+    wrongAttempts:
+      isFiniteNumber(raw.wrongAttempts) && raw.wrongAttempts >= 0
+        ? Math.floor(raw.wrongAttempts)
+        : 0,
+    boundAt: completedBinding ? restoredBoundAt : null,
+    // A stored policy is kept only when the approval module accepts its shape; anything
+    // else fails closed to ask every time.
+    policy:
+      isRecord(raw.policy) && decideApproval(raw.policy, { nowMs: 0 }).reason !== "invalid_policy"
+        ? raw.policy
+        : DEFAULT_APPROVAL_POLICY,
+    requests: Array.isArray(raw.requests)
+      ? raw.requests
+          .flatMap((entry) => (isLoginRequestRecord(entry) ? [entry] : []))
+          .slice(0, MAX_LOGIN_REQUESTS_PER_HOUR)
+      : [],
+    notificationSubscriptions: [],
+    notificationIntents: [],
+  };
+  if (raw.fillPolicyVersion === 1) {
+    restored.fillPolicyVersion = 1;
+    restored.fillPolicyRevision =
+      typeof raw.fillPolicyRevision === "number" &&
+      Number.isSafeInteger(raw.fillPolicyRevision) &&
+      raw.fillPolicyRevision >= 0
+        ? raw.fillPolicyRevision
+        : null;
+  }
+  restored.enrollmentGrant = null;
+  try {
+    const grant = parseHostedEnrollmentGrant(raw.enrollmentGrant);
+    if (
+      completedBinding &&
+      grant.connection === restored.connectionHandle &&
+      grant.account_revision === restored.accountRevision &&
+      grant.issued_at_ms === restored.boundAt
+    )
+      restored.enrollmentGrant = grant;
+  } catch {
+    /* Legacy bindings cannot enroll a new receiver without another code. */
+  }
+  if (restored.boundAt !== null && ["active", "suspended"].includes(restored.state)) {
+    const subscriptions = raw.notificationSubscriptions;
+    if (Array.isArray(subscriptions) && subscriptions.length <= MAX_ADMITTED_BROWSERS) {
+      const parsed = subscriptions.map((entry) => {
+        if (
+          !exactFields(entry, ["browserHash", "accountRevision", "subscription"]) ||
+          typeof entry.browserHash !== "string" ||
+          !restored.browserHashes.includes(entry.browserHash) ||
+          entry.accountRevision !== (restored.accountRevision ?? 0)
+        )
+          return null;
+        const subscription = parsePushSubscription(entry.subscription);
+        return subscription
+          ? {
+              browserHash: entry.browserHash,
+              accountRevision: entry.accountRevision as number,
+              subscription,
+            }
+          : null;
+      });
+      if (
+        parsed.every((entry) => entry !== null) &&
+        new Set(parsed.map((entry) => entry.browserHash)).size === parsed.length
+      )
+        restored.notificationSubscriptions = parsed;
+    }
+    const intents = raw.notificationIntents;
+    if (
+      Array.isArray(intents) &&
+      intents.length <= MAX_LOGIN_REQUESTS_PER_HOUR &&
+      intents.every(
+        (entry) =>
+          exactFields(entry, ["hash", "requestId", "accountRevision"]) &&
+          typeof entry.hash === "string" &&
+          /^[0-9a-f]{64}$/.test(entry.hash) &&
+          entry.accountRevision === (restored.accountRevision ?? 0) &&
+          restored.requests.some((request) => request.id === entry.requestId),
+      )
+    )
+      restored.notificationIntents = intents.map((entry) => ({
+        hash: entry.hash,
+        requestId: entry.requestId,
+        accountRevision: entry.accountRevision,
+      }));
+  }
+  return restored;
+}
+
+/** Reconstructs the logical room state from either sharded or legacy inline storage records. */
+export function reconstructStoredRoom(records: ReadonlyMap<string, unknown>): RoomState {
+  const rawRoom = records.get(STORAGE_KEY);
+  if (!isRecord(rawRoom)) return emptyState();
+  const bootstraps = isRecord(rawRoom.bootstraps)
+    ? (rawRoom.bootstraps as Record<string, BootstrapRecord>)
+    : {};
+  const windows = isRecord(rawRoom.windows)
+    ? (rawRoom.windows as Record<string, ClientWindow>)
+    : {};
+  if (isRecord(rawRoom.sessions)) {
+    return {
+      bootstraps,
+      sessions: rawRoom.sessions as Record<string, SessionRecord>,
+      windows,
+    };
+  }
+  const sessions: Record<string, SessionRecord> = {};
+  if (Array.isArray(rawRoom.sessionIds)) {
+    for (const id of rawRoom.sessionIds) {
+      if (typeof id !== "string") continue;
+      const entry = records.get(sessionStorageKey(id));
+      if (isRecord(entry)) sessions[id] = entry as unknown as SessionRecord;
+    }
+  }
+  return { bootstraps, sessions, windows };
+}
+
 /** Only well-formed stored records are kept, so a damaged store cannot crash the object. */
 export function readState(value: unknown): RoomState {
   const state = emptyState();
@@ -468,160 +664,8 @@ export function readState(value: unknown): RoomState {
   }
 
   for (const [sessionId, raw] of Object.entries(isRecord(value.sessions) ? value.sessions : {})) {
-    if (
-      !sessionId.startsWith("s.") ||
-      !isRecord(raw) ||
-      !isFiniteNumber(raw.handoffExpiresAt) ||
-      !isFiniteNumber(raw.lastSeenAt) ||
-      (raw.accountRevision !== undefined &&
-        (typeof raw.accountRevision !== "number" ||
-          !Number.isSafeInteger(raw.accountRevision) ||
-          raw.accountRevision < 0))
-    ) {
-      continue;
-    }
-    const recordedState = typeof raw.state === "string" ? raw.state : "opened";
-    const restoredState = PAIRING_SESSION_STATES.has(recordedState as PairingSessionState)
-      ? (recordedState as PairingSessionState)
-      : "opened";
-    const restoredBoundAt = isFiniteNumber(raw.boundAt) ? raw.boundAt : null;
-    const completedBinding =
-      (restoredState === "active" || restoredState === "suspended") && restoredBoundAt !== null;
-    const originalClaim = Object.values(state.bootstraps).find(
-      (entry) => entry.sessionId === sessionId,
-    )?.claimedAt;
-    const recordedDeadline =
-      (restoredState === "revoked" || completedBinding) && raw.pairingDeadlineAt === null
-        ? null
-        : isFiniteNumber(raw.pairingDeadlineAt) && raw.pairingDeadlineAt >= 0
-          ? raw.pairingDeadlineAt
-          : typeof originalClaim === "number"
-            ? originalClaim + INITIAL_PAIRING_TTL_MS
-            : 0;
-    state.sessions[sessionId] = {
-      handoffCode:
-        typeof raw.handoffCode === "string" && TOKEN_RE.test(raw.handoffCode)
-          ? raw.handoffCode
-          : "",
-      handoffExpiresAt: raw.handoffExpiresAt,
-      lastSeenAt: raw.lastSeenAt,
-      pairingDeadlineAt: recordedDeadline,
-      terminalReason: raw.terminalReason === "pairing_expired" ? "pairing_expired" : null,
-      browserHashes:
-        Array.isArray(raw.browserHashes) &&
-        raw.browserHashes.length <= MAX_ADMITTED_BROWSERS &&
-        raw.browserHashes.every((hash) => typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))
-          ? [...raw.browserHashes]
-          : [],
-      state: restoredState,
-      connectionHandle:
-        typeof raw.connectionHandle === "string" && HANDLE_RE.test(raw.connectionHandle)
-          ? raw.connectionHandle
-          : "",
-      accountRevision: raw.accountRevision === undefined ? 0 : (raw.accountRevision as number),
-      accountLabel:
-        typeof raw.accountLabel === "string" && ACCOUNT_LABEL_RE.test(raw.accountLabel)
-          ? raw.accountLabel
-          : "",
-      confirmationCodeHash:
-        typeof raw.confirmationCodeHash === "string" &&
-        /^[0-9a-f]{64}$/.test(raw.confirmationCodeHash)
-          ? raw.confirmationCodeHash
-          : "",
-      confirmationId:
-        typeof raw.confirmationId === "string" && OPAQUE_TOKEN_RE.test(raw.confirmationId)
-          ? raw.confirmationId
-          : "",
-      confirmationExpiresAt: isFiniteNumber(raw.confirmationExpiresAt)
-        ? raw.confirmationExpiresAt
-        : 0,
-      wrongAttempts:
-        isFiniteNumber(raw.wrongAttempts) && raw.wrongAttempts >= 0
-          ? Math.floor(raw.wrongAttempts)
-          : 0,
-      boundAt: completedBinding ? restoredBoundAt : null,
-      // A stored policy is kept only when the approval module accepts its shape; anything
-      // else fails closed to ask every time.
-      policy:
-        isRecord(raw.policy) && decideApproval(raw.policy, { nowMs: 0 }).reason !== "invalid_policy"
-          ? raw.policy
-          : DEFAULT_APPROVAL_POLICY,
-      requests: Array.isArray(raw.requests)
-        ? raw.requests
-            .flatMap((entry) => (isLoginRequestRecord(entry) ? [entry] : []))
-            .slice(0, MAX_LOGIN_REQUESTS_PER_HOUR)
-        : [],
-      notificationSubscriptions: [],
-      notificationIntents: [],
-    };
-    const restored = state.sessions[sessionId]!;
-    if (raw.fillPolicyVersion === 1) {
-      restored.fillPolicyVersion = 1;
-      restored.fillPolicyRevision =
-        typeof raw.fillPolicyRevision === "number" &&
-        Number.isSafeInteger(raw.fillPolicyRevision) &&
-        raw.fillPolicyRevision >= 0
-          ? raw.fillPolicyRevision
-          : null;
-    }
-    restored.enrollmentGrant = null;
-    try {
-      const grant = parseHostedEnrollmentGrant(raw.enrollmentGrant);
-      if (
-        completedBinding &&
-        grant.connection === restored.connectionHandle &&
-        grant.account_revision === restored.accountRevision &&
-        grant.issued_at_ms === restored.boundAt
-      )
-        restored.enrollmentGrant = grant;
-    } catch {
-      /* Legacy bindings cannot enroll a new receiver without another code. */
-    }
-    if (restored.boundAt !== null && ["active", "suspended"].includes(restored.state)) {
-      const subscriptions = raw.notificationSubscriptions;
-      if (Array.isArray(subscriptions) && subscriptions.length <= MAX_ADMITTED_BROWSERS) {
-        const parsed = subscriptions.map((entry) => {
-          if (
-            !exactFields(entry, ["browserHash", "accountRevision", "subscription"]) ||
-            typeof entry.browserHash !== "string" ||
-            !restored.browserHashes.includes(entry.browserHash) ||
-            entry.accountRevision !== (restored.accountRevision ?? 0)
-          )
-            return null;
-          const subscription = parsePushSubscription(entry.subscription);
-          return subscription
-            ? {
-                browserHash: entry.browserHash,
-                accountRevision: entry.accountRevision as number,
-                subscription,
-              }
-            : null;
-        });
-        if (
-          parsed.every((entry) => entry !== null) &&
-          new Set(parsed.map((entry) => entry.browserHash)).size === parsed.length
-        )
-          restored.notificationSubscriptions = parsed;
-      }
-      const intents = raw.notificationIntents;
-      if (
-        Array.isArray(intents) &&
-        intents.length <= MAX_LOGIN_REQUESTS_PER_HOUR &&
-        intents.every(
-          (entry) =>
-            exactFields(entry, ["hash", "requestId", "accountRevision"]) &&
-            typeof entry.hash === "string" &&
-            /^[0-9a-f]{64}$/.test(entry.hash) &&
-            entry.accountRevision === (restored.accountRevision ?? 0) &&
-            restored.requests.some((request) => request.id === entry.requestId),
-        )
-      )
-        restored.notificationIntents = intents.map((entry) => ({
-          hash: entry.hash,
-          requestId: entry.requestId,
-          accountRevision: entry.accountRevision,
-        }));
-    }
+    const restored = readSessionRecord(sessionId, raw, state.bootstraps);
+    if (restored !== null) state.sessions[sessionId] = restored;
   }
 
   for (const [client, raw] of Object.entries(isRecord(value.windows) ? value.windows : {})) {

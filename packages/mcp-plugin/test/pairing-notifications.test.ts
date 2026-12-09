@@ -9,6 +9,7 @@ import {
   PairingRoom,
   type PairingRuntime,
   type PairingSocket,
+  reconstructStoredRoom,
 } from "../src/pairing-room.ts";
 import {
   createPushPort,
@@ -213,7 +214,7 @@ async function fixture(
     reconstruct: () => {
       room = new PairingRoom(runtime, roomOptions);
     },
-    state: () => records.get("room").sessions[page.path.slice(6)],
+    state: () => reconstructStoredRoom(records).sessions[page.path.slice(6)] as any,
     subscribe: () => request("POST", { accountRevision: 0, subscription }),
     send: (value: unknown) => room.webSocketMessage(page.socket, JSON.stringify(value)),
     login: async () =>
@@ -573,7 +574,7 @@ test("intent resolution is private, expires without renewal and stores no raw in
     path: f.page.path,
     requestId: request.request.id,
   });
-  expect(JSON.stringify(f.records.get("room")).includes(intent)).toBe(false);
+  expect(JSON.stringify([...f.records.values()]).includes(intent)).toBe(false);
   await f.send({ type: "request.decide", id: request.request.id, decision: "denied" });
 
   // Then: the completed request opens its read-only activity while the original intent is current.

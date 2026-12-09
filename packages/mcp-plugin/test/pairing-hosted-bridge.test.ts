@@ -17,6 +17,8 @@ import {
   type PairingRuntime,
   PairingSessionDurableObject,
   type PairingSocket,
+  reconstructStoredRoom,
+  SESSION_STORAGE_PREFIX,
 } from "../src/pairing-room.ts";
 
 const EXTENSION_ORIGIN = "chrome-extension://" + "a".repeat(32);
@@ -407,7 +409,7 @@ test("locking the owner suspends real room status and preserves only undecided h
   expect(owner.socket.last("state").openPages).toBe(1);
   expect(recipient.socket.last("receiver.context").source).toBeNull();
   expect(((await (await h.internal("fill", command)).json()) as any).state).toBe("pending");
-  const row = h.runtime.records.get("room");
+  const row = reconstructStoredRoom(h.runtime.records);
   const session = Object.values(row.sessions)[0] as any;
   expect(session.requests.find((value: any) => value.id === pending.request_id)).toMatchObject({
     state: "pending",
@@ -640,7 +642,7 @@ test("only accepted six-digit confirmation creates one durable enrollment grant"
       body: JSON.stringify({ connection: owner.connection, code }),
     });
   const stored = () =>
-    Object.values(h.runtime.records.get("room").sessions).find(
+    Object.values(reconstructStoredRoom(h.runtime.records).sessions).find(
       (session: any) => session.connectionHandle === owner.connection,
     ) as any;
   // When: a wrong code is refused, followed by the right code and an attempted replay.
@@ -670,7 +672,7 @@ test("legacy bound room storage cannot mint replacement enrollment authority", a
   // Given: an otherwise bound legacy room with no code-authorized grant.
   const h = harness();
   const owner = await h.owner();
-  const stored = h.runtime.records.get("room");
+  const stored = reconstructStoredRoom(h.runtime.records);
   for (const session of Object.values(stored.sessions) as any[]) delete session.enrollmentGrant;
   const restored = new PairingRoom(h.runtime, { hosted: true, now: h.now });
   // When: a fresh actor processes a receiver pairing command.
@@ -700,11 +702,7 @@ test("confirmation storage must commit before it can authorize browser enrollmen
   const put = h.runtime.storage.put;
   let paused = false;
   h.runtime.storage.put = async (key, value: any) => {
-    if (
-      !paused &&
-      key === "room" &&
-      Object.values(value.sessions).some((session: any) => session.enrollmentGrant)
-    ) {
+    if (!paused && key.startsWith(SESSION_STORAGE_PREFIX) && value?.enrollmentGrant) {
       paused = true;
       reached();
       await resume;
@@ -753,11 +751,7 @@ test("account reset during confirmation commit cannot leave enrollment authority
   const put = h.runtime.storage.put;
   let paused = false;
   h.runtime.storage.put = async (key, value: any) => {
-    if (
-      !paused &&
-      key === "room" &&
-      Object.values(value.sessions).some((session: any) => session.enrollmentGrant)
-    ) {
+    if (!paused && key.startsWith(SESSION_STORAGE_PREFIX) && value?.enrollmentGrant) {
       paused = true;
       reached();
       await resume;
@@ -775,7 +769,7 @@ test("account reset during confirmation commit cannot leave enrollment authority
   release();
   // Then: confirmation fails and the durable latest revision retains no old grant.
   expect(await (await confirming).json()).toEqual({ bound: false });
-  const stored = Object.values(h.runtime.records.get("room").sessions)[0] as any;
+  const stored = Object.values(reconstructStoredRoom(h.runtime.records).sessions)[0] as any;
   expect(stored.accountRevision).toBe(1);
   expect(stored.enrollmentGrant).toBeNull();
 });
@@ -801,7 +795,7 @@ for (const olderWrite of ["complete", "fail"] as const)
       const seen = new Set<number>();
       const put = h.runtime.storage.put;
       h.runtime.storage.put = async (key, value: any) => {
-        const session = key === "room" ? (Object.values(value.sessions)[0] as any) : null;
+        const session = key.startsWith(SESSION_STORAGE_PREFIX) ? (value as any) : null;
         const revision = session?.enrollmentGrant?.account_revision;
         if ((revision === 0 || revision === 1) && !seen.has(revision)) {
           seen.add(revision);
@@ -844,7 +838,7 @@ for (const olderWrite of ["complete", "fail"] as const)
       await first;
       const early = await (await h.internal("pair", { connection: owner.connection })).json();
       const durableWhilePending = structuredClone(
-        Object.values(h.runtime.records.get("room").sessions)[0],
+        Object.values(reconstructStoredRoom(h.runtime.records).sessions)[0],
       ) as any;
       if (!newerCommitted) {
         b.release();
@@ -860,7 +854,7 @@ for (const olderWrite of ["complete", "fail"] as const)
       expect(
         await (await h.internal("pair", { connection: owner.connection })).json(),
       ).toMatchObject({ state: "waiting_browser" });
-      const final = Object.values(h.runtime.records.get("room").sessions)[0] as any;
+      const final = Object.values(reconstructStoredRoom(h.runtime.records).sessions)[0] as any;
       expect(final.accountRevision).toBe(1);
       expect(final.enrollmentGrant.account_revision).toBe(1);
     });
@@ -874,7 +868,7 @@ test("hosted allowances require a fresh unlocked choice and legacy policy storag
     mode: "allow_all_timed",
     duration: "10_minutes",
   });
-  const stored = () => Object.values(h.runtime.records.get("room").sessions)[0] as any;
+  const stored = () => Object.values(reconstructStoredRoom(h.runtime.records).sessions)[0] as any;
   expect(stored().fillPolicyRevision).toBe((stored().policy as any).revision);
   const original = structuredClone(stored().policy);
   // When: an old deployment's policy has no hosted semantics marker and its browser syncs the old allowance.
@@ -915,10 +909,8 @@ test("hosted allowance becomes usable only after its own explicit policy write c
   h.runtime.storage.put = async (key, value: any) => {
     if (
       !paused &&
-      key === "room" &&
-      Object.values(value.sessions).some(
-        (session: any) => typeof session.fillPolicyRevision === "number",
-      )
+      key.startsWith(SESSION_STORAGE_PREFIX) &&
+      typeof value?.fillPolicyRevision === "number"
     ) {
       paused = true;
       reached();
@@ -966,7 +958,7 @@ test("enabling hosted allowance turns an existing manual request into read-only 
   // When: the owner explicitly enables automatic hosted filling.
   await h.send(owner.socket, { type: "policy.set", mode: "allow_all_until_disconnect" });
   const context = owner.socket.last("context");
-  const stored = Object.values(h.runtime.records.get("room").sessions)[0] as any;
+  const stored = Object.values(reconstructStoredRoom(h.runtime.records).sessions)[0] as any;
   // Then: both operation and activity carry the same committed grant, with no remaining decision row.
   expect(context.requests[0].allowance_revision).toBe(context.fill_allowance.revision);
   expect(stored.requests[0].state).toBe("auto_approved");
@@ -1010,7 +1002,7 @@ test("enabling a hosted allowance while the page lease is stale auto-approves no
   await h.send(owner.socket, { type: "policy.set", mode: "allow_all_until_disconnect" });
 
   // Then: the existing request is not turned into an automatic approval
-  const stored = Object.values(h.runtime.records.get("room").sessions)[0] as any;
+  const stored = Object.values(reconstructStoredRoom(h.runtime.records).sessions)[0] as any;
   expect(stored.requests[0].state).toBe("pending");
 });
 
@@ -1035,7 +1027,7 @@ test("a hosted request made under an allowance while the lease is stale is never
   ).json()) as any;
 
   // Then: nothing is approved automatically; the fill is not ready
-  const stored = Object.values(h.runtime.records.get("room").sessions)[0] as any;
+  const stored = Object.values(reconstructStoredRoom(h.runtime.records).sessions)[0] as any;
   expect(stored.requests.some((request: any) => request.state === "auto_approved")).toBe(false);
   expect(outcome.state).not.toBe("ready");
 });

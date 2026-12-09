@@ -5,11 +5,13 @@ import {
   BOOTSTRAP_TTL_MS,
   CLAIMED_LINK_GRACE_MS,
   HANDOFF_TTL_MS,
+  HEARTBEAT_PERSIST_INTERVAL_MS,
   IDLE_SESSION_TTL_MS,
   INITIAL_PAIRING_TTL_MS,
   MAX_ADMITTED_BROWSERS,
   MAX_BOOTSTRAPS_PER_CLIENT_MINUTE,
   MAX_LIVE_BOOTSTRAPS,
+  MAX_LIVE_SESSIONS,
   PAIRING_CLIENT_HEADER,
   PAIRING_INTERNAL_HEADER,
   PAIRING_ORIGIN,
@@ -19,7 +21,12 @@ import {
   PairingSessionDurableObject,
   type PairingSocket,
   RATE_WINDOW_MS,
+  reconstructStoredRoom,
+  REVOKED_SESSION_TTL_MS,
+  SESSION_STORAGE_PREFIX,
+  sessionStorageKey,
 } from "../src/pairing-room.ts";
+import { parseWebsite } from "../src/pairing-state.ts";
 
 const START = 1_700_000_000_000;
 const SESSION_PATH_RE = /^\/pair\/s\.[A-Za-z0-9_-]{22}$/;
@@ -172,7 +179,7 @@ function harness(runtime = new MemoryRuntime(), cookies = new Map<string, string
       return JSON.parse(pair[1].received.at(-1)!) as PageState;
     },
     stored: () =>
-      (runtime.records.get("room") ?? { bootstraps: {}, sessions: {} }) as {
+      reconstructStoredRoom(runtime.records) as unknown as {
         bootstraps: Record<string, unknown>;
         sessions: Record<string, unknown>;
       },
@@ -235,10 +242,11 @@ describe("anonymous access page sessions", () => {
     const h = harness();
     const path = await openedPage(h);
     const stored = h.stored();
-    const record = stored.sessions[path.slice("/pair/".length)] as Record<string, unknown>;
+    const sessionId = path.slice("/pair/".length);
+    const record = stored.sessions[sessionId] as Record<string, unknown>;
     record.pairingDeadlineAt = null;
     record.boundAt = START;
-    h.runtime.records.set("room", stored);
+    h.runtime.records.set(sessionStorageKey(sessionId), record);
 
     // When: a reconstructed room reaches the original setup deadline
     const restored = harness(h.runtime, h.cookies);
@@ -1110,5 +1118,93 @@ describe("access page routes in the Worker", () => {
     expect(
       (await mcpWorker.fetch(new Request(`${PAIRING_ORIGIN}/pair/other.png`), env)).status,
     ).toBe(404);
+  });
+
+  test("sessions are sharded into per-session storage keys, updated individually, and deleted on cleanup", async () => {
+    // Given: two claimed sessions in the same PairingRoom
+    const h = harness();
+    const pathA = await openedPage(h);
+    const pathB = await openedPage(h);
+    const idA = pathA.slice("/pair/".length);
+    const idB = pathB.slice("/pair/".length);
+
+    // When: inspecting Durable Object storage keys directly
+    const root = h.runtime.records.get("room") as Record<string, unknown>;
+
+    // Then: the root key stores only sessionIds (not inline session blobs) and each session has its own key
+    expect(root.sessions).toBeUndefined();
+    expect(root.sessionIds).toEqual([idA, idB]);
+    expect(h.runtime.records.has(sessionStorageKey(idA))).toBe(true);
+    expect(h.runtime.records.has(sessionStorageKey(idB))).toBe(true);
+
+    // And: mutating session A writes only session A's key without rewriting session B or the root index
+    const writtenKeys: string[] = [];
+    const basePut = h.runtime.storage.put;
+    h.runtime.storage.put = async (key, value) => {
+      writtenKeys.push(key);
+      await basePut(key, value);
+    };
+    const socketA = await h.openSocket(pathA);
+    socketA[0].send(JSON.stringify({ type: "unlocked", account: { label: "Owner A" } }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(writtenKeys).toEqual([sessionStorageKey(idA)]);
+
+    // And: parseWebsite rejects hostnames over the 253-char DNS limit
+    expect(parseWebsite(`https://${"a".repeat(250)}.example`)).toBeNull();
+    expect(parseWebsite("https://login.example.com")).toBe("https://login.example.com");
+    expect(MAX_LIVE_SESSIONS).toBe(500);
+  });
+
+  test("steady 1.5 s heartbeat polls skip redundant storage writes and persist when the last copy closes", async () => {
+    // Given: an active session with one live WebSocket
+    const h = harness();
+    const path = await openedPage(h);
+    const pair = await h.openSocket(path);
+    await confirmPage(h, path, pair);
+    let puts = 0;
+    const basePut = h.runtime.storage.put;
+    h.runtime.storage.put = async (key, value) => {
+      puts += 1;
+      await basePut(key, value);
+    };
+
+    // When: three 1.5 s polls arrive before the 30 s handoff rotation or 60 s persistence interval
+    for (let i = 0; i < 3; i += 1) {
+      h.advance(1_500);
+      await h.poll(pair);
+    }
+
+    // Then: zero Durable Object storage writes occurred during those unchanged polls
+    expect(puts).toBe(0);
+
+    // And: advancing past HEARTBEAT_PERSIST_INTERVAL_MS or closing the last socket persists lastSeenAt
+    h.advance(HEARTBEAT_PERSIST_INTERVAL_MS);
+    await h.poll(pair);
+    expect(puts).toBeGreaterThan(0);
+    const putsBeforeClose = puts;
+    pair[1].close();
+    await h.room.webSocketClose(pair[1]);
+    expect(puts).toBeGreaterThan(putsBeforeClose);
+  });
+
+  test("revoked sessions with no open copies are purged after REVOKED_SESSION_TTL_MS instead of 24 hours", async () => {
+    // Given: a session that the owner explicitly disconnected
+    const h = harness();
+    const path = await openedPage(h);
+    const id = path.slice("/pair/".length);
+    const pair = await h.openSocket(path);
+    pair[0].send(JSON.stringify({ type: "disconnect" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    pair[1].close();
+    await h.room.webSocketClose(pair[1]);
+
+    // When: REVOKED_SESSION_TTL_MS elapses and the alarm runs
+    h.advance(REVOKED_SESSION_TTL_MS + 1);
+    await h.room.alarm();
+
+    // Then: the revoked session is removed from both the root index and its sharded session key
+    expect(h.stored().sessions[id]).toBeUndefined();
+    expect(h.runtime.records.has(sessionStorageKey(id))).toBe(false);
+    expect(SESSION_STORAGE_PREFIX).toBe("room:session:");
   });
 });

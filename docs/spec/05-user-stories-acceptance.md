@@ -435,6 +435,7 @@ As a Vault Owner, I sign in to Bitwarden and sync my vault on the access page at
 - AC-34.6 Given an unreachable upstream, When a relayed call is attempted, Then the page receives a 502 with a fixed error code and no upstream detail, and the relay never retries.
 - AC-34.7 Given one address, When it exceeds 10 `connect/token`, 30 prelogin, or 120 sync calls in a minute, Then further calls get 429 with `retry-after`; the counts use the address Cloudflare reports — a forged internal header buys nothing — and live only in memory per isolate, never persisted.
 - AC-34.8 Given the relay at work, When any request is served, Then no request body or header is ever logged and nothing is stored; and given the MCP tool surface, Then no tool can invoke a relay route and no tool result names a relay route or its headers.
+- AC-34.9 Given a relay deployment with pairing sessions enabled, When a request arrives without an admitted `__Host-gbb-browser-*` session cookie, with a cross-origin `Origin`, with a cross-site `Sec-Fetch-Site`, or on `POST` without a matching same-origin `Origin`, Then the Worker refuses it with `403` (`VAULT_SESSION_REQUIRED` or `VAULT_ORIGIN_FORBIDDEN`) before any upstream call.
 
 ## US-35 Bind Grok Bot and Bitwarden with one code read aloud [M]
 

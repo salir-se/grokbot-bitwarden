@@ -11,6 +11,7 @@ import { fetchAdmin } from "./admin.ts";
 import { authenticateMcpRequest, buildProtectedResourceMetadata } from "./auth.ts";
 import type { McpPluginEnv } from "./metadata-port.ts";
 import {
+  INTERNAL_BROWSER_ADMITTED,
   LOGIN_REQUEST_STATES,
   type LoginRequestPortError,
   type LoginRequestView,
@@ -23,6 +24,7 @@ import {
   type PairingSessionPort,
   type PairingSessionState,
 } from "./pairing-room.ts";
+import { BROWSER_COOKIE_PREFIX, OPAQUE_TOKEN_RE } from "./pairing-state.ts";
 import {
   buildAuthErrorResponse,
   handleMcpPostRequest,
@@ -161,13 +163,85 @@ const ALLOWED_MCP_CLIENTS = new Set<string>(["grokbot", "cursor", "local-dev"]);
 /** One relay per isolate: its best-effort rate-limit windows live in memory only. */
 const vaultRelay = createVaultRelay();
 
+async function isAdmittedVaultBrowser(
+  request: Request,
+  publicOrigin: string,
+  env: McpPluginEnv,
+): Promise<boolean> {
+  const sessions = env.PAIRING_SESSIONS;
+  if (!sessions) return false;
+  const rawCookie = request.headers.get("cookie") ?? "";
+  if (!rawCookie) return false;
+  const candidates: Array<{ sessionId: string; token: string }> = [];
+  for (const part of rawCookie.split(";")) {
+    const trimmed = part.trim();
+    if (!trimmed.startsWith(BROWSER_COOKIE_PREFIX)) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq < 0) continue;
+    const suffix = trimmed.slice(BROWSER_COOKIE_PREFIX.length, eq);
+    const token = trimmed.slice(eq + 1);
+    if (!OPAQUE_TOKEN_RE.test(suffix) || !OPAQUE_TOKEN_RE.test(token)) continue;
+    candidates.push({ sessionId: `s.${suffix}`, token });
+    if (candidates.length >= 8) break;
+  }
+  if (candidates.length === 0) return false;
+  const stub = sessions.get(sessions.idFromName(PAIRING_NAMESPACE_NAME) as never);
+  for (const candidate of candidates) {
+    try {
+      const response = await stub.fetch(
+        new Request(`${publicOrigin}${INTERNAL_BROWSER_ADMITTED}`, {
+          method: "POST",
+          headers: {
+            [PAIRING_INTERNAL_HEADER]: "1",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(candidate),
+        }),
+      );
+      if (!response.ok) continue;
+      const body = (await response.json().catch(() => null)) as { admitted?: unknown } | null;
+      if (body?.admitted === true) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 /** Forwards the fixed vault-relay allow-list (ADR-034) with a normalized caller address. */
-async function fetchVaultRelay(request: Request): Promise<Response> {
+async function fetchVaultRelay(request: Request, env?: McpPluginEnv): Promise<Response> {
+  const url = new URL(request.url);
+  const publicOrigin = env?.PAIRING_SESSIONS ? resolvePublicOrigin(env, request.url) : url.origin;
+  if (env?.PAIRING_SESSIONS && publicOrigin === null) {
+    return jsonWithSecurityHeaders(
+      {
+        ok: false,
+        error: {
+          code: "PAIRING_UNAVAILABLE",
+          message: "Access pages are not available from this deployment.",
+          isSafeToRetry: false,
+        },
+      },
+      503,
+    );
+  }
   // Only the address Cloudflare reports may reach the relay limiter. A value the client put
   // in the internal header is replaced, so a forged one cannot spread its requests.
   const headers = new Headers(request.headers);
   headers.set(VAULT_RELAY_CLIENT_HEADER, request.headers.get("cf-connecting-ip")?.trim() ?? "");
-  return await vaultRelay.handle(new Request(request, { headers }));
+  const effectiveOrigin = publicOrigin ?? url.origin;
+  const forwarded = new Request(
+    effectiveOrigin === url.origin
+      ? request
+      : new Request(`${effectiveOrigin}${url.pathname}${url.search}`, request),
+    { headers },
+  );
+  return await vaultRelay.handle(
+    forwarded,
+    env?.PAIRING_SESSIONS
+      ? { authorize: (req) => isAdmittedVaultBrowser(req, effectiveOrigin, env) }
+      : undefined,
+  );
 }
 
 /**
@@ -553,7 +627,7 @@ export default {
       }
 
       if (url.pathname.startsWith("/vault/identity/") || url.pathname.startsWith("/vault/api/")) {
-        return await fetchVaultRelay(request);
+        return await fetchVaultRelay(request, env);
       }
 
       const auth = await authenticateMcpRequest(request, env);
