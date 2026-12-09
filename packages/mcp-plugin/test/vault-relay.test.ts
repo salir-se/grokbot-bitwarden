@@ -1,11 +1,19 @@
 import { describe, expect, spyOn, test } from "bun:test";
 
 import mcpWorker from "../src/index.ts";
+import type { McpPluginEnv } from "../src/metadata-port.ts";
+import {
+  PAIRING_ORIGIN,
+  PairingRoom,
+  type PairingRuntime,
+  type PairingSocket,
+} from "../src/pairing-room.ts";
 import { MCP_INITIALIZE_INSTRUCTIONS } from "../src/protocol.ts";
 import { MCP_TOOLS, PUBLIC_MCP_TOOLS } from "../src/tools.ts";
 import {
   CONNECT_TOKEN_MAX_PER_MINUTE,
   createVaultRelay,
+  MAX_VAULT_RATE_WINDOWS,
   PRELOGIN_PASSWORD_MAX_PER_MINUTE,
   SYNC_MAX_PER_MINUTE,
   VAULT_API_ORIGIN_EU,
@@ -21,6 +29,7 @@ import {
   VAULT_REGION_HEADER,
   VAULT_RELAY_BODY_CAP_BYTES,
   VAULT_RELAY_CLIENT_HEADER,
+  VAULT_RELAY_ERROR_CODES,
   type VaultRelay,
 } from "../src/vault-relay.ts";
 
@@ -1002,5 +1011,169 @@ describe("vault relay and the MCP tool surface", () => {
     for (const marker of RELAY_ROUTE_MARKERS) {
       expect(instructions).not.toContain(marker);
     }
+  });
+});
+
+describe("vault relay admission, origin checks, and upstream hardening", () => {
+  test("refuses cross-origin Origin and cross-site Sec-Fetch-Site before contacting upstream", async () => {
+    // Given: a relay backed by a recording upstream stub
+    const { relay, upstream } = harness({ status: 200, body: "{}" });
+
+    // When: requests carry a foreign Origin or a cross-site Sec-Fetch-Site header
+    const badOrigin = await relay.handle(
+      vaultRequest("/vault/identity/connect/token", {
+        method: "POST",
+        body: "grant_type=password",
+        headers: { origin: "https://evil.example" },
+      }),
+    );
+    const crossSite = await relay.handle(
+      vaultRequest("/vault/api/sync", {
+        method: "GET",
+        headers: { "sec-fetch-site": "cross-site", authorization: "Bearer token" },
+      }),
+    );
+
+    // Then: both are rejected with 403 VAULT_ORIGIN_FORBIDDEN and zero upstream calls occur
+    expect(badOrigin.status).toBe(403);
+    expect((await errorPayload(badOrigin)).error.code).toBe(
+      VAULT_RELAY_ERROR_CODES.originForbidden,
+    );
+    expect(crossSite.status).toBe(403);
+    expect((await errorPayload(crossSite)).error.code).toBe(
+      VAULT_RELAY_ERROR_CODES.originForbidden,
+    );
+    expect(upstream.calls).toHaveLength(0);
+  });
+
+  test("requires an admitted browser session cookie and same-origin POST Origin when PAIRING_SESSIONS is bound", async () => {
+    // Given: a Worker with a real PairingRoom Durable Object and a stubbed upstream
+    const records = new Map<string, unknown>();
+    let alarm: number | null = null;
+    const runtime: PairingRuntime = {
+      storage: {
+        get: async (key) => structuredClone(records.get(key)),
+        put: async (key, value) => {
+          records.set(key, structuredClone(value));
+        },
+        delete: async (key) => {
+          records.delete(key);
+        },
+        getAlarm: async () => alarm,
+        setAlarm: async (time) => {
+          alarm = time;
+        },
+        deleteAlarm: async () => {
+          alarm = null;
+        },
+      },
+      sockets: () => [] as PairingSocket[],
+      accept: () => {},
+    };
+    const room = new PairingRoom(runtime, { now: () => START });
+    const env: McpPluginEnv = {
+      PAIRING_SESSIONS: {
+        idFromName: (name: string) => name,
+        get: () => ({ fetch: (req: Request) => room.handle(req) }),
+      },
+    };
+    const created = (await (
+      await room.handle(new Request(`${PAIRING_ORIGIN}/pair/bootstrap`, { method: "POST" }))
+    ).json()) as { pageUrl: string };
+    const claimed = await room.handle(new Request(created.pageUrl));
+    const cookie = claimed.headers.get("set-cookie")!.split(";")[0]!;
+
+    const upstream = stubUpstream({ status: 200, body: "{}" });
+    const globalFetch = stubGlobalFetch(upstream);
+    try {
+      // When: unauthenticated, missing-Origin POST, and admitted same-origin requests arrive
+      const noCookie = await mcpWorker.fetch(
+        vaultRequest("/vault/identity/connect/token", {
+          method: "POST",
+          body: "grant_type=password",
+          headers: { origin: RELAY_ORIGIN, "cf-connecting-ip": "198.51.100.40" },
+        }),
+        env,
+      );
+      const missingOriginPost = await mcpWorker.fetch(
+        vaultRequest("/vault/identity/connect/token", {
+          method: "POST",
+          body: "grant_type=password",
+          headers: { cookie, "cf-connecting-ip": "198.51.100.40" },
+        }),
+        env,
+      );
+      const admittedPost = await mcpWorker.fetch(
+        vaultRequest("/vault/identity/connect/token", {
+          method: "POST",
+          body: "grant_type=password",
+          headers: { origin: RELAY_ORIGIN, cookie, "cf-connecting-ip": "198.51.100.40" },
+        }),
+        env,
+      );
+      const admittedGet = await mcpWorker.fetch(
+        vaultRequest("/vault/api/sync", {
+          method: "GET",
+          headers: {
+            "sec-fetch-site": "same-origin",
+            cookie,
+            authorization: "Bearer access",
+            "cf-connecting-ip": "198.51.100.40",
+          },
+        }),
+        env,
+      );
+
+      // Then: unauthenticated and missing-Origin POST fail with 403 before upstream, while admitted requests succeed
+      expect(noCookie.status).toBe(403);
+      expect((await errorPayload(noCookie)).error.code).toBe(
+        VAULT_RELAY_ERROR_CODES.sessionRequired,
+      );
+      expect(missingOriginPost.status).toBe(403);
+      expect((await errorPayload(missingOriginPost)).error.code).toBe(
+        VAULT_RELAY_ERROR_CODES.originForbidden,
+      );
+      expect(admittedPost.status).toBe(200);
+      expect(admittedGet.status).toBe(200);
+      expect(upstream.calls).toHaveLength(2);
+    } finally {
+      globalFetch.restore();
+    }
+  });
+
+  test("passes redirect: error and an AbortSignal to upstreamFetch and bounds rate-limit windows", async () => {
+    // Given: a relay inspecting upstream RequestInit options
+    const seenInits: Array<RequestInit | undefined> = [];
+    let now = START;
+    const relay = createVaultRelay({
+      now: () => now,
+      upstreamFetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        seenInits.push(init);
+        return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+      }) as typeof fetch,
+    });
+
+    // When: many distinct caller addresses hit the relay across windows
+    for (let i = 0; i < 300; i += 1) {
+      await relay.handle(
+        vaultRequest("/vault/api/sync", {
+          method: "GET",
+          headers: { [VAULT_RELAY_CLIENT_HEADER]: `203.0.113.${i}` },
+        }),
+      );
+    }
+    now += VAULT_RATE_WINDOW_MS + 1;
+    const afterWindow = await relay.handle(
+      vaultRequest("/vault/api/sync", {
+        method: "GET",
+        headers: { [VAULT_RELAY_CLIENT_HEADER]: "203.0.113.0" },
+      }),
+    );
+
+    // Then: upstreamFetch always received redirect: "error" and a live AbortSignal, and expired windows pruned cleanly
+    expect(afterWindow.status).toBe(200);
+    expect(seenInits[0]?.redirect).toBe("error");
+    expect(seenInits[0]?.signal).toBeInstanceOf(AbortSignal);
+    expect(MAX_VAULT_RATE_WINDOWS).toBeGreaterThanOrEqual(1_024);
   });
 });

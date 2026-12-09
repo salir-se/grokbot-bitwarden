@@ -11,7 +11,9 @@ import {
   type PairingRuntime,
   type PairingSessionState,
   type PairingSocket,
+  reconstructStoredRoom,
   REQUEST_TTL_MS,
+  sessionStorageKey,
 } from "../src/pairing-room.ts";
 import { REQUEST_LOGIN_NOT_FOUND_MESSAGE, REQUEST_NOT_FOUND_MESSAGE } from "../src/tools.ts";
 
@@ -182,7 +184,7 @@ function harness(): Harness {
     },
     lastState: (server) => JSON.parse(server.received.at(-1)!) as StateMessage,
     stored: () =>
-      (runtime.records.get("room") ?? { bootstraps: {}, sessions: {} }) as {
+      reconstructStoredRoom(runtime.records) as unknown as {
         bootstraps: Record<string, Record<string, unknown>>;
         sessions: Record<string, Record<string, unknown>>;
       },
@@ -772,10 +774,12 @@ describe("the owner's approval mode on the session", () => {
       // Given: a stored account revision cannot be trusted after reconstruction.
       const h = harness();
       const { path } = await activePage(h);
-      const stored = h.runtime.records.get("room") as {
-        sessions: Record<string, Record<string, unknown>>;
-      };
-      Object.values(stored.sessions)[0]!.accountRevision = accountRevision;
+      const sessionId = path.slice("/pair/".length);
+      const storedSession = h.runtime.records.get(sessionStorageKey(sessionId)) as Record<
+        string,
+        unknown
+      >;
+      storedSession.accountRevision = accountRevision;
       const restored = new PairingRoom(h.runtime, { random: counterRandom(), now: () => START });
       // When: the old page tries to return.
       const response = await restored.handle(get(path));
