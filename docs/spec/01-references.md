@@ -98,7 +98,7 @@ The original reference tables retain HTTP checks recorded on 2026-12-02; status 
 | MCP tools section | https://modelcontextprotocol.io/specification/2025-06-18/server/tools |
 
 ## 1.8 Grok Bot internal references (read this session, not public)
-- Tool schemas for `cursor.keychain`: GetCredentialProviderStatus, RequestOnePasswordConnect, RequestOnePasswordLogins, SetOnePasswordPreference, FillCredential, Vault (saved at `/cursor/stores/user/grok-bot/agents/8f2a0515-bf5c-4d79-a9dd-9cb2e4ce6ae7/assets/01M8T1EHCZE1QP19BQK09JBRDQ.txt`). Reproduced in essence in `02-current-state.md`.
+- Tool schemas for `cursor.keychain`: GetCredentialProviderStatus, RequestOnePasswordConnect, RequestOnePasswordLogins, SetOnePasswordPreference, FillCredential, Vault (captured from internal Grok Bot tool schemas during design research; reproduced in essence in `02-current-state.md`).
 - Skills `sign-in` and `vault`.
 
 ## 1.9 Dropped / not verifiable

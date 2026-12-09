@@ -2,7 +2,7 @@
 
 **Primary user journey:** [browser-session temporary access, optional persistent local CLI](../architecture/browser-session-access.md). The owner selected this direction on 2026-12-03. It supersedes mandatory CLI/manual-token onboarding and the exclusively metadata-only future journey, while preserving the metadata-only companion as a limited profile. Browser vault-client compatibility, trusted two-sided account/receiver binding, fresh release approval and native browser isolation/continuation remain qualification obligations. Current runtime and deployment remain unchanged.
 
-Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-07. Owner: Oleksandr Kucherenko.
+Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-07. Owner: salir-se maintainers.
 Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](13-extension-autofill-profile.md#137-functional-local-sealed-profile). Bounded local protected-fill and managed-discovery evidence exists; production platform/key/approval, hosted fill and normal post-login continuation remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
 
 ## Hosted staging refinement
@@ -27,7 +27,7 @@ The draft baseline retains TOTP and account creation in P2, Secrets Manager in P
 |---|------|----------|
 | 0 | README.md (this file) | Implementer brief, conventions, facts vs assumptions |
 | 1 | 01-references.md | Verified documentation links (404s dropped) |
-| 2 | 02-current-state.md | How the 1Password integration works today; Salir/Bitwarden setup today |
+| 2 | 02-current-state.md | How the 1Password integration works today; example bot/Bitwarden setup snapshot |
 | 3 | 03-prd.md | Problem, goals, personas, phases, metrics, risks, dependencies, open questions |
 | 4 | 04-requirements.md | FR-/NFR-/SEC- numbered requirements |
 | 5 | 05-user-stories-acceptance.md | User stories with Given/When/Then |
@@ -35,7 +35,7 @@ The draft baseline retains TOTP and account creation in P2, Secrets Manager in P
 | 7 | 07-architecture.md | Components, data model, sequence diagrams (mermaid), state machines, invariants, edge cases |
 | 8 | 08-adrs.md | Pointer to the [ADR index](../adr/README.md) and the meaning of short references such as ADR-3 |
 | 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
-| 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
+| 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXSI and the feature-request text |
 | 11 | 11-gap-analysis-and-research.md | Historical v1/v2 gap analysis (G-01..G-21) and source research |
 | 12 | 12-requirements-resolution.md | Resolution ledger, evidence, execution order and activation gates |
 | 13 | 13-extension-autofill-profile.md | Receiver-owned secrets, opaque controller operations, capability proof and acceptance mapping |
@@ -75,7 +75,7 @@ and the credential is filled and submitted into the sign-in page in the box brow
 - Secrets Manager for website logins (it is a machine-secret product; only ADR-5 touches it, phase P3).
 - Changing how the Grok Bot Vault or 1Password integration work.
 - Bitwarden Public API (organization admin) automation.
-- Replacing the Salir-specific Telegram/Discord secret handling (covered only as interim guidance).
+- Replacing headless bot/API secret handling (covered only as interim guidance).
 
 ---
 
@@ -87,7 +87,7 @@ Evidence tags used throughout:
 |-----|---------|
 | **[V]** | Verified against a primary source this session (link given). |
 | **[D]** | Documented in Grok Bot's own tool schemas or skills (`sign-in`, `vault`), read this session. |
-| **[A]** | Assumption or inference. Must be validated by the implementer or by SpaceXAI/Bitwarden before relying on it. Each has an ID `A-n`. |
+| **[A]** | Assumption or inference. Must be validated by the implementer or by SpaceXSI/Bitwarden before relying on it. Each has an ID `A-n`. |
 
 Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EARS (`When`/`While`/`If ... then`, a named responsible component, and `SHALL`). Resolution status and evidence tier appear outside the requirement sentence. `SHALL` expresses draft behavior, not stakeholder approval. `RESOLVED` means the specification ambiguity has a concrete resolution; it does not mean implemented or tested. `PROVISIONAL` identifies a reversible proposed default; `APPROVAL_REQUIRED` and `BLOCKED_SCOPE_ONLY` identify the affected activation boundary. Evidence tiers A/B/C/D are defined in section 12 and are distinct from the historical [A] assumption tag.
 
@@ -96,7 +96,7 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 | ID | Assumption | Status / If false |
 |----|------------|-------------------|
 | A-1 | The platform can install a reviewed restricted receiver in the hosted browser and supply an isolated host controller/private extension channel and observation broker. | **Must validate in PR-08a.** No public MCP configuration proves native installation, co-loading, private CDP or receiver isolation. If unavailable, return `FEATURE_UNAVAILABLE` and keep native access off. |
-| A-2 | The Agent Access **relay** is available for production use (hosted by Bitwarden or self-hostable by SpaceXAI). | **Resolved [V] (G-04):** Default relay `wss://ap.lesspassword.dev` is explicitly *"not hardened for production"*. `ap-relay` is Apache-2.0, so **SpaceXAI-hosted hardened relay** is the MVP baseline (D-1). |
+| A-2 | The Agent Access **relay** is available for production use (hosted by Bitwarden or self-hostable by SpaceXSI). | **Resolved [V] (G-04):** Default relay `wss://ap.lesspassword.dev` is explicitly *"not hardened for production"*. `ap-relay` is Apache-2.0, so **SpaceXSI-hosted hardened relay** is the MVP baseline (D-1). |
 | A-3 | A Bitwarden client able to act as Agent Access **UserClient** with a native approval prompt exists or will exist for desktop/mobile. | **False today [V] (G-04):** Confirmed by open issue #166 (2026-11-30). Only `aac listen` CLI TUI exists (no Linux ARM64 binary, #165). MVP targets technical users running `aac listen`. |
 | A-4 | In Agent Access mode Grok Bot never contacts the vault server; server environment (US/EU/self-hosted) is a UserClient concern. | **Confirmed [V].** Field `server_env` kept NULL/reserved. |
 | A-5 | 1Password Agentic Autofill exposes request/status/fill on its extension worker, and Bell orchestrates opaque references. | **Confirmed by static/pinned-source inspection.** Live hosted compatibility and complete internal security are not proved; see [reference analysis](../analysis/extension-autofill-reference-analysis.md). |
@@ -104,7 +104,7 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 | A-7 | Agent Access v0 has no write operations (credential-create/update). | **Confirmed [V]:** Listed under `protocol-v0.md` §5.4 Open items. |
 | A-8 | Every successful response proves a fresh human approval. | **False / activation gate (RES-01):** `aac listen` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`); protocol v0 does not distinguish cached from fresh approval. A visible chat card, low request rate, or fast/slow response is not proof. Routines remain attended; production activation requires a validated enforcement mechanism preserving SEC-2. |
 | A-9 | Free Bitwarden accounts work with `bw` and thus with Agent Access. | **Confirmed [V] (G-03):** Works for logins AND raw `login.totp` extraction (`bitwarden.rs` uses `bw get item`, not Premium-only `bw get totp`). |
-| A-10 | Bitwarden cloud rate limits are unverified. | **Resolved [V] (G-14):** Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. SpaceXAI must add rate limits to its self-hosted `ap-relay`. |
+| A-10 | Bitwarden cloud rate limits are unverified. | **Resolved [V] (G-14):** Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. SpaceXSI must add rate limits to its self-hosted `ap-relay`. |
 
 ### Glossary
 - **Provider**: a password manager integration (`onepassword`, `bitwarden`).

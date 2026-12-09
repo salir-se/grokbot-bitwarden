@@ -1,19 +1,19 @@
 # 10. Interim plan and native extension-flow feature request
 
 ## 10.1 What to do now (no implementation, low risk)
-1. **Keep the current split**: website logins/sign-ups via Grok Bot Vault (generated passwords + fill refs); Bitwarden "Salir bot" org stays the shared human-managed store (web vault, fill refs for the bot account sign-in).
+1. **Keep the current split**: website logins/sign-ups via Grok Bot Vault (generated passwords + fill refs); Bitwarden shared organization vault stays the human-managed store (web vault, fill refs for headless bot sign-in).
 2. **Do not** install the Bitwarden MCP server or run `bw serve` with a persistent session on the shared box: they return secrets to the model or need a master password/session key where agents have shell access (see ADR-1).
 3. **Do not** authenticate `bw` or place even a short-lived `BW_SESSION` in the shared agent box. For protocol experiments use only sample credentials on a separate developer-controlled device; production CLI execution requires its own approved isolated runner design (ADR-6).
-4. **Machine secrets** (Discord/Telegram): continue with current handling; when ready, evaluate Bitwarden Secrets Manager free tier (3 machine accounts) only under a separately reviewed isolated-runner design (P3); do not place a vault session or machine-secret token in the shared agent box as a substitute for native approval.
+4. **Machine secrets** (bot/API tokens): continue with current handling; when ready, evaluate Bitwarden Secrets Manager free tier (3 machine accounts) only under a separately reviewed isolated-runner design (P3); do not place a vault session or machine-secret token in the shared agent box as a substitute for native approval.
 5. **Developer lab** (optional, later, no production data): clone `bitwarden/agent-access`, run `aac listen --provider example` and `aac connect --domain example.com --output json` to see the protocol, as a reference for the implementer.
 6. **Track upstream**: watch `bitwarden/agent-access` releases and the open items (structured errors, purpose metadata, writes).
-7. Ask Marketing - Distro Bot to continue using `Vault save kind:"login"` for the listing-site accounts (mcp.so, DevHunt, Uneed, AlternativeTo, OpenAlternative).
+7. Have automated task bots continue using `Vault save kind:"login"` for newly created site accounts.
 
 ## 10.2 Requested flow revision (2026-12-02)
 
 The [extension profile](13-extension-autofill-profile.md) replaces the earlier F1-first proposal. Current safe platform Vault/Secure Form paths remain independent. Sample-only managed receiver work may prove capabilities, but the public MCP companion does not install a native provider, enable extension loading or approve releases. Native requests require a restricted receiver and fresh human approval; no missing capability silently falls back to host plaintext, CLI stdout or a full unlocked vault extension.
 
-## 10.3 Feature request to SpaceXSI (text Oleksandr can send)
+## 10.3 Feature request to SpaceXSI (draft feature-request template)
 
 > **Subject: Feature request: native Bitwarden credential provider for Grok Bot (parity with 1Password)**
 >
@@ -32,6 +32,6 @@ The [extension profile](13-extension-autofill-profile.md) replaces the earlier F
 >
 > Please confirm platform-owned integration access, supported private extension controls and the relay/key-bootstrap/security evidence needed for activation. We can develop a project-owned sample receiver while checking supported Bitwarden options, without inventing stock APIs or waiting indefinitely for issue #167. The extension remains inside hosted Grok Bot infrastructure; the promise is no plaintext in host orchestration/backend/model, not absence from the destination browser. Missing capabilities or unverified fresh approval keep native activation off.
 >
-> Thanks, Oleksandr
+> Thanks, <Maintainer>
 
 (Draft only. Nothing has been sent.)

@@ -68,7 +68,7 @@ Per the Well-Architected Framework (*"Define reliability, performance, and cost 
 - **Affected Specs/ADRs:** `04-requirements.md` (`SEC-15`, `NFR-12`), `09-test-plan.md` (`T-SEC-12`), `ADR-007`
 - **Best-Practice Mapping:** `operational-excellence.md` — Principle 3 (*Automate safely: Define workload and operations as code*), Prepare (*Use version control, configuration management, CI/CD, multiple environments, patch management*).
 - **Gap Analysis:**
-  - `ADR-007` promotes a **SpaceXAI-operated, forked Apache-2.0 `ap-relay`** to baseline MVP infrastructure, and `ADR-002` introduces a privileged **Rust Fill Executor** handling transient plaintext credentials and KMS keys.
+  - `ADR-007` promotes a **SpaceXSI-operated, forked Apache-2.0 `ap-relay`** to baseline MVP infrastructure, and `ADR-002` introduces a privileged **Rust Fill Executor** handling transient plaintext credentials and KMS keys.
   - While `SEC-15` requires the Agent Access SDK to be pinned by commit/hash and built reproducibly, the design pack specifies **no Infrastructure-as-Code (IaC)** for regional `ap-relay` clusters, TLS 1.3 ingress, KMS key policies, PostgreSQL schema migrations, or isolated Fill Executor namespaces/cgroups.
   - There is no defined build-reproducibility mechanism (e.g., locked `Cargo.lock`, pinned Rust toolchain, `--locked`, SLSA provenance / container image digest pinning, CycloneDX/SPDX SBOM generation in CI) and no policy for rebasing `ap-relay` extensions (`PeerStatus`, `DeliveryFailed`, rate limiting) against upstream `bitwarden/agent-access` commits without introducing drift or license contamination (GPL/AGPL from `bitwarden/clients` is strictly banned per `grokbot-platform-integration-analysis.md` §4.3).
 - **Concrete Remediation:**

@@ -1,5 +1,4 @@
 name = "grokbot-bitwarden-install-staging"
-account_id = "d8b075b339931566e0dd70a5e11c5bac"
 main = "src/worker.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true

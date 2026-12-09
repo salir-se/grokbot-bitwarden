@@ -64,11 +64,12 @@ The workflow above uses [npm staged publishing](https://docs.npmjs.com/staged-pu
 
 ```bash
 bun install --frozen-lockfile
-bun run build:public-packages -- --version 0.1.0-rc.1
-bun run smoke:public-packages -- --version 0.1.0-rc.1
-cd .output/grokbot-bitwarden-npm/package
+bun run build:public-packages -- --version <version>
+bun run smoke:public-packages
 npm login
-npm stage publish ./salir-grokbot-bitwarden-0.1.0-rc.1.tgz --access public --tag next
+npm stage publish ".output/public-npm/mcp/package/salir-grokbot-bitwarden-mcp-<version>.tgz" --access public --tag next
+npm stage publish ".output/public-npm/extension/package/salir-grokbot-bitwarden-extension-<version>.tgz" --access public --tag next
+npm stage publish ".output/public-npm/cli/package/salir-grokbot-bitwarden-cli-<version>.tgz" --access public --tag next
 ```
 
 Record the stage ID. Inspect it, then approve or reject it with interactive 2FA:

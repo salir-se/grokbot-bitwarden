@@ -5,7 +5,7 @@ Encrypted operator secrets live at the repository root as `.env.{environment}.en
 | Root file | What it holds | Who loads it |
 | --- | --- | --- |
 | `.env.global.enc.json` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_MASTER_API_TOKEN`, `NPM_PUBLISH_TOKEN`, `TFSTATE_ENCRYPTION_PASSPHRASE` | `.mise.toml` for every environment |
-| `.env.staging.enc.json` | `CLOUDFLARE_API_TOKEN` for `salir.one` | default mise env (`staging`) |
+| `.env.staging.enc.json` | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_D1_DATABASE_ID`, `CLOUDFLARE_STATUS_KV_ID`, `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, `WEB_PUSH_SUBJECT`, `MCP_ADMIN_TOKEN` for `salir.one` | default mise env (`staging`) |
 | `.env.production.enc.json` | `CLOUDFLARE_API_TOKEN` for `salir.se` | `MISE_ENV=production` |
 | `.env.ci.enc.json` | Secrets shared with every GitHub Actions pipeline | `.mise.toml`, together with the global file |
 

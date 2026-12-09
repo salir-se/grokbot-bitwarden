@@ -26,7 +26,7 @@
    Confidence: HIGH | Terrain: SHORTCUT | Value: 72.0 (QUICK WIN)
 
 ⭐ PROVEN PRIORITIES (MVP CORE & PARALLEL TRACKS)
-✅ [R-05/A] "Parallel Track: Bitwarden Secrets Manager (bws) for Salir Machine Secrets"
+✅ [R-05/A] "Parallel Track: Bitwarden Secrets Manager (bws) for Shared Bot Secrets"
    Confidence: HIGH | Terrain: BRIDGE   | Value: 42.0 (PROVEN PRIORITY)
 ✅ [R-06/B] "Clean CredentialProvider + AgentAccessTransport Abstraction (G5)"
    Confidence: HIGH | Terrain: BRIDGE   | Value: 32.0 (PROVEN PRIORITY)
@@ -56,7 +56,7 @@ Roots: 6 | Branches: 16 | Total: 22
 Layer completion: L1-4.5 ✅ (100%) | L5-6 ✅ (82%) | L7 ✅ (64%)
 Validation Health (L5+): 82% (Target: >60%)
 
-💾 Session complete — ready for Owner & SpaceXAI Gate 0 review
+💾 Session complete — ready for Owner & SpaceXSI Gate 0 review
 ```
 
 ---
@@ -72,9 +72,9 @@ Validation Health (L5+): 82% (Target: >60%)
 4. **Reframe MVP Explicitly as "Technical / CLI Beta" (`R-03/A`):**  
    With `aac listen` as the only UserClient (`#166`) and no Linux ARM64 binary (`#165`), the PRD's `>= 70%` connect rate and `< 5 tickets / 100 connections` targets will fail catastrophically if exposed to general consumers. Position MVP as an opt-in Technical Beta with an OS-detected one-line `aac listen --relay ...` launcher, and defer general-audience rollout until `#166` lands (or a thin tray wrapper `R-03/B` is validated).
 5. **Self-Host Hardened `ap-relay` (`R-01/A`) and Defer Premature 10k Sharding (`R-04/B`):**  
-   Baseline MVP on SpaceXAI's own Apache-2.0 `ap-relay` with backwards-compatible `PeerStatus` / rate limiting (resolving `G-01` & `G-14`), but right-size Beta scale to 500–1,000 single-region connections (saving 2–3 weeks while keeping `connection_id` partitioning ready).
-6. **Decouple Salir Machine Secrets Immediately (`R-05/A`):**  
-   Do not wait for P3 to solve Salir's headless Telegram/Discord tokens. Activate Bitwarden Secrets Manager's free tier (3 machine accounts) with `bws` env injection as an independent parallel track now.
+   Baseline MVP on SpaceXSI's own Apache-2.0 `ap-relay` with backwards-compatible `PeerStatus` / rate limiting (resolving `G-01` & `G-14`), but right-size Beta scale to 500–1,000 single-region connections (saving 2–3 weeks while keeping `connection_id` partitioning ready).
+6. **Decouple Headless Bot Machine Secrets Immediately (`R-05/A`):**  
+   Do not wait for P3 to solve headless bot/API tokens. Activate Bitwarden Secrets Manager's free tier (3 machine accounts) with `bws` env injection as an independent parallel track now.
 
 ---
 
@@ -84,4 +84,4 @@ Validation Health (L5+): 82% (Target: >60%)
 |----------|----------|
 | [01-session-state-and-idea-tree.md](./01-session-state-and-idea-tree.md) | Persistent Session State YAML, Mermaid Idea Tree, Master Value & Terrain Matrix, and full 7-Layer analysis for Roots `R-01`–`R-06`. |
 | [02-deep-analysis-and-stress-tests.md](./02-deep-analysis-and-stress-tests.md) | 5W1H / JTBD / HMW persona analysis, Pre-Mortem & Murder Board (6 failure modes), 7 second-order security threats beyond `G-01`–`G-21`, Six Thinking Hats, Force Field Analysis, and SCAMPER UX ideation. |
-| [03-mvp-slicing-roadmap-and-decisions.md](./03-mvp-slicing-roadmap-and-decisions.md) | Two-Way vs. One-Way Door classification, Revised MVP vs. P2/P3 scope slicing (Now/Next/Later), Phased Execution Plan with Tier 1–4 tests, GO/PAUSE/NO-GO Decision Gates, Rollback Playbook, and 7 Open Decision Questions (`D-Q1`–`D-Q7`) for the Owner & SpaceXAI. |
+| [03-mvp-slicing-roadmap-and-decisions.md](./03-mvp-slicing-roadmap-and-decisions.md) | Two-Way vs. One-Way Door classification, Revised MVP vs. P2/P3 scope slicing (Now/Next/Later), Phased Execution Plan with Tier 1–4 tests, GO/PAUSE/NO-GO Decision Gates, Rollback Playbook, and 7 Open Decision Questions (`D-Q1`–`D-Q7`) for the Owner & SpaceXSI. |

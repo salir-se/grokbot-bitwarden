@@ -8,7 +8,7 @@ _Generated from docs/spec/ on 2026-12-07 (DRAFT v4). Relative file links are reb
 
 **Primary user journey:** [browser-session temporary access, optional persistent local CLI](architecture/browser-session-access.md). The owner selected this direction on 2026-12-03. It supersedes mandatory CLI/manual-token onboarding and the exclusively metadata-only future journey, while preserving the metadata-only companion as a limited profile. Browser vault-client compatibility, trusted two-sided account/receiver binding, fresh release approval and native browser isolation/continuation remain qualification obligations. Current runtime and deployment remain unchanged.
 
-Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-07. Owner: Oleksandr Kucherenko.
+Status: DRAFT v4 (extension-backed approved-item flow). Date: 2026-12-07. Owner: salir-se maintainers.
 Scope: target specification. Protocol, repository, relay and non-secret companion foundations exist; the functional local sealed receiver/controller is described in [13.7](spec/13-extension-autofill-profile.md#137-functional-local-sealed-profile). Bounded local protected-fill and managed-discovery evidence exists; production platform/key/approval, hosted fill and normal post-login continuation remain unqualified. The requirements-resolution and bug-hunter authoring skills are installed separately; their installation does not implement this integration.
 
 ## Hosted staging refinement
@@ -33,7 +33,7 @@ The draft baseline retains TOTP and account creation in P2, Secrets Manager in P
 |---|------|----------|
 | 0 | README.md (this file) | Implementer brief, conventions, facts vs assumptions |
 | 1 | 01-references.md | Verified documentation links (404s dropped) |
-| 2 | 02-current-state.md | How the 1Password integration works today; Salir/Bitwarden setup today |
+| 2 | 02-current-state.md | How the 1Password integration works today; example bot/Bitwarden setup snapshot |
 | 3 | 03-prd.md | Problem, goals, personas, phases, metrics, risks, dependencies, open questions |
 | 4 | 04-requirements.md | FR-/NFR-/SEC- numbered requirements |
 | 5 | 05-user-stories-acceptance.md | User stories with Given/When/Then |
@@ -41,7 +41,7 @@ The draft baseline retains TOTP and account creation in P2, Secrets Manager in P
 | 7 | 07-architecture.md | Components, data model, sequence diagrams (mermaid), state machines, invariants, edge cases |
 | 8 | 08-adrs.md | Pointer to the [ADR index](adr/README.md) and the meaning of short references such as ADR-3 |
 | 9 | 09-test-plan.md | Test plan, fixtures, security tests, definition-of-done checklist |
-| 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXAI and the feature-request text |
+| 10 | 10-interim-and-feature-request.md | Interim plan without SpaceXSI and the feature-request text |
 | 11 | 11-gap-analysis-and-research.md | Historical v1/v2 gap analysis (G-01..G-21) and source research |
 | 12 | 12-requirements-resolution.md | Resolution ledger, evidence, execution order and activation gates |
 | 13 | 13-extension-autofill-profile.md | Receiver-owned secrets, opaque controller operations, capability proof and acceptance mapping |
@@ -81,7 +81,7 @@ and the credential is filled and submitted into the sign-in page in the box brow
 - Secrets Manager for website logins (it is a machine-secret product; only ADR-5 touches it, phase P3).
 - Changing how the Grok Bot Vault or 1Password integration work.
 - Bitwarden Public API (organization admin) automation.
-- Replacing the Salir-specific Telegram/Discord secret handling (covered only as interim guidance).
+- Replacing headless bot/API secret handling (covered only as interim guidance).
 
 ---
 
@@ -93,7 +93,7 @@ Evidence tags used throughout:
 |-----|---------|
 | **[V]** | Verified against a primary source this session (link given). |
 | **[D]** | Documented in Grok Bot's own tool schemas or skills (`sign-in`, `vault`), read this session. |
-| **[A]** | Assumption or inference. Must be validated by the implementer or by SpaceXAI/Bitwarden before relying on it. Each has an ID `A-n`. |
+| **[A]** | Assumption or inference. Must be validated by the implementer or by SpaceXSI/Bitwarden before relying on it. Each has an ID `A-n`. |
 
 Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EARS (`When`/`While`/`If ... then`, a named responsible component, and `SHALL`). Resolution status and evidence tier appear outside the requirement sentence. `SHALL` expresses draft behavior, not stakeholder approval. `RESOLVED` means the specification ambiguity has a concrete resolution; it does not mean implemented or tested. `PROVISIONAL` identifies a reversible proposed default; `APPROVAL_REQUIRED` and `BLOCKED_SCOPE_ONLY` identify the affected activation boundary. Evidence tiers A/B/C/D are defined in section 12 and are distinct from the historical [A] assumption tag.
 
@@ -102,7 +102,7 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 | ID | Assumption | Status / If false |
 |----|------------|-------------------|
 | A-1 | The platform can install a reviewed restricted receiver in the hosted browser and supply an isolated host controller/private extension channel and observation broker. | **Must validate in PR-08a.** No public MCP configuration proves native installation, co-loading, private CDP or receiver isolation. If unavailable, return `FEATURE_UNAVAILABLE` and keep native access off. |
-| A-2 | The Agent Access **relay** is available for production use (hosted by Bitwarden or self-hostable by SpaceXAI). | **Resolved [V] (G-04):** Default relay `wss://ap.lesspassword.dev` is explicitly *"not hardened for production"*. `ap-relay` is Apache-2.0, so **SpaceXAI-hosted hardened relay** is the MVP baseline (D-1). |
+| A-2 | The Agent Access **relay** is available for production use (hosted by Bitwarden or self-hostable by SpaceXSI). | **Resolved [V] (G-04):** Default relay `wss://ap.lesspassword.dev` is explicitly *"not hardened for production"*. `ap-relay` is Apache-2.0, so **SpaceXSI-hosted hardened relay** is the MVP baseline (D-1). |
 | A-3 | A Bitwarden client able to act as Agent Access **UserClient** with a native approval prompt exists or will exist for desktop/mobile. | **False today [V] (G-04):** Confirmed by open issue #166 (2026-11-30). Only `aac listen` CLI TUI exists (no Linux ARM64 binary, #165). MVP targets technical users running `aac listen`. |
 | A-4 | In Agent Access mode Grok Bot never contacts the vault server; server environment (US/EU/self-hosted) is a UserClient concern. | **Confirmed [V].** Field `server_env` kept NULL/reserved. |
 | A-5 | 1Password Agentic Autofill exposes request/status/fill on its extension worker, and Bell orchestrates opaque references. | **Confirmed by static/pinned-source inspection.** Live hosted compatibility and complete internal security are not proved; see [reference analysis](analysis/extension-autofill-reference-analysis.md). |
@@ -110,7 +110,7 @@ Keywords MUST / SHOULD / MAY follow RFC 2119. New behavioral requirements use EA
 | A-7 | Agent Access v0 has no write operations (credential-create/update). | **Confirmed [V]:** Listed under `protocol-v0.md` §5.4 Open items. |
 | A-8 | Every successful response proves a fresh human approval. | **False / activation gate (RES-01):** `aac listen` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`); protocol v0 does not distinguish cached from fresh approval. A visible chat card, low request rate, or fast/slow response is not proof. Routines remain attended; production activation requires a validated enforcement mechanism preserving SEC-2. |
 | A-9 | Free Bitwarden accounts work with `bw` and thus with Agent Access. | **Confirmed [V] (G-03):** Works for logins AND raw `login.totp` extraction (`bitwarden.rs` uses `bw get item`, not Premium-only `bw get totp`). |
-| A-10 | Bitwarden cloud rate limits are unverified. | **Resolved [V] (G-14):** Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. SpaceXAI must add rate limits to its self-hosted `ap-relay`. |
+| A-10 | Bitwarden cloud rate limits are unverified. | **Resolved [V] (G-14):** Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. SpaceXSI must add rate limits to its self-hosted `ap-relay`. |
 
 ### Glossary
 - **Provider**: a password manager integration (`onepassword`, `bitwarden`).
@@ -228,7 +228,7 @@ The original reference tables retain HTTP checks recorded on 2026-12-02; status 
 | MCP tools section | https://modelcontextprotocol.io/specification/2025-06-18/server/tools |
 
 ## 1.8 Grok Bot internal references (read this session, not public)
-- Tool schemas for `cursor.keychain`: GetCredentialProviderStatus, RequestOnePasswordConnect, RequestOnePasswordLogins, SetOnePasswordPreference, FillCredential, Vault (saved at `/cursor/stores/user/grok-bot/agents/8f2a0515-bf5c-4d79-a9dd-9cb2e4ce6ae7/assets/01M8T1EHCZE1QP19BQK09JBRDQ.txt`). Reproduced in essence in `02-current-state.md`.
+- Tool schemas for `cursor.keychain`: GetCredentialProviderStatus, RequestOnePasswordConnect, RequestOnePasswordLogins, SetOnePasswordPreference, FillCredential, Vault (captured from internal Grok Bot tool schemas during design research; reproduced in essence in `02-current-state.md`).
 - Skills `sign-in` and `vault`.
 
 ## 1.9 Dropped / not verifiable
@@ -317,26 +317,26 @@ sequenceDiagram
 | Connect via card, user signs in and approves Grok Bot in 1Password (browser on desktop, app on phone) | [D] |
 | Per-login approval by user inside 1Password, up to 5 per request, batched up front | [D] |
 | Agent gets `entry_id` only; never secrets | [D] |
-| Fill executed by 1Password's own extension in box browser; agent learns only "submitted" | [D] (also in the task brief from Oleksandr) |
+| Fill executed by 1Password's own extension in box browser; agent learns only "submitted" | [D] (also captured in the initial product brief) |
 | Fill bound to exact host of `website` | [D] |
 | Preference stored per user, cleared on connect | [D] |
 | Connection is per Grok Bot user (not per device) | [D] ("per user, not per device") for the preference; connection scope [A] |
 | Underlying mechanism = 1Password for Agents / agent identity key + approval + Agentic Autofill, **not** Connect server/service account/SDK (those return plaintext) | [A], supported by https://1password.com/blog/1password-for-ai-agents |
 | Where grant state and tokens are stored | Unknown [A]; spec defines its own in `07-architecture.md` |
 
-## 2.2 Salir / Bitwarden setup (historical session snapshot)
+## 2.2 Example bot / Bitwarden setup (sanitized research snapshot)
 
 | Fact | Detail |
 |------|--------|
-| Bot's Bitwarden account | `salir-bot@mail.grokbot.com`; master password exists **only** as Grok Bot Vault login id 490284 (fill refs `vault_490284_username` / `vault_490284_password`); neither the user nor the agent can read it |
-| Organization | "Salir bot" (free plan: 2 seats; owner = the bot account; member = Oleksandr Kucherenko with Manage on collection "Salir bot"). Bitwarden limits a user to Owner/Admin of one free org |
-| Used for | Storing Salir secrets (Discord token, Telegram API id/hash/session note) |
-| Access path today | Web vault in the box browser, signed in via Vault fill refs (no 2FA) |
-| `bw` CLI on box | Installed (2026.6.0) at `/home/box/.local/bin/bw`; **not logged in**, no session, no API key stored |
-| Other agents | Marketing - Distro Bot wants to register accounts on listing sites; today the safe route is Vault `save kind:"login"` |
+| Bot's Bitwarden account | `bot-account@example.com`; master password exists **only** as an example Grok Bot Vault login entry (fill refs `vault_<id>_username` / `vault_<id>_password`); neither the user nor the agent can read it |
+| Organization | `"Example bot"` (free plan: 2 seats; owner = the bot account; member = the vault owner with Manage on collection `"Example bot"`). Bitwarden limits a user to Owner/Admin of one free org |
+| Used for | Storing shared non-personal machine secrets (for example, chat or API integration tokens) |
+| Access path today | Web vault in the box browser, signed in via web vault during early research (legacy non-MFA workaround superseded by this spec) |
+| `bw` CLI on box | Installed (2026.6.0) at `$HOME/.local/bin/bw`; **not logged in**, no session, no API key stored |
+| Other agents | Example task automation bots want to register accounts on listing sites; today the safe route is Vault `save kind:"login"` |
 | Gaps this spec closes | Agents cannot use Bitwarden items for site logins; no per-item approval flow; no audit; Bitwarden-stored secrets cannot be filled without the web UI |
 
-Implications: (a) the bot account is a headless identity; Agent Access needs a human-approved UserClient, so the Salir bot vault cannot be used unattended (see ADR-6, story US-12); (b) Oleksandr's own vault is the natural first Agent Access target (his device runs the UserClient); (c) the Salir org collection is a good scoped test fixture for P3 collection scoping.
+Implications: (a) the bot account is a headless identity; Agent Access needs a human-approved UserClient, so a headless bot vault cannot be used unattended (see ADR-6, story US-12); (b) the owner's personal vault is the natural first Agent Access target (their device runs the UserClient); (c) a shared organization collection is a good scoped test fixture for P3 collection scoping.
 
 <!-- ===== docs/spec/03-prd.md ===== -->
 
@@ -399,9 +399,9 @@ Operator notification diagnostics accept a canonical private access-page URL at 
 ## 3.4 Personas
 | Persona | Needs |
 |---------|-------|
-| Owner (Oleksandr) | Connect once from the phone/desktop; approve sign-ins; see what was used; disconnect anytime; keep Bitwarden as source of truth |
-| Agent / bot (Grok Bot main agent, Marketing - Distro Bot, routines) | Know whether Bitwarden can be used; request logins in batch; fill without seeing secrets; clear errors to fall back to Secure Form |
-| Organization admin (Salir bot org owner) | Limit which collection(s) an agent connection may reach (P3); understand free-plan limits; revoke |
+| Vault Owner | Connect once from the phone/desktop; approve sign-ins; see what was used; disconnect anytime; keep Bitwarden as source of truth |
+| Agent / bot (Grok Bot main agent, specialized task bots, routines) | Know whether Bitwarden can be used; request logins in batch; fill without seeing secrets; clear errors to fall back to Secure Form |
+| Organization admin (shared-org owner) | Limit which collection(s) an agent connection may reach (P3); understand free-plan limits; revoke |
 | Security reviewer | Verifiable invariants, audit trail, threat model |
 | Grok Bot support/on-call | Observable state machine, error codes, runbook |
 
@@ -411,7 +411,7 @@ Operator notification diagnostics accept a canonical private access-page URL at 
 |-------|----------|-----------|
 | **MVP (P1)** | Browser-session default connection with two-sided confirmation and managed secure pairing where required; optional local CLI source for persistent availability; status/health, preference, request 1-5 logins with per-login approval in Bitwarden UserClient, fill+submit username/password into box browser, disconnect from settings, audit log, revocation, errors/fallbacks, feature flag | D-1 relay, D-2 fresh-approval profile, A-1 managed receiver/controller capability proof |
 | **P2** | Save generated password to Bitwarden on sign-up (needs credential-create), TOTP fill, rendezvous-code pairing UX with handshake-fingerprint check, multi-connection | Writes depend on D-3; TOTP has no write-protocol dependency and remains P2 by current draft scope |
-| **P3** | Collection/org scoping of connections, per-agent allow-lists, Secrets Manager for machine secrets (ADR-5), passkeys (WebAuthn assertion via UserClient), approval-policy engine for trusted routines | Bitwarden features; SpaceXAI routine model |
+| **P3** | Collection/org scoping of connections, per-agent allow-lists, Secrets Manager for machine secrets (ADR-5), passkeys (WebAuthn assertion via UserClient), approval-policy engine for trusted routines | Bitwarden features; SpaceXSI routine model |
 
 ## 3.6 Success metrics
 | Metric | Target |
@@ -442,16 +442,16 @@ Operator notification diagnostics accept a canonical private access-page URL at 
 ## 3.8 Dependencies
 | ID | Dependency | Owner | Status |
 |----|-----------|-------|--------|
-| D-1 | Production-grade Agent Access relay (hosted or self-hosted) | SpaceXAI Infra | Proposed self-hosted hardened relay; §7.8 profile and operation unvalidated. Demo relay prohibited for production. |
-| D-2 | UserClient arrangement enforcing fresh explicit approval for every release | SpaceXAI Security / Bitwarden | BLOCKED_SCOPE_ONLY: stock CLI is usable for sample protocol experiments; v0 cannot prove fresh-human rather than cache/policy approval (ADR-4). |
+| D-1 | Production-grade Agent Access relay (hosted or self-hosted) | SpaceXSI Infra | Proposed self-hosted hardened relay; §7.8 profile and operation unvalidated. Demo relay prohibited for production. |
+| D-2 | UserClient arrangement enforcing fresh explicit approval for every release | SpaceXSI Security / Bitwarden | BLOCKED_SCOPE_ONLY: stock CLI is usable for sample protocol experiments; v0 cannot prove fresh-human rather than cache/policy approval (ADR-4). |
 | D-3 | Credential create/update in protocol; structured errors; purpose metadata | Bitwarden | Listed as open items in protocol v0 [V] |
 | D-4 | Host controller, managed restricted receiver and private browser/worker control | SpaceXSI platform owner | Unverified; PR-08a capability proof precedes receiver/fill implementation scheduling. |
-| D-5 | Card/UI framework for Connect card with secure field and Settings page | SpaceXAI | Exists for 1Password [D] |
-| D-6 | Brand/partner approval from Bitwarden to be listed as integration | SpaceXAI/Bitwarden | Open |
+| D-5 | Card/UI framework for Connect card with secure field and Settings page | SpaceXSI | Exists for 1Password [D] |
+| D-6 | Brand/partner approval from Bitwarden to be listed as integration | SpaceXSI/Bitwarden | Open |
 
 ## 3.9 Open questions (updated 2026-12-02; see `11-gap-analysis-and-research.md`)
 1. **Native UserClient (D-2):** No desktop/mobile approval UI has shipped yet (open request `bitwarden/agent-access#166`, 2026-11-30). The default product target is now our browser-owned vault client, with local CLI as an optional persistent source. Neither that browser client nor official mobile/desktop approval support is qualified; the earlier `aac listen` path remains a technical compatibility candidate, not required default setup.
-2. **Production relay (D-1):** Bitwarden's default relay (`wss://ap.lesspassword.dev`) is explicitly *"not hardened for production"* (`ap-relay/README.md`). Baseline MVP on a **SpaceXAI-operated, hardened fork/build of Apache-2.0 `ap-relay`** with peer-presence & rate limiting (G-01, G-04, G-14).
+2. **Production relay (D-1):** Bitwarden's default relay (`wss://ap.lesspassword.dev`) is explicitly *"not hardened for production"* (`ap-relay/README.md`). Baseline MVP on a **SpaceXSI-operated, hardened fork/build of Apache-2.0 `ap-relay`** with peer-presence & rate limiting (G-01, G-04, G-14).
 3. **Managed receiver capability (A-6):** No stock Bitwarden API was established; upstream #167 remains open. Qualify a reviewed project-owned receiver or a supported upstream implementation against [profile 13](spec/13-extension-autofill-profile.md). Sample bridge work proceeds now; lack of support returns `FEATURE_UNAVAILABLE`, not raw-CDP password typing.
 4. **Fresh approval (A-8 / SEC-2):** Timed `ApprovalCache` is incompatible with the hard per-release human-approval requirement. Stock v0 provides no trustworthy fresh-prompt provenance. Recommend retaining SEC-2 and blocking production activation until a reviewed UserClient arrangement enforces it; sample-only mocks and protocol work can proceed. Disabling a cache by instruction alone does not close this gate.
 5. **Multiple connections per user:** MVP = 1 active, schema supports N (no external blocker).
@@ -3251,19 +3251,19 @@ The execution lanes, timing reports and suite hygiene rules are policy in the [t
 # 10. Interim plan and native extension-flow feature request
 
 ## 10.1 What to do now (no implementation, low risk)
-1. **Keep the current split**: website logins/sign-ups via Grok Bot Vault (generated passwords + fill refs); Bitwarden "Salir bot" org stays the shared human-managed store (web vault, fill refs for the bot account sign-in).
+1. **Keep the current split**: website logins/sign-ups via Grok Bot Vault (generated passwords + fill refs); Bitwarden shared organization vault stays the human-managed store (web vault, fill refs for headless bot sign-in).
 2. **Do not** install the Bitwarden MCP server or run `bw serve` with a persistent session on the shared box: they return secrets to the model or need a master password/session key where agents have shell access (see ADR-1).
 3. **Do not** authenticate `bw` or place even a short-lived `BW_SESSION` in the shared agent box. For protocol experiments use only sample credentials on a separate developer-controlled device; production CLI execution requires its own approved isolated runner design (ADR-6).
-4. **Machine secrets** (Discord/Telegram): continue with current handling; when ready, evaluate Bitwarden Secrets Manager free tier (3 machine accounts) only under a separately reviewed isolated-runner design (P3); do not place a vault session or machine-secret token in the shared agent box as a substitute for native approval.
+4. **Machine secrets** (bot/API tokens): continue with current handling; when ready, evaluate Bitwarden Secrets Manager free tier (3 machine accounts) only under a separately reviewed isolated-runner design (P3); do not place a vault session or machine-secret token in the shared agent box as a substitute for native approval.
 5. **Developer lab** (optional, later, no production data): clone `bitwarden/agent-access`, run `aac listen --provider example` and `aac connect --domain example.com --output json` to see the protocol, as a reference for the implementer.
 6. **Track upstream**: watch `bitwarden/agent-access` releases and the open items (structured errors, purpose metadata, writes).
-7. Ask Marketing - Distro Bot to continue using `Vault save kind:"login"` for the listing-site accounts (mcp.so, DevHunt, Uneed, AlternativeTo, OpenAlternative).
+7. Have automated task bots continue using `Vault save kind:"login"` for newly created site accounts.
 
 ## 10.2 Requested flow revision (2026-12-02)
 
 The [extension profile](spec/13-extension-autofill-profile.md) replaces the earlier F1-first proposal. Current safe platform Vault/Secure Form paths remain independent. Sample-only managed receiver work may prove capabilities, but the public MCP companion does not install a native provider, enable extension loading or approve releases. Native requests require a restricted receiver and fresh human approval; no missing capability silently falls back to host plaintext, CLI stdout or a full unlocked vault extension.
 
-## 10.3 Feature request to SpaceXSI (text Oleksandr can send)
+## 10.3 Feature request to SpaceXSI (draft feature-request template)
 
 > **Subject: Feature request: native Bitwarden credential provider for Grok Bot (parity with 1Password)**
 >
@@ -3282,7 +3282,7 @@ The [extension profile](spec/13-extension-autofill-profile.md) replaces the earl
 >
 > Please confirm platform-owned integration access, supported private extension controls and the relay/key-bootstrap/security evidence needed for activation. We can develop a project-owned sample receiver while checking supported Bitwarden options, without inventing stock APIs or waiting indefinitely for issue #167. The extension remains inside hosted Grok Bot infrastructure; the promise is no plaintext in host orchestration/backend/model, not absence from the destination browser. Missing capabilities or unverified fresh approval keep native activation off.
 >
-> Thanks, Oleksandr
+> Thanks, <Maintainer>
 
 (Draft only. Nothing has been sent.)
 
@@ -3354,7 +3354,7 @@ Inspecting `bitwarden/agent-access/blob/main/protocol-v0.md` (§3, §3.3, §5) a
 On stock Protocol v0 + stock `ap-relay`, the Fill Executor **cannot** know if `UserClient` is online, **cannot** detect 2 missed peer heartbeats, and **cannot** distinguish "UserClient offline" from "User ignoring the approval prompt" (both manifest as silence until the 180 s timeout).
 
 **Remediation [R]:**
-- **Option A (Self-hosted SpaceXAI relay — recommended for MVP):** Since `ap-relay` is Apache-2.0 and not production-hardened anyway (see G-04), SpaceXAI should operate its own relay and add two backwards-compatible extensions: (1) a `PeerStatus(fingerprint) -> PeerStatusResponse { online: bool }` relay frame (or `DeliveryFailed { destination, reason: "offline" }` on `Send`), and/or (2) propose an E2E `ping`/`pong` `ProtocolMessage` upstream to `bitwarden/agent-access` v1.
+- **Option A (Self-hosted SpaceXSI relay — recommended for MVP):** Since `ap-relay` is Apache-2.0 and not production-hardened anyway (see G-04), SpaceXSI should operate its own relay and add two backwards-compatible extensions: (1) a `PeerStatus(fingerprint) -> PeerStatusResponse { online: bool }` relay frame (or `DeliveryFailed { destination, reason: "offline" }` on `Send`), and/or (2) propose an E2E `ping`/`pong` `ProtocolMessage` upstream to `bitwarden/agent-access` v1.
 - **Option B (Stock v0 fallback):** If running against an unmodified relay, set `user_client_online: null` in `GetCredentialProviderStatus`, treat `degraded` as **relay-connection health only**, and relax `AC-2.3` / `AC-12.2` so offline peers surface as `APPROVAL_TIMEOUT` with guidance *"Bitwarden did not respond — check that your Bitwarden client is open and online, or use the Secure Form."*
 
 ---
@@ -3417,7 +3417,7 @@ Update `FR-17` and `AC-9.3` so the Fill Executor parses `credential.totp` using 
 
 **Research Findings [V]:**
 Direct inspection of `bitwarden/agent-access` (releases, commits, license, README, and open issues as of 2026-12-02):
-- **License:** Apache License 2.0 (`LICENSE.txt`) — permissive for SpaceXAI to embed the SDK and self-host/harden `ap-relay`.
+- **License:** Apache License 2.0 (`LICENSE.txt`) — permissive for SpaceXSI to embed the SDK and self-host/harden `ap-relay`.
 - **Release cadence & maintenance risk:** Latest release is **`v0.11.0` (2026-03-21)**; last commit on `main` is **`51275627` (2026-08-20)** — no protocol or feature commits in >3 months.
 - **Default relay URL:** `crates/ap-cli/src/command/mod.rs` hardcodes `DEFAULT_RELAY_URL = "wss://ap.lesspassword.dev"`. `crates/ap-relay/README.md` explicitly warns: *"This relay is not hardened for production. There are known reliability & safety improvements to be made."*
 - **Verified open issues directly impacting this spec:**
@@ -3566,7 +3566,7 @@ From Bitwarden's official Trademark & Brand Guidelines:
 - **Open-source ≠ trademark license:** Apache-2.0 / AGPLv3 covers copyright only; **third parties may NOT use the Bitwarden logo or shield icon** without explicit written agreement/partnership.
 - **Nominative text use:** Plain-text references (e.g., *"Connect Bitwarden"*, *"Compatible with Bitwarden"*) are permitted as nominative fair use as long as no official endorsement is implied.
 - **Capitalization:** Always **"Bitwarden"** (capital B, lowercase w — never "BitWarden"). Include attribution notice in Settings/About: *"Bitwarden is a trademark of Bitwarden, Inc."*
-- **DPA / Privacy (Open Question #7):** Because ADR-2 F1 transiently handles plaintext credentials in Grok Bot's Fill Executor (unlike 1Password's extension-only fill), SpaceXAI's privacy policy / DPA must disclose ephemeral in-memory processing of third-party credentials (zero retention, zero logging, zero LLM exposure) before GA.
+- **DPA / Privacy (Open Question #7):** Because ADR-2 F1 transiently handles plaintext credentials in Grok Bot's Fill Executor (unlike 1Password's extension-only fill), SpaceXSI's privacy policy / DPA must disclose ephemeral in-memory processing of third-party credentials (zero retention, zero logging, zero LLM exposure) before GA.
 
 **Remediation [R]:**
 - Do not bundle the Bitwarden shield logo in MVP UI unless D-6 (Bitwarden partner clearance) is signed; use a generic key/vault icon + plain text "Bitwarden" until approved.
@@ -3583,7 +3583,7 @@ From Bitwarden's official Trademark & Brand Guidelines:
 
 **Remediation [R]:**
 - Close `A-10` as verified ("unpublished; 429 + exponential backoff").
-- Add relay-side rate limiting (per-IP WebSocket connection limit, per-fingerprint message rate limit, max payload size = `MAX_NOISE_MESSAGE_SIZE` 65,535 B) to SpaceXAI's self-hosted `ap-relay` requirements.
+- Add relay-side rate limiting (per-IP WebSocket connection limit, per-fingerprint message rate limit, max payload size = `MAX_NOISE_MESSAGE_SIZE` 65,535 B) to SpaceXSI's self-hosted `ap-relay` requirements.
 
 ---
 
@@ -3634,7 +3634,7 @@ These are exact mismatches found by cross-checking `05-user-stories-acceptance.m
 | ID | Original Assumption | Verified Status (2026-12-02) | Evidence / Action |
 |----|---------------------|------------------------------|-------------------|
 | **A-1** | Fill Executor isolated from agent Shell | **PARTIAL / RISK (G-09)** | Process isolation alone is insufficient if box browser CDP is reachable from agent Shell. Must isolate CDP/browser control plane. |
-| **A-2** | Production Agent Access relay available | **FALSE today (G-04)** | Default `wss://ap.lesspassword.dev` is explicitly non-production (`ap-relay/README.md`). SpaceXAI must self-host hardened Apache-2.0 `ap-relay`. |
+| **A-2** | Production Agent Access relay available | **FALSE today (G-04)** | Default `wss://ap.lesspassword.dev` is explicitly non-production (`ap-relay/README.md`). SpaceXSI must self-host hardened Apache-2.0 `ap-relay`. |
 | **A-3** | Native desktop/mobile UserClient exists | **FALSE today (G-04)** | Confirmed by open issue #166 (2026-11-30). Only `aac listen` CLI TUI exists. MVP UX is CLI-only. |
 | **A-4** | Grok Bot never contacts Bitwarden vault server | **CONFIRMED [V]** | Verified in `protocol-v0.md` and `bitwarden.rs`: vault server is strictly a UserClient (`bw`) concern. |
 | **A-5** | 1Password uses Agentic Autofill via extension | **CONFIRMED [V]** | Verified via 1Password for Agents docs: 1Password browser extension injects credentials directly; LLM stays blind. |
@@ -3642,19 +3642,19 @@ These are exact mismatches found by cross-checking `05-user-stories-acceptance.m
 | **A-7** | Agent Access v0 has no write operations | **CONFIRMED [V]** | `protocol-v0.md` §5.4 lists `credential-create`/`credential-update` as unimplemented open items. |
 | **A-8** | No headless approval without Bitwarden policy engine | **PARTIALLY UPDATED [V]** | `listen.rs` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`), but no headless/CLI/persistent mode yet (issues #147–#149, #156, #163). |
 | **A-9** | Free Bitwarden accounts work with `bw` & Agent Access | **CONFIRMED [V] (incl. TOTP!)** | `bitwarden.rs` uses `bw get item` (not `bw get totp`), so Free accounts work for logins AND raw `login.totp` extraction (G-03). |
-| **A-10** | Bitwarden rate limits unverified | **RESOLVED [V] (G-14)** | Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. Irrelevant to Grok Bot directly (A-4), but SpaceXAI must add rate limits to its relay. |
+| **A-10** | Bitwarden rate limits unverified | **RESOLVED [V] (G-14)** | Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. Irrelevant to Grok Bot directly (A-4), but SpaceXSI must add rate limits to its relay. |
 
 ### Open Questions (`03-prd.md` §3.9)
 
 | # | Question | Research Resolution |
 |---|----------|---------------------|
 | 1 | Native Bitwarden UserClient (desktop/mobile) timeline? | No shipped UI or announced date; open request #166 (2026-11-30). Plan MVP around `aac listen`. |
-| 2 | Production Bitwarden relay with SLA? | None today (`wss://ap.lesspassword.dev` is dev/demo only). Plan for SpaceXAI-hosted Apache-2.0 `ap-relay`. |
+| 2 | Production Bitwarden relay with SLA? | None today (`wss://ap.lesspassword.dev` is dev/demo only). Plan for SpaceXSI-hosted Apache-2.0 `ap-relay`. |
 | 3 | Bitwarden browser extension external fill API? | Does not exist; open request #167 (2026-11-30). Keep ADR-2 F1 with F2 slot. |
 | 4 | Approval policy for unattended routines? | In-TUI time-bounded `ApprovalCache` exists in `listen.rs`, but no headless/persistent policy yet (#147–#149, #163). Routines remain attended in MVP. |
 | 5 | Multiple connections per user? | Keep MVP = 1 active, schema ready for N (no external blocker). |
-| 6 | Connection scope (per user vs per bot)? | SpaceXAI product decision; MVP per-user with `agent_id` in audit log remains sound. |
-| 7 | Legal/DPA acceptability of transient plaintext in Fill Executor? | SpaceXAI legal decision; requires explicit privacy/DPA disclosure (G-13) and strict adherence to `INV-1..10` + `G-09`. |
+| 6 | Connection scope (per user vs per bot)? | SpaceXSI product decision; MVP per-user with `agent_id` in audit log remains sound. |
+| 7 | Legal/DPA acceptability of transient plaintext in Fill Executor? | SpaceXSI legal decision; requires explicit privacy/DPA disclosure (G-13) and strict adherence to `INV-1..10` + `G-09`. |
 | 8 | TOTP: code or `otpauth://` URI? | **Resolved [V] (G-03):** `bitwarden.rs` returns raw `login.totp` verbatim (bare Base32 secret, `otpauth://`, or `steam://`), NOT a pre-computed code. Executor must support all formats and fail closed. |
 
 ---

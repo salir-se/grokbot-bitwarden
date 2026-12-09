@@ -60,23 +60,23 @@ sequenceDiagram
 | Connect via card, user signs in and approves Grok Bot in 1Password (browser on desktop, app on phone) | [D] |
 | Per-login approval by user inside 1Password, up to 5 per request, batched up front | [D] |
 | Agent gets `entry_id` only; never secrets | [D] |
-| Fill executed by 1Password's own extension in box browser; agent learns only "submitted" | [D] (also in the task brief from Oleksandr) |
+| Fill executed by 1Password's own extension in box browser; agent learns only "submitted" | [D] (also captured in the initial product brief) |
 | Fill bound to exact host of `website` | [D] |
 | Preference stored per user, cleared on connect | [D] |
 | Connection is per Grok Bot user (not per device) | [D] ("per user, not per device") for the preference; connection scope [A] |
 | Underlying mechanism = 1Password for Agents / agent identity key + approval + Agentic Autofill, **not** Connect server/service account/SDK (those return plaintext) | [A], supported by https://1password.com/blog/1password-for-ai-agents |
 | Where grant state and tokens are stored | Unknown [A]; spec defines its own in `07-architecture.md` |
 
-## 2.2 Salir / Bitwarden setup (historical session snapshot)
+## 2.2 Example bot / Bitwarden setup (sanitized research snapshot)
 
 | Fact | Detail |
 |------|--------|
-| Bot's Bitwarden account | `salir-bot@mail.grokbot.com`; master password exists **only** as Grok Bot Vault login id 490284 (fill refs `vault_490284_username` / `vault_490284_password`); neither the user nor the agent can read it |
-| Organization | "Salir bot" (free plan: 2 seats; owner = the bot account; member = Oleksandr Kucherenko with Manage on collection "Salir bot"). Bitwarden limits a user to Owner/Admin of one free org |
-| Used for | Storing Salir secrets (Discord token, Telegram API id/hash/session note) |
-| Access path today | Web vault in the box browser, signed in via Vault fill refs (no 2FA) |
-| `bw` CLI on box | Installed (2026.6.0) at `/home/box/.local/bin/bw`; **not logged in**, no session, no API key stored |
-| Other agents | Marketing - Distro Bot wants to register accounts on listing sites; today the safe route is Vault `save kind:"login"` |
+| Bot's Bitwarden account | `bot-account@example.com`; master password exists **only** as an example Grok Bot Vault login entry (fill refs `vault_<id>_username` / `vault_<id>_password`); neither the user nor the agent can read it |
+| Organization | `"Example bot"` (free plan: 2 seats; owner = the bot account; member = the vault owner with Manage on collection `"Example bot"`). Bitwarden limits a user to Owner/Admin of one free org |
+| Used for | Storing shared non-personal machine secrets (for example, chat or API integration tokens) |
+| Access path today | Web vault in the box browser, signed in via web vault during early research (legacy non-MFA workaround superseded by this spec) |
+| `bw` CLI on box | Installed (2026.6.0) at `$HOME/.local/bin/bw`; **not logged in**, no session, no API key stored |
+| Other agents | Example task automation bots want to register accounts on listing sites; today the safe route is Vault `save kind:"login"` |
 | Gaps this spec closes | Agents cannot use Bitwarden items for site logins; no per-item approval flow; no audit; Bitwarden-stored secrets cannot be filled without the web UI |
 
-Implications: (a) the bot account is a headless identity; Agent Access needs a human-approved UserClient, so the Salir bot vault cannot be used unattended (see ADR-6, story US-12); (b) Oleksandr's own vault is the natural first Agent Access target (his device runs the UserClient); (c) the Salir org collection is a good scoped test fixture for P3 collection scoping.
+Implications: (a) the bot account is a headless identity; Agent Access needs a human-approved UserClient, so a headless bot vault cannot be used unattended (see ADR-6, story US-12); (b) the owner's personal vault is the natural first Agent Access target (their device runs the UserClient); (c) a shared organization collection is a good scoped test fixture for P3 collection scoping.

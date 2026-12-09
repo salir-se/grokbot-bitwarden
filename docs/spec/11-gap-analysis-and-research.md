@@ -64,7 +64,7 @@ Inspecting `bitwarden/agent-access/blob/main/protocol-v0.md` (§3, §3.3, §5) a
 On stock Protocol v0 + stock `ap-relay`, the Fill Executor **cannot** know if `UserClient` is online, **cannot** detect 2 missed peer heartbeats, and **cannot** distinguish "UserClient offline" from "User ignoring the approval prompt" (both manifest as silence until the 180 s timeout).
 
 **Remediation [R]:**
-- **Option A (Self-hosted SpaceXAI relay — recommended for MVP):** Since `ap-relay` is Apache-2.0 and not production-hardened anyway (see G-04), SpaceXAI should operate its own relay and add two backwards-compatible extensions: (1) a `PeerStatus(fingerprint) -> PeerStatusResponse { online: bool }` relay frame (or `DeliveryFailed { destination, reason: "offline" }` on `Send`), and/or (2) propose an E2E `ping`/`pong` `ProtocolMessage` upstream to `bitwarden/agent-access` v1.
+- **Option A (Self-hosted SpaceXSI relay — recommended for MVP):** Since `ap-relay` is Apache-2.0 and not production-hardened anyway (see G-04), SpaceXSI should operate its own relay and add two backwards-compatible extensions: (1) a `PeerStatus(fingerprint) -> PeerStatusResponse { online: bool }` relay frame (or `DeliveryFailed { destination, reason: "offline" }` on `Send`), and/or (2) propose an E2E `ping`/`pong` `ProtocolMessage` upstream to `bitwarden/agent-access` v1.
 - **Option B (Stock v0 fallback):** If running against an unmodified relay, set `user_client_online: null` in `GetCredentialProviderStatus`, treat `degraded` as **relay-connection health only**, and relax `AC-2.3` / `AC-12.2` so offline peers surface as `APPROVAL_TIMEOUT` with guidance *"Bitwarden did not respond — check that your Bitwarden client is open and online, or use the Secure Form."*
 
 ---
@@ -127,7 +127,7 @@ Update `FR-17` and `AC-9.3` so the Fill Executor parses `credential.totp` using 
 
 **Research Findings [V]:**
 Direct inspection of `bitwarden/agent-access` (releases, commits, license, README, and open issues as of 2026-12-02):
-- **License:** Apache License 2.0 (`LICENSE.txt`) — permissive for SpaceXAI to embed the SDK and self-host/harden `ap-relay`.
+- **License:** Apache License 2.0 (`LICENSE.txt`) — permissive for SpaceXSI to embed the SDK and self-host/harden `ap-relay`.
 - **Release cadence & maintenance risk:** Latest release is **`v0.11.0` (2026-03-21)**; last commit on `main` is **`51275627` (2026-08-20)** — no protocol or feature commits in >3 months.
 - **Default relay URL:** `crates/ap-cli/src/command/mod.rs` hardcodes `DEFAULT_RELAY_URL = "wss://ap.lesspassword.dev"`. `crates/ap-relay/README.md` explicitly warns: *"This relay is not hardened for production. There are known reliability & safety improvements to be made."*
 - **Verified open issues directly impacting this spec:**
@@ -276,7 +276,7 @@ From Bitwarden's official Trademark & Brand Guidelines:
 - **Open-source ≠ trademark license:** Apache-2.0 / AGPLv3 covers copyright only; **third parties may NOT use the Bitwarden logo or shield icon** without explicit written agreement/partnership.
 - **Nominative text use:** Plain-text references (e.g., *"Connect Bitwarden"*, *"Compatible with Bitwarden"*) are permitted as nominative fair use as long as no official endorsement is implied.
 - **Capitalization:** Always **"Bitwarden"** (capital B, lowercase w — never "BitWarden"). Include attribution notice in Settings/About: *"Bitwarden is a trademark of Bitwarden, Inc."*
-- **DPA / Privacy (Open Question #7):** Because ADR-2 F1 transiently handles plaintext credentials in Grok Bot's Fill Executor (unlike 1Password's extension-only fill), SpaceXAI's privacy policy / DPA must disclose ephemeral in-memory processing of third-party credentials (zero retention, zero logging, zero LLM exposure) before GA.
+- **DPA / Privacy (Open Question #7):** Because ADR-2 F1 transiently handles plaintext credentials in Grok Bot's Fill Executor (unlike 1Password's extension-only fill), SpaceXSI's privacy policy / DPA must disclose ephemeral in-memory processing of third-party credentials (zero retention, zero logging, zero LLM exposure) before GA.
 
 **Remediation [R]:**
 - Do not bundle the Bitwarden shield logo in MVP UI unless D-6 (Bitwarden partner clearance) is signed; use a generic key/vault icon + plain text "Bitwarden" until approved.
@@ -293,7 +293,7 @@ From Bitwarden's official Trademark & Brand Guidelines:
 
 **Remediation [R]:**
 - Close `A-10` as verified ("unpublished; 429 + exponential backoff").
-- Add relay-side rate limiting (per-IP WebSocket connection limit, per-fingerprint message rate limit, max payload size = `MAX_NOISE_MESSAGE_SIZE` 65,535 B) to SpaceXAI's self-hosted `ap-relay` requirements.
+- Add relay-side rate limiting (per-IP WebSocket connection limit, per-fingerprint message rate limit, max payload size = `MAX_NOISE_MESSAGE_SIZE` 65,535 B) to SpaceXSI's self-hosted `ap-relay` requirements.
 
 ---
 
@@ -344,7 +344,7 @@ These are exact mismatches found by cross-checking `05-user-stories-acceptance.m
 | ID | Original Assumption | Verified Status (2026-12-02) | Evidence / Action |
 |----|---------------------|------------------------------|-------------------|
 | **A-1** | Fill Executor isolated from agent Shell | **PARTIAL / RISK (G-09)** | Process isolation alone is insufficient if box browser CDP is reachable from agent Shell. Must isolate CDP/browser control plane. |
-| **A-2** | Production Agent Access relay available | **FALSE today (G-04)** | Default `wss://ap.lesspassword.dev` is explicitly non-production (`ap-relay/README.md`). SpaceXAI must self-host hardened Apache-2.0 `ap-relay`. |
+| **A-2** | Production Agent Access relay available | **FALSE today (G-04)** | Default `wss://ap.lesspassword.dev` is explicitly non-production (`ap-relay/README.md`). SpaceXSI must self-host hardened Apache-2.0 `ap-relay`. |
 | **A-3** | Native desktop/mobile UserClient exists | **FALSE today (G-04)** | Confirmed by open issue #166 (2026-11-30). Only `aac listen` CLI TUI exists. MVP UX is CLI-only. |
 | **A-4** | Grok Bot never contacts Bitwarden vault server | **CONFIRMED [V]** | Verified in `protocol-v0.md` and `bitwarden.rs`: vault server is strictly a UserClient (`bw`) concern. |
 | **A-5** | 1Password uses Agentic Autofill via extension | **CONFIRMED [V]** | Verified via 1Password for Agents docs: 1Password browser extension injects credentials directly; LLM stays blind. |
@@ -352,19 +352,19 @@ These are exact mismatches found by cross-checking `05-user-stories-acceptance.m
 | **A-7** | Agent Access v0 has no write operations | **CONFIRMED [V]** | `protocol-v0.md` §5.4 lists `credential-create`/`credential-update` as unimplemented open items. |
 | **A-8** | No headless approval without Bitwarden policy engine | **PARTIALLY UPDATED [V]** | `listen.rs` has an interactive in-memory `ApprovalCache` (`AutoApprove { minutes }`), but no headless/CLI/persistent mode yet (issues #147–#149, #156, #163). |
 | **A-9** | Free Bitwarden accounts work with `bw` & Agent Access | **CONFIRMED [V] (incl. TOTP!)** | `bitwarden.rs` uses `bw get item` (not `bw get totp`), so Free accounts work for logins AND raw `login.totp` extraction (G-03). |
-| **A-10** | Bitwarden rate limits unverified | **RESOLVED [V] (G-14)** | Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. Irrelevant to Grok Bot directly (A-4), but SpaceXAI must add rate limits to its relay. |
+| **A-10** | Bitwarden rate limits unverified | **RESOLVED [V] (G-14)** | Bitwarden does not publish numeric ceilings; returns `HTTP 429` without rate-limit headers. Irrelevant to Grok Bot directly (A-4), but SpaceXSI must add rate limits to its relay. |
 
 ### Open Questions (`03-prd.md` §3.9)
 
 | # | Question | Research Resolution |
 |---|----------|---------------------|
 | 1 | Native Bitwarden UserClient (desktop/mobile) timeline? | No shipped UI or announced date; open request #166 (2026-11-30). Plan MVP around `aac listen`. |
-| 2 | Production Bitwarden relay with SLA? | None today (`wss://ap.lesspassword.dev` is dev/demo only). Plan for SpaceXAI-hosted Apache-2.0 `ap-relay`. |
+| 2 | Production Bitwarden relay with SLA? | None today (`wss://ap.lesspassword.dev` is dev/demo only). Plan for SpaceXSI-hosted Apache-2.0 `ap-relay`. |
 | 3 | Bitwarden browser extension external fill API? | Does not exist; open request #167 (2026-11-30). Keep ADR-2 F1 with F2 slot. |
 | 4 | Approval policy for unattended routines? | In-TUI time-bounded `ApprovalCache` exists in `listen.rs`, but no headless/persistent policy yet (#147–#149, #163). Routines remain attended in MVP. |
 | 5 | Multiple connections per user? | Keep MVP = 1 active, schema ready for N (no external blocker). |
-| 6 | Connection scope (per user vs per bot)? | SpaceXAI product decision; MVP per-user with `agent_id` in audit log remains sound. |
-| 7 | Legal/DPA acceptability of transient plaintext in Fill Executor? | SpaceXAI legal decision; requires explicit privacy/DPA disclosure (G-13) and strict adherence to `INV-1..10` + `G-09`. |
+| 6 | Connection scope (per user vs per bot)? | SpaceXSI product decision; MVP per-user with `agent_id` in audit log remains sound. |
+| 7 | Legal/DPA acceptability of transient plaintext in Fill Executor? | SpaceXSI legal decision; requires explicit privacy/DPA disclosure (G-13) and strict adherence to `INV-1..10` + `G-09`. |
 | 8 | TOTP: code or `otpauth://` URI? | **Resolved [V] (G-03):** `bitwarden.rs` returns raw `login.totp` verbatim (bare Base32 secret, `otpauth://`, or `steam://`), NOT a pre-computed code. Executor must support all formats and fail closed. |
 
 ---
