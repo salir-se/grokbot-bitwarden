@@ -31,6 +31,7 @@ export async function packageReceiver(
       typeof built.resources !== "object" ||
       Array.isArray(built.resources) ||
       !Object.hasOwn(built.resources, "LICENSE") ||
+      !Object.hasOwn(built.resources, "NOTICE") ||
       !Object.hasOwn(built.resources, "THIRD_PARTY_NOTICES.txt") ||
       built.artifact_sha256 !== hashBytes(metadataBytes(built.resources))
     )

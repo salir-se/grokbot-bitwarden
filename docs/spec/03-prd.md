@@ -334,3 +334,10 @@ Corrupt or oversized retained data SHALL be discarded with an explicit history-u
 ## GBB-owned tutorial production
 
 Maintainers can reconstruct both GBB tutorial setups from this repository: approved narration and source scenarios, isolated development tooling, reusable source assets and the selected original Salir instrumental. Local review is the default; generated media and model/provider caches remain under ignored `.output/tutorials/`. The setup imports no sibling Salir checkout and neither copies secrets nor modifies existing uploads. Premium narration and publishing require explicit opt-in. Publication additionally requires owner approval of the exact media hash and observed channel, processing, English captions, playlist membership and public status. See [production instructions](../tutorials/README.md) and [repository ownership rationale](../adr/0052-gbb-owned-tutorial-production.md).
+
+
+## Receiver compatibility and distributable artifacts
+
+An authorized field fill tolerates cosmetic class/style changes caused by focus or input handlers. The receiver still checks visibility, geometry, occlusion, form ownership, destination and current authorization before and after each effect. Hidden/replaced fields refuse; any possible input followed by a failed safety check remains uncertain and cannot be replayed automatically. Browser invitations use the same lowercase token grammar as the companion, and the extension popup opens its configured companion origin.
+
+Public extension packages use Chrome-compatible numeric versions and retain the complete release label in `version_name`. The public MCP package is `@salir/grokbot-bitwarden-mcp`. Receiver and companion release ZIPs carry `LICENSE`, `NOTICE` and third-party notices; npm tarballs preserve project attribution. Release provenance identifies each compiled architecture's upstream Bun digest. These packaging repairs do not qualify the synthetic receiver ZIP for protected production fill or close native activation gates.

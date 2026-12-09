@@ -174,21 +174,30 @@ function publicManifest(spec: PublicPackageSpec, version: string): Record<string
     return {
       ...base,
       bin: { "grokbot-bitwarden": "./bin/grokbot-bitwarden.js" },
-      files: ["bin", "README.md", "LICENSE"],
+      files: ["bin", "README.md", "LICENSE", "NOTICE"],
     };
   }
 
   if (spec.kind === "extension") {
     return {
       ...base,
-      files: ["manifest.json", "background.js", "README.md", "LICENSE"],
+      files: ["manifest.json", "background.js", "README.md", "LICENSE", "NOTICE"],
     };
   }
 
   return {
     ...base,
     exports: { ".": "./index.js" },
-    files: [".cursor-plugin", "assets", "skills", "mcp.json", "index.js", "README.md", "LICENSE"],
+    files: [
+      ".cursor-plugin",
+      "assets",
+      "skills",
+      "mcp.json",
+      "index.js",
+      "README.md",
+      "LICENSE",
+      "NOTICE",
+    ],
   };
 }
 
@@ -213,8 +222,11 @@ function copyPackageSources(
     const extensionDir = join(repoRoot, "packages/browser-receiver/extension");
     const manifest = JSON.parse(readFileSync(join(extensionDir, "manifest.json"), "utf8")) as {
       version?: string;
+      version_name?: string;
     };
-    manifest.version = version;
+    const numericVersion = version.split("-")[0]!;
+    manifest.version = numericVersion;
+    manifest.version_name = version;
     writeFileSync(join(packageDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     execFileSync("cp", ["-a", join(extensionDir, "background.js"), packageDir]);
     writeFileSync(
@@ -233,6 +245,7 @@ function copyPackageSources(
   }
 
   execFileSync("cp", ["-a", license, join(packageDir, "LICENSE")]);
+  execFileSync("cp", ["-a", join(repoRoot, "NOTICE"), join(packageDir, "NOTICE")]);
   writeFileSync(
     join(packageDir, "package.json"),
     `${JSON.stringify(publicManifest(spec, version), null, 2)}\n`,
@@ -278,6 +291,9 @@ export async function assemblePublicPackages(
   options: AssemblePublicPackagesOptions,
 ): Promise<AssembledPublicPackage[]> {
   const version = normalizeVersion(options.version);
+  const numericVersion = version.split("-")[0]!;
+  if (numericVersion.split(".").some((part) => Number(part) > 65535) || numericVersion === "0.0.0")
+    throw new Error("Invalid extension version");
   const repoRoot = options.repoRoot ?? resolve(import.meta.dir, "..");
   const rootVersion = readRootVersion(repoRoot);
   if (rootVersion !== version) {

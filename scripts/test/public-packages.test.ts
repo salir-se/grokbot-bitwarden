@@ -25,6 +25,22 @@ test("three public packages are assembled, smoked, and staged with OIDC", async 
 
   // When: the three packages are packed and the workflow text is read
   const packed = await assemblePublicPackages({ version, repoRoot: root, stageRoot });
+  // Then: Chrome gets a numeric version while owners retain the full release label
+  const extension = packed.find((entry) => entry.kind === "extension")!;
+  const manifest = JSON.parse(readFileSync(join(extension.packageDir, "manifest.json"), "utf8"));
+  expect(manifest.version).toBe(version.split("-")[0]);
+  expect(manifest.version_name).toBe(version);
+  const plugin = packed.find((entry) => entry.kind === "mcp")!;
+  expect(readFileSync(join(plugin.packageDir, "README.md"), "utf8")).toContain(
+    "@salir/grokbot-bitwarden-mcp",
+  );
+
+  // And: every distributed package preserves the project's required attribution
+  for (const entry of packed)
+    expect(readFileSync(join(entry.packageDir, "NOTICE"), "utf8")).toContain(
+      "Copyright 2026 salir-se",
+    );
+
   const smoked = [];
   for (const entry of packed) smoked.push(await smokePublicPackage(entry.tarball));
   await rm(stageRoot, { recursive: true, force: true });
@@ -156,3 +172,13 @@ test("the local staging command deploys the staging pair without a dry run or th
   expect(published.summary).not.toContain(token);
   expect(JSON.stringify(published.configs)).not.toContain("production");
 });
+
+test.each(["0.0.0-rc.1", "65536.1.1", "1.65536.1", "1.1.65536"])(
+  "refuses an unrepresentable Chrome version before preparing packages: %s",
+  async (version) => {
+    // Given: a release version that Chrome cannot load
+    // When: a maintainer prepares the public package set
+    // Then: it refuses the version before creating any artifacts
+    await expect(assemblePublicPackages({ version })).rejects.toThrow("Invalid extension version");
+  },
+);

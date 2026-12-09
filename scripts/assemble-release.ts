@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
+import { bundledNotices } from "../packages/browser-receiver/build-hosted.ts";
 import { buildReceiver } from "../packages/browser-receiver/build.ts";
 import { buildController } from "../packages/fill-executor/build.ts";
 import { buildAuthority, REQUIRED_AUTHORITY_MIGRATIONS } from "../packages/key-authority/build.ts";
@@ -365,6 +366,9 @@ export async function assembleRelease(
   const receiverZipPath = join(outDir, "gbb-browser-receiver-mv3.zip");
   try {
     await buildReceiver(receiverScratch);
+    await copyFile(join(rootDir, "LICENSE"), join(receiverScratch, "LICENSE"));
+    await copyFile(join(rootDir, "NOTICE"), join(receiverScratch, "NOTICE"));
+    await writeFile(join(receiverScratch, "THIRD_PARTY_NOTICES.txt"), await bundledNotices());
     const receiverFiles = await collectRegularFilesSorted(receiverScratch);
     const receiverEntries: ZipEntryInput[] = [];
     const entryInventory: Array<{ path: string; size: number; sha256: string }> = [];
@@ -438,8 +442,24 @@ export async function assembleRelease(
   }
 
   const pluginFiles = await collectRegularFilesSorted(pluginDir);
-  const pluginEntries: ZipEntryInput[] = [];
-  const pluginEntryInventory: Array<{ path: string; size: number; sha256: string }> = [];
+  const pluginEntries: ZipEntryInput[] = [
+    { path: "NOTICE", data: new Uint8Array(await readFile(join(rootDir, "NOTICE"))), mode: 0o644 },
+    {
+      path: "LICENSE",
+      data: new Uint8Array(await readFile(join(rootDir, "LICENSE"))),
+      mode: 0o644,
+    },
+    {
+      path: "THIRD_PARTY_NOTICES.txt",
+      data: new TextEncoder().encode(expectedNotices),
+      mode: 0o644,
+    },
+  ];
+  const pluginEntryInventory = pluginEntries.map(({ path, data }) => ({
+    path,
+    size: data.byteLength,
+    sha256: sha256Hex(data),
+  }));
   for (const rel of pluginFiles) {
     const data = new Uint8Array(await readFile(join(pluginDir, rel)));
     pluginEntries.push({ path: rel, data, mode: 0o644 });
@@ -540,10 +560,10 @@ export async function assembleRelease(
             uri: `git+https://github.com/salir-se/grokbot-bitwarden@${sourceSha}`,
             digest: { sha1: sourceSha },
           },
-          {
-            uri: `pkg:generic/bun@${dataset.bunInputs.bun.version}+${dataset.bunInputs.bun.source_pin.slice(0, 9)}`,
-            digest: { sha256: BUN_OFFICIAL_UPSTREAM_ZIPS["linux-x64"].sha256 },
-          },
+          ...targets.map((target) => ({
+            uri: `pkg:generic/bun@${dataset.bunInputs.bun.version}+${dataset.bunInputs.bun.source_pin.slice(0, 9)}?target=${target}`,
+            digest: { sha256: BUN_OFFICIAL_UPSTREAM_ZIPS[target].sha256 },
+          })),
         ],
       },
       runDetails: {

@@ -239,8 +239,6 @@ export class TrustedFields {
               "disabled",
               "readonly",
               "hidden",
-              "style",
-              "class",
               "action",
               "method",
               "target",

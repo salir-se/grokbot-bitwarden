@@ -374,7 +374,7 @@ Since 2026-12-07 the server enforces AC-28.3 for the access page. Only a heartbe
 
 As a maintainer, I approve three public packages that CI staged on npm from smoke-tested tarballs at every release tag: `@salir/grokbot-bitwarden-mcp`, `@salir/grokbot-bitwarden-extension`, and `@salir/grokbot-bitwarden-cli`. GitHub Actions authenticates with OpenID Connect for the workflow `.github/workflows/npm-release.yml`. The mcp package carries the public plugin bundle and a non-secret companion descriptor. The extension package is Manifest V3. The cli prints its published version. Draft `0.1.0-rc.N` proposals stay on the candidate workflow. Native provider activation stays on its existing gate.
 
-- AC-29.1 Given the companion version matches the repository manifest, When the package is built, Then its manifest is public, names `@salir/grokbot-bitwarden`, and records `git+https://github.com/salir-se/grokbot-bitwarden.git`.
+- AC-29.1 Given the companion version matches the repository manifest, When the package is built, Then its manifest is public, names `@salir/grokbot-bitwarden-mcp`, and records `git+https://github.com/salir-se/grokbot-bitwarden.git`.
 - AC-29.2 Given the staged tree contains a secret directory, a native controller binary, or a private key, When the package is built, Then publication is refused.
 - AC-29.3 Given a packed tarball, When smoke runs, Then the plugin contract passes on that tarball before registry publication.
 - AC-29.4 Given the npm workflow, When it is reviewed, Then the staging job has `id-token: write`, runs on `ubuntu-24.04` after verify and smoke, and accepts only a stable `vX.Y.Z` or a candidate `vX.Y.Z-rc.N` tag. Provenance is requested when the run is on the tag. The job reads no stored npm token. It stages the mcp, extension, and cli tarballs with `npm stage publish` and never publishes directly.
@@ -735,3 +735,14 @@ As a maintainer, I want GBB video source and tools versioned with GBB, so I can 
 - Given an owner-approved release manifest, when its media bytes have changed or the OAuth channel is wrong, then publication is refused before any upload.
 - Given successful publication, when it is reported public, then processing, the named English caption track, playlist membership and public status have been checked; existing videos are not deleted or changed.
 - Given the saved Salir instrumental, when another film reuses it, then its clean master, generator, provenance and mix settings remain available and listening review is repeated for that film.
+
+
+## US-59: Use the receiver on dynamic login pages and identify packaged builds
+
+As an owner, I can fill an authorized login when the page changes its visual styling during focus or input, while safety-changing mutations still stop the operation.
+
+- AC-59.1 Given selected visible fields with current authorization, When focus/input handlers change only class/style without changing safety, Then the fill completes; geometry, visibility, occlusion, destination and form checks still run around every effect.
+- AC-59.2 Given a page hides a selected field during focus or input, When its safety check runs, Then it refuses before input or reports uncertain input after a possible effect, without automatic replay.
+- AC-59.3 Given an invitation outside the companion's lowercase twenty-two-character token grammar, When it is pasted into the receiver, Then no connection attempt sends it; a built popup opens the configured companion origin.
+- AC-59.4 Given a candidate public extension package, When its manifest is packed, Then `version` contains only valid numeric Chrome components and `version_name` preserves the full release label; oversized or all-zero numeric versions refuse packaging.
+- AC-59.5 Given release archives or public npm tarballs, When they are assembled, Then project license and attribution accompany the artifacts, receiver/companion ZIPs include third-party notices, and multi-architecture provenance names each target's own upstream runtime digest. Native publication remains subject to its existing qualification gates.
