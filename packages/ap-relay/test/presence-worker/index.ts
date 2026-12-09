@@ -19,6 +19,11 @@ export default {
           // RFC8032 test vector public key, not operator credentials.
           public_key: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
           cert_sha256: "a".repeat(64),
+          users: ["tenantA:owner", "tenantB:owner"],
+        },
+        controllerB: {
+          public_key: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+          cert_sha256: "a".repeat(64),
           users: ["tenantA:owner"],
         },
       }),

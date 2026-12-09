@@ -1016,6 +1016,84 @@ export function repositoryContract(name: string, factory: Factory) {
       expect(await count("revoked_connection_ids")).toBe(1);
     });
 
+    test("retires an old failed pairing so its label can be reused without reviving its identity", async () => {
+      // Given: an abandoned key-free pairing has been unconnected for more than a day
+      const { repository, count } = await factory();
+      const oldId = createConnectionId();
+      expect(
+        await repository.createConnection(owner.userId, {
+          connectionId: oldId,
+          label: "Personal",
+          relayUrl: "wss://relay.example.test",
+          now: old,
+        }),
+      ).toBe(true);
+      expect(
+        await repository.updateConnection(owner.userId, oldId, 1, {
+          state: "unconnected",
+          now: old,
+        }),
+      ).toBe(true);
+
+      // When: retention removes stale metadata
+      expect((await repository.purgeRetained(now, 50)).connections).toBe(1);
+
+      // Then: a new identity can use the label, and the retired ID stays fenced
+      expect(
+        await repository.createConnection(owner.userId, {
+          connectionId: createConnectionId(),
+          label: "Personal",
+          relayUrl: "wss://relay.example.test",
+          now,
+        }),
+      ).toBe(true);
+      expect(
+        await repository.createConnection(owner.userId, {
+          connectionId: oldId,
+          label: "Retired",
+          relayUrl: "wss://relay.example.test",
+          now,
+        }),
+      ).toBe(false);
+      expect(await count("revoked_connection_ids")).toBe(1);
+    });
+
+    test("retention keeps recent failed pairings and any pairing that still has encrypted key material", async () => {
+      // Given: one failed pairing is recent and another old pairing still has a recovery key row
+      const { repository, execute, count } = await factory();
+      for (const [label, at] of [
+        ["Recent", now],
+        ["Recovery", old],
+      ] as const) {
+        const connectionId = createConnectionId();
+        expect(
+          await repository.createConnection(owner.userId, {
+            connectionId,
+            label,
+            relayUrl: "wss://relay.example.test",
+            now: at,
+          }),
+        ).toBe(true);
+        expect(
+          await repository.updateConnection(owner.userId, connectionId, 1, {
+            state: "unconnected",
+            now: at,
+          }),
+        ).toBe(true);
+        if (label === "Recovery")
+          await execute(
+            `INSERT INTO connection_key_material(connection_id,kms_key_id,dek_enc,remote_identity_enc,updated_at) VALUES('${connectionId}','synthetic',X'01',X'02','${old}')`,
+          );
+      }
+
+      // When: retention considers the failed setup metadata
+      expect((await repository.purgeRetained(now, 50)).connections).toBe(0);
+
+      // Then: recent setup and encrypted recovery state are preserved without new tombstones
+      expect(await count("provider_connection")).toBe(2);
+      expect(await count("revoked_connection_ids")).toBe(0);
+    });
+
     test("reconnects under the same label without reviving a revoked identity or deleting retained grants", async () => {
       // Given: the owner disconnects a connection whose grants and audit are retained.
       const { repository, count } = await factory();

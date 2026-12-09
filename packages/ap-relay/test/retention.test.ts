@@ -9,7 +9,7 @@ import worker from "../src/worker.ts";
 import { relayFixture } from "./runtime-fixture.ts";
 
 test("the scheduled handler persists bounded purge counts without treating KV as peer authority", async () => {
-  // Given: a unit SQLite-backed D1 port with the same contract separately verified on real workerd D1
+  // Given: more than three purge batches of expired audit rows in a SQLite-backed D1 port
   const db = new Database(":memory:");
   migrateSqlite(drizzle(db), resolve(import.meta.dir, "../../../migrations"));
   const data = new Map<string, string>();
@@ -47,7 +47,7 @@ test("the scheduled handler persists bounded purge counts without treating KV as
   };
   try {
     db.query(
-      "INSERT INTO credential_audit(event_ref,at,user_id,type,outcome) VALUES('old','2000-01-01T00:00:00.000Z','owner','request_created','ok')",
+      "WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value+1 FROM n WHERE value<151) INSERT INTO credential_audit(event_ref,at,user_id,type,outcome) SELECT 'old-'||value,'2000-01-01T00:00:00.000Z','owner','request_created','ok' FROM n",
     ).run();
 
     // When: the actual Cron handler processes its scheduled timestamp
@@ -56,10 +56,17 @@ test("the scheduled handler persists bounded purge counts without treating KV as
     // Then: the job records only retention time/counts and emits the same bounded operational event
     expect(JSON.parse(data.get("retention:last-run")!)).toEqual({
       at: "2026-12-02T12:00:00.000Z",
-      counts: { audit: 1, grants: 0, connections: 0 },
+      counts: { audit: 151, grants: 0, connections: 0 },
     });
     expect(info.mock.calls).toEqual([
-      [JSON.stringify({ event: "relay_retention_completed", audit: 1, grants: 0, connections: 0 })],
+      [
+        JSON.stringify({
+          event: "relay_retention_completed",
+          audit: 151,
+          grants: 0,
+          connections: 0,
+        }),
+      ],
     ]);
     expect(db.query("SELECT count(*) AS count FROM credential_audit").get()).toEqual({ count: 0 });
   } finally {
@@ -92,6 +99,51 @@ test("a failed purge and failed KV invalidation still expose only fixed failure 
     );
 
     // Then: operational logging carries no raw exception or successful retention status
+    expect(error.mock.calls).toEqual([[JSON.stringify({ event: "relay_retention_failed" })]]);
+  } finally {
+    error.mockRestore();
+  }
+});
+
+test("a later purge failure clears cached success after earlier batches made progress", async () => {
+  // Given: one full batch succeeds before the database fails on the next batch
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  let batches = 0,
+    invalidated = false;
+  const statement = {
+    bind() {
+      return this;
+    },
+  };
+  const env = {
+    ...relayFixture().env,
+    DB: {
+      prepare: () => statement,
+      batch: async () => {
+        if (++batches > 1) throw new Error("CNRY-later-database-diagnostic");
+        return [
+          { results: Array.from({ length: 50 }, () => ({})) },
+          { results: [] },
+          { results: [] },
+          { results: [] },
+        ];
+      },
+    } as never,
+    STATUS_KV: {
+      delete: async () => {
+        invalidated = true;
+      },
+    } as never,
+  };
+  try {
+    // When: retention continues beyond its first successful batch
+    await expect(worker.scheduled({ scheduledTime: Date.now() }, env)).rejects.toThrow(
+      "RETENTION_FAILED",
+    );
+
+    // Then: partial progress is not advertised as a successful completed run
+    expect(batches).toBe(2);
+    expect(invalidated).toBe(true);
     expect(error.mock.calls).toEqual([[JSON.stringify({ event: "relay_retention_failed" })]]);
   } finally {
     error.mockRestore();

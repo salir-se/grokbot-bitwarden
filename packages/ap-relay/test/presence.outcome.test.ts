@@ -144,6 +144,72 @@ test("real relay scopes canonical presence to a signed mTLS controller binding a
   }
 }, 10_000);
 
+test("real Durable Object consumes a signed guard nonce atomically under concurrent replay", async () => {
+  // Given: a live receiver connection registered to the authenticated controller owner
+  const receiver = await openPeer();
+  const base = {
+    version: 1,
+    controller_id: "controllerA",
+    user_id: "tenantA:owner",
+    connection_id: "bwc_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+    issued_at: Date.now(),
+    nonce: crypto.randomUUID(),
+    audience: "https://relay.example.test",
+  };
+  try {
+    expect(
+      (
+        await signedControl({
+          ...base,
+          action: "register",
+          receiver: receiver.fingerprint,
+          peer: "c".repeat(64),
+          epoch: "epoch-guard-0123456789",
+          relay_session: receiver.session,
+          generation: 1,
+          expires_at: Date.now() + 90_000,
+        })
+      ).status,
+    ).toBe(204);
+    const policy = {
+      ...base,
+      nonce: crypto.randomUUID(),
+      action: "guard_policy",
+      killSwitch: { active: true },
+    };
+
+    // When: two copies of the same authenticated policy command arrive concurrently
+    const attempts = await Promise.all([signedControl(policy), signedControl(policy)]);
+
+    // Then: exactly one mutates the owner's guard; the other is refused as a replay
+    expect(attempts.map((response) => response.status).sort()).toEqual([200, 403]);
+
+    // And: other configured controller/user principals cannot mutate this registered owner's policy
+    for (const principal of [{ controller_id: "controllerB" }, { user_id: "tenantB:owner" }]) {
+      const foreign = await signedControl({
+        ...policy,
+        ...principal,
+        nonce: crypto.randomUUID(),
+        killSwitch: { active: false },
+      });
+      expect(foreign.status).toBe(403);
+    }
+
+    // And: an explicitly fresh owner command can still read the resulting policy
+    const diagnostics = await signedControl({
+      ...base,
+      nonce: crypto.randomUUID(),
+      action: "guard_diagnostics",
+    });
+    expect(diagnostics.status).toBe(200);
+    expect(
+      ((await diagnostics.json()) as { killSwitch: { active: boolean } }).killSwitch.active,
+    ).toBe(true);
+  } finally {
+    receiver.socket.close();
+  }
+}, 10_000);
+
 test("actual Cron purges bounded retained D1 metadata and writes only retention health to KV", async () => {
   // Given: real D1 has old audit/terminal grant metadata alongside active work and revocation evidence
   const sql = async (statements: Array<{ source: string; params?: unknown[] }>) => {
@@ -188,7 +254,7 @@ test("actual Cron purges bounded retained D1 metadata and writes only retention 
     },
   ]);
 
-  // When: the actual scheduled handler runs one bounded native D1 batch
+  // When: the actual scheduled handler drains retained rows in bounded native D1 batches
   const response = await fetch(runtime.url + "/fixture/cron", { method: "POST" });
   expect(response.ok).toBe(true);
   const status = (await response.json()) as {
@@ -196,13 +262,13 @@ test("actual Cron purges bounded retained D1 metadata and writes only retention 
     counts: { audit: number; grants: number; connections: number };
   };
 
-  // Then: at most fifty old audit rows are removed while pending work and the revocation ledger survive
-  expect(status.counts).toEqual({ audit: 50, grants: 1, connections: 0 });
+  // Then: all sixty-one old audit rows are removed while pending work and the revocation ledger survive
+  expect(status.counts).toEqual({ audit: 61, grants: 1, connections: 0 });
   const counts = await sql(
     ["credential_audit", "credential_grant", "revoked_connection_ids"].map((table) => ({
       source: `SELECT count(*) AS count FROM ${table}`,
     })),
   );
-  expect(counts.map((c) => c.results)).toEqual([[{ count: 11 }], [{ count: 1 }], [{ count: 1 }]]);
+  expect(counts.map((c) => c.results)).toEqual([[{ count: 0 }], [{ count: 1 }], [{ count: 1 }]]);
   expect(Object.keys(status).sort()).toEqual(["at", "counts"]);
 }, 10_000);

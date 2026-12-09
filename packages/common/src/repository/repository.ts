@@ -879,18 +879,20 @@ export class CredentialRepository {
     const auditBefore = new Date(date - 90 * 86_400_000).toISOString();
     const grantsBefore = new Date(date - 30 * 86_400_000).toISOString();
     const connectionBefore = new Date(date - 86_400_000).toISOString();
+    const stalePairing = sql`state = 'unconnected' AND updated_at < ${connectionBefore} AND NOT EXISTS (SELECT connection_id FROM ${keyMaterial} WHERE ${keyMaterial.connectionId} = ${connections.connectionId}) AND NOT EXISTS (SELECT connection_id FROM ${receiverSessions} WHERE ${receiverSessions.connectionId} = ${connections.connectionId})`;
     const results = await this.batch([
       sql`DELETE FROM ${audit} WHERE event_id IN (SELECT event_id FROM ${audit} WHERE at < ${auditBefore} ORDER BY at, event_id LIMIT ${batchSize}) RETURNING event_id`,
       sql`DELETE FROM ${grants} WHERE entry_id IN (SELECT entry_id FROM ${grants} WHERE requested_at < ${grantsBefore} AND state IN (${sql.join(
         terminal.map((state) => sql`${state}`),
         sql`, `,
       )}) ORDER BY requested_at, entry_id LIMIT ${batchSize}) RETURNING entry_id`,
-      sql`DELETE FROM ${connections} WHERE connection_id IN (SELECT connection_id FROM ${connections} WHERE state IN ('revoked', 'disconnected') AND disconnect_requested_at < ${connectionBefore} AND NOT EXISTS (SELECT connection_id FROM ${keyMaterial} WHERE ${keyMaterial.connectionId} = ${connections.connectionId}) ORDER BY disconnect_requested_at, connection_id LIMIT ${batchSize}) RETURNING connection_id`,
+      sql`INSERT OR IGNORE INTO ${revocations} (connection_id, user_id, revoked_at, reason) SELECT connection_id, user_id, ${now}, 'abandoned_pairing' FROM ${connections} WHERE ${stalePairing} ORDER BY updated_at, connection_id LIMIT ${batchSize}`,
+      sql`DELETE FROM ${connections} WHERE connection_id IN (SELECT connection_id FROM ${connections} WHERE ((state IN ('revoked', 'disconnected') AND disconnect_requested_at < ${connectionBefore}) OR (${stalePairing} AND EXISTS (SELECT connection_id FROM ${revocations} WHERE ${revocations.connectionId} = ${connections.connectionId} AND ${revocations.userId} = ${connections.userId}))) AND NOT EXISTS (SELECT connection_id FROM ${keyMaterial} WHERE ${keyMaterial.connectionId} = ${connections.connectionId}) ORDER BY coalesce(disconnect_requested_at, updated_at), connection_id LIMIT ${batchSize}) RETURNING connection_id`,
     ]);
     return {
       audit: results[0]!.length,
       grants: results[1]!.length,
-      connections: results[2]!.length,
+      connections: results[3]!.length,
     };
   }
 }

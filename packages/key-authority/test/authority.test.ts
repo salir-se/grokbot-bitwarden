@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -18,6 +18,7 @@ import {
 } from "@salir/gbb-common/browser";
 
 import { LocalKeyAuthority } from "../src/authority.ts";
+import { serveAuthority } from "../src/cli.ts";
 
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 const digest = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
@@ -766,6 +767,34 @@ test("corrupted encrypted cleanup state and clock cannot prevent terminal revoca
       db.close();
     }
   } finally {
+    await f.cleanup();
+  }
+});
+
+test("refuses an authority socket reached through a symlinked ancestor", async () => {
+  // Given: a private socket directory is reachable through an alias controlled by the caller
+  const f = await fixture();
+  let server: Awaited<ReturnType<typeof serveAuthority>> | undefined;
+  try {
+    await mkdir(join(f.directory, "private"), { mode: 0o700 });
+    await symlink(f.directory, join(f.directory, "alias"));
+
+    // When: the authority tries to bind through the aliased path
+    await expect(
+      serveAuthority(f.authority, join(f.directory, "alias", "private", "authority.sock")).then(
+        (value) => {
+          server = value;
+          return value;
+        },
+      ),
+    ).rejects.toThrow("PRIVATE_PARENT_REQUIRED");
+
+    // Then: no controller socket is created at the unverified real location
+    expect(
+      await lstat(join(f.directory, "private", "authority.sock")).catch(() => null),
+    ).toBeNull();
+  } finally {
+    await server?.stop();
     await f.cleanup();
   }
 });

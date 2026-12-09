@@ -39,7 +39,7 @@ describe("immutable migration and recovery integration", () => {
     migrateSqlite(db, folder);
     migrateSqlite(db, folder);
 
-    // Then: every canonical column exists and only three migration entries are recorded.
+    // Then: every canonical column exists and only six migration entries are recorded.
     for (const table of Object.values(schema)) {
       const config = getTableConfig(table);
       const rows = client.query(`PRAGMA table_info("${config.name}")`).all() as Array<{
@@ -62,7 +62,7 @@ describe("immutable migration and recovery integration", () => {
       );
     }
     expect(client.query("SELECT count(*) AS count FROM __drizzle_migrations").get()).toEqual({
-      count: 5,
+      count: 6,
     });
     expect(client.query("PRAGMA foreign_key_check").all()).toEqual([]);
 
@@ -77,6 +77,16 @@ describe("immutable migration and recovery integration", () => {
         "SELECT entry_id FROM credential_grant WHERE state = ? AND expires_at < ?",
         ["granted", now],
         "idx_credential_grant_state_expires",
+      ],
+      [
+        "SELECT count(*) FROM credential_grant WHERE connection_id = ? AND user_id = ? AND requested_at >= ?",
+        ["connection", "owner", now],
+        "idx_credential_grant_connection_user_requested",
+      ],
+      [
+        "SELECT entry_id FROM credential_grant WHERE state = ? AND requested_at < ? ORDER BY requested_at, entry_id LIMIT ?",
+        ["denied", now, 50],
+        "idx_credential_grant_retention",
       ],
       [
         "SELECT event_id FROM credential_audit WHERE user_id = ? ORDER BY at DESC LIMIT ?",

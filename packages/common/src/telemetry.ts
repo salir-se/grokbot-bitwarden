@@ -404,31 +404,36 @@ function isPermittedOtlpEndpoint(raw: string, allowInsecureLocalhost: boolean): 
   }
 }
 
-export async function emitTelemetry(
-  input: TelemetryEventInput,
+export async function emitTelemetryBatch(
+  input: readonly TelemetryEventInput[],
   options: EmitTelemetryOptions = {},
-): Promise<EmitTelemetryResult> {
-  const safeEvent = createTelemetryEvent(input, options.clock);
-  const serialized = JSON.stringify(safeEvent);
+): Promise<{
+  readonly events: ReadonlyArray<TelemetryEvent>;
+  readonly otlpExported: number;
+  readonly otlpError?: EmitTelemetryResult["otlpError"];
+}> {
+  const events = input.map((event) => createTelemetryEvent(event, options.clock));
+  for (const safeEvent of events) {
+    const serialized = JSON.stringify(safeEvent);
 
-  if (options.logger) {
-    options.logger(serialized, safeEvent);
-  } else if (safeEvent.error_code || safeEvent.event.endsWith("_failed")) {
-    console.error(serialized);
-  } else {
-    console.info(serialized);
+    if (options.logger) {
+      options.logger(serialized, safeEvent);
+    } else if (safeEvent.error_code || safeEvent.event.endsWith("_failed")) {
+      console.error(serialized);
+    } else {
+      console.info(serialized);
+    }
   }
 
   const endpoint = options.otlpEndpoint?.trim();
-  if (!endpoint) {
-    return { emitted: true, event: safeEvent, otlpExported: false };
+  if (!endpoint || events.length === 0) {
+    return { events, otlpExported: 0 };
   }
 
   if (!isPermittedOtlpEndpoint(endpoint, options.allowInsecureLocalhost ?? false)) {
     return {
-      emitted: true,
-      event: safeEvent,
-      otlpExported: false,
+      events,
+      otlpExported: 0,
       otlpError: "OTLP_INVALID_ENDPOINT",
     };
   }
@@ -454,26 +459,39 @@ export async function emitTelemetry(
     const response = await fetchImpl(endpoint, {
       method: "POST",
       headers,
-      body: JSON.stringify(formatOtlpLogRecord(safeEvent)),
+      body: JSON.stringify({
+        resourceLogs: events.flatMap((event) => formatOtlpLogRecord(event).resourceLogs),
+      }),
       signal: AbortSignal.timeout(timeoutMs),
     });
 
     if (!response.ok) {
       return {
-        emitted: true,
-        event: safeEvent,
-        otlpExported: false,
+        events,
+        otlpExported: 0,
         otlpError: "OTLP_HTTP_ERROR",
       };
     }
 
-    return { emitted: true, event: safeEvent, otlpExported: true };
+    return { events, otlpExported: events.length };
   } catch {
     return {
-      emitted: true,
-      event: safeEvent,
-      otlpExported: false,
+      events,
+      otlpExported: 0,
       otlpError: "OTLP_NETWORK_ERROR",
     };
   }
+}
+
+export async function emitTelemetry(
+  input: TelemetryEventInput,
+  options: EmitTelemetryOptions = {},
+): Promise<EmitTelemetryResult> {
+  const result = await emitTelemetryBatch([input], options);
+  return {
+    emitted: true,
+    event: result.events[0]!,
+    otlpExported: result.otlpExported === 1,
+    ...(result.otlpError ? { otlpError: result.otlpError } : {}),
+  };
 }

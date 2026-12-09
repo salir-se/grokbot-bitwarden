@@ -285,13 +285,36 @@ test("observed authority clock rollback irreversibly fences discovery rather tha
     await expect(f.authority.authorizeDiscovery(f.ref, f.request())).rejects.toThrow(
       "AUTHORITY_DENIED",
     );
-    f.advance(1);
+    f.advance(3600001);
     await f.reopen();
 
     // Then: persisted rollback evidence continues to refuse discovery; no automatic recovery reenables it.
+    await expect(f.policy(true)).rejects.toThrow("AUTHORITY_DENIED");
     await expect(f.authority.authorizeDiscovery(f.ref, f.request())).rejects.toThrow(
       "AUTHORITY_DENIED",
     );
+
+    // And: other capacity checks cannot purge quota evidence after continuity has been lost.
+    const provision = await f.authority.provision({
+      user_id: f.user_id,
+      connection_id: createConnectionId(f.now()),
+      relay_url: "ws://127.0.0.1:12345/ws",
+      peer_fingerprint: "b".repeat(64),
+    });
+    provision.psk.zeroize();
+    const db = new Database(join(f.directory, "ledger.sqlite"), {
+      readonly: true,
+    });
+    try {
+      expect(db.query("SELECT count(*) AS count FROM discovery_attempt").get()).toEqual({
+        count: 1,
+      });
+    } finally {
+      db.close();
+    }
+
+    // And: defensive revocation remains available while discovery stays fenced.
+    expect((await f.authority.revoke(f.ref, f.generation)).revoked).toBe(true);
   } finally {
     await f.close();
   }
@@ -497,3 +520,85 @@ test("a connection provision paused for encryption cannot overtake the last disc
     await f.close();
   }
 });
+
+for (const allocation of ["policy", "connection"] as const)
+  test(`expired discovery reservations cannot permanently block a new ${allocation} at the total row cap`, async () => {
+    // Given: the independent ledger is full of retained fences, one live reservation and expired reservations
+    const f = await fixture();
+    const db = new Database(join(f.directory, "ledger.sqlite"));
+    const count = (table: string) =>
+      (
+        db.query(`SELECT count(*) AS count FROM ${table}`).get() as {
+          count: number;
+        }
+      ).count;
+    try {
+      const attempt = db.query(
+        "INSERT INTO discovery_attempt(operation_id,connection_id,user_id,receiver_epoch,generation,policy_revision,scope_digest,operation_expires_at,reserved_at) VALUES(?,?,?,?,?,?,?,?,?)",
+      );
+      const tombstone = db.query(
+        "INSERT INTO connections(connection_id,user_id,pairing_ref,relay_url,peer_fingerprint,status,generation) VALUES(?,?,?,?,?,'revoked',1)",
+      );
+      db.transaction(() => {
+        for (let i = 0; i < 151; i++) {
+          const reserved = i === 150 ? f.now() : f.now() - 3600000;
+          attempt.run(
+            crypto.randomUUID(),
+            f.connection_id,
+            f.user_id,
+            crypto.randomUUID(),
+            f.generation,
+            1,
+            "a".repeat(64),
+            reserved + 5000,
+            reserved,
+          );
+        }
+        const retained =
+          10000 -
+          [
+            "connections",
+            "enrollments",
+            "fill_witness",
+            "discovery_policy",
+            "discovery_attempt",
+          ].reduce((total, table) => total + count(table), 0);
+        for (let i = 0; i < retained; i++)
+          tombstone.run(
+            createConnectionId(f.now()),
+            "retained-owner",
+            crypto.randomUUID(),
+            "ws://127.0.0.1:12345/ws",
+            "a".repeat(64),
+          );
+      }).immediate();
+      const fences = count("connections");
+
+      // When: owner management allocates a policy or provisions a different connection without running a search
+      if (allocation === "policy") expect((await f.policy(true)).revision).toBe(1);
+      else {
+        const provision = await f.authority.provision({
+          user_id: f.user_id,
+          connection_id: createConnectionId(f.now()),
+          relay_url: "ws://127.0.0.1:12345/ws",
+          peer_fingerprint: "b".repeat(64),
+        });
+        provision.psk.zeroize();
+      }
+
+      // Then: bounded pruning reclaims only expired reservations and preserves irreversible connection evidence
+      expect(count("discovery_attempt")).toBe(allocation === "policy" ? 51 : 1);
+      expect(
+        (
+          db
+            .query("SELECT count(*) AS count FROM discovery_attempt WHERE reserved_at>?")
+            .get(f.now() - 3600000) as { count: number }
+        ).count,
+      ).toBe(1);
+      expect(count("connections")).toBe(fences + Number(allocation === "connection"));
+      expect(count("enrollments")).toBe(1);
+    } finally {
+      db.close();
+      await f.close();
+    }
+  });

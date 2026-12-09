@@ -1,0 +1,3 @@
+CREATE INDEX `idx_credential_grant_connection_user_requested` ON `credential_grant` (`connection_id`,`user_id`,`requested_at`);--> statement-breakpoint
+CREATE INDEX `idx_credential_grant_connection_user_state_requested` ON `credential_grant` (`connection_id`,`user_id`,`state`,`requested_at`);--> statement-breakpoint
+CREATE INDEX `idx_credential_grant_retention` ON `credential_grant` (`state`,`requested_at`,`entry_id`);

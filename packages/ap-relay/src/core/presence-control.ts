@@ -1,9 +1,6 @@
 import type { RelayEnv } from "../durable-objects.ts";
 import {
-  type GuardCheckInput,
   type GuardErrorCode,
-  type GuardOutcomeInput,
-  type GuardPolicyInput,
   isValidGuardCheckInput,
   isValidGuardOutcomeInput,
   isValidGuardPolicyInput,
@@ -153,7 +150,9 @@ function parsePresenceCommand(value: Record<string, unknown>, now: number): Pres
   return c;
 }
 
-function parseGuardCommand(value: Record<string, unknown>, now: number): GuardCommand | null {
+export function parseGuardCommand(raw: unknown, now: number): GuardCommand | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
   if (
     value.version !== 1 ||
     typeof value.action !== "string" ||
@@ -238,47 +237,15 @@ function parseCommand(value: unknown, now: number): ControlCommand | null {
 }
 
 function toGuardInternalRequest(command: GuardCommand): Request {
-  switch (command.action) {
-    case "guard_check": {
-      const payload: GuardCheckInput = {
-        request_id: command.request_id,
-        ...(command.idempotency_key !== undefined
-          ? { idempotency_key: command.idempotency_key }
-          : {}),
-        ...(command.scope !== undefined ? { scope: command.scope } : {}),
-        intent: command.intent,
-      };
-      return internalRequest("/guard/check", payload);
-    }
-    case "guard_outcome": {
-      const payload: GuardOutcomeInput = {
-        request_id: command.request_id,
-        outcome: command.outcome,
-        ...(command.scope !== undefined ? { scope: command.scope } : {}),
-        ...(command.idempotency_key !== undefined
-          ? { idempotency_key: command.idempotency_key }
-          : {}),
-        ...(command.error_code !== undefined ? { error_code: command.error_code } : {}),
-        ...(command.message !== undefined ? { message: command.message } : {}),
-        ...(command.retry_after_s !== undefined ? { retry_after_s: command.retry_after_s } : {}),
-      };
-      return internalRequest("/guard/outcome", payload);
-    }
-    case "guard_policy": {
-      const payload: GuardPolicyInput = {
-        user_id: command.user_id,
-        ...(command.killSwitch !== undefined ? { killSwitch: command.killSwitch } : {}),
-        ...(command.quietHours !== undefined ? { quietHours: command.quietHours } : {}),
-      };
-      return internalRequest("/guard/policy", payload);
-    }
-    case "guard_diagnostics":
-      return internalRequest("/guard/diagnostics", {});
-  }
+  return internalRequest(`/guard/${command.action.slice("guard_".length)}`, command);
 }
 
 /** Public control ingress: runtime certificate provenance AND a configured controller signature are mandatory. */
-export async function controlPresence(request: Request, env?: RelayEnv): Promise<Response> {
+export async function controlPresence(
+  request: Request,
+  env?: RelayEnv,
+  now = Date.now,
+): Promise<Response> {
   const deny = () => new Response(null, { status: 403 });
   try {
     // 1. Method check
@@ -344,7 +311,7 @@ export async function controlPresence(request: Request, env?: RelayEnv): Promise
     }
     const command = parseCommand(
       JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
-      Date.now(),
+      now(),
     );
     if (
       !command ||

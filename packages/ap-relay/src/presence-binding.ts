@@ -1,13 +1,15 @@
 import type { DurableObjectState } from "@cloudflare/workers-types";
 
-import { internalRequest, peerStub, type PresenceCommand } from "./core/presence-control.ts";
+import {
+  internalRequest,
+  parseGuardCommand,
+  peerStub,
+  type PresenceCommand,
+} from "./core/presence-control.ts";
 import {
   buildGuardErrorEnvelope,
   evaluateGuardCheck,
   getGuardDiagnostics,
-  isValidGuardCheckInput,
-  isValidGuardOutcomeInput,
-  isValidGuardPolicyInput,
   recordGuardOutcome,
   updateGuardPolicy,
 } from "./core/request-guard.ts";
@@ -154,71 +156,77 @@ export class PresenceBindingDurableObject {
       );
     }
 
-    if (path === "/guard/check") {
-      if (!isValidGuardCheckInput(raw)) {
-        return Response.json(
+    if (!["/guard/check", "/guard/outcome", "/guard/policy", "/guard/diagnostics"].includes(path)) {
+      return new Response(null, { status: 404 });
+    }
+    const command = parseGuardCommand(raw, this.now());
+    if (!command || path !== `/guard/${command.action.slice("guard_".length)}`) {
+      return Response.json(
+        {
+          ok: false,
+          allowed: false,
+          ...buildGuardErrorEnvelope({
+            code: "INVALID_ARGUMENT",
+            message: "Invalid guard command",
+          }),
+        },
+        { status: 400 },
+      );
+    }
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const stored = await this.ctx.storage.get<Binding>("binding");
+      const owner = stored?.command;
+      const now = this.now();
+      const deny = () =>
+        Response.json(
           {
             ok: false,
             allowed: false,
             ...buildGuardErrorEnvelope({
-              code: "INVALID_ARGUMENT",
-              message: "Invalid guard_check payload",
+              code: "FORBIDDEN",
+              message: "Guard command is not authorized",
             }),
           },
-          { status: 400 },
+          { status: 403 },
         );
+      if (
+        !owner ||
+        owner.controller_id !== command.controller_id ||
+        owner.user_id !== command.user_id ||
+        owner.connection_id !== command.connection_id ||
+        owner.audience !== command.audience ||
+        Math.abs(command.issued_at - now) > 30_000
+      )
+        return deny();
+
+      const nonces = (
+        (await this.ctx.storage.get<Array<{ nonce: string; expires_at: number }>>("guardNonces")) ??
+        []
+      ).filter((entry) => entry.expires_at >= now);
+      // Only a stop can fill the reserved slot; clearing it always requires ordinary capacity.
+      const capacity = command.action === "guard_policy" && command.killSwitch?.active ? 129 : 128;
+      if (nonces.some((entry) => entry.nonce === command.nonce) || nonces.length >= capacity)
+        return deny();
+      // A future-issued command stays replayable for up to sixty seconds after receipt.
+      await this.ctx.storage.put("guardNonces", [
+        ...nonces,
+        {
+          nonce: command.nonce,
+          expires_at: command.issued_at + 30_000,
+        },
+      ]);
+
+      switch (command.action) {
+        case "guard_check":
+          if (stored!.revoked) return deny();
+          return Response.json(await evaluateGuardCheck(this.ctx.storage, command, now));
+        case "guard_outcome":
+          return Response.json(await recordGuardOutcome(this.ctx.storage, command, now));
+        case "guard_policy":
+          return Response.json(await updateGuardPolicy(this.ctx.storage, command, now));
+        case "guard_diagnostics":
+          return Response.json(await getGuardDiagnostics(this.ctx.storage, now));
       }
-      const result = await this.ctx.blockConcurrencyWhile(() =>
-        evaluateGuardCheck(this.ctx.storage, raw, this.now()),
-      );
-      return Response.json(result);
-    }
-
-    if (path === "/guard/outcome") {
-      if (!isValidGuardOutcomeInput(raw)) {
-        return Response.json(
-          {
-            ok: false,
-            ...buildGuardErrorEnvelope({
-              code: "INVALID_ARGUMENT",
-              message: "Invalid guard_outcome payload",
-            }),
-          },
-          { status: 400 },
-        );
-      }
-      const result = await this.ctx.blockConcurrencyWhile(() =>
-        recordGuardOutcome(this.ctx.storage, raw, this.now()),
-      );
-      return Response.json(result);
-    }
-
-    if (path === "/guard/policy") {
-      if (!isValidGuardPolicyInput(raw)) {
-        return Response.json(
-          {
-            ok: false,
-            ...buildGuardErrorEnvelope({
-              code: "INVALID_ARGUMENT",
-              message: "Invalid guard_policy payload",
-            }),
-          },
-          { status: 400 },
-        );
-      }
-      const result = await this.ctx.blockConcurrencyWhile(() =>
-        updateGuardPolicy(this.ctx.storage, raw, this.now()),
-      );
-      return Response.json(result);
-    }
-
-    if (path === "/guard/diagnostics") {
-      const result = await this.ctx.blockConcurrencyWhile(() =>
-        getGuardDiagnostics(this.ctx.storage, this.now()),
-      );
-      return Response.json(result);
-    }
-
-    return new Response(null, { status: 404 });
+    });
   }
 }

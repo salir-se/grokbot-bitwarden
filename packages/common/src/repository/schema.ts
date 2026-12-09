@@ -99,6 +99,18 @@ export const grants = sqliteTable(
   (table) => [
     index("idx_credential_grant_conversation").on(table.conversationId, table.requestedAt),
     index("idx_credential_grant_state_expires").on(table.state, table.expiresAt),
+    index("idx_credential_grant_connection_user_requested").on(
+      table.connectionId,
+      table.userId,
+      table.requestedAt,
+    ),
+    index("idx_credential_grant_connection_user_state_requested").on(
+      table.connectionId,
+      table.userId,
+      table.state,
+      table.requestedAt,
+    ),
+    index("idx_credential_grant_retention").on(table.state, table.requestedAt, table.entryId),
   ],
 );
 

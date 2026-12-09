@@ -105,12 +105,67 @@ async function signedControlRequest(keys: CryptoKeyPair, body: unknown): Promise
   return request;
 }
 
+async function registerGuardOwner(f: ReturnType<typeof relayFixture>) {
+  if (f.bindingContexts.get(connectionId)?.values.has("binding")) return;
+  const receiver = await f.connect();
+  const proof = await identityResponse(
+    Uint8Array.from(JSON.parse(receiver.socket.sent[0]!).AuthChallenge),
+  );
+  await receiver.instance.webSocketMessage(
+    asSocket(receiver.socket),
+    JSON.stringify(proof.response),
+  );
+  const relaySession = (receiver.socket.deserializeAttachment() as { relaySession: string })
+    .relaySession;
+  expect(
+    (
+      await bindingStub(f.env, connectionId)!.fetch(
+        internalRequest("/control", {
+          version: 1,
+          action: "register",
+          controller_id: "controllerA",
+          user_id: "tenantA:owner",
+          connection_id: connectionId,
+          receiver: proof.fingerprint,
+          peer: "b".repeat(64),
+          epoch: "epoch-guard-0123456789",
+          relay_session: relaySession,
+          generation: 1,
+          issued_at: f.now(),
+          expires_at: f.now() + 90_000,
+          nonce: crypto.randomUUID(),
+          audience: origin,
+        }),
+      )
+    ).status,
+  ).toBe(204);
+}
+
+function guardCommand(
+  f: ReturnType<typeof relayFixture>,
+  action: string,
+  payload: Record<string, unknown> = {},
+) {
+  return {
+    version: 1,
+    action,
+    controller_id: "controllerA",
+    user_id: "tenantA:owner",
+    connection_id: connectionId,
+    issued_at: f.now(),
+    nonce: crypto.randomUUID(),
+    audience: origin,
+    ...payload,
+  };
+}
+
 async function guardCheck(
   f: ReturnType<typeof relayFixture>,
   payload: Record<string, unknown>,
 ): Promise<{ status: number; body: GuardCheckResult }> {
+  await registerGuardOwner(f);
   const res = await bindingStub(f.env, connectionId)!.fetch(
-    internalRequest("/guard/check", payload),
+    internalRequest("/guard/check", guardCommand(f, "guard_check", payload)),
   );
   return { status: res.status, body: (await res.json()) as GuardCheckResult };
 }
@@ -119,8 +174,9 @@ async function guardOutcome(
   f: ReturnType<typeof relayFixture>,
   payload: Record<string, unknown>,
 ): Promise<{ status: number; body: GuardOutcomeResult }> {
+  await registerGuardOwner(f);
   const res = await bindingStub(f.env, connectionId)!.fetch(
-    internalRequest("/guard/outcome", payload),
+    internalRequest("/guard/outcome", guardCommand(f, "guard_outcome", payload)),
   );
   return { status: res.status, body: (await res.json()) as GuardOutcomeResult };
 }
@@ -129,8 +185,9 @@ async function guardPolicy(
   f: ReturnType<typeof relayFixture>,
   payload: Record<string, unknown>,
 ): Promise<{ status: number; body: GuardPolicyResult }> {
+  await registerGuardOwner(f);
   const res = await bindingStub(f.env, connectionId)!.fetch(
-    internalRequest("/guard/policy", payload),
+    internalRequest("/guard/policy", guardCommand(f, "guard_policy", payload)),
   );
   return { status: res.status, body: (await res.json()) as GuardPolicyResult };
 }
@@ -138,8 +195,9 @@ async function guardPolicy(
 async function guardDiagnostics(
   f: ReturnType<typeof relayFixture>,
 ): Promise<{ status: number; body: GuardDiagnosticsResult }> {
+  await registerGuardOwner(f);
   const res = await bindingStub(f.env, connectionId)!.fetch(
-    internalRequest("/guard/diagnostics", {}),
+    internalRequest("/guard/diagnostics", guardCommand(f, "guard_diagnostics")),
   );
   return { status: res.status, body: (await res.json()) as GuardDiagnosticsResult };
 }
@@ -629,9 +687,9 @@ describe("request guard: loop guard, post-denial backoff, quiet hours, and kill 
     // Then: killSwitch, quietHours, dropCounters, and req/idem history all persist
     const blocked = await guardCheck(f, { request_id: "req-after-revoke", intent });
     expect(blocked.body.allowed).toBe(false);
-    expect(blocked.body.code).toBe("KILL_SWITCH_ACTIVE");
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.code).toBe("FORBIDDEN");
     expect(blocked.body.isSafeToRetry).toBe(false);
-    expect(blocked.body.dropCounters.kill_switch).toBe(1);
 
     const diag = await guardDiagnostics(f);
     expect(diag.body.killSwitch.active).toBe(true);
@@ -643,16 +701,193 @@ describe("request guard: loop guard, post-denial backoff, quiet hours, and kill 
       endMinutesUtc: 360,
     });
 
-    // And: clearing killSwitch via explicit owner guard_policy restores idem replay
+    // And: the owner can clear policy after revocation, but cannot revive requests by replay
     await guardPolicy(f, { user_id: "tenantA:owner", killSwitch: { active: false } });
     const replayedIdem = await guardCheck(f, {
       request_id: "req-replay-idem",
       idempotency_key: "idem-before-expiry",
       intent,
     });
-    expect(replayedIdem.body.cached).toBe(true);
-    expect(replayedIdem.body.cachedOutcome?.status).toBe("denied");
+    expect(replayedIdem.status).toBe(403);
+    expect(replayedIdem.body.code).toBe("FORBIDDEN");
   });
+});
+
+describe("signed guard ownership and replay protection", () => {
+  test("requires an existing registered owner before accepting any signed guard command", async () => {
+    // Given: an authenticated controller has not registered this connection
+    const f = relayFixture();
+    f.advance(Date.now() - f.now());
+    const id = await controllerIdentity();
+    const env = { ...f.env, PRESENCE_CONTROLLERS: id.config, PRESENCE_AUDIENCE: origin };
+
+    // When: it sends otherwise valid owner policy, request, outcome and diagnostic commands
+    for (const [action, payload] of [
+      ["guard_policy", { killSwitch: { active: true } }],
+      ["guard_check", { request_id: "unbound", intent: makeIntent() }],
+      ["guard_outcome", { request_id: "unbound", outcome: "denied" }],
+      ["guard_diagnostics", {}],
+    ] as const) {
+      const command = { ...guardCommand(f, action, payload), issued_at: Date.now() };
+      const response = await worker.fetch(await signedControlRequest(id.keys, command), env);
+
+      // Then: authentication alone does not grant authority over an unregistered connection
+      expect(response.status).toBe(403);
+    }
+  });
+
+  test("consumes each signed nonce once across policy, outcome and diagnostics and across restart", async () => {
+    // Given: a registered owner and a signed policy command
+    const f = relayFixture();
+    f.advance(Date.now() - f.now());
+    await registerGuardOwner(f);
+    const id = await controllerIdentity();
+    const env = { ...f.env, PRESENCE_CONTROLLERS: id.config, PRESENCE_AUDIENCE: origin };
+
+    for (const [action, payload] of [
+      ["guard_policy", { killSwitch: { active: true } }],
+      ["guard_outcome", { request_id: "once", outcome: "denied" }],
+      ["guard_diagnostics", {}],
+    ] as const) {
+      const command = guardCommand(f, action, payload);
+      expect((await worker.fetch(await signedControlRequest(id.keys, command), env)).status).toBe(
+        200,
+      );
+
+      // When: the same signed command is submitted after reconstructing the Durable Object
+      f.restoreBinding(connectionId);
+      const replay = await worker.fetch(await signedControlRequest(id.keys, command), env);
+
+      // Then: its nonce cannot mutate or disclose the guard a second time
+      expect(replay.status).toBe(403);
+    }
+  });
+
+  test("retains future-issued nonces through their entire validity window and rejects fresh work at capacity", async () => {
+    // Given: the owner submits a command thirty seconds ahead of the relay clock
+    const f = relayFixture();
+    await registerGuardOwner(f);
+    const stub = bindingStub(f.env, connectionId)!;
+    const future = guardCommand(f, "guard_policy", {
+      issued_at: f.now() + 30_000,
+      killSwitch: { active: true },
+    });
+    expect((await stub.fetch(internalRequest("/guard/policy", future))).status).toBe(200);
+    const values = f.bindingContexts.get(connectionId)!.values;
+    const nonces = values.get("guardNonces") as Array<{ nonce: string; expires_at: number }>;
+    values.set("guardNonces", [
+      ...nonces,
+      ...Array.from({ length: 127 }, () => ({
+        nonce: crypto.randomUUID(),
+        expires_at: f.now() + 60_000,
+      })),
+    ]);
+
+    // When: additional signed work arrives while all nonce slots remain live
+    const atCapacity = await stub.fetch(
+      internalRequest("/guard/diagnostics", guardCommand(f, "guard_diagnostics")),
+    );
+    f.advance(60_000);
+    f.restoreBinding(connectionId);
+    const replay = await stub.fetch(internalRequest("/guard/policy", future));
+
+    // Then: capacity is denied without evicting the still-valid original nonce
+    expect(atCapacity.status).toBe(403);
+    expect(replay.status).toBe(403);
+    expect(values.get("guardNonces") as unknown[]).toHaveLength(128);
+
+    // And: expired slots are reclaimed, while an expired signed command cannot be replayed
+    f.advance(1);
+    expect((await stub.fetch(internalRequest("/guard/policy", future))).status).toBe(400);
+    expect(
+      (
+        await stub.fetch(
+          internalRequest("/guard/diagnostics", guardCommand(f, "guard_diagnostics")),
+        )
+      ).status,
+    ).toBe(200);
+    expect(values.get("guardNonces") as unknown[]).toHaveLength(1);
+  });
+
+  test("reserves one nonce slot for an owner stop without allowing replay or unbounded stop commands", async () => {
+    // Given: the owner's ordinary command budget is fully occupied by still-valid nonces
+    const f = relayFixture();
+    await registerGuardOwner(f);
+    const stub = bindingStub(f.env, connectionId)!;
+    const values = f.bindingContexts.get(connectionId)!.values;
+
+    for (const cycle of [0, 1]) {
+      if (cycle === 1) {
+        // And: after expiry the owner has explicitly cleared the previous stop
+        f.advance(60_001);
+        expect((await guardPolicy(f, { killSwitch: { active: false } })).status).toBe(200);
+        expect((values.get("killSwitch") as { active: boolean }).active).toBe(false);
+      }
+      const existing = (values.get("guardNonces") as unknown[] | undefined)?.length ?? 0;
+      for (let count = existing; count < 128; count++) {
+        expect((await guardDiagnostics(f)).status).toBe(200);
+      }
+
+      // When: the owner activates the kill switch during that command pressure
+      const stop = guardCommand(f, "guard_policy", { killSwitch: { active: true } });
+      const stopped = await stub.fetch(internalRequest("/guard/policy", stop));
+
+      // Then: the stop is recorded immediately in one bounded reserved slot
+      expect(stopped.status).toBe(200);
+      expect((values.get("killSwitch") as { active: boolean }).active).toBe(true);
+      expect(values.get("guardNonces") as unknown[]).toHaveLength(129);
+
+      // And: replay, further stops and ordinary work cannot allocate more slots or revive work
+      expect((await stub.fetch(internalRequest("/guard/policy", stop))).status).toBe(403);
+      expect((await guardPolicy(f, { killSwitch: { active: true } })).status).toBe(403);
+      const check = await guardCheck(f, { request_id: `pressure-${cycle}`, intent: makeIntent() });
+      expect(check.status).toBe(403);
+      expect(check.body.allowed).toBe(false);
+      expect((await guardPolicy(f, { killSwitch: { active: false } })).status).toBe(403);
+      expect((values.get("killSwitch") as { active: boolean }).active).toBe(true);
+      expect(values.get("guardNonces") as unknown[]).toHaveLength(129);
+    }
+  });
+
+  test("allows owner policy management after revocation while refusing new guard checks", async () => {
+    // Given: the registered connection has been revoked
+    const f = relayFixture();
+    await registerGuardOwner(f);
+    const binding = f.bindingContexts.get(connectionId)!.values.get("binding") as {
+      revoked: boolean;
+    };
+    binding.revoked = true;
+
+    // When: the same owner changes stop policy and attempts a fresh request
+    const policy = await guardPolicy(f, { killSwitch: { active: false } });
+    const check = await guardCheck(f, { request_id: "revoked-new", intent: makeIntent() });
+
+    // Then: policy remains manageable but revoked authority cannot authorize new work
+    expect(policy.status).toBe(200);
+    expect(check.status).toBe(403);
+    expect(check.body.allowed).toBe(false);
+  });
+
+  test.each(["controller_id", "user_id", "connection_id"])(
+    "rejects guard commands with a substituted %s",
+    async (field) => {
+      // Given: the connection belongs to a different registered principal
+      const f = relayFixture();
+      await registerGuardOwner(f);
+      const stub = bindingStub(f.env, connectionId)!;
+
+      // When: another authenticated controller envelope is forwarded to this connection
+      const response = await stub.fetch(
+        internalRequest("/guard/policy", {
+          ...guardCommand(f, "guard_policy", { killSwitch: { active: false } }),
+          [field]: field === "connection_id" ? "bwc_01ARZ3NDEKTSV4RRFFQ69G5FAW" : "other-owner",
+        }),
+      );
+
+      // Then: it cannot change the registered owner's guard policy
+      expect(response.status).toBe(403);
+    },
+  );
 });
 
 describe("presence-control -> PresenceBindingDurableObject guard integration", () => {
@@ -660,6 +895,8 @@ describe("presence-control -> PresenceBindingDurableObject guard integration", (
     // Given: a configured Ed25519 controller identity and runtime mTLS Worker environment
     const id = await controllerIdentity();
     const fixture = relayFixture();
+    fixture.advance(Date.now() - fixture.now());
+    await registerGuardOwner(fixture);
     const env = {
       ...fixture.env,
       PRESENCE_CONTROLLERS: id.config,

@@ -952,10 +952,29 @@ describe("PR-14d Grok Bot Companion Outcome Suite (T-GCI-01..14 & R4)", () => {
       blockConcurrencyWhile: async <T>(cb: () => Promise<T>) => await cb(),
       storage,
     } as unknown as ConstructorParameters<typeof PresenceBindingDurableObject>[0];
+    const controller_id = "controller-gci09";
+    const audience = "https://relay.example.test";
+    storageValues.set("binding", {
+      command: { controller_id, user_id: intent.user_id, connection_id: SAMPLE_CONN, audience },
+      revoked: false,
+    });
     const restoredDo = new PresenceBindingDurableObject(doState, {} as never, () => t0 + 100_000);
     const diagRes = await restoredDo.fetch(
-      new Request("https://relay.internal/guard/diagnostics", { method: "POST", body: "{}" }),
+      new Request("https://relay.internal/guard/diagnostics", {
+        method: "POST",
+        body: JSON.stringify({
+          version: 1,
+          action: "guard_diagnostics",
+          controller_id,
+          user_id: intent.user_id,
+          connection_id: SAMPLE_CONN,
+          issued_at: t0 + 100_000,
+          nonce: crypto.randomUUID(),
+          audience,
+        }),
+      }),
     );
+    expect(diagRes.status).toBe(200);
     const diagJson = (await diagRes.json()) as {
       killSwitch: { active: boolean };
       dropCounters: { kill_switch: number; quiet_hours: number; idempotency_mismatch: number };
