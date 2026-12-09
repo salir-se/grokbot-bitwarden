@@ -154,13 +154,15 @@ test("every tracked file that a CI gate reads selects the code lanes", () => {
     .trim()
     .split("\n");
   // Files no CI lane reads: agent skill content Bun ignores, review routing, the Dependabot
-  // schedule, local MCP client settings and the license text.
+  // schedule, issue-template routing config, local MCP client settings, and license/notice texts.
   const ungated = [
     ".agents/**",
     ".github/CODEOWNERS",
+    ".github/ISSUE_TEMPLATE/config.yml",
     ".github/dependabot.yml",
     ".mcp.json",
     "LICENSE",
+    "NOTICE",
   ];
 
   // When: a pull request changes one of them alone

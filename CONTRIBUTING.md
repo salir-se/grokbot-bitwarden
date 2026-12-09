@@ -21,12 +21,12 @@ bun run format
 bun run verify
 ```
 
-This runs (in `< 300 ms`):
+This runs the full local gate (unit tests finish in a few seconds; the full pyramid including browser, security, and chaos layers takes several minutes):
 
 - `bun --config=.bunfig.toml fmt --no-script --check` (formatting — no Biome/Prettier)
 - `bun --config=.bunfig.toml check --no-script` (TypeScript typechecking — no `tsc`)
-- `bun test` (unit & security tests)
-- `bun run scripts/check-docs-links.ts` (broken local Markdown links and `#anchor` targets, checked against GitHub heading slugs, across root `*.md`, `docs/`, `packages/`, `plugins/`, `schemas/`, `sites/` and `tools/`; every package `README.md` present with a Mermaid diagram; and full Mermaid 12.1.0 validation via `pele`)
+- `bun scripts/run-tests.ts all` (unit, contract, protocol, integration, browser, security, chaos, and tooling tests with >= 85% coverage)
+- `bun run check:spec` and `bun run scripts/check-docs-links.ts` (generated single-file spec parity; broken local Markdown links and `#anchor` targets, checked against GitHub heading slugs, across root `*.md`, `docs/`, `packages/`, `plugins/`, `schemas/`, `sites/` and `tools/`; every package `README.md` present with a Mermaid diagram; and full Mermaid 12.1.0 validation via `pele`)
 - `bun run scripts/check-licenses.ts` (hard-fails on GPL/AGPL/LGPL dependencies)
 - `bun run scripts/check-sops-secrets.ts` (verifies root `*.enc.json` files are fully SOPS-encrypted JSON)
 

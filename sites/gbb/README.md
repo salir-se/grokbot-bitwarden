@@ -1,10 +1,10 @@
-# Grokbot Bitwarden install site
+# Grok Bot Bitwarden install site
 
 The owner-approved “The connection” direction pairs the supplied square Grok Bot app icon with Bitwarden-style blue, white working surfaces and an owner-to-agent diagram. Its centered cobalt introduction adapts to phone widths while preserving the complete setup and safety content. The presentation says **Grok Bot**; package names and URLs remain unchanged. Vault graphics are original inline SVG; locally bundled Roboto Slab and Roboto Condensed fonts have system fallbacks. The install page preserves its connector/CLI copy controls and capability facts; the access-page template lives in `packages/mcp-plugin/src/pairing-page.ts`. Approval is not described as credential input or successful website sign-in. Local render evidence is under ignored `.output/ui-review/`.
 
 Public page at `https://gbb.salir.one`. The primary copy control provides a setup prompt for Grok Bot to configure the remote connector and guide owner-side pairing without receiving vault secrets. The local-mode section lists five planned benefits and labels the current `bunx @salir/grokbot-bitwarden-cli` command as an optional version check only. The safety FAQ explains page-code trust, relay exposure, approval and revocation boundaries, API-key limitations, unsupported self-hosted connections and unfinished protected fill/hardware cutoff. `content.ts` supplies the prompt, benefit list and FAQ to HTML, structured data and `/llms.txt` together. The page displays the standard yellow **Buy me a fika** support button linked to `https://buymeacoffee.com/salir`.
 
-Requests to `/mcp`, `/pair/*`, `/vault/identity/*` and `/vault/api/*` are forwarded to the staging companion. The last two reach the fixed US/EU cloud vault relay. Worker code and `wrangler.toml` agree on that list; `worker.test.ts` checks the contract. The install page itself does not read a vault; the separate access page handles local unlock.
+Requests to `/mcp`, `/pair/*`, `/vault/identity/*`, `/vault/api/*`, `/admin` and `/admin/*` are forwarded to the staging companion. The vault routes reach the fixed US/EU cloud vault relay. Worker code and `wrangler.toml` agree on that list; `worker.test.ts` checks the contract. The install page itself does not read a vault; the separate access page handles local unlock.
 
 ```mermaid
 flowchart LR
@@ -24,8 +24,7 @@ bun run smoke:site
 ```
 
 The site is a root workspace member, so one root install provides its React dependencies.
-`bun run smoke:site` runs `scripts/test/install-site.test.ts`, which executes
-`smoke.test.tsx` and `worker.test.ts` in the tooling layer of the repository test pyramid.
+`bun run smoke:site` executes `sites/gbb/smoke.test.tsx` and `sites/gbb/worker.test.ts` in the tooling layer of the repository test pyramid.
 
 The smoke test renders the page with Bun and React, bundles the browser script with `Bun.build`, and checks the Grok Bot block, the CLI block, the canonical URL, and the answer-engine files.
 

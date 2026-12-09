@@ -57,9 +57,9 @@ Operator notification diagnostics accept a canonical private access-page URL at 
 ## 3.4 Personas
 | Persona | Needs |
 |---------|-------|
-| Owner (Oleksandr) | Connect once from the phone/desktop; approve sign-ins; see what was used; disconnect anytime; keep Bitwarden as source of truth |
-| Agent / bot (Grok Bot main agent, Marketing - Distro Bot, routines) | Know whether Bitwarden can be used; request logins in batch; fill without seeing secrets; clear errors to fall back to Secure Form |
-| Organization admin (Salir bot org owner) | Limit which collection(s) an agent connection may reach (P3); understand free-plan limits; revoke |
+| Vault Owner | Connect once from the phone/desktop; approve sign-ins; see what was used; disconnect anytime; keep Bitwarden as source of truth |
+| Agent / bot (Grok Bot main agent, specialized task bots, routines) | Know whether Bitwarden can be used; request logins in batch; fill without seeing secrets; clear errors to fall back to Secure Form |
+| Organization admin (shared-org owner) | Limit which collection(s) an agent connection may reach (P3); understand free-plan limits; revoke |
 | Security reviewer | Verifiable invariants, audit trail, threat model |
 | Grok Bot support/on-call | Observable state machine, error codes, runbook |
 
@@ -69,7 +69,7 @@ Operator notification diagnostics accept a canonical private access-page URL at 
 |-------|----------|-----------|
 | **MVP (P1)** | Browser-session default connection with two-sided confirmation and managed secure pairing where required; optional local CLI source for persistent availability; status/health, preference, request 1-5 logins with per-login approval in Bitwarden UserClient, fill+submit username/password into box browser, disconnect from settings, audit log, revocation, errors/fallbacks, feature flag | D-1 relay, D-2 fresh-approval profile, A-1 managed receiver/controller capability proof |
 | **P2** | Save generated password to Bitwarden on sign-up (needs credential-create), TOTP fill, rendezvous-code pairing UX with handshake-fingerprint check, multi-connection | Writes depend on D-3; TOTP has no write-protocol dependency and remains P2 by current draft scope |
-| **P3** | Collection/org scoping of connections, per-agent allow-lists, Secrets Manager for machine secrets (ADR-5), passkeys (WebAuthn assertion via UserClient), approval-policy engine for trusted routines | Bitwarden features; SpaceXAI routine model |
+| **P3** | Collection/org scoping of connections, per-agent allow-lists, Secrets Manager for machine secrets (ADR-5), passkeys (WebAuthn assertion via UserClient), approval-policy engine for trusted routines | Bitwarden features; SpaceXSI routine model |
 
 ## 3.6 Success metrics
 | Metric | Target |
@@ -100,16 +100,16 @@ Operator notification diagnostics accept a canonical private access-page URL at 
 ## 3.8 Dependencies
 | ID | Dependency | Owner | Status |
 |----|-----------|-------|--------|
-| D-1 | Production-grade Agent Access relay (hosted or self-hosted) | SpaceXAI Infra | Proposed self-hosted hardened relay; §7.8 profile and operation unvalidated. Demo relay prohibited for production. |
-| D-2 | UserClient arrangement enforcing fresh explicit approval for every release | SpaceXAI Security / Bitwarden | BLOCKED_SCOPE_ONLY: stock CLI is usable for sample protocol experiments; v0 cannot prove fresh-human rather than cache/policy approval (ADR-4). |
+| D-1 | Production-grade Agent Access relay (hosted or self-hosted) | SpaceXSI Infra | Proposed self-hosted hardened relay; §7.8 profile and operation unvalidated. Demo relay prohibited for production. |
+| D-2 | UserClient arrangement enforcing fresh explicit approval for every release | SpaceXSI Security / Bitwarden | BLOCKED_SCOPE_ONLY: stock CLI is usable for sample protocol experiments; v0 cannot prove fresh-human rather than cache/policy approval (ADR-4). |
 | D-3 | Credential create/update in protocol; structured errors; purpose metadata | Bitwarden | Listed as open items in protocol v0 [V] |
 | D-4 | Host controller, managed restricted receiver and private browser/worker control | SpaceXSI platform owner | Unverified; PR-08a capability proof precedes receiver/fill implementation scheduling. |
-| D-5 | Card/UI framework for Connect card with secure field and Settings page | SpaceXAI | Exists for 1Password [D] |
-| D-6 | Brand/partner approval from Bitwarden to be listed as integration | SpaceXAI/Bitwarden | Open |
+| D-5 | Card/UI framework for Connect card with secure field and Settings page | SpaceXSI | Exists for 1Password [D] |
+| D-6 | Brand/partner approval from Bitwarden to be listed as integration | SpaceXSI/Bitwarden | Open |
 
 ## 3.9 Open questions (updated 2026-12-02; see `11-gap-analysis-and-research.md`)
 1. **Native UserClient (D-2):** No desktop/mobile approval UI has shipped yet (open request `bitwarden/agent-access#166`, 2026-11-30). The default product target is now our browser-owned vault client, with local CLI as an optional persistent source. Neither that browser client nor official mobile/desktop approval support is qualified; the earlier `aac listen` path remains a technical compatibility candidate, not required default setup.
-2. **Production relay (D-1):** Bitwarden's default relay (`wss://ap.lesspassword.dev`) is explicitly *"not hardened for production"* (`ap-relay/README.md`). Baseline MVP on a **SpaceXAI-operated, hardened fork/build of Apache-2.0 `ap-relay`** with peer-presence & rate limiting (G-01, G-04, G-14).
+2. **Production relay (D-1):** Bitwarden's default relay (`wss://ap.lesspassword.dev`) is explicitly *"not hardened for production"* (`ap-relay/README.md`). Baseline MVP on a **SpaceXSI-operated, hardened fork/build of Apache-2.0 `ap-relay`** with peer-presence & rate limiting (G-01, G-04, G-14).
 3. **Managed receiver capability (A-6):** No stock Bitwarden API was established; upstream #167 remains open. Qualify a reviewed project-owned receiver or a supported upstream implementation against [profile 13](13-extension-autofill-profile.md). Sample bridge work proceeds now; lack of support returns `FEATURE_UNAVAILABLE`, not raw-CDP password typing.
 4. **Fresh approval (A-8 / SEC-2):** Timed `ApprovalCache` is incompatible with the hard per-release human-approval requirement. Stock v0 provides no trustworthy fresh-prompt provenance. Recommend retaining SEC-2 and blocking production activation until a reviewed UserClient arrangement enforces it; sample-only mocks and protocol work can proceed. Disabling a cache by instruction alone does not close this gate.
 5. **Multiple connections per user:** MVP = 1 active, schema supports N (no external blocker).

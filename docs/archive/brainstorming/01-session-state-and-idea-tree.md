@@ -56,7 +56,7 @@ highest_value_ideas:
   - R-02/A: Value 88.9 (QUICK WIN) — Host-Side CDP Isolation & Pre-MVP Security Spike (A-1 / G-09 Gate 0)
   - R-03/A: Value 85.3 (QUICK WIN) — Narrow MVP Audience & Guided `aac listen` Onboarding Flow
   - R-04/A: Value 72.0 (QUICK WIN) — Promote TOTP RFC 6238 Fill into MVP (Free Accounts Supported via G-03)
-  - R-05/A: Value 42.0 (PROVEN PRIORITY) — Parallel Machine-Secrets Track (Bitwarden Secrets Manager for Salir)
+  - R-05/A: Value 42.0 (PROVEN PRIORITY) — Parallel Machine-Secrets Track (Bitwarden Secrets Manager for headless bots)
   - R-06/B: Value 32.0 (PROVEN PRIORITY) — Provider-Agnostic `CredentialProvider` + `AgentAccessTransport`
   - R-01/A: Value 27.0 (PROVEN PRIORITY) — Self-Hosted Hardened `ap-relay` with Presence & Rate-Limiting
   - R-02/B: Value 15.0 (PROVEN PRIORITY) — Rust F1 Fill Executor behind `FillBackend` (with F2 Slot & DPA)
@@ -66,7 +66,7 @@ ready_for_execution:
   - R-04/A (all 7 layers complete — high-value MVP upgrade)
   - R-03/A (all 7 layers complete — fixes unrealistic 70% connect metric)
   - R-01/A (all 7 layers complete — baseline MVP relay architecture)
-  - R-05/A (all 7 layers complete — unblocks Salir headless routines immediately)
+  - R-05/A (all 7 layers complete — unblocks headless bot routines immediately)
 ---
 ```
 
@@ -98,13 +98,13 @@ flowchart TD
   R04 --> R04B["R-04/B: Defer Multi-Region 10k Scale &<br/>Document aac v0.11.0 Quirks (QUICK WIN: 144.0)"]
   R04 --> R04C["R-04/C: Include P2 SaveLogin in MVP<br/>(BLOCKED by D-3: 0.7)"]
 
-  ROOT --> R05["R-05: Headless Routines & Salir Bot<br/>(A-8, ADR-5, ADR-6, US-12)"]
+  ROOT --> R05["R-05: Headless Routines & Bot Secrets<br/>(A-8, ADR-5, ADR-6, US-12)"]
   R05 --> R05A["R-05/A: Decouple Machine Secrets via<br/>Bitwarden Secrets Manager Free Tier (PROVEN PRIORITY: 42.0)"]
   R05 --> R05B["R-05/B: Attended-Only Routines +<br/>Explicit Approval-Window Scheduling (PROVEN PRIORITY: 18.4)"]
   R05 --> R05C["R-05/C: Grok Bot Side Auto-Approve Cache<br/>(AVOID - Violates SEC-2: 0.48)"]
 
   ROOT --> R06["R-06: Upstream Risk & Protocol Governance<br/>(R-1, G-02, G-04, Multi-Provider G5)"]
-  R06 --> R06A["R-06/A: Upstream PR Bundle + Maintained<br/>SpaceXAI Fork Fallback (BIG BET: 11.2)"]
+  R06 --> R06A["R-06/A: Upstream PR Bundle + Maintained<br/>SpaceXSI Fork Fallback (BIG BET: 11.2)"]
   R06 --> R06B["R-06/B: CredentialProvider Abstraction<br/>Ready for Dashlane/KeePassXC (PROVEN PRIORITY: 32.0)"]
 ```
 
@@ -120,7 +120,7 @@ Formula: `VALUE = (Impact × Confidence × Urgency) / (Effort × Risk)` (1–10 
 | **R-02/A** | Pre-MVP CDP & Executor isolation spike (`T-SEC-05` / `T-SEC-05b`) | ✅ SHORTCUT | 10 | 8 | 10 | 3 | 3 | **88.9** | **QUICK WIN** | **DO FIRST (Gate 0)** |
 | **R-03/A** | Scope MVP to Technical Beta + Guided `aac listen` setup card + realistic KPIs | ✅ SHORTCUT | 8 | 8 | 8 | 3 | 2 | **85.3** | **QUICK WIN** | **DO FIRST** |
 | **R-04/A** | Pull TOTP RFC 6238 fill into MVP (leveraging G-03 Free-account finding) | ✅ SHORTCUT | 8 | 9 | 6 | 3 | 2 | **72.0** | **QUICK WIN** | **DO FIRST** |
-| **R-05/A** | Parallel track: Bitwarden Secrets Manager (`bws`) for Salir machine secrets | 🏗️ BRIDGE | 8 | 9 | 7 | 4 | 3 | **42.0** | **PROVEN PRIORITY** | **PARALLEL NOW** |
+| **R-05/A** | Parallel track: Bitwarden Secrets Manager (`bws`) for shared bot/API secrets | 🏗️ BRIDGE | 8 | 9 | 7 | 4 | 3 | **42.0** | **PROVEN PRIORITY** | **PARALLEL NOW** |
 | **R-06/B** | Provider-agnostic `CredentialProvider` + `AgentAccessTransport` abstraction | 🏗️ BRIDGE | 8 | 8 | 6 | 4 | 3 | **32.0** | **PROVEN PRIORITY** | **MVP CORE** |
 | **R-01/B** | Stock unmodified relay + `user_client_online: null` degraded mode | ✅ SHORTCUT | 6 | 9 | 7 | 3 | 4 | **31.5** | **FALLBACK** | **BACKUP ESCAPE ROUTE** |
 | **R-01/A** | Self-hosted hardened `ap-relay` + `PeerStatus` / rate-limiting | 🏗️ BRIDGE | 9 | 8 | 9 | 6 | 4 | **27.0** | **PROVEN PRIORITY** | **MVP BASELINE** |
@@ -152,7 +152,7 @@ Formula: `VALUE = (Impact × Confidence × Urgency) / (Effort × Risk)` (1–10 
   3. *Structural:* Protocol v0 has no E2E `ping/pong` and no relay `PeerStatus` / `DeliveryFailed` frame.
   4. *Systemic:* `bitwarden/agent-access` is an alpha reference implementation (`v0.11.0`) whose relay (`wss://ap.lesspassword.dev`) was built for local demos, not multi-tenant SaaS.
   5. *Incentive:* Bitwarden has not yet prioritized hosting a production SaaS relay while Agent Access is in alpha.
-  - *Root Cause Hypothesis H1 (95%):* SpaceXAI cannot depend on Bitwarden's demo relay for availability, presence, or abuse protection.
+  - *Root Cause Hypothesis H1 (95%):* SpaceXSI cannot depend on Bitwarden's demo relay for availability, presence, or abuse protection.
 - **L3 Map (Constraints & Framings):**
   - *Constraints:* Technical (Apache-2.0 Rust relay `ap-relay`, Noise E2E encryption preserved); Market/Vendor (no SLA from Bitwarden); Security (relay sees ciphertext only, but metadata/DoS matters).
   - *Framing A (`R-01/B`, Surface):* Use unmodified `ap-relay` self-hosted, set `user_client_online: null`, accept 180 s timeout on offline peers.
@@ -179,7 +179,7 @@ Formula: `VALUE = (Impact × Confidence × Urgency) / (Effort × Risk)` (1–10 
 - **L1 Capture:**
   - *Original:* Run a Grok Bot Fill Executor (F1) isolated from the agent Shell to type credentials via CDP while maintaining zero secret exposure to the model.
   - *Reframed:* Prove and enforce a hard cryptographic/OS isolation boundary around both the Fill Executor AND the box browser's CDP control plane before writing feature code.
-  - *Confidence:* MEDIUM (depends on SpaceXAI's actual box-browser container architecture — `A-1` is still unvalidated).
+  - *Confidence:* MEDIUM (depends on SpaceXSI's actual box-browser container architecture — `A-1` is still unvalidated).
 - **L2 Validate (5-Whys):**
   1. *Symptom:* Unlike 1Password (extension fills directly), Bitwarden F1 routes plaintext credentials through Grok Bot's Fill Executor.
   2. *Pattern:* Plaintext enters the box browser via CDP/content script.
@@ -276,19 +276,19 @@ Formula: `VALUE = (Impact × Confidence × Urgency) / (Effort × Risk)` (1–10 
 
 ---
 
-### `[R-05]` Headless Routines & Salir Bot Operations (`A-8`, `ADR-5`, `ADR-6`, `US-12`)
+### `[R-05]` Headless Routines & Shared Bot Operations (`A-8`, `ADR-5`, `ADR-6`, `US-12`)
 
 - **L1 Capture:**
-  - *Original:* Salir bot needs Telegram/Discord machine secrets in headless runs, and Marketing - Distro Bot needs site logins; Agent Access requires human approval per request.
-  - *Reframed:* Decouple headless machine-secret delivery from human-approved website logins so Salir gets immediate value without weakening `SEC-2`.
+  - *Original:* Headless bots need API/chat machine secrets in headless runs, and task automation bots need site logins; Agent Access requires human approval per request.
+  - *Reframed:* Decouple headless machine-secret delivery from human-approved website logins so shared bot workflows get immediate value without weakening `SEC-2`.
   - *Confidence:* HIGH (verified Bitwarden Secrets Manager free tier: 2 users, 3 projects, 3 machine accounts).
 - **L2 Validate (5-Whys):**
   1. *Symptom:* Headless routines calling Bitwarden Agent Access will stall and hit `APPROVAL_TIMEOUT` (180 s).
   2. *Pattern:* Humans are not sitting at a terminal running `aac listen` when cron routines fire.
-  3. *Structural:* Agent Access is intentionally human-in-the-loop (`SEC-2`); machine secrets (Telegram/Discord API tokens) are not website logins.
-  4. *Systemic:* Conflating website logins and machine secrets under one Bitwarden integration delays Salir's immediate operational need to P3.
+  3. *Structural:* Agent Access is intentionally human-in-the-loop (`SEC-2`); machine secrets (shared bot/API tokens) are not website logins.
+  4. *Systemic:* Conflating website logins and machine secrets under one Bitwarden integration delays immediate headless operational needs to P3.
 - **L3 Map (Constraints & Framings):**
-  - *Framing A (`R-05/A`, Parallel Proven Priority ⭐):* Execute `ADR-5` (Bitwarden Secrets Manager free tier + `bws` env injection for Salir's Discord/Telegram secrets) as an **independent, low-effort parallel track** rather than waiting for P3.
+  - *Framing A (`R-05/A`, Parallel Proven Priority ⭐):* Execute `ADR-5` (Bitwarden Secrets Manager free tier + `bws` env injection for shared bot/API secrets) as an **independent, low-effort parallel track** rather than waiting for P3.
   - *Framing B (`R-05/B`, Conditional Bridge):* For website-login routines (`US-12`), enforce `requires_human_approval: true` warnings at routine creation (`AC-12.4`) and allow users to schedule routines during active hours or receive a push/chat notification before the 180 s window starts.
   - *Framing C (`R-05/C`, Avoid):* Add Grok Bot-side auto-approve caching — **FORBIDDEN** (violates `SEC-2`, turns Grok Bot into a standing credential holder).
 - **L3.5 Terrain Assessment:**
@@ -297,7 +297,7 @@ Formula: `VALUE = (Impact × Confidence × Urgency) / (Effort × Risk)` (1–10 
   - `R-05/A`: Impact 8, Conf 9, Urgency 7, Effort 4, Risk 3 → **Value 42.0 (PROVEN PRIORITY)**.
   - `R-05/B`: Impact 7, Conf 7, Urgency 6, Effort 4, Risk 4 → **Value 18.4 (PROVEN PRIORITY)**.
 - **L5 Verify:**
-  - *Tier 1 Test (3 hours):* Activate Bitwarden Secrets Manager free tier on the "Salir bot" org (confirm free-plan compatibility), create 1 machine account, test `bws run` env injection into a local script without exposing secrets to LLM output.
+  - *Tier 1 Test (3 hours):* Activate Bitwarden Secrets Manager free tier on the shared bot org (confirm free-plan compatibility), create 1 machine account, test `bws run` env injection into a local script without exposing secrets to LLM output.
 
 ---
 
@@ -311,9 +311,9 @@ Formula: `VALUE = (Impact × Confidence × Urgency) / (Effort × Risk)` (1–10 
   1. *Symptom:* Key acceptance criteria (`AC-3.5` ambiguous, `AC-4.6` locked, multi-URI `SEC-7`) fail against stock `aac v0.11.0`.
   2. *Pattern:* Upstream `bitwarden/agent-access` has had no feature/protocol commits for >3 months.
   3. *Structural:* Relying passively on upstream fixes creates unbounded schedule risk.
-  4. *Systemic:* Open-source alpha projects often stall until a major integrator (like SpaceXAI/Grok Bot) contributes PRs or establishes a partnership.
+  4. *Systemic:* Open-source alpha projects often stall until a major integrator (like SpaceXSI/Grok Bot) contributes PRs or establishes a partnership.
 - **L3 Map (Constraints & Framings):**
-  - *Framing A (`R-06/A`, Big Bet):* Submit targeted upstream PRs to `bitwarden/agent-access` (Apache-2.0): (1) `bw list items --search` for real ambiguity/locked detection (`G-02`), (2) return matched URI instead of `uris[0]` (`G-02`), (3) fix `#161` hang and `#162` reboot desync, (4) propose `PeerStatus` / `purpose` field for v1. Maintain a pinned SpaceXAI fork of `ap-client`/`ap-relay` as fallback.
+  - *Framing A (`R-06/A`, Big Bet):* Submit targeted upstream PRs to `bitwarden/agent-access` (Apache-2.0): (1) `bw list items --search` for real ambiguity/locked detection (`G-02`), (2) return matched URI instead of `uris[0]` (`G-02`), (3) fix `#161` hang and `#162` reboot desync, (4) propose `PeerStatus` / `purpose` field for v1. Maintain a pinned SpaceXSI fork of `ap-client`/`ap-relay` as fallback.
   - *Framing B (`R-06/B`, Proven Priority ⭐):* Keep `CredentialProvider` (`FR-23`) and `AgentAccessTransport` (`R-1`) cleanly abstracted so any Agent Access-compatible provider (e.g., Dashlane, which already contributed to the protocol) plugs in with minimal glue.
 - **L3.5 Terrain Assessment:**
   - `R-06/B` = **BRIDGE** (1 week architectural discipline during MVP; high strategic ROI).
@@ -322,4 +322,4 @@ Formula: `VALUE = (Impact × Confidence × Urgency) / (Effort × Risk)` (1–10 
   - `R-06/B`: Impact 8, Conf 8, Urgency 6, Effort 4, Risk 3 → **Value 32.0 (PROVEN PRIORITY)**.
   - `R-06/A`: Impact 8, Conf 6, Urgency 7, Effort 6, Risk 5 → **Value 11.2 (BIG BET)**.
 - **L5 Verify:**
-  - *Tier 1 Test (2 hours):* Open a partnership/maintainer outreach thread on `bitwarden/agent-access` (or via Bitwarden developer relations alongside `10-interim-and-feature-request.md`) to gauge responsiveness before investing in upstream PRs vs a SpaceXAI fork.
+  - *Tier 1 Test (2 hours):* Open a partnership/maintainer outreach thread on `bitwarden/agent-access` (or via Bitwarden developer relations alongside `10-interim-and-feature-request.md`) to gauge responsiveness before investing in upstream PRs vs a SpaceXSI fork.

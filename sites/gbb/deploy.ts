@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+
 import { writeSite } from "./build.ts";
 
 const token = process.env.CLOUDFLARE_API_TOKEN ?? "";
@@ -18,7 +20,7 @@ if (import.meta.main) {
   const stderr = redact(await new Response(child.stderr).text());
   const code = await child.exited;
   if (code !== 0) {
-    const scratch = process.env.TMPDIR ?? "/srv/fastdata/tmp";
+    const scratch = process.env.TMPDIR ?? tmpdir();
     await Bun.write(`${scratch}/gbb-install-deploy.err`, `${stdout}\n${stderr}`.slice(0, 8000));
     console.error("install site deploy failed");
     throw new Error("install site deploy failed");
