@@ -73,8 +73,8 @@ jobs that explicitly target them. CI also carries variables that exist **nowhere
 credentials — which live in GitHub Environment Secrets, never in a Worker runtime or client UI
 bundle.
 
-> **Current-state alignment.** [`.miserc.toml`](../../.miserc.toml) defaults `MISE_ENV` to `staging`.
-> That profile keeps `APP_ENV=local` and sets `CONFIG_PROFILE=staging`, and it loads the Cloudflare
+> **Current-state alignment.** [`.miserc.toml`](../../.miserc.toml) sets no default `MISE_ENV`, so
+> a plain checkout stays on `CONFIG_PROFILE=local`. `MISE_ENV=staging` keeps `APP_ENV=local` and sets `CONFIG_PROFILE=staging`, and it loads the Cloudflare
 > API token copied from Salir `salir.one`. `MISE_ENV=production` sets `APP_ENV=production` and
 > `CONFIG_PROFILE=production`, and it loads the token copied from Salir `salir.se`. The shared
 > account id, OpenTofu admin token, npm token, and state passphrase are in `.env.global.enc.json`.

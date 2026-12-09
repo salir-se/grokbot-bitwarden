@@ -2,10 +2,10 @@
 
 OpenTofu creates two account API tokens and seals their values into the root SOPS files that mise loads for Wrangler.
 
-| Deployment           | Zone        | SOPS file                  | Mise                     |
-| -------------------- | ----------- | -------------------------- | ------------------------ |
-| `grokbot-staging`    | `salir.one` | `.env.staging.enc.json`    | default (`.miserc.toml`) |
-| `grokbot-production` | `salir.se`  | `.env.production.enc.json` | `MISE_ENV=production`    |
+| Deployment           | Zone        | SOPS file                  | Mise                  |
+| -------------------- | ----------- | -------------------------- | --------------------- |
+| `grokbot-staging`    | `salir.one` | `.env.staging.enc.json`    | `MISE_ENV=staging`    |
+| `grokbot-production` | `salir.se`  | `.env.production.enc.json` | `MISE_ENV=production` |
 
 The admin credential is `CLOUDFLARE_MASTER_API_TOKEN` in `.env.global.enc.json`, copied from Salir's global operator file. It is the token OpenTofu uses to create the other two. It is not a Wrangler token. Wrangler reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 

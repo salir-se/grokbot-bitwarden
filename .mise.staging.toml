@@ -1,4 +1,4 @@
-# Staging (salir.one Cloudflare token). Selected by .miserc.toml unless overridden.
+# Staging (salir.one Cloudflare token). Selected explicitly with MISE_ENV=staging.
 [env]
 APP_ENV = "local"
 CONFIG_PROFILE = "staging"

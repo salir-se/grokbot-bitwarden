@@ -17,6 +17,11 @@ compatibility_flags = ["nodejs_compat"]
 [observability]
 enabled = true
 
+# Invocation logs record request URLs, which may carry secret-bearing tokens; keep console logs only.
+[observability.logs]
+enabled = true
+invocation_logs = false
+
 [[durable_objects.bindings]]
 name = "PEER_RELAY_DO"
 class_name = "PeerRelayDurableObject"

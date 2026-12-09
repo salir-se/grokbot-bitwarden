@@ -59,7 +59,7 @@ test("builds real Workers and the staging install site, validates their manifest
       const configFile = join(config, `${worker}.json`);
       const settings = JSON.parse(await readFile(configFile, "utf8"));
       if (worker === "install-site") expect(settings.assets.binding).toBe("ASSETS");
-      else expect(settings.vars.APP_ENV).toBe("production");
+      else expect(settings.vars.APP_ENV).toBe(worker === "mcp-plugin" ? "staging" : "production");
       const deployment = Bun.spawn(
         ["wrangler", "deploy", "--no-bundle", "--dry-run", "--config", configFile],
         {

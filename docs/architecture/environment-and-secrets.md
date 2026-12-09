@@ -45,7 +45,7 @@ Wrangler tokens: [infra/cloudflare/README.md](../../infra/cloudflare/README.md).
 
 ```text
 .secrets/age.key           → age private key (git-ignored, chmod 600)
-.miserc.toml               → default MISE_ENV=staging
+.miserc.toml               → no default MISE_ENV (local profile unless selected)
 .mise.toml                 → shared tools, OpenTofu 1.12.6, .env.global.enc.json, and .env.ci.enc.json (redacted)
 .mise.staging.toml         → staging profile: .env.staging.enc.json
 .mise.production.toml      → production profile: .env.production.enc.json
@@ -131,7 +131,9 @@ may supply an `age` private identity via `AGE_SECRET_KEY` (verify presence with
 
 ## Switching Environments
 
-[`.miserc.toml`](../../.miserc.toml) sets `env = ["staging"]`, so a normal `mise exec` loads staging.
+[`.miserc.toml`](../../.miserc.toml) sets no default environment, so a fresh clone (including a
+self-hosted fork without the Salir `age` key) runs on the local profile and never needs to trust or
+decrypt an operator profile. Operators select staging explicitly with `MISE_ENV=staging`.
 Staging carries the `salir.one` Cloudflare API token in `.env.staging.enc.json`. `APP_ENV` stays
 `local` and `CONFIG_PROFILE` is `staging`. Production carries the `salir.se` token in
 `.env.production.enc.json` and is selected explicitly. `.env.global.enc.json` loads the account id, the OpenTofu
@@ -141,8 +143,11 @@ these tokens. Never print `CLOUDFLARE_MASTER_API_TOKEN`, `NPM_PUBLISH_TOKEN`, or
 `TFSTATE_ENCRYPTION_PASSPHRASE`.
 
 ```bash
-# Default — staging (salir.one), set by .miserc.toml
+# Default — local profile (no operator secrets)
 mise exec -- printenv APP_ENV CONFIG_PROFILE
+
+# Staging (salir.one)
+MISE_ENV=staging mise exec -- printenv APP_ENV CONFIG_PROFILE
 
 # Production (salir.se)
 MISE_ENV=production mise exec -- printenv APP_ENV CONFIG_PROFILE
@@ -155,7 +160,7 @@ Never print `CLOUDFLARE_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID`. Confirm only that
 
 `mise` config precedence, highest to lowest:
 `mise.{MISE_ENV}.local.toml` > `mise.local.toml` > `mise.{MISE_ENV}.toml` > `mise.toml`.
-`.miserc.toml` selects `staging` when `MISE_ENV` is unset. Override with `-E <env>` / `--env <env>` or `MISE_ENV=<env>`.
+`.miserc.toml` selects no environment when `MISE_ENV` is unset. Override with `-E <env>` / `--env <env>` or `MISE_ENV=<env>`.
 
 ### Environment-Neutral Variable Names
 

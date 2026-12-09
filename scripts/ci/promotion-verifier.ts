@@ -450,8 +450,12 @@ function run(): void {
       account_id: account,
       compatibility_date: worker === "ap-relay" ? "2025-07-01" : "2026-12-01",
       compatibility_flags: ["nodejs_compat"],
-      observability: { enabled: true },
-      vars: { APP_ENV: "production" },
+      // Invocation logs record each request URL; access-page paths carry secret-bearing
+      // tokens, so only explicit console logs (which never include them) are kept.
+      observability: { enabled: true, logs: { enabled: true, invocation_logs: false } },
+      // The relay stays fail-closed everywhere; the companion learns its own target so a
+      // staging promotion keeps the staging-only hosted tools that staging publication enables.
+      vars: { APP_ENV: worker === "mcp-plugin" ? target : "production" },
     };
     if (worker === "ap-relay") {
       config.vars = {
@@ -504,21 +508,13 @@ function run(): void {
       main: realpathSync(join(artifact, "install-site.mjs")),
       account_id: account,
       compatibility_date: "2026-12-01",
-      workers_dev: true,
+      workers_dev: false,
       assets: {
         directory: realpathSync(site),
         binding: "ASSETS",
         not_found_handling: "404-page",
         html_handling: "auto-trailing-slash",
-        run_worker_first: [
-          "/mcp",
-          "/pair",
-          "/pair/*",
-          "/vault/identity/*",
-          "/vault/api/*",
-          "/admin",
-          "/admin/*",
-        ],
+        run_worker_first: true,
       },
       services: [{ binding: "MCP", service: `grokbot-bitwarden-mcp-plugin-${target}` }],
       routes: [{ pattern: "gbb.salir.one", custom_domain: true }],

@@ -1,3 +1,6 @@
-# Default environment — local dev runs against staging (salir.one).
-# Override with MISE_ENV=production or mise -E production to use salir.se.
-env = ["staging"]
+# No default environment: a fresh clone (including self-hosted forks without the Salir age key)
+# runs with the local profile from .mise.toml only. Operators select a resource profile explicitly:
+#   MISE_ENV=staging mise exec -- ...      (salir.one)
+#   MISE_ENV=production mise exec -- ...   (salir.se)
+# Local execution against staging-like resources must be explicit
+# (docs/architecture/environment-configuration.md).

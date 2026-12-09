@@ -9,23 +9,56 @@ const MCP_PATH = new URL(MCP_URL).pathname;
  */
 const COMPANION_PREFIXES = ["/pair/", "/vault/identity/", "/vault/api/", "/admin/"];
 
+/** Exact companion paths: the bare access-page root, admin, health and OAuth discovery. */
+const COMPANION_PATHS = new Set([
+  MCP_PATH,
+  "/pair",
+  "/admin",
+  "/health",
+  "/.well-known/oauth-protected-resource",
+]);
+
+/**
+ * Headers added to every static response. The install page shares its origin with the secret
+ * access pages and the vault relay, so it must not be framed, sniffed or leak its URL, and it
+ * may load only its own script, fonts and images. The inline `<style>` block and the
+ * JSON-LD data block are the only inline content; data blocks are not executed.
+ */
+export const STATIC_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "content-security-policy":
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+};
+
 export interface InstallBindings {
   MCP: { fetch(request: Request): Promise<Response> };
   ASSETS: { fetch(request: Request): Promise<Response> };
+}
+
+export function isCompanionPath(pathname: string): boolean {
+  return (
+    COMPANION_PATHS.has(pathname) ||
+    COMPANION_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+  );
+}
+
+function withSecurityHeaders(response: Response): Response {
+  const secured = new Response(response.body, response);
+  for (const [name, value] of Object.entries(STATIC_SECURITY_HEADERS))
+    secured.headers.set(name, value);
+  return secured;
 }
 
 export default {
   async fetch(request: Request, env: InstallBindings): Promise<Response> {
     const url = new URL(request.url);
 
-    if (
-      url.pathname === MCP_PATH ||
-      url.pathname === "/admin" ||
-      COMPANION_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))
-    ) {
+    if (isCompanionPath(url.pathname)) {
       return env.MCP.fetch(request);
     }
 
-    return env.ASSETS.fetch(request);
+    return withSecurityHeaders(await env.ASSETS.fetch(request));
   },
 };

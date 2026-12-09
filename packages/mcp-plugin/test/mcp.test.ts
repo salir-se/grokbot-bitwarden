@@ -92,6 +92,42 @@ describe("@salir/gbb-mcp-plugin", () => {
       expect(payload.ok).toBe(false);
       expect(payload.error.code).toBe("NOT_FOUND");
     });
+
+    test("answers the site root of a standalone companion with a plain landing page", async () => {
+      // Given: a self-hosted companion deployed without the install site in front of it
+      const page = new Request("https://mcp.example.com/");
+      const probe = new Request("https://mcp.example.com/", { method: "HEAD" });
+
+      // When: the owner follows the access page's link back to the site root
+      const res = await mcpWorker.fetch(page);
+      const head = await mcpWorker.fetch(probe);
+      const body = await res.text();
+
+      // Then: the companion answers with a static HTML page naming the connector address
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(body).toContain("<code>/mcp</code>");
+
+      // And: the page cannot be framed, cached or run script, and a HEAD probe gets no body
+      expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+      expect(res.headers.get("x-frame-options")).toBe("DENY");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(head.status).toBe(200);
+      expect(await head.text()).toBe("");
+    });
+
+    test("keeps refusing other methods on the site root", async () => {
+      // Given: a client posts to the site root of a standalone companion
+      const request = new Request("https://mcp.example.com/", { method: "POST", body: "{}" });
+
+      // When: the worker routes the request
+      const res = await mcpWorker.fetch(request);
+      const payload = (await res.json()) as { ok: boolean; error: { code: string } };
+
+      // Then: only the static landing exists there, so the route is not found
+      expect(res.status).toBe(404);
+      expect(payload.error.code).toBe("NOT_FOUND");
+    });
   });
 
   describe("JSON-RPC 2.0 protocol and lifecycle", () => {
