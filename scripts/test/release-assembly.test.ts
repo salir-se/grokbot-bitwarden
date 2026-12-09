@@ -242,12 +242,20 @@ test("assembleRelease builds multi-arch ELF binaries, deterministic ZIPs, invent
 
     // And: both ZIPs are valid and the receiver ZIP excludes Bun runtime binaries and private authority roots.
     for (const zipName of ["gbb-browser-receiver-mv3.zip", "grok-bitwarden-plugin.zip"]) {
-      const zipVerify = Bun.spawn(["python3", "-m", "zipfile", "-t", zipName], {
-        cwd: outOne,
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: 10_000,
-      });
+      const zipVerify = Bun.spawn(
+        [
+          "python3",
+          "-c",
+          "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; assert b'Apache License' in z.read('LICENSE'); assert b'salir-se' in z.read('NOTICE'); assert b'@hpke/core' in z.read('THIRD_PARTY_NOTICES.txt')",
+          zipName,
+        ],
+        {
+          cwd: outOne,
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 10_000,
+        },
+      );
       expect(await zipVerify.exited).toBe(0);
     }
     const zipEntriesProc = Bun.spawn(
@@ -263,6 +271,9 @@ test("assembleRelease builds multi-arch ELF binaries, deterministic ZIPs, invent
     >;
     expect(await zipEntriesProc.exited).toBe(0);
     expect(receiverEntries.map(([name]) => name)).toEqual([
+      "LICENSE",
+      "NOTICE",
+      "THIRD_PARTY_NOTICES.txt",
       "build-receipt.json",
       "manifest.json",
       "probe.html",
@@ -294,6 +305,18 @@ test("assembleRelease builds multi-arch ELF binaries, deterministic ZIPs, invent
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
+    // And: each compiled architecture names its own upstream runtime digest
+    const dataset = await loadReleaseLicenseDataset(ROOT_DIR);
+    const runtimeInputs = provenanceLines[0].predicate.buildDefinition.resolvedDependencies.filter(
+      (input: any) => input.uri.startsWith("pkg:generic/bun@"),
+    );
+    expect(runtimeInputs).toHaveLength(2);
+    for (const target of ["linux-x64", "linux-arm64"] as const)
+      expect(runtimeInputs).toContainEqual({
+        uri: `pkg:generic/bun@${dataset.bunInputs.bun.version}+${dataset.bunInputs.bun.source_pin.slice(0, 9)}?target=${target}`,
+        digest: { sha256: BUN_OFFICIAL_UPSTREAM_ZIPS[target].sha256 },
+      });
+
     expect(provenanceLines.length).toBe(1);
     expect(provenanceLines[0]._type).toBe("https://in-toto.io/Statement/v1");
     expect(provenanceLines[0].predicateType).toBe("https://slsa.dev/provenance/v1");

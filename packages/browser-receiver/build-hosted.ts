@@ -7,7 +7,7 @@ import { GBB_ICONS } from "../mcp-plugin/src/gbb-brand.ts";
 import packageManifest from "./package.json";
 
 /** Preserve the complete permissive notices for the bundled cryptography and suffix dependencies. */
-async function bundledNotices(): Promise<string> {
+export async function bundledNotices(): Promise<string> {
   const pending = ["@hpke/core", "@noble/ciphers", "@noble/curves", "@noble/hashes", "tldts"].map(
     (name) => ({ name, base: resolve(import.meta.dir, "../common") }),
   );
@@ -112,7 +112,10 @@ export async function buildHostedReceiver(
   for (const name of ["popup.html", "popup.css", "popup.js"]) {
     await writeFile(
       join(outdir, name),
-      await readFile(join(import.meta.dir, "hosted-extension", name)),
+      (await readFile(join(import.meta.dir, "hosted-extension", name), "utf8")).replaceAll(
+        "__GBB_SERVICE_ORIGIN__",
+        serviceOrigin,
+      ),
     );
   }
   await writeFile(join(outdir, "icon.png"), Buffer.from(GBB_ICONS["128"], "base64"));
@@ -152,10 +155,12 @@ export async function buildHostedReceiver(
     join(outdir, "LICENSE"),
     await readFile(resolve(import.meta.dir, "../../LICENSE")),
   );
+  await writeFile(join(outdir, "NOTICE"), await readFile(resolve(import.meta.dir, "../../NOTICE")));
   await writeFile(join(outdir, "THIRD_PARTY_NOTICES.txt"), await bundledNotices());
   const resources: Record<string, string> = {};
   for (const name of [
     "LICENSE",
+    "NOTICE",
     "THIRD_PARTY_NOTICES.txt",
     "background.js",
     "content.js",

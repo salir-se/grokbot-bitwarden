@@ -239,6 +239,23 @@ chrome.runtime.onMessage.addListener(
           },
           { once: true },
         );
+      if (message.scenario === "cosmetic-focus" || message.scenario === "cosmetic-input")
+        form.addEventListener(
+          message.scenario === "cosmetic-focus" ? "focus" : "input",
+          () => {
+            form.classList.toggle("active");
+            form.style.backgroundColor = "white";
+          },
+          true,
+        );
+      if (message.scenario === "hide-style-focus" || message.scenario === "hide-style-input")
+        form.addEventListener(
+          message.scenario === "hide-style-focus" ? "focus" : "input",
+          () => {
+            form.style.display = "none";
+          },
+          { once: true, capture: true },
+        );
       phase = "fill";
       const filled = fields.fill(
         operation,

@@ -4,7 +4,7 @@ Thin Track 2 **Public MCP Companion** package (`qualificationStatus: "unqualifie
 
 > **Boundary Notice:** This package is strictly non-secret (`secretHandling: "none"`). It connects only to the hosted `packages/mcp-plugin` Streamable HTTP `/mcp` endpoint and **never** enables Track 1 native browser autofill, vault item discovery, credential release, or pairing secret collection.
 
-The public npm package name for this bundle is `@salir/grokbot-bitwarden`. The packed tarball adds the Apache-2.0 license beside these files.
+The public npm package name for this bundle is `@salir/grokbot-bitwarden-mcp`. The packed tarball adds the Apache-2.0 license and project attribution beside these files. The release ZIP also includes the generated third-party notices.
 
 ## Bundle Layout
 

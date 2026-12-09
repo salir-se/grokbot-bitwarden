@@ -53,6 +53,7 @@ test("the staging unpacked ZIP is deterministic and binds every included resourc
     [...Object.keys(embedded.resources), "build-receipt.json"].sort(),
   );
   expect(archived.has("LICENSE")).toBe(true);
+  expect(archived.has("NOTICE")).toBe(true);
   expect(archived.has("THIRD_PARTY_NOTICES.txt")).toBe(true);
   for (const [name, digest] of Object.entries(embedded.resources))
     expect(hashBytes(archived.get(name)!)).toBe(digest as string);

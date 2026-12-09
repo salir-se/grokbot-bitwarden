@@ -215,7 +215,7 @@ export class HostedChannel {
   }
 
   async connect(invitation: string): Promise<HostedPopupStatus> {
-    if (typeof invitation !== "string" || !/^e\.[0-9a-z]{22}\.[A-Za-z0-9_-]{22}$/.test(invitation))
+    if (typeof invitation !== "string" || !/^e\.[0-9a-z]{22}\.[0-9a-z]{22}$/.test(invitation))
       refused();
     const generation = this.#renew();
     await this.#identity;

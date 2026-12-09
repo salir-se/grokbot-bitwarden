@@ -64,6 +64,8 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
     // When: Grok selects discovered role handles in ordinary, open-shadow and nested same-origin documents.
     for (const [scenario, path, depth] of [
       ["normal", "/standard", 1],
+      ["cosmetic-focus", "/standard", 1],
+      ["cosmetic-input", "/standard", 1],
       ["normal", "/open-shadow-nested", 1],
       ["clobbered-elements", "/standard", 1],
       ["nested", "/standard", 3],
@@ -157,6 +159,7 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
 
     // When: the selection changes, expires, loses approval, or targets unsupported/ambiguous inputs.
     for (const scenario of [
+      "hide-style-focus",
       "replace",
       "mutate-type",
       "cross-action",
@@ -178,6 +181,9 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
       expect(result.code).toBe("FIELD_REQUEST_REFUSED");
       expect(result.input_count).toBe(0);
     }
+    // And: hiding the selected form during input stops further effects and reports uncertainty.
+    expect(await run("hide-style-input")).toMatchObject({ ok: false, code: "FIELD_INPUT_UNKNOWN" });
+
     // And: synchronous page mutation after the first input stops further effects and reports uncertainty.
     expect(await run("mutate-on-input")).toMatchObject({ ok: false, code: "FIELD_INPUT_UNKNOWN" });
     expect(await run("hide-parent", "/same-frame-shadow")).toMatchObject({

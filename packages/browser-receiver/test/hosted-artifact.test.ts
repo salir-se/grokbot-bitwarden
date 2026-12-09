@@ -69,6 +69,7 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     expect(receipt.credential_fill_available).toBe(true);
     expect(Object.keys(receipt.resources).sort()).toEqual([
       "LICENSE",
+      "NOTICE",
       "THIRD_PARTY_NOTICES.txt",
       "background.js",
       "content.js",
@@ -109,6 +110,25 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     const worker = await Bun.file(join(directory, "background.js")).text();
     expect(worker).not.toContain("__gbbReceiverProof");
     expect(worker).not.toMatch(/localStorage|sessionStorage|indexedDB|chrome\.storage/);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("the receiver popup opens the configured companion origin", async () => {
+  // Given: a self-hosted companion origin
+  const scratch = await mkdtemp(join(tmpdir(), "gbb-popup-origin-"));
+  try {
+    // When: the receiver is built for that origin
+    const directory = await buildHostedReceiver(scratch, {
+      sourceSha: "a".repeat(40),
+      serviceOrigin: "https://companion.example.test:8443",
+    });
+    const popup = await Bun.file(join(directory, "popup.html")).text();
+
+    // Then: setup stays on that deployment
+    expect(popup).toContain('href="https://companion.example.test:8443"');
+    expect(popup).not.toContain("https://gbb.salir.one");
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

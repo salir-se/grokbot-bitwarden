@@ -493,3 +493,20 @@ test("a backwards clock step that revokes fill authority is visible in status", 
     await h.channel.reset();
   }
 });
+
+test.each(["A".repeat(22), "_".repeat(22), "a".repeat(21), "a".repeat(23)])(
+  "refuses an invitation outside the server grammar: %s",
+  async (token) => {
+    // Given: an invitation whose secret component cannot be minted by the server
+    const h = harness();
+    try {
+      // When: the owner pastes that invitation
+      await expect(h.channel.connect(`e.${"a".repeat(22)}.${token}`)).rejects.toThrow();
+
+      // Then: no connection attempt sends the malformed invitation
+      expect(h.urls).toEqual([]);
+    } finally {
+      await h.channel.reset();
+    }
+  },
+);
