@@ -1039,3 +1039,129 @@ test("a hosted request made under an allowance while the lease is stale is never
   expect(stored.requests.some((request: any) => request.state === "auto_approved")).toBe(false);
   expect(outcome.state).not.toBe("ready");
 });
+
+test("distinct client IPs calling /mcp bitwarden_pairing_guide get independent rate-limit buckets", async () => {
+  // Given: the MCP Worker wired to a real PairingRoom Durable Object stub.
+  const h = harness(false);
+  const env: McpPluginEnv = {
+    PAIRING_SESSIONS: {
+      idFromName: (name: string) => name,
+      get: () => ({ fetch: (request: Request) => h.room.handle(request) }),
+    },
+  };
+  const guideRequest = (ip: string) =>
+    mcpWorker.fetch(
+      new Request(`${PAIRING_ORIGIN}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-connecting-ip": ip,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "bitwarden_pairing_guide", arguments: {} },
+        }),
+      }),
+      env,
+    );
+
+  // When: client A exhausts its 20/minute bootstrap quota over /mcp.
+  for (let i = 0; i < 20; i++) {
+    const res = (await (await guideRequest("198.51.100.10")).json()) as any;
+    expect(res.result.structuredContent.pageUrl).toContain("/pair/b.");
+  }
+  const throttled = (await (await guideRequest("198.51.100.10")).json()) as any;
+  expect(throttled.result.structuredContent.pageUrl).toBeUndefined();
+
+  // Then: a second client with a distinct cf-connecting-ip still receives a pairing link.
+  const otherClient = (await (await guideRequest("203.0.113.20")).json()) as any;
+  expect(otherClient.result.structuredContent.pageUrl).toContain("/pair/b.");
+});
+
+test("claimed bootstrap /qr.svg returns 410 without leaking the session path in Location", async () => {
+  // Given: a bootstrap pairing link that has already been claimed into a session.
+  const h = harness(false);
+  const created = (await (await h.request("/pair/bootstrap", { method: "POST" })).json()) as {
+    pageUrl: string;
+    qrSvgUrl: string;
+  };
+  const bootstrapPath = new URL(created.pageUrl).pathname;
+  const qrPath = new URL(created.qrSvgUrl).pathname;
+  const claimed = await h.request(bootstrapPath);
+  expect(claimed.status).toBe(302);
+
+  // When: an unauthenticated caller fetches /qr.svg during the post-claim grace window.
+  const qrAfterClaim = await h.request(qrPath);
+
+  // Then: the endpoint returns 410 Gone with no Location redirect exposing /pair/s.<sessionId>.
+  expect(qrAfterClaim.status).toBe(410);
+  expect(qrAfterClaim.headers.get("location")).toBeNull();
+});
+
+test("pending receiver sockets accept before attachment and reject the 33rd connection with 503", async () => {
+  // Given: a hosted room tracking accept-vs-serializeAttachment order on receiver sockets.
+  const events: string[] = [];
+  const runtime = new Runtime();
+  const baseAccept = runtime.accept.bind(runtime);
+  runtime.accept = (socket) => {
+    events.push("accept");
+    baseAccept(socket);
+  };
+  let pairCount = 0;
+  const room = new PairingRoom(runtime, {
+    hosted: true,
+    now: () => 1_800_000_000_000,
+    webSocketPair: () => {
+      pairCount++;
+      const server = new Socket();
+      const baseSerialize = server.serializeAttachment.bind(server);
+      server.serializeAttachment = (value: unknown) => {
+        events.push("serialize");
+        baseSerialize(value);
+      };
+      return { 0: new Socket(), 1: server };
+    },
+  });
+  const openReceiver = () =>
+    room.handle(
+      new Request(`${PAIRING_ORIGIN}/pair/receiver`, {
+        headers: { upgrade: "websocket", origin: EXTENSION_ORIGIN },
+      }),
+    );
+
+  // When: 32 pending receiver sockets connect and a 33rd attempts to connect.
+  for (let i = 0; i < 32; i++) {
+    expect((await openReceiver()).status).toBe(101);
+  }
+  const rejected = await openReceiver();
+
+  // Then: accept ran before serializeAttachment and the 33rd receiver fails with 503 without allocating a pair.
+  expect(events.slice(0, 2)).toEqual(["accept", "serialize"]);
+  expect(rejected.status).toBe(503);
+  expect(pairCount).toBe(32);
+});
+
+test("PairingRoom recovers cleanly on the next request after a transient storage.get failure", async () => {
+  // Given: a room whose first storage.get call fails transiently.
+  const h = harness(false);
+  const originalGet = h.runtime.storage.get;
+  let failOnce = true;
+  h.runtime.storage.get = async (key: string) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error("transient DO read error");
+    }
+    return originalGet(key);
+  };
+
+  // When: the first bootstrap request rejects and a subsequent request retries.
+  await expect(h.request("/pair/bootstrap", { method: "POST" })).rejects.toThrow(
+    "transient DO read error",
+  );
+  const recovered = await h.request("/pair/bootstrap", { method: "POST" });
+
+  // Then: the cached loading promise was cleared and the retry succeeds.
+  expect(recovered.status).toBe(200);
+});

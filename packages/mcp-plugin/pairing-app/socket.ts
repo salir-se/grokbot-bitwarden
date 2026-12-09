@@ -161,7 +161,7 @@ function defaultHost(browser: {
  * the copy is offered to the room on every connect, so a reload restores an allowance
  * with its original expiry.
  */
-function loadStoredPolicy(): Promise<unknown> {
+function loadStoredPolicy(storageKey: string): Promise<unknown> {
   return new Promise((resolve) => {
     try {
       const request = indexedDB.open(APPROVALS_DB, 1);
@@ -171,7 +171,7 @@ function loadStoredPolicy(): Promise<unknown> {
         const read = database
           .transaction("policy", "readonly")
           .objectStore("policy")
-          .get("current");
+          .get(storageKey);
         read.onsuccess = () => {
           database.close();
           resolve(read.result ?? null);
@@ -188,14 +188,16 @@ function loadStoredPolicy(): Promise<unknown> {
   });
 }
 
-function storePolicy(policy: unknown): void {
+function storePolicy(storageKey: string, policy: unknown): void {
   try {
     const request = indexedDB.open(APPROVALS_DB, 1);
     request.onupgradeneeded = () => request.result.createObjectStore("policy");
     request.onsuccess = () => {
       const database = request.result;
       const transaction = database.transaction("policy", "readwrite");
-      transaction.objectStore("policy").put(policy, "current");
+      const store = transaction.objectStore("policy");
+      if (policy == null) store.delete(storageKey);
+      else store.put(policy, storageKey);
       transaction.oncomplete = () => database.close();
     };
   } catch {
@@ -296,8 +298,8 @@ export function startPairingPage(browser?: Window): {
       setTimeout: (handler, ms) => host.setTimeout(handler, ms),
       clearTimeout: (handle) => host.clearTimeout(handle),
       heartbeatWorker: (path) => host.heartbeatWorker?.(path) ?? null,
-      loadPolicy: loadStoredPolicy,
-      storePolicy,
+      loadPolicy: () => loadStoredPolicy(host.location.pathname),
+      storePolicy: (policy) => storePolicy(host.location.pathname, policy),
       pollMs: POLL_MS,
       retryMs: RETRY_MS,
     },
@@ -315,11 +317,13 @@ export function startPairingPage(browser?: Window): {
         hiddenLegacyRequests.clear();
         queuedHostedFocus = null;
         clearCode(hadSnapshot);
+        storePolicy(host.location.pathname, null);
       },
       snapshot: (message) => accessLog.state(message),
       render,
       ending() {
         clearCode();
+        storePolicy(host.location.pathname, null);
         invitationDeadline = 0;
         invitationPath = "";
       },

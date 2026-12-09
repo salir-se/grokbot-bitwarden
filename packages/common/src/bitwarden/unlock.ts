@@ -27,7 +27,7 @@ import {
 import { BitwardenCryptoError } from "./errors.ts";
 import { stretchMasterKey } from "./kdf.ts";
 import type { BitwardenUriRule } from "./uri-match.ts";
-import { wipeBytes } from "./wipe.ts";
+import { wipeBytes, wipeSymmetricKey } from "./wipe.ts";
 
 /** The unlocked vault keys; the caller owns and wipes them. */
 export interface BitwardenUnlock {
@@ -96,22 +96,34 @@ export async function unlockFromTokenResponse(
   }
 
   const stretched = await stretchMasterKey(masterKey);
+  const masterSymmetric = splitSymmetricKey(stretched);
   try {
-    const masterSymmetric = splitSymmetricKey(stretched);
     const userKeyBytes = await decryptWithSymmetricKey(tokenResponse.Key, masterSymmetric);
-    if (userKeyBytes.length !== 64) {
-      throw new BitwardenCryptoError("KEY_INVALID");
+    try {
+      if (userKeyBytes.length !== 64) {
+        throw new BitwardenCryptoError("KEY_INVALID");
+      }
+      const userKey = splitSymmetricKey(userKeyBytes);
+      try {
+        let rsaPrivateKey: BitwardenRsaPrivateKey | null = null;
+        if (privateKeyEnc !== null) {
+          const pkcs8 = await decryptWithSymmetricKey(privateKeyEnc, userKey);
+          try {
+            rsaPrivateKey = await importRsaPrivateKeyPkcs8(pkcs8);
+          } finally {
+            wipeBytes(pkcs8);
+          }
+        }
+        return { userKey, rsaPrivateKey };
+      } catch (error) {
+        wipeSymmetricKey(userKey);
+        throw error;
+      }
+    } finally {
+      wipeBytes(userKeyBytes);
     }
-    const userKey = splitSymmetricKey(userKeyBytes);
-    wipeBytes(userKeyBytes);
-
-    const rsaPrivateKey =
-      privateKeyEnc === null
-        ? null
-        : await importRsaPrivateKeyPkcs8(await decryptWithSymmetricKey(privateKeyEnc, userKey));
-
-    return { userKey, rsaPrivateKey };
   } finally {
+    wipeSymmetricKey(masterSymmetric);
     wipeBytes(stretched);
   }
 }

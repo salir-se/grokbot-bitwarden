@@ -97,3 +97,54 @@ test("the staging pairing guide explains the available receiver path without cla
     "bitwarden_browser_pair",
   );
 });
+
+test("hosted tools reject leaked tokens in arguments before invoking the hosted port", async () => {
+  // Given: a hosted deployment whose fill handler records whether it was invoked.
+  let invoked = false;
+  const guardedPort: PairingSessionPort = {
+    ...port,
+    hosted: {
+      ...port.hosted!,
+      async fill(command) {
+        invoked = true;
+        return port.hosted!.fill(command);
+      },
+    },
+  };
+
+  // When: a caller passes a leaked BW_SESSION token inside bitwarden_browser_fill.reason.
+  const result = await call(
+    "tools/call",
+    {
+      name: "bitwarden_browser_fill",
+      arguments: {
+        connection: "c.abcdefghijklmnopqrstuv",
+        website: "https://example.com",
+        mode: "password",
+        idempotency_key: crypto.randomUUID(),
+        reason: `BW_SESSION=${"A".repeat(86)}==`,
+      },
+    },
+    guardedPort,
+  );
+
+  // Then: the request is rejected with JSON-RPC -32602 LEAKED_TOKEN_REJECTED and never reaches the hosted port.
+  expect(invoked).toBe(false);
+  expect(result.error.code).toBe(-32602);
+  expect(result.error.data.code).toBe("LEAKED_TOKEN_REJECTED");
+  expect(result.error.data.matchedKinds).toContain("bw_session");
+});
+
+test("staging initialize instructions describe single-code enrollment, account listing, and optional fill allowances", async () => {
+  // Given: a staging deployment with hosted tools enabled.
+  // When: an MCP client sends initialize.
+  const initialized = await call("initialize", { protocolVersion: "2025-03-26" }, port);
+  const instructions = initialized.result.instructions as string;
+
+  // Then: instructions reflect single-code enrollment, account discovery, and owner-enabled fill allowances.
+  expect(instructions).toContain("bitwarden_browser_pair");
+  expect(instructions).toContain("bitwarden_browser_accounts");
+  expect(instructions).toContain("without fingerprint comparison");
+  expect(instructions).toContain("fill allowance");
+  expect(instructions).not.toContain("compare the receiver fingerprint");
+});

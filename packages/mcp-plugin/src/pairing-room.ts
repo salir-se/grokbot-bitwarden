@@ -471,9 +471,10 @@ export class PairingRoom {
       )
         return this.#notValid();
       await this.#load();
+      if (!this.#hosted.canAcceptReceiver()) return plainText(503, "Receiver unavailable.");
       const pair = this.#webSocketPair();
-      this.#hosted.openReceiver(pair[1]);
       this.#runtime.accept(pair[1]);
+      this.#hosted.openReceiver(pair[1]);
       await this.#armAlarm();
       const init = { status: 101, webSocket: pair[0] };
       return new Response(null, init);
@@ -881,7 +882,6 @@ export class PairingRoom {
         // widen approval, so a corrupt or stale offer changes nothing when it should not.
         const merged = mergeApprovalPolicies(session.policy, parsed.policy, now);
         if (
-          this.#hosted &&
           JSON.stringify(merged) !== JSON.stringify(session.policy) &&
           !decideApproval(merged, { nowMs: now }).promptOwner
         )
@@ -959,7 +959,7 @@ export class PairingRoom {
   }
 
   async #load(cleanup = false): Promise<RoomState> {
-    this.#loading ??= (async () => {
+    const loading = (this.#loading ??= (async () => {
       this.#state = readState(await this.#runtime.storage.get(STORAGE_KEY));
       let migrated = false;
       if (this.#hosted)
@@ -975,8 +975,13 @@ export class PairingRoom {
             migrated = true;
           }
       if (migrated) await this.#runtime.storage.put(STORAGE_KEY, this.#snapshot());
-    })();
-    await this.#loading;
+    })());
+    try {
+      await loading;
+    } catch (error) {
+      if (this.#loading === loading) this.#loading = null;
+      throw error;
+    }
     await this.#expireDue();
     await this.#reconcileSources();
     if (cleanup) await this.#cleanup();
@@ -1049,7 +1054,10 @@ export class PairingRoom {
         : noticePage(410, "This pairing link has expired", ASK_FOR_NEW_LINK);
     }
     const origin = new URL(request.url).origin;
-    if (record.sessionId !== null) return this.#redirect(origin, record.sessionId);
+    if (record.sessionId !== null)
+      return wantsCode
+        ? plainText(410, "This pairing link has expired.")
+        : this.#redirect(origin, record.sessionId);
     if (wantsCode) return svg(renderSVG(`${origin}/pair/${link}`, { ecc: "M", border: 2 }));
     return this.#claim(origin, record, now);
   }

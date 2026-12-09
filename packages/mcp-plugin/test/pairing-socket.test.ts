@@ -35,6 +35,7 @@ function harness(
   storage: Map<string, string> | null = new Map(),
   narrow = false,
   workers: FakeHeartbeatWorker[] | "refused" | null = null,
+  pathname = "/pair/s.synthetic-socket-fixture",
 ) {
   const sockets: FakeSocket[] = [];
   const lifecycle = new Map<string, () => void>();
@@ -153,7 +154,7 @@ function harness(
   globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
   const page = startPairingPage({
     location: {
-      pathname: "/pair/s.synthetic-socket-fixture",
+      pathname,
       protocol: "https:",
       host: "gbb.salir.one",
     },
@@ -1043,4 +1044,82 @@ test("a worker that fails after starting hands the heartbeat to the page timer",
   expect(h.socket().sent.filter(({ type }) => type === "poll").length).toBe(2);
   expect(workers[0]!.terminated).toBe(true);
   h.page.stop();
+});
+
+test("stored approval policies are isolated per room path in IndexedDB and deleted on reset or disconnect", async () => {
+  // Given: an in-memory IndexedDB backing store shared across two session paths on the same origin
+  const dbStore = new Map<string, unknown>();
+  const originalIndexedDB = globalThis.indexedDB;
+  globalThis.indexedDB = {
+    open() {
+      const request: Record<string, unknown> = {};
+      queueMicrotask(() => {
+        const database = {
+          createObjectStore() {},
+          close() {},
+          transaction() {
+            const tx: Record<string, unknown> = {
+              objectStore() {
+                return {
+                  get(key: string) {
+                    const read: Record<string, unknown> = { result: dbStore.get(key) };
+                    queueMicrotask(() => (read.onsuccess as (() => void) | undefined)?.());
+                    return read;
+                  },
+                  put(value: unknown, key: string) {
+                    dbStore.set(key, value);
+                    queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.());
+                  },
+                  delete(key: string) {
+                    dbStore.delete(key);
+                    queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.());
+                  },
+                };
+              },
+            };
+            return tx;
+          },
+        };
+        request.result = database;
+        (request.onsuccess as (() => void) | undefined)?.();
+      });
+      return request;
+    },
+  } as unknown as IDBFactory;
+
+  try {
+    // When: session A receives an active until-disconnect allowance and session B opens a fresh page
+    const sessionA = harness(false, new Map(), false, null, "/pair/s.session-alpha");
+    sessionA.socket().open();
+    const policyA = {
+      revision: 3,
+      allowance: { kind: "until_disconnect", grantedAtMs: 1_700_000_000_000, expiresAtMs: null },
+    };
+    sessionA.socket().receive("active", 0, {
+      policy: policyA,
+      mode: "allow_all_until_disconnect",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(dbStore.get("/pair/s.session-alpha")).toEqual(policyA);
+
+    const sessionB = harness(false, new Map(), false, null, "/pair/s.session-beta");
+    sessionB.socket().open();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Then: session B does not sync session A's stored allowance
+    expect(sessionB.socket().sent.some((frame) => frame.type === "policy.sync")).toBe(false);
+
+    // And: when session A ends (revoked), its IndexedDB policy entry is deleted
+    sessionA.socket().receive("revoked", 0, {
+      policy: { revision: 4, allowance: null },
+      mode: "ask_every_time",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(dbStore.has("/pair/s.session-alpha")).toBe(false);
+
+    sessionA.page.stop();
+    sessionB.page.stop();
+  } finally {
+    globalThis.indexedDB = originalIndexedDB;
+  }
 });

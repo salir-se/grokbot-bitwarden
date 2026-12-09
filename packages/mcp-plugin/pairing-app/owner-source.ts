@@ -203,7 +203,7 @@ export function createOwnerSource(
     latestSnapshot = message;
     lastState = message.state;
     for (const listener of stateListeners) listener(message.state);
-    port.storePolicy(message.policy);
+    port.storePolicy(message.state === "revoked" ? null : message.policy);
     hooks.render?.(message);
     if (message.state === "unlocked" && startBinding) {
       startBinding = false;
