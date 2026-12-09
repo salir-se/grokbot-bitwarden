@@ -267,7 +267,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       if (!record || !this.#valid(record)) return { state: "unavailable" };
       const socket = this.#sourceSocket(record),
         source = record.source;
-      if (!socket || !source || this.#accounts.size >= 32) return { state: "unavailable" };
+      if (!socket || !source || !this.hooks.owner(socket)?.sourceLive || this.#accounts.size >= 32)
+        return { state: "unavailable" };
       const id = crypto.randomUUID(),
         revision = record.revision,
         deadline = this.now() + 5000;
@@ -293,6 +294,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         record.revision !== revision ||
         record.source !== source ||
         this.#sourceSocket(record) !== socket ||
+        !this.hooks.owner(socket)?.sourceLive ||
         this.now() >= deadline ||
         result.state !== "ready" ||
         result.expires_at_ms <= this.now()
@@ -344,6 +346,16 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       crypto.getRandomValues(new Uint8Array(size)),
   ) {}
 
+  canAcceptReceiver(): boolean {
+    return (
+      this.runtime
+        .sockets()
+        .filter(
+          (other) =>
+            this.#attachment(other)?.role === "hosted-receiver-pending" && other.readyState === 1,
+        ).length < 32
+    );
+  }
   openReceiver(socket: PairingSocket): void {
     const pending = this.runtime
       .sockets()
@@ -470,7 +482,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     operation.rpcId = null;
   }
   async #indexValues(): Promise<string[] | null> {
-    return (this.#index ??= (async () => {
+    const loading = (this.#index ??= (async () => {
       const raw = await this.runtime.storage.get(INDEX);
       if (raw === undefined) return [];
       return Array.isArray(raw) &&
@@ -480,6 +492,12 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         ? [...raw]
         : null;
     })());
+    try {
+      return await loading;
+    } catch (error) {
+      if (this.#index === loading) this.#index = undefined;
+      throw error;
+    }
   }
   async #record(connection: string, create = true): Promise<RecordState | null> {
     if (
@@ -497,8 +515,6 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         if (!indexed) {
           const owner = this.hooks.connection(connection);
           if (!create || !owner?.bound || index.length >= 500) return null;
-          index.push(connection);
-          await this.runtime.storage.put(INDEX, [...index]);
         }
         const raw = await this.runtime.storage.get(key(connection));
         if (indexed && raw === undefined) return null;
@@ -527,6 +543,10 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           }
         }
         await this.#save(record);
+        if (!indexed && !index.includes(connection)) {
+          index.push(connection);
+          await this.runtime.storage.put(INDEX, [...index]);
+        }
         return record;
       })().catch(() => null);
       this.#records.set(connection, pending);

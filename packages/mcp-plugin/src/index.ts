@@ -352,7 +352,7 @@ async function createPairingAttempt(
   const response = await fetchPairing(
     new Request(`${origin}/pair/bootstrap`, {
       method: "POST",
-      headers: { [PAIRING_CLIENT_HEADER]: address },
+      ...(address ? { headers: { "cf-connecting-ip": address } } : {}),
     }),
     env,
   );

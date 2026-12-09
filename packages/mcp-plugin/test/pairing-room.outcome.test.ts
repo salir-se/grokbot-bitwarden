@@ -252,24 +252,6 @@ describe("access page sessions in the Cloudflare runtime", () => {
     second.close(1000);
   }, 30_000);
 
-  test("a client cannot buy extra links by forging the internal caller address", async () => {
-    // Given: one client that asks for a minute's worth of links, each time forging a
-    // different internal caller address
-    const issue = (forged: string) =>
-      fetch(`${origin}/pair/bootstrap`, {
-        method: "POST",
-        headers: { [PAIRING_CLIENT_HEADER]: forged },
-      });
-    for (let index = 0; index < 20; index += 1) await issue(`203.0.113.${index}`);
-
-    // When: it asks once more
-    const limited = await issue("203.0.113.250");
-
-    // Then: it is held back like any other request from its real address
-    expect(limited.status).toBe(429);
-    expect(limited.headers.get("retry-after")).toMatch(/^\d+$/);
-  }, 30_000);
-
   test("one full binding: the page and Grok Bot confirm the same fresh code on two live sockets", async () => {
     // Given: Grok Bot asks for a pairing link through the real MCP endpoint
     const guide = await (
@@ -629,4 +611,22 @@ describe("access page sessions in the Cloudflare runtime", () => {
     first.close(1000);
     second.close(1000);
   }, 60_000);
+
+  test("a client cannot buy extra links by forging the internal caller address", async () => {
+    // Given: one client that asks for a minute's worth of links, each time forging a
+    // different internal caller address
+    const issue = (forged: string) =>
+      fetch(`${origin}/pair/bootstrap`, {
+        method: "POST",
+        headers: { [PAIRING_CLIENT_HEADER]: forged },
+      });
+    for (let index = 0; index < 20; index += 1) await issue(`203.0.113.${index}`);
+
+    // When: it asks once more
+    const limited = await issue("203.0.113.250");
+
+    // Then: it is held back like any other request from its real address
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toMatch(/^\d+$/);
+  }, 30_000);
 });

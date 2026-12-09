@@ -474,8 +474,8 @@ describe("approval modes and allowances", () => {
     const none = policyOf(null, 4);
     const earlyTimed = policyOf(timedAllowance(NOW + MINUTES_10, NOW), 4);
     const lateTimed = policyOf(timedAllowance(NOW + HOUR_1, NOW), 4);
-    const earlyStanding = policyOf(standingAllowance(), 4);
-    const lateStanding = policyOf(standingAllowance(NOW + 5), 4);
+    const earlyStanding = policyOf(standingAllowance(NOW - 5), 4);
+    const lateStanding = policyOf(standingAllowance(NOW), 4);
     const conflicts = [
       [earlyTimed, none],
       [lateTimed, earlyTimed],
@@ -496,8 +496,36 @@ describe("approval modes and allowances", () => {
       timedAllowance(NOW + HOUR_1, NOW),
     );
     expect(mergeApprovalPolicies(lateStanding, earlyStanding, NOW).allowance).toEqual(
-      standingAllowance(),
+      standingAllowance(NOW - 5),
     );
+  });
+
+  test("rejects future-dated allowances whose grantedAtMs is ahead of nowMs", () => {
+    // Given: timed and until-disconnect policies with grantedAtMs in the future
+    const futureTimed = policyOf(timedAllowance(NOW + 5_000 + HOUR_1, NOW + 5_000), 2);
+    const futureStanding = policyOf(standingAllowance(NOW + 5_000), 2);
+
+    // When: approval is decided, restored, or merged at NOW
+    const timedDecision = decideApproval(futureTimed, { nowMs: NOW });
+    const standingDecision = decideApproval(futureStanding, { nowMs: NOW });
+
+    // Then: both fail closed to prompting the owner and are dropped on restore and merge
+    expect(timedDecision).toEqual({
+      promptOwner: true,
+      reason: "allowance_expired",
+      allowance: null,
+    });
+    expect(standingDecision).toEqual({
+      promptOwner: true,
+      reason: "allowance_expired",
+      allowance: null,
+    });
+    expect(restoreApprovalPolicy(futureTimed, NOW)).toEqual({ revision: 2, allowance: null });
+    expect(restoreApprovalPolicy(futureStanding, NOW)).toEqual({ revision: 2, allowance: null });
+    expect(mergeApprovalPolicies(DEFAULT_APPROVAL_POLICY, futureTimed, NOW)).toEqual({
+      revision: 2,
+      allowance: null,
+    });
   });
 
   test("drops expired allowances before comparing equal revisions", () => {

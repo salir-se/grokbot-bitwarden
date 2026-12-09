@@ -839,7 +839,7 @@ function buildScrubTextResult(text: string, connectCardActive: boolean): McpTool
   return buildToolSuccessResult(payload);
 }
 
-function precheckConnectCardAndLeaks(
+export function precheckConnectCardAndLeaks(
   name: string,
   args: Readonly<Record<string, unknown>>,
 ): ToolExecutionOutcome | null {

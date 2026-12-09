@@ -631,6 +631,26 @@ describe("the owner's approval mode on the session", () => {
     expect(h.lastState(pair.server).mode).toBe("ask_every_time");
   });
 
+  test("non-hosted policy.sync can never activate or widen an allowance from ask_every_time", async () => {
+    // Given: a default (non-hosted) session in ask_every_time at revision 0
+    const h = harness();
+    const { pair } = await openedPage(h);
+    expect(h.lastState(pair.server).mode).toBe("ask_every_time");
+
+    // When: a browser copy sends a higher-revision policy.sync claiming an until-disconnect allowance
+    await h.send(pair.server, {
+      type: "policy.sync",
+      policy: {
+        revision: 5,
+        allowance: { kind: "until_disconnect", grantedAtMs: START, expiresAtMs: null },
+      },
+    });
+
+    // Then: the room ignores the widening sync and stays in ask_every_time
+    expect(h.lastState(pair.server).mode).toBe("ask_every_time");
+    expect((soleSession(h).policy as { allowance: unknown }).allowance).toBeNull();
+  });
+
   test("a reloaded page gets its allowance back with the original expiry from the policy it kept", async () => {
     // Given: a page that granted ten minutes and then closed its last copy
     const h = harness();

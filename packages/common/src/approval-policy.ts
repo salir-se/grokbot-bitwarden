@@ -134,7 +134,10 @@ function parsePolicy(value: unknown): ApprovalPolicy | null {
 }
 
 function isExpired(allowance: ApprovalAllowance, nowMs: number): boolean {
-  return allowance.expiresAtMs !== null && nowMs >= allowance.expiresAtMs;
+  return (
+    allowance.grantedAtMs > nowMs ||
+    (allowance.expiresAtMs !== null && nowMs >= allowance.expiresAtMs)
+  );
 }
 
 function dropExpired(policy: ApprovalPolicy, nowMs: number): ApprovalPolicy {

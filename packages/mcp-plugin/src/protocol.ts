@@ -17,6 +17,7 @@ import {
   isForbiddenNativeToolName,
   isOwnedToolName,
   MCP_TOOLS,
+  precheckConnectCardAndLeaks,
   PUBLIC_MCP_TOOLS,
 } from "./tools.ts";
 
@@ -262,10 +263,30 @@ async function handleToolsCall(
   const connectCardActive = rawArgs.connectCardActive === true;
 
   if (isHostedTool(params.name)) {
+    const precheck = precheckConnectCardAndLeaks(params.name, rawArgs);
+    if (precheck !== null && !precheck.ok) {
+      const errorBody: JsonRpcErrorBody =
+        precheck.matchedKinds !== undefined
+          ? {
+              code: JSON_RPC_INVALID_PARAMS,
+              message: precheck.message,
+              data: {
+                code: precheck.code,
+                matchedKinds: precheck.matchedKinds,
+              },
+            }
+          : {
+              code: JSON_RPC_INVALID_PARAMS,
+              message: precheck.message,
+            };
+
+      return buildErrorResponse(id, errorBody, 200, true);
+    }
+
     return buildResultResponse(
       id,
       await executeHostedTool(params.name, rawArgs, options.pairingSession?.hosted),
-      false,
+      connectCardActive,
     );
   }
 
@@ -618,7 +639,7 @@ export async function handleMcpPostRequest(
             version: MCP_SERVER_VERSION,
           },
           instructions: options.pairingSession?.hosted
-            ? "Bitwarden companion with the trusted Chrome receiver. Use browser_pair, compare the receiver fingerprint with the owner, browser_fields, then browser_fill. Each actual fill requires the owner to choose and approve a login on their access page. Credential values travel encrypted to the extension and never return in these tools. The browser runtime and destination page are trusted. Filled does not mean signed in."
+            ? "Bitwarden companion with the trusted Chrome receiver. Use bitwarden_pairing_guide and bitwarden_confirm_pairing to bind the owner's access page, then bitwarden_browser_pair (single-code enrollment without fingerprint comparison), bitwarden_browser_fields, optional bitwarden_browser_accounts when selecting among matching logins, and bitwarden_browser_fill. Fills require owner approval on the access page unless the owner explicitly enables a current fill allowance. Never paste PSK pairing tokens, rendezvous codes, or BW_SESSION keys into chat or tool inputs. Credential values travel encrypted to the extension and never return in these tools. The browser runtime and destination page are trusted; filled or submitted does not confirm sign-in."
             : MCP_INITIALIZE_INSTRUCTIONS,
         },
         false,

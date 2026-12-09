@@ -542,4 +542,25 @@ describe("unlock and cipher defensive refusals", () => {
     expect(isBitwardenCryptoError(plainError)).toBe(false);
     expect(moduleError.code).toBe("KEY_INVALID");
   });
+
+  test("fails closed and cleans up intermediate key material when PrivateKey decrypts to invalid PKCS#8", async () => {
+    // Given: a token response whose PrivateKey is validly encrypted under the user key but holds invalid PKCS#8 bytes
+    const masterKey = pbkdf2Oracle(CANARY_PASSWORD, CANARY_EMAIL.toLowerCase(), 10_000);
+    const userKey = new Uint8Array(randomBytes(64));
+    const stretched = stretchOracle(masterKey);
+    const tokenResponse = {
+      Key: await encryptType2(stretched, userKey),
+      PrivateKey: await encryptType2(userKey, new Uint8Array([1, 2, 3, 4])),
+    };
+
+    // When: unlocking attempts to unwrap and import the malformed RSA private key
+    // Then: unlock rejects with KEY_INVALID without returning partial key material
+    try {
+      await unlockFromTokenResponse(tokenResponse, masterKey);
+      throw new Error("expected refusal");
+    } catch (error) {
+      expect(isBitwardenCryptoError(error)).toBe(true);
+      expect((error as BitwardenCryptoError).code).toBe("RSA_KEY_INVALID");
+    }
+  });
 });

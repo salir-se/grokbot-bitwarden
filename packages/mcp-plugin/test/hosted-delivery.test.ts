@@ -1654,3 +1654,42 @@ test("a receiver that acknowledges in time stays paired after the code window cl
   // Then: pairing is unaffected.
   expect((await f.hub.pair(C)).state).toBe("paired");
 });
+
+test("bitwarden_browser_accounts returns unavailable when the owner source lease is stale", async () => {
+  // Given: a paired receiver and unlocked owner source whose 5-second liveness lease has lapsed.
+  const f = await fixture();
+  await f.paired();
+  f.setSourceLive(false);
+
+  // When: Grok Bot queries matching accounts for the destination origin.
+  const result = await f.hub.accounts(C, website);
+
+  // Then: the hub refuses the query without dispatching accounts.query to the stale source.
+  expect(result).toEqual({ state: "unavailable" });
+  expect(f.owner.frames.some((frame) => frame.kind === "accounts.query")).toBe(false);
+});
+
+test("transient storage failures recover cleanly without poisoning the hosted index or orphaning keys", async () => {
+  // Given: a hub whose first index read fails transiently and whose first record write also fails once.
+  const f = await fixture();
+  const originalGet = f.runtime.storage.get;
+  let failGet = true;
+  f.runtime.storage.get = async (key: string) => {
+    if (failGet) {
+      failGet = false;
+      throw new Error("transient storage read failure");
+    }
+    return originalGet(key);
+  };
+
+  // When: the first pair() call hits the transient storage read error and is retried.
+  expect((await f.hub.pair(C)).state).toBe("unavailable");
+  f.beforePut(async () => {
+    throw new Error("transient record write failure");
+  });
+  expect((await f.hub.pair(C)).state).toBe("unavailable");
+
+  // Then: the failed write did not orphan the connection in the index, and the next call succeeds.
+  expect(f.records.get("hosted-delivery:index")).toBeUndefined();
+  expect((await f.hub.pair(C)).state).toBe("waiting_browser");
+});
