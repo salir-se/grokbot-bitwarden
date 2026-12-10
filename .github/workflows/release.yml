@@ -36,7 +36,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           cache: false
       - name: Install locked external qualification tools without lifecycle scripts
@@ -195,7 +195,7 @@ jobs:
           MISE
           printf 'MISE_TRUSTED_CONFIG_PATHS=%s\n' "$tool_dir" >> "$GITHUB_ENV"
       - name: Install only the pinned Bun toolchain in the empty tool directory
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           working_directory: ${{ runner.temp }}/gbb-release-tools
           github_token: ""
