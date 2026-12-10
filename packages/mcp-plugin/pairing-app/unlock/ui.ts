@@ -24,6 +24,7 @@ export interface UnlockPageHooks {
   notifyBitwardenUnlocked(label: string): void;
   notifyBitwardenLocked(): void;
   canConnect(): boolean;
+  isCliSource?(): boolean;
   disconnectBitwarden(): void;
   onAccountReset(listener: () => void): void;
   onState(listener: (state: SessionState) => void): void;
@@ -137,7 +138,7 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
 
   function render(): void {
     const view = unlockFormView(
-      disconnectPending && roomState !== "revoked" ? "opened" : roomState,
+      (disconnectPending || page.isCliSource?.()) && roomState !== "revoked" ? "opened" : roomState,
       controller.status,
     );
     const busy = view.busy || disconnectPending || !page.canConnect();
@@ -184,6 +185,7 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
     // go at once. The room already knows; no message is sent.
     if (state === "revoked") controller.lock();
     else if (
+      !page.isCliSource?.() &&
       (state === "unlocked" || state === "awaiting_confirmation" || state === "active") &&
       (controller.status.phase === "signing_in" ||
         controller.status.phase === "unlocking" ||

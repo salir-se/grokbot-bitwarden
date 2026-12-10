@@ -276,3 +276,14 @@ test("the hosted journey command selects the actual network test with the same d
   expect(h.chromeStops()).toBe(1);
   expect(h.childStops()).toBe(1);
 });
+
+test("the CLI journey selects the packed owner terminal with disposable services", async () => {
+  // Given: the existing owned Docker service lifecycle.
+  const h = fixture();
+  // When: the operator selects actual CLI source qualification.
+  expect(await runDockerVaultJourney(h.runtime, "cli")).toBe(0);
+  // Then: the packed CLI journey runs and releases only its own services.
+  expect(h.tests).toEqual(["packages/cli/test/cli-journey.browser.test.ts"]);
+  expect(h.chromeStops()).toBe(1);
+  expect(h.childStops()).toBe(1);
+});

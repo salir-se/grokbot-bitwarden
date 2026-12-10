@@ -144,6 +144,7 @@ export interface PairingSessionNamespace {
 export interface McpPluginEnv extends PushEnv, PublicOriginEnv {
   readonly MCP_ADMIN_TOKEN?: string;
   readonly APP_ENV?: string;
+  readonly LOCAL_CLI_SOURCE_ENABLED?: string;
   readonly MCP_OAUTH_ISSUER?: string;
   readonly MCP_RESOURCE_ORIGIN?: string;
   readonly MCP_OAUTH_JWKS_URL?: string;

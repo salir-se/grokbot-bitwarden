@@ -1,0 +1,13 @@
+{
+  "name": "@salir/gbb-cli",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@salir/gbb-common": "workspace:*"
+  }
+}

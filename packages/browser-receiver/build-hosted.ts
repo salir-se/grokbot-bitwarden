@@ -7,10 +7,13 @@ import { GBB_ICONS } from "../mcp-plugin/src/gbb-brand.ts";
 import packageManifest from "./package.json";
 
 /** Preserve the complete permissive notices for the bundled cryptography and suffix dependencies. */
-export async function bundledNotices(): Promise<string> {
+export async function bundledNotices(
+  extra: Array<{ name: string; base: string }> = [],
+): Promise<string> {
   const pending = ["@hpke/core", "@noble/ciphers", "@noble/curves", "@noble/hashes", "tldts"].map(
     (name) => ({ name, base: resolve(import.meta.dir, "../common") }),
   );
+  pending.push(...extra);
   const seen = new Set<string>();
   const notices: string[] = [];
   while (pending.length) {

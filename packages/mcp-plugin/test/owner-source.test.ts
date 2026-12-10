@@ -89,7 +89,12 @@ function stateMessage(state: string, extra: Record<string, unknown> = {}) {
 }
 
 function harness(
-  options: { workers?: FakeWorker[]; storedPolicy?: unknown; hooks?: OwnerSourceHooks } = {},
+  options: {
+    cli?: boolean;
+    workers?: FakeWorker[];
+    storedPolicy?: unknown;
+    hooks?: OwnerSourceHooks;
+  } = {},
 ) {
   const sockets: FakeSocket[] = [];
   const timers = new Map<number, { callback: () => void; at: number }>();
@@ -101,6 +106,7 @@ function harness(
   const resets: boolean[] = [];
   const session = createOwnerSource(
     {
+      ...(options.cli ? { sourceKind: "cli" as const } : {}),
       openSocket: () => {
         const socket = new FakeSocket();
         sockets.push(socket);
@@ -863,4 +869,53 @@ describe("no page dependency", () => {
       /\b(document|window|navigator|localStorage|sessionStorage|indexedDB|new WebSocket)\b/,
     );
   });
+});
+
+test("the CLI shares the 1500 ms heartbeat, fences generations and cannot open hosted delivery", () => {
+  // Given: a CLI source uses the same protocol client as the page.
+  let resets = 0;
+  const h = harness({ cli: true, hooks: { sourceReset: () => resets++ } });
+  h.session.connect();
+  h.socket().open();
+  h.socket().state("suspended", {
+    sourceMode: "cli",
+    sourceGeneration: 1,
+    cliUnlockRequired: true,
+  });
+  h.session.markUnlocked("Owner");
+  h.socket().state("active", { sourceMode: "cli", sourceGeneration: 1, cliUnlockRequired: false });
+  // When: normal ticks occur and the server later invalidates the unlock generation.
+  const polls = h
+    .socket()
+    .types()
+    .filter((type) => type === "poll").length;
+  h.advance(1500);
+  expect(
+    h
+      .socket()
+      .types()
+      .filter((type) => type === "poll").length,
+  ).toBe(polls + 1);
+  h.socket().state("suspended", {
+    sourceMode: "cli",
+    sourceGeneration: 2,
+    cliUnlockRequired: true,
+  });
+  // Then: local unlock is withdrawn, no binding ceremony or hosted release command is sent.
+  expect(h.session.isLocallyUnlocked()).toBe(false);
+  expect(resets).toBe(2);
+  expect(h.session.sendHosted({ kind: "source.open" })).toBe(false);
+  expect(h.socket().types().includes("bind")).toBe(false);
+});
+
+test("a CLI with no heartbeat acknowledgements reconnects without waiting for a close event", () => {
+  // Given: the owner's socket stays apparently open after network traffic stops returning.
+  const h = harness({ cli: true });
+  h.session.connect();
+  h.socket().open();
+  h.socket().state("active", { sourceMode: "cli", sourceGeneration: 1, cliUnlockRequired: false });
+  // When: more than the source lease passes without a server acknowledgement.
+  h.advance(7500);
+  // Then: a fresh connection attempt starts inside the bounded reconnect window.
+  expect(h.sockets.length).toBe(2);
 });

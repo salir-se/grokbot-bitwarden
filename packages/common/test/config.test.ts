@@ -179,3 +179,14 @@ describe("runtime config & feature flag validation (@salir/gbb-common/config)", 
     expect(parseRuntimeConfig({ AXIOM_DATASET: "bad/dataset!" }).ok).toBe(false);
   });
 });
+
+test("CLI source configuration defaults off and accepts only strict booleans", () => {
+  // Given: deployment configuration for an independently gated CLI source.
+  // When: the operator leaves it unset, explicitly enables it, or supplies malformed text.
+  const off = parseRuntimeConfig({});
+  const on = parseRuntimeConfig({ LOCAL_CLI_SOURCE_ENABLED: "true" });
+  // Then: only explicit true enables it and malformed configuration refuses.
+  expect(off.ok && off.value.featureFlags.local_cli_source).toBe(false);
+  expect(on.ok && on.value.featureFlags.local_cli_source).toBe(true);
+  expect(parseRuntimeConfig({ LOCAL_CLI_SOURCE_ENABLED: "yes" }).ok).toBe(false);
+});
