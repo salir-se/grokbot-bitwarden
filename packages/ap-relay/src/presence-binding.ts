@@ -173,60 +173,62 @@ export class PresenceBindingDurableObject {
         { status: 400 },
       );
     }
-    return this.ctx.blockConcurrencyWhile(async () => {
-      const stored = await this.ctx.storage.get<Binding>("binding");
-      const owner = stored?.command;
-      const now = this.now();
-      const deny = () =>
-        Response.json(
+    return this.ctx.blockConcurrencyWhile(() =>
+      this.ctx.storage.transaction(async (storage) => {
+        const stored = await storage.get<Binding>("binding");
+        const owner = stored?.command;
+        const now = this.now();
+        const deny = () =>
+          Response.json(
+            {
+              ok: false,
+              allowed: false,
+              ...buildGuardErrorEnvelope({
+                code: "FORBIDDEN",
+                message: "Guard command is not authorized",
+              }),
+            },
+            { status: 403 },
+          );
+        if (
+          !owner ||
+          owner.controller_id !== command.controller_id ||
+          owner.user_id !== command.user_id ||
+          owner.connection_id !== command.connection_id ||
+          owner.audience !== command.audience ||
+          Math.abs(command.issued_at - now) > 30_000
+        )
+          return deny();
+
+        const nonces = (
+          (await storage.get<Array<{ nonce: string; expires_at: number }>>("guardNonces")) ?? []
+        ).filter((entry) => entry.expires_at >= now);
+        // Only a stop can fill the reserved slot; clearing it always requires ordinary capacity.
+        const capacity =
+          command.action === "guard_policy" && command.killSwitch?.active ? 129 : 128;
+        if (nonces.some((entry) => entry.nonce === command.nonce) || nonces.length >= capacity)
+          return deny();
+        // A future-issued command stays replayable for up to sixty seconds after receipt.
+        await storage.put("guardNonces", [
+          ...nonces,
           {
-            ok: false,
-            allowed: false,
-            ...buildGuardErrorEnvelope({
-              code: "FORBIDDEN",
-              message: "Guard command is not authorized",
-            }),
+            nonce: command.nonce,
+            expires_at: command.issued_at + 30_000,
           },
-          { status: 403 },
-        );
-      if (
-        !owner ||
-        owner.controller_id !== command.controller_id ||
-        owner.user_id !== command.user_id ||
-        owner.connection_id !== command.connection_id ||
-        owner.audience !== command.audience ||
-        Math.abs(command.issued_at - now) > 30_000
-      )
-        return deny();
+        ]);
 
-      const nonces = (
-        (await this.ctx.storage.get<Array<{ nonce: string; expires_at: number }>>("guardNonces")) ??
-        []
-      ).filter((entry) => entry.expires_at >= now);
-      // Only a stop can fill the reserved slot; clearing it always requires ordinary capacity.
-      const capacity = command.action === "guard_policy" && command.killSwitch?.active ? 129 : 128;
-      if (nonces.some((entry) => entry.nonce === command.nonce) || nonces.length >= capacity)
-        return deny();
-      // A future-issued command stays replayable for up to sixty seconds after receipt.
-      await this.ctx.storage.put("guardNonces", [
-        ...nonces,
-        {
-          nonce: command.nonce,
-          expires_at: command.issued_at + 30_000,
-        },
-      ]);
-
-      switch (command.action) {
-        case "guard_check":
-          if (stored!.revoked) return deny();
-          return Response.json(await evaluateGuardCheck(this.ctx.storage, command, now));
-        case "guard_outcome":
-          return Response.json(await recordGuardOutcome(this.ctx.storage, command, now));
-        case "guard_policy":
-          return Response.json(await updateGuardPolicy(this.ctx.storage, command, now));
-        case "guard_diagnostics":
-          return Response.json(await getGuardDiagnostics(this.ctx.storage, now));
-      }
-    });
+        switch (command.action) {
+          case "guard_check":
+            if (stored!.revoked) return deny();
+            return Response.json(await evaluateGuardCheck(storage, command, now));
+          case "guard_outcome":
+            return Response.json(await recordGuardOutcome(storage, command, now));
+          case "guard_policy":
+            return Response.json(await updateGuardPolicy(storage, command, now));
+          case "guard_diagnostics":
+            return Response.json(await getGuardDiagnostics(storage, now));
+        }
+      }),
+    );
   }
 }

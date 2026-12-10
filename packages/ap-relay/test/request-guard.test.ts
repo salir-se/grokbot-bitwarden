@@ -849,6 +849,68 @@ describe("signed guard ownership and replay protection", () => {
     }
   });
 
+  test("a failed owner-stop commit preserves its nonce budget and permits an exact retry", async () => {
+    // Given: the owner's ordinary nonce budget is full and the next stop-policy write will fail
+    const f = relayFixture();
+    await registerGuardOwner(f);
+    const context = f.bindingContexts.get(connectionId)!;
+    const nonces = Array.from({ length: 128 }, () => ({
+      nonce: crypto.randomUUID(),
+      expires_at: f.now() + 30_000,
+    }));
+    context.values.set("guardNonces", nonces);
+    context.failNextPut("killSwitch");
+    const stub = bindingStub(f.env, connectionId)!;
+    const stop = guardCommand(f, "guard_policy", { killSwitch: { active: true } });
+
+    // When: persistence fails after the stop's nonce would have been reserved
+    await expect(stub.fetch(internalRequest("/guard/policy", stop))).rejects.toThrow(
+      "Synthetic storage failure",
+    );
+    f.restoreBinding(connectionId);
+
+    // Then: reconstruction sees the original budget and no partially committed stop
+    expect(context.values.get("guardNonces")).toEqual(nonces);
+    expect(context.values.get("killSwitch")).toBeUndefined();
+
+    // And: the exact signed command can retry once, atomically recording its nonce and active stop
+    const retried = await stub.fetch(internalRequest("/guard/policy", stop));
+    expect(retried.status).toBe(200);
+    expect((context.values.get("killSwitch") as { active: boolean }).active).toBe(true);
+    expect(context.values.get("guardNonces") as unknown[]).toHaveLength(129);
+    expect((await stub.fetch(internalRequest("/guard/policy", stop))).status).toBe(403);
+  });
+
+  test("a failed denial outcome rolls back its nonce and all partial guard history", async () => {
+    // Given: an owned pending request whose denial backoff write will fail
+    const f = relayFixture();
+    const intent = makeIntent();
+    expect((await guardCheck(f, { request_id: "atomic-denial", intent })).body.allowed).toBe(true);
+    const context = f.bindingContexts.get(connectionId)!;
+    const before = structuredClone(context.values);
+    context.failNextPut(`denialBackoff:${intent.target_origin}`);
+    const stub = bindingStub(f.env, connectionId)!;
+    const outcome = guardCommand(f, "guard_outcome", {
+      request_id: "atomic-denial",
+      outcome: "denied",
+    });
+
+    // When: persistence fails after the nonce and request outcome were staged
+    await expect(stub.fetch(internalRequest("/guard/outcome", outcome))).rejects.toThrow(
+      "Synthetic storage failure",
+    );
+
+    // Then: none of the staged nonce, request or backoff changes become durable
+    expect(context.values).toEqual(before);
+    f.restoreBinding(connectionId);
+
+    // And: an exact retry records one denial rather than replaying a partial transition
+    const retried = await stub.fetch(internalRequest("/guard/outcome", outcome));
+    expect(retried.status).toBe(200);
+    expect(((await retried.json()) as GuardOutcomeResult).backoff?.consecutiveDenials).toBe(1);
+    expect((await stub.fetch(internalRequest("/guard/outcome", outcome))).status).toBe(403);
+  });
+
   test("allows owner policy management after revocation while refusing new guard checks", async () => {
     // Given: the registered connection has been revoked
     const f = relayFixture();

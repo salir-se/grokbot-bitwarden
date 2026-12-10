@@ -846,12 +846,24 @@ describe("PR-14d Grok Bot Companion Outcome Suite (T-GCI-01..14 & R4)", () => {
   test("T-GCI-09 / T-GCI-10 / T-GCI-12: enforces DO fatigue guards, idempotency, midnight quiet hours, kill switch, and SUBMISSION_UNKNOWN preservation", async () => {
     // Given: PresenceBindingDurableObject storage + InMemoryIdempotencyStore + MetadataPort
     const storageValues = new Map<string, unknown>();
-    const storage = {
-      get: async <T>(k: string) => structuredClone(storageValues.get(k)) as T | undefined,
-      put: async (k: string, v: unknown) => {
-        storageValues.set(k, structuredClone(v));
+    const memoryStorage = (values: Map<string, unknown>) => ({
+      get: async <T>(key: string) => structuredClone(values.get(key)) as T | undefined,
+      put: async (key: string, value: unknown) => {
+        values.set(key, structuredClone(value));
       },
-      delete: async (k: string) => storageValues.delete(k),
+      delete: async (key: string) => values.delete(key),
+    });
+    const storage = {
+      ...memoryStorage(storageValues),
+      transaction: async <T>(
+        operation: (storage: ReturnType<typeof memoryStorage>) => Promise<T>,
+      ) => {
+        const staged = structuredClone(storageValues);
+        const result = await operation(memoryStorage(staged));
+        storageValues.clear();
+        for (const [key, value] of staged) storageValues.set(key, value);
+        return result;
+      },
     };
     const intent: RequestIntent = {
       user_id: "owner-gci09",

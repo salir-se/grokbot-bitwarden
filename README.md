@@ -6,8 +6,8 @@
 
 **Your agent. Your vault. Your say.**
 
-Let Grok Bot use your Bitwarden logins without ever showing it a password.
-You approve every login from a page on your own phone or computer, and you can cut access off with one tap.
+Control Bitwarden requests from a page on your own phone or computer.
+The default companion records your decisions. An explicitly enabled staging preview can fill selected logins into a trusted Chrome browser.
 
 [![CI](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/ci.yml/badge.svg)](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/ci.yml)
 [![E2E](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/e2e.yml/badge.svg)](https://github.com/salir-se/grokbot-bitwarden/actions/workflows/e2e.yml)
@@ -25,7 +25,7 @@ You approve every login from a page on your own phone or computer, and you can c
 
 AI agents are getting good at doing real work on the web, but most of that work starts with a sign-in. Today you either paste a password into the chat, copy your logins into yet another vault, or give the agent your whole password manager. None of those leave you in control.
 
-Grok Bot × Bitwarden keeps your vault where it belongs. Your vault is unlocked only on a page you own, the agent asks before every login it needs, and you see and decide every request.
+Grok Bot × Bitwarden keeps vault unlock on your own access page. You choose whether to decide each request or grant a limited allowance. MCP tools return decisions, status and opaque handles; the separate staging fill preview trusts the agent browser and destination page with the selected fields.
 
 ## How it works
 
@@ -34,7 +34,7 @@ Grok Bot × Bitwarden keeps your vault where it belongs. Your vault is unlocked 
 3. **Unlock on your device.** Unlock Bitwarden on that access page. Your master password and vault keys stay in that browser's memory. They are never stored, never logged and never sent to Grok Bot.
 4. **Confirm with a code.** Read the six-digit code from your page to Grok Bot. The connection only binds when both sides confirm the same code.
 5. **Approve each login.** Every login Grok Bot asks for shows up on your page, and you **Approve** or **Deny** it. You can also allow requests for ten minutes, an hour, a day or until you disconnect.
-6. **Disconnect any time.** Press **Disconnect** or close the page, and access ends.
+6. **Disconnect any time.** Press **Disconnect** to withdraw access. Losing the last unlocked page suspends further requests when its server-observed heartbeat expires, within the five-second source-liveness ceiling. This cannot undo a website sign-in.
 
 ```mermaid
 sequenceDiagram
@@ -55,29 +55,26 @@ sequenceDiagram
 
 ## Features
 
-- **No passwords in the chat.** Grok Bot only learns your decisions and opaque handles. It never receives a password, a TOTP seed or a Bitwarden item ID.
+- **No credentials in MCP results.** Tools return decisions, status, safe labels and opaque handles. Passwords, TOTP seeds and raw Bitwarden item IDs stay outside tool results and chat. The staging browser preview has the additional trust boundary described below.
 - **You approve every login.** You decide each request on your own access page. Approval modes let you approve a batch for a fixed time instead.
-- **Unlock stays on your device.** Your vault is decrypted in your browser's memory and wiped when you lock, disconnect or close the page.
+- **Browser-local vault unlock.** The owner page decrypts the vault in memory. Lock and Disconnect clear its owned secret buffers and references; this is not a guarantee of complete browser-heap erasure. In the staging preview only selected approved fields are encrypted to the receiver.
 - **Two-sided pairing.** A six-digit code confirmed on both sides binds exactly one Grok Bot connection to your page.
 - **One-tap kill switch.** Disconnect clears the account, the approvals and every allowance. Losing the connection suspends access automatically.
 - **Works with Bitwarden Cloud.** US and EU regions, with authenticator-app or e-mail two-step login.
-- **Open source and auditable.** Apache-2.0, permissive dependencies only, and the full specification and decision records are in this repository.
+- **Source available for review.** Project code is Apache-2.0 and application dependencies pass a permissive-license gate. Separate runtime qualification, development-tool exceptions and unresolved asset/skill provenance are recorded in the [licensing inventory](docs/architecture/licensing-and-attribution.md).
 
 ## Get started
 
-There are two ways to run Grok Bot × Bitwarden. Both give you the same journey and the same approval rules. They differ in who runs the server and whose code your access page loads.
+You can use the operator's hosted companion or deploy your own. The default Worker offers decision records; hosted browser filling requires the separate staging configuration and receiver. These profiles do not establish protected native autofill.
 
-|                            | **Hosted by us**             | **Self-hosted**                                  |
-| -------------------------- | ---------------------------- | ------------------------------------------------ |
-| Who runs the companion     | We do, at `gbb.salir.one`    | You, on your own Cloudflare account              |
-| Status                     | ✅ Available                 | ✅ Available                                     |
-| Setup time                 | About two minutes            | About 15 minutes                                 |
-| You need                   | A Grok Bot account           | A Grok Bot account, a Cloudflare account, `mise` |
-| Access page code you trust | Ours, served from our domain | Yours, built from source you reviewed            |
-| Updates                    | Automatic                    | You choose when to redeploy                      |
-| Best for                   | Trying it out, personal use  | Teams, auditors, anyone who wants full control   |
+|                            | **Hosted staging target**                                     | **Self-hosted default Worker**                           |
+| -------------------------- | ------------------------------------------------------------- | -------------------------------------------------------- |
+| Companion address          | `https://gbb.salir.one/mcp`                                   | Your Worker HTTPS address plus `/mcp`                    |
+| Access-page code you trust | The operator's deployed build                                 | The build you review and deploy                          |
+| Browser filling            | Separate trusted-browser preview; check the live tool catalog | Off unless explicitly configured for the staging profile |
+| Updates                    | Operator-controlled deployments                               | Your deployments                                         |
 
-Either way you need a Bitwarden Cloud account in the US or EU region. Team policy in Grok Bot may require an admin to approve custom connectors.
+The hosted address is the documented operator target. This README records source capabilities, not a fresh live deployment or Grok Bot account verification. Both journeys currently support classic Bitwarden Cloud US/EU accounts; custom Bitwarden/Vaultwarden servers are a separate unfinished integration. Team policy may require an administrator to approve custom connectors.
 
 ### Option 1: Hosted by us
 
@@ -96,7 +93,7 @@ Then choose **Add plugin** and ask Grok Bot: _"Do a Bitwarden check-in."_
 
 ### Option 2: Self-hosted
 
-Run the companion on your own Cloudflare account, so your access page is built from source you control and nothing passes through our servers. It is one Cloudflare Worker with one Durable Object, and the free plan is enough for personal use.
+Run the companion on your own Cloudflare account so you control the access-page build and relay. The default deployment uses one Worker and one Durable Object namespace for pairing rooms. Review current Cloudflare quotas and your expected use before choosing a plan.
 
 ```bash
 git clone https://github.com/salir-se/grokbot-bitwarden.git
@@ -140,27 +137,30 @@ Security is the product, so here is the honest version.
 **What you still trust:**
 
 - **The page code you load.** The access page is JavaScript from whoever runs the companion: us when hosted, you when self-hosted. Review the source before you use it with a real vault.
-- **The relay.** It forwards your encrypted vault traffic to Bitwarden Cloud. It handles session tokens and encrypted responses, and it must not store or log them.
-- **Anyone with the page address.** The access page lives at a secret address. Whoever holds that address can open the page, so treat it like a key.
+- **The relay.** Its fixed Bitwarden Cloud routes handle derived login credentials, Bitwarden session tokens and encrypted vault responses under no-storage/no-logging rules. Your master password and vault keys remain on the owner page.
+- **Browser admission.** The first claim sets a per-room Secure, HttpOnly, SameSite=Lax `__Host-` cookie. Other tabs in that browser can return; another browser needs the current one-time thirty-second invitation. The long-lived page URL alone does not admit it. A stolen cookie or live invitation still grants admission; this is not device or Bitwarden-account authentication. Unfinished setup expires ten minutes after first claim.
 
-This is an independent project. Automated tests show that it behaves as specified, but they are not an independent security audit. Read [SECURITY.md](SECURITY.md) to report a vulnerability privately.
+The **staging trusted-browser preview** additionally trusts the agent-controlled browser/runtime and destination page, where selected fields become plaintext. It does not protect filled credentials against a malicious agent, browser host or service and does not qualify the protected native profile. Read the [preview trust decision](docs/adr/0042-staging-hosted-owner-extension-transport.md) before enabling it. Filling, submitting a form and being signed in are separate outcomes.
+
+This is an independent project. Automated tests and the [scoped release-readiness verification](docs/reviews/security-audit/release-readiness-2026-12-09.md) are not a comprehensive independent security audit or deployed-service certification. Read [SECURITY.md](SECURITY.md) to report a vulnerability privately.
 
 ## Project status
 
-The first release candidate, `v0.1.0-rc.1`, is being prepared.
+The current source release candidate is **`v0.1.0-rc.4`**, as recorded in `package.json` and the release manifest. Check the actual installed package and deployed build separately; a source version is not publication evidence.
 
-| Capability                                                                       | Status           |
-| -------------------------------------------------------------------------------- | ---------------- |
-| Check-in, unlock on your own page, six-digit pairing, per-login Approve / Deny   | ✅ Available     |
-| Approval modes (every time, 10 min, 1 h, 1 day, until disconnect) and Disconnect | ✅ Available     |
-| Filling approved logins into websites through a dedicated Chrome receiver        | 🧪 Preview       |
-| Self-hosting the companion on your own Cloudflare account                        | ✅ Available     |
-| Self-hosted Bitwarden / Vaultwarden servers                                      | 🗓️ Planned       |
-| Single sign-on accounts, organisation items, passkeys                            | 🗓️ Planned       |
-| Persistent access through a local CLI on your own machine                        | 🗓️ Planned       |
-| Grok Bot marketplace listing                                                     | 🗓️ Not submitted |
+| Capability                                                                       | Status                      |
+| -------------------------------------------------------------------------------- | --------------------------- |
+| Check-in, unlock on your own page, six-digit pairing, per-login Approve / Deny   | ✅ Available                |
+| Approval modes (every time, 10 min, 1 h, 1 day, until disconnect) and Disconnect | ✅ Available                |
+| Filling selected approved logins into a trusted Chrome browser                   | 🧪 Explicit staging preview |
+| Protected native receiver, independent approval and agent observation isolation  | ⛔ Activation gates open    |
+| Self-hosting the companion on your own Cloudflare account                        | ✅ Available                |
+| Self-hosted Bitwarden / Vaultwarden servers                                      | 🗓️ Planned                  |
+| Single sign-on accounts, organisation items, passkeys                            | 🗓️ Planned                  |
+| Persistent access through a local CLI on your own machine                        | 🗓️ Planned                  |
+| Grok Bot marketplace listing                                                     | 🗓️ Not submitted            |
 
-In the available version, approving a login records your decision but does not type anything into a website, so you still sign in yourself. Website filling is in preview: approved logins are encrypted straight to a small Chrome extension, which fills them in. Details, limits and the trust assumptions are in the [product requirements](docs/spec/03-prd.md) and the [hosted delivery decision](docs/adr/0042-staging-hosted-owner-extension-transport.md).
+In the default profile, approving a login records your decision and you sign in yourself. With `APP_ENV=staging` and the hosted receiver flow configured, the additional `bitwarden_browser_*` tools can arrange encrypted delivery of selected approved fields to a Chrome extension. An owner-granted current allowance may authorize input while the source remains unlocked; otherwise local Allow fill is required. Details, limits and the trust assumptions are in the [product requirements](docs/spec/03-prd.md) and the [hosted delivery decision](docs/adr/0042-staging-hosted-owner-extension-transport.md).
 
 ## For developers
 
@@ -190,6 +190,6 @@ Found a security issue? Do not open a public issue: follow [SECURITY.md](SECURIT
 
 ## License
 
-[Apache License 2.0](LICENSE).
+[Apache License 2.0](LICENSE) covers project code. Preserve separately licensed notices. The [licensing and attribution inventory](docs/architecture/licensing-and-attribution.md) identifies development skill licenses, the narrow standalone/runtime and video-tool qualifications, and unresolved supplied-artwork provenance. It does not grant trademark rights.
 
 _Bitwarden is a trademark or registered trademark of Bitwarden, Inc. in the United States and/or other countries. This is an independent open-source project, compatible with the open [Bitwarden Agent Access protocol](https://github.com/bitwarden/agent-access), and is not affiliated with or endorsed by Bitwarden, Inc. or SpaceXSI._
