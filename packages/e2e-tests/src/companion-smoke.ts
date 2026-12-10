@@ -220,15 +220,27 @@ async function createSignedPresenceHarness(): Promise<SignedControlHarness> {
 
   const doId = { toString: () => SAMPLE_CONN_A } as never;
 
+  const memoryStorage = (values: Map<string, unknown>) => ({
+    get: async <T>(key: string) => structuredClone(values.get(key)) as T | undefined,
+    put: async (key: string, value: unknown) => {
+      values.set(key, structuredClone(value));
+    },
+    delete: async (key: string) => values.delete(key),
+  });
   const doState = {
     id: doId,
     blockConcurrencyWhile: async <T>(callback: () => Promise<T>) => await callback(),
     storage: {
-      get: async <T>(key: string) => structuredClone(storageValues.get(key)) as T | undefined,
-      put: async (key: string, value: unknown) => {
-        storageValues.set(key, structuredClone(value));
+      ...memoryStorage(storageValues),
+      transaction: async <T>(
+        operation: (storage: ReturnType<typeof memoryStorage>) => Promise<T>,
+      ) => {
+        const staged = structuredClone(storageValues);
+        const result = await operation(memoryStorage(staged));
+        storageValues.clear();
+        for (const [key, value] of staged) storageValues.set(key, value);
+        return result;
       },
-      delete: async (key: string) => storageValues.delete(key),
     },
   } as unknown as ConstructorParameters<typeof PresenceBindingDurableObject>[0];
 

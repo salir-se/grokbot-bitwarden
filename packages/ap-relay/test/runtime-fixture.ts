@@ -52,15 +52,33 @@ export function relayFixture(presenceProbeMs?: number) {
     const values = new Map<string, unknown>();
     const sockets: Socket[] = [];
     let alarm: number | null = null;
+    let failedPut: string | null = null;
+    const memoryStorage = (data: Map<string, unknown>) => ({
+      get: async <T>(key: string) => structuredClone(data.get(key)) as T | undefined,
+      put: async (key: string, value: unknown) => {
+        if (key === failedPut) {
+          failedPut = null;
+          throw new Error("Synthetic storage failure");
+        }
+        data.set(key, structuredClone(value));
+      },
+      delete: async (key: string) => data.delete(key),
+    });
     const state = {
       id: id(name),
       getWebSockets: () => sockets,
       acceptWebSocket: (socket: Socket) => sockets.push(socket),
       blockConcurrencyWhile: async <T>(callback: () => Promise<T>) => await callback(),
       storage: {
-        get: async <T>(key: string) => structuredClone(values.get(key)) as T | undefined,
-        put: async (key: string, value: unknown) => {
-          values.set(key, structuredClone(value));
+        ...memoryStorage(values),
+        transaction: async <T>(
+          operation: (storage: ReturnType<typeof memoryStorage>) => Promise<T>,
+        ) => {
+          const staged = structuredClone(values);
+          const result = await operation(memoryStorage(staged));
+          values.clear();
+          for (const [key, value] of staged) values.set(key, value);
+          return result;
         },
         setAlarm: async (value: number) => {
           alarm = value;
@@ -70,7 +88,15 @@ export function relayFixture(presenceProbeMs?: number) {
         },
       },
     };
-    return { state: state as unknown as DurableObjectState, sockets, values, alarm: () => alarm };
+    return {
+      state: state as unknown as DurableObjectState,
+      sockets,
+      values,
+      alarm: () => alarm,
+      failNextPut(key: string) {
+        failedPut = key;
+      },
+    };
   }
 
   const env: RelayEnv = {
