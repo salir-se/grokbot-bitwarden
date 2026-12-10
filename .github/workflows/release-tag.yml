@@ -39,7 +39,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Validate · release tag policy and green CI for the commit
+    name: Validate
     # The policy code always comes from main, never from the commit being tagged.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -71,7 +71,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.policy.outputs.sha }}
-          CHECK: CI result · all lanes + combined coverage
+          CHECK: Gate
         run: |
           result="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" \
             -f check_name="$CHECK" -f filter=latest \
@@ -89,7 +89,7 @@ jobs:
           echo "### Release · 0 Create tag: \`$TAG\` at \`$SHA\` is allowed (dry run: $DRY_RUN)" >> "$GITHUB_STEP_SUMMARY"
 
   tag:
-    name: Tag · create the annotated tag on the validated commit
+    name: Tag
     needs: validate
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
@@ -115,7 +115,7 @@ jobs:
           echo "Created \`$TAG\` at \`$SHA\`." >> "$GITHUB_STEP_SUMMARY"
 
   mark-candidate:
-    name: Mark · label the merged candidate PR for this version as tagged
+    name: Mark
     needs: [validate, tag]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -145,7 +145,7 @@ jobs:
           fi
 
   assemble:
-    name: Assemble · dispatch Release · 2a binaries and Release · 2b npm staging at the new tag
+    name: Assemble
     needs: [validate, tag]
     runs-on: ubuntu-latest
     timeout-minutes: 5

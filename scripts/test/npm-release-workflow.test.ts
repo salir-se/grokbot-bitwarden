@@ -102,7 +102,7 @@ test("the npm job stages the smoke-tested tarballs with OIDC for human approval"
   const sharedYaml = readFileSync(join(root, ".github/workflows/verify-source.yml"), "utf8");
   for (const fixture of [
     "uses: ./.github/actions/setup-cft",
-    "DOCKER_CHROMIUM_IMAGE",
+    "bun scripts/ci/provision-docker-chromium.ts",
     "docker compose -f infra/compose.local.yaml up -d --wait",
     "E2E_VAULTWARDEN_URL=http://127.0.0.1:8088",
     "a05b35bcc2cb9c87bc32c2ffaf83a1e8f29ac32590e609621f92e8b94d86e368",

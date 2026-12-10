@@ -1,22 +1,54 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../..");
 const workflow = await Bun.file(join(root, ".github/workflows/release.yml")).text();
-function block(start: string, end: string) {
-  const lines = workflow.split("\n");
-  const first = lines.findIndex((line) => line.trim() === start);
-  const last = lines.findIndex((line) => line.trim() === end);
-  if (first < 0 || last <= first) throw new Error("Missing trusted workflow block");
-  return lines
-    .slice(first + 1, last)
-    .map((line) => line.slice(10))
-    .join("\n");
-}
-const python = block("# BEGIN_RELEASE_TOOL_CHECK", "# END_RELEASE_TOOL_CHECK");
-const cli = block("// BEGIN_CANDIDATE_CLI", "// END_CANDIDATE_CLI");
+const verifier = join(root, "scripts/ci/verify-release-tool-inputs.py");
+const adapter = join(root, "scripts/ci/release-candidate.ts");
+const fetchInputs = join(root, "scripts/ci/fetch-release-tool-inputs.sh");
+
+test("the proposal materializes only reviewed helpers from the workflow commit", () => {
+  // Given: proposal execution holds write identity while helper source is independently reviewed
+  const parsed = Bun.YAML.parse(workflow) as any;
+  const checkout = parsed.jobs.proposal.steps.find((step: any) =>
+    step.uses?.startsWith("actions/checkout@"),
+  );
+
+  // When: the source and file allowlist for that checkout are inspected
+  // Then: no target commit or arbitrary repository code can replace the trusted helpers
+  expect(checkout?.with).toEqual({
+    ref: "${{ github.sha }}",
+    "persist-credentials": false,
+    "sparse-checkout":
+      [
+        "/scripts/ci/release-candidate.ts",
+        "/scripts/ci/verify-release-tool-inputs.py",
+        "/scripts/ci/fetch-release-tool-inputs.sh",
+      ].join("\n") + "\n",
+    "sparse-checkout-cone-mode": false,
+    path: "gbb-release-helpers",
+  });
+});
+
+test("trusted release helpers use only built-in libraries", async () => {
+  // Given: the only executable source allowed into the credentialed proposal job
+  const candidate = await Bun.file(adapter).text();
+  const inputCheck = await Bun.file(verifier).text();
+
+  // When: their imports are inspected independently of application dependencies
+  const imports = new Bun.Transpiler({ loader: "ts" })
+    .scanImports(candidate)
+    .map(({ path }) => path);
+
+  // Then: no repository or npm import can bring project execution into the write step
+  expect(imports).toEqual(["node:fs", "node:path"]);
+  expect(candidate).not.toMatch(/\b(?:require\s*\(|import\s*\()/);
+  expect(inputCheck.match(/^import .+$/gm)).toEqual(["import hashlib, os, pathlib, re, stat, sys"]);
+  expect(inputCheck).not.toMatch(/^from /m);
+});
+
 async function run(args: string[], env: Record<string, string>, cwd = root) {
   const child = Bun.spawn(args, {
     cwd,
@@ -34,13 +66,77 @@ async function run(args: string[], env: Record<string, string>, cwd = root) {
   return { code, text: out + error };
 }
 
+test("the fetch helper downloads only exact-source tool inputs and stops on a failed download", async () => {
+  // Given: a network-free curl stand-in supplies the actual locked inputs
+  const directory = await mkdtemp(join(tmpdir(), "gbb-release-fetch-"));
+  const bin = join(directory, "bin");
+  const runner = join(directory, "runner");
+  const log = join(directory, "fetches");
+  await mkdir(bin);
+  await mkdir(runner);
+  const curl = join(bin, "curl");
+  await Bun.write(
+    curl,
+    `#!/usr/bin/env python3
+import os, pathlib, shutil, sys
+if os.environ.get("FETCH_FAILURE") == "true": sys.exit(22)
+output = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
+with open(os.environ["FETCH_LOG"], "a") as log: log.write(sys.argv[-1] + "\\n")
+shutil.copyfile(pathlib.Path(os.environ["FETCH_INPUTS"]) / output.name, output)
+`,
+  );
+  await chmod(curl, 0o700);
+  const env = {
+    PATH: `${bin}:${process.env.PATH}`,
+    RUNNER_TEMP: runner,
+    GITHUB_REPOSITORY: "owner/repo",
+    SOURCE_SHA: "a".repeat(40),
+    RELEASE_CANDIDATE: "0.1.0-rc.1",
+    FETCH_LOG: log,
+    FETCH_INPUTS: join(root, "tools/release-please"),
+  };
+  try {
+    // When: the real helper runs from an empty isolated working directory
+    expect(await run(["bash", fetchInputs], env, directory)).toEqual({
+      code: 0,
+      text: "release-tool-inputs: CLEAN\n",
+    });
+
+    // Then: only the manifest and lock from the workflow's exact source were requested
+    expect((await Bun.file(log).text()).trim().split("\n")).toEqual(
+      ["package.json", "bun.lock"].map(
+        (name) =>
+          `https://raw.githubusercontent.com/owner/repo/${env.SOURCE_SHA}/tools/release-please/${name}`,
+      ),
+    );
+
+    // And: a branch name, short hash or noncanonical hash is refused before any download
+    await rm(join(runner, "gbb-release-tools"), { recursive: true });
+    await rm(log);
+    for (const source of ["main", "a".repeat(39), "A".repeat(40)]) {
+      expect(await run(["bash", fetchInputs], { ...env, SOURCE_SHA: source }, directory)).toEqual({
+        code: 1,
+        text: "release-tool-inputs: ERROR\n",
+      });
+      expect(await Bun.file(log).exists()).toBe(false);
+    }
+
+    // And: a failed first download never reaches successful input verification
+    expect(await run(["bash", fetchInputs], { ...env, FETCH_FAILURE: "true" }, directory)).toEqual({
+      code: 22,
+      text: "",
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("the actual workflow verifier accepts exact inputs and rejects altered tool material before identity", async () => {
   // Given: the fresh job fetches only the two source-bound external tool inputs
   const directory = await mkdtemp(join(tmpdir(), "gbb-release-verifier-"));
   const inputs = join(directory, "inputs");
   await mkdir(inputs);
-  const source = join(directory, "verify.py");
-  await Bun.write(source, python);
+  const source = verifier;
   const restore = async () => {
     await rm(inputs, { recursive: true, force: true });
     await mkdir(inputs);
@@ -116,8 +212,6 @@ test("the actual workflow CLI adapter preserves proposal-only arguments and priv
     throw new Error("boundary");
   };`,
   );
-  const adapter = join(directory, "adapter.ts");
-  await Bun.write(adapter, cli);
   const token = "private-diagnostic-canary";
   const env = {
     SOURCE_SHA: "a".repeat(40),
@@ -130,7 +224,12 @@ test("the actual workflow CLI adapter preserves proposal-only arguments and priv
   };
   try {
     // When: the final tool-only step invokes the supported upstream release-pr command
-    expect(await run([process.execPath, "--preload", preload, adapter], env)).toEqual({
+    expect(
+      await run(
+        [process.execPath, "--no-install", "--no-env-file", "--preload", preload, adapter],
+        env,
+      ),
+    ).toEqual({
       code: 0,
       text: "release-proposal: CLEAN\n",
     });
@@ -154,18 +253,24 @@ test("the actual workflow CLI adapter preserves proposal-only arguments and priv
       token,
     ]);
     expect(
-      await run([process.execPath, "--preload", preload, adapter], {
-        ...env,
-        PROPOSAL_DRY_RUN: "true",
-      }),
+      await run(
+        [process.execPath, "--no-install", "--no-env-file", "--preload", preload, adapter],
+        {
+          ...env,
+          PROPOSAL_DRY_RUN: "true",
+        },
+      ),
     ).toEqual({ code: 0, text: "release-proposal: CLEAN\n" });
     expect((await Bun.file(output).json()).at(-1)).toBe("--dry-run");
     expect(
-      await run([process.execPath, "--preload", preload, adapter], {
-        ...env,
-        RELEASE_CANDIDATE: "0.1.0-rc.3",
-        FIXTURE_MANIFEST: JSON.stringify({ ".": "0.1.0-rc.2" }),
-      }),
+      await run(
+        [process.execPath, "--no-install", "--no-env-file", "--preload", preload, adapter],
+        {
+          ...env,
+          RELEASE_CANDIDATE: "0.1.0-rc.3",
+          FIXTURE_MANIFEST: JSON.stringify({ ".": "0.1.0-rc.2" }),
+        },
+      ),
     ).toEqual({ code: 0, text: "release-proposal: CLEAN\n" });
     // And: every failure prints one fixed code that says which check stopped the proposal,
     // never the upstream output (which can carry the token)
@@ -195,14 +300,22 @@ test("the actual workflow CLI adapter preserves proposal-only arguments and priv
       [{ PROPOSAL_DRY_RUN: "unexpected" }, "INPUT"],
     ] as const)
       expect(
-        await run([process.execPath, "--preload", preload, adapter], { ...env, ...changed }),
+        await run(
+          [process.execPath, "--no-install", "--no-env-file", "--preload", preload, adapter],
+          { ...env, ...changed },
+        ),
       ).toEqual({ code: 1, text: `release-proposal: ERROR ${code}\n` });
 
     // And: a stale pre-upgrade installation cannot receive proposal identity through a still-present CLI.
     const installedManifest = join(directory, "node_modules/release-please/package.json");
     await Bun.write(installedManifest, '{"version":"17.6.0"}');
     await rm(output);
-    expect(await run([process.execPath, "--preload", preload, adapter], env)).toEqual({
+    expect(
+      await run(
+        [process.execPath, "--no-install", "--no-env-file", "--preload", preload, adapter],
+        env,
+      ),
+    ).toEqual({
       code: 1,
       text: "release-proposal: ERROR TOOL\n",
     });
@@ -211,12 +324,15 @@ test("the actual workflow CLI adapter preserves proposal-only arguments and priv
 
     // And: on a runner the code also becomes an annotation and a job-summary line
     const summary = join(directory, "summary.md");
-    const annotated = await run([process.execPath, "--preload", preload, adapter], {
-      ...env,
-      FIXTURE_REMOTE_SHA: "b".repeat(40),
-      GITHUB_ACTIONS: "true",
-      GITHUB_STEP_SUMMARY: summary,
-    });
+    const annotated = await run(
+      [process.execPath, "--no-install", "--no-env-file", "--preload", preload, adapter],
+      {
+        ...env,
+        FIXTURE_REMOTE_SHA: "b".repeat(40),
+        GITHUB_ACTIONS: "true",
+        GITHUB_STEP_SUMMARY: summary,
+      },
+    );
     expect(annotated.code).toBe(1);
     expect(annotated.text).toContain(
       "::error title=Release proposal failed (STALE_SOURCE)::main moved after this run started",
@@ -228,7 +344,7 @@ test("the actual workflow CLI adapter preserves proposal-only arguments and priv
   }
 }, 30_000);
 
-test("write identity is isolated from checkout, project execution and tool installation", () => {
+test("write identity is isolated from arbitrary checkout, project execution and tool installation", () => {
   // Given: the actual workflow separates source qualification from a fresh proposal job
   const parsed = Bun.YAML.parse(workflow) as any;
   const { policy, proposal } = parsed.jobs;
@@ -237,7 +353,7 @@ test("write identity is isolated from checkout, project execution and tool insta
   // When: the credential and execution boundaries are inspected
   expect(policy.permissions).toEqual({ contents: "read", "pull-requests": "read" });
   expect(proposal.needs).toBe("policy");
-  expect(steps.some((step: any) => step.uses?.startsWith("actions/checkout"))).toBe(false);
+  expect(steps.filter((step: any) => step.uses?.startsWith("actions/checkout"))).toHaveLength(1);
   expect(steps.at(-1).env.GITHUB_TOKEN).toBe("${{ github.token }}");
   expect(
     steps.slice(0, -1).some((step: any) => step.env?.GITHUB_TOKEN === "${{ github.token }}"),
@@ -253,12 +369,20 @@ test("write identity is isolated from checkout, project execution and tool insta
   expect(action.with.github_token).toBe("");
   expect(action.with.mise_toml).toBeUndefined();
   expect(installation.run).toContain("--frozen-lockfile --production --ignore-scripts");
-  expect(steps.at(-1).run).toBe(policy.steps.at(-1).run);
+  for (const command of [steps.at(-1).run, policy.steps.at(-1).run]) {
+    expect(command).toContain("bun --no-install --no-env-file ");
+    expect(command).toContain("scripts/ci/release-candidate.ts");
+  }
+  expect(steps.at(-1)["working-directory"]).toBe("${{ runner.temp }}/gbb-release-tools");
   expect(steps.at(-1).run).not.toContain('"github-release"');
+  const fetch = steps.find((step: any) => step.run?.includes("fetch-release-tool-inputs.sh"));
+  expect(fetch["working-directory"]).toBe("${{ runner.temp }}");
+  expect(fetch.env.GITHUB_TOKEN).toBe("");
+  expect(fetch.env.GH_TOKEN).toBe("");
 });
 
 test("trusted tool setup resolves its pin from the tool directory without changing the caller workspace or environment", async () => {
-  // Given: the checkout-free job has separate workspace and tool directories and no global mise configuration
+  // Given: the helper-only proposal job has separate workspace/tool directories and no global mise configuration
   const parsed = Bun.YAML.parse(workflow) as any;
   const setup = parsed.jobs.proposal.steps.find((step: any) => step.id === "toolchain");
   expect(typeof setup?.run).toBe("string");

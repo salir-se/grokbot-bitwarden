@@ -59,7 +59,7 @@ jobs:
       ref: ${{ github.sha }}
 
   build:
-    name: Build · audit and bundle Workers without credentials
+    name: Build
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -92,7 +92,7 @@ jobs:
           retention-days: 7
 
   dry-run:
-    name: Dry run · verify the exact artifact without credentials
+    name: Dryrun
     if: ${{ inputs.dry_run }}
     needs: build
     runs-on: ubuntu-latest
@@ -184,7 +184,7 @@ jobs:
           fi
 
   promote:
-    name: Promote · publish the exact verified artifact (protected)
+    name: Promote
     if: ${{ !inputs.dry_run }}
     needs: build
     runs-on: ubuntu-latest

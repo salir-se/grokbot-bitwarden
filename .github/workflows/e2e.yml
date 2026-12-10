@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   e2e:
-    name: E2E · Vaultwarden + Chromium MV3 + canary
+    name: E2E
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-e2e'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -33,6 +33,9 @@ jobs:
 
       - name: Provision pinned Chrome for Testing for PR-11 E2E
         uses: ./.github/actions/setup-cft
+
+      - name: Provision the pinned Docker Chrome visual fixture
+        run: bun scripts/ci/provision-docker-chromium.ts
 
       - name: Start local self-hosted Vaultwarden E2E server
         run: docker compose -f infra/compose.local.yaml up -d --wait

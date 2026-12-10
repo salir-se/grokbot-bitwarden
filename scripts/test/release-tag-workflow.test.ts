@@ -69,7 +69,7 @@ test("every action in every workflow is pinned to a full commit SHA", async () =
   }
 });
 
-test("validation runs the policy from main's own checkout and requires green CI for the commit", () => {
+test("validation runs the policy from main's own checkout and requires green CI for the commit", async () => {
   // Given: the read-only validate job
   const job = workflow.jobs.validate;
   const checkout = steps("validate").find((step) => step.uses?.startsWith("actions/checkout@"));
@@ -86,7 +86,10 @@ test("validation runs the policy from main's own checkout and requires green CI 
 
   // And: the commit must have a successful combined CI result before it can be tagged
   expect(runs("validate")).toContain("check-runs");
-  expect(text).toContain("CI result · all lanes + combined coverage");
+  const ci = await read("ci.yml");
+  const check = steps("validate").find((step) => step.env?.CHECK);
+  expect(ci.jobs["code-check"].name).toBe("Gate");
+  expect(check?.env.CHECK).toBe(ci.jobs["code-check"].name);
 
   // And: the validated SHA, version and tag are handed on
   expect(Object.keys(job.outputs).sort()).toEqual(["prerelease", "sha", "tag", "version"]);

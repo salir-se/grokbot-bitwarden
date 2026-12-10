@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   changes:
-    name: Detect changed paths
+    name: Paths
     runs-on: ubuntu-latest
     outputs:
       docs: ${{ steps.filter.outputs.docs }}
@@ -82,7 +82,7 @@ jobs:
               - "docs/tutorials/assets/**"
 
   docs-check:
-    name: Docs · links, Mermaid & package READMEs
+    name: Docs
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
@@ -93,7 +93,7 @@ jobs:
         run: bun run check:docs
 
   quality-check:
-    name: Static · format, types, audits, licenses, SOPS, workflows
+    name: Static
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -132,7 +132,7 @@ jobs:
           (cd packages/mcp-plugin && wrangler deploy --dry-run)
 
   pyramid-tests:
-    name: Tests · ${{ matrix.layer }}
+    name: ${{ matrix.layer }}
     needs: changes
     if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -149,10 +149,7 @@ jobs:
         uses: ./.github/actions/setup-cft
       - name: Provision the pinned Docker Chrome visual fixture
         if: matrix.layer == 'browser'
-        run: >-
-          bun -e 'import { DOCKER_CHROMIUM_IMAGE } from "./scripts/docker-chromium.ts";
-          process.exitCode = await Bun.spawn(["docker", "pull", DOCKER_CHROMIUM_IMAGE],
-          {stdout:"inherit",stderr:"inherit"}).exited'
+        run: bun scripts/ci/provision-docker-chromium.ts
       - name: Start Vaultwarden for real server probes
         if: matrix.layer == 'integration'
         run: |
@@ -206,7 +203,7 @@ jobs:
   # Joins the static and test lanes, enforces the combined coverage floor and writes the run
   # summary. Docs results are reported here too, but docs-check stays its own check.
   code-check:
-    name: CI result · all lanes + combined coverage
+    name: Gate
     needs: [changes, docs-check, quality-check, pyramid-tests]
     if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
