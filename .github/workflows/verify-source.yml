@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   verify:
-    name: Verify · bun run verify at the release source
+    name: Verify
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -35,10 +35,7 @@ jobs:
       - name: Provision pinned Chrome for the browser, security and chaos layers
         uses: ./.github/actions/setup-cft
       - name: Provision the pinned Docker Chrome visual fixture
-        run: >-
-          bun -e 'import { DOCKER_CHROMIUM_IMAGE } from "./scripts/docker-chromium.ts";
-          process.exitCode = await Bun.spawn(["docker", "pull", DOCKER_CHROMIUM_IMAGE],
-          {stdout:"inherit",stderr:"inherit"}).exited'
+        run: bun scripts/ci/provision-docker-chromium.ts
       - name: Start Vaultwarden for real server probes
         run: |
           docker compose -f infra/compose.local.yaml up -d --wait

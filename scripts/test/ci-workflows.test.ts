@@ -13,8 +13,8 @@ const steps = (job: any): any[] => job.steps ?? [];
 
 /**
  * Jobs that hold write or deploy identity and so configure their own isolated toolchain instead of
- * the shared action. The release jobs never check out repository code; the deploy jobs check out
- * only the one reviewed promotion verifier file (built-in imports only) from the workflow's commit.
+ * the shared action. Proposal and deploy materialize only reviewed, allowlisted helpers from the
+ * workflow's commit; no arbitrary repository imports or configuration run in their write steps.
  */
 const ISOLATED_JOBS = new Set([
   "release.yml#policy",
@@ -23,16 +23,20 @@ const ISOLATED_JOBS = new Set([
   "deploy.yml#promote",
 ]);
 
-test("every workflow says which phase it belongs to and every job says what it does", () => {
+test("every workflow names its phase and every displayed job name is one word", () => {
   // Given: the workflow list a reader sees in the Actions tab
   // When: workflow and job display names are read
   // Then: each workflow starts with its phase so the list reads in pipeline order
   for (const { file, parsed } of workflows) {
     expect(`${file}: ${parsed.name}`).toMatch(/: (CI|Release|Deploy|Shared) · \S/);
 
-    // And: no job falls back to its bare id as the check name
-    for (const [id, job] of Object.entries<any>(parsed.jobs))
-      expect(`${file}#${id}: ${typeof job.name}`).toBe(`${file}#${id}: string`);
+    // And: each job has one short name, including every evaluated test-layer name
+    for (const [id, job] of Object.entries<any>(parsed.jobs)) {
+      const names = job.name === "${{ matrix.layer }}" ? job.strategy?.matrix?.layer : [job.name];
+      expect(Array.isArray(names)).toBe(true);
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) expect(`${file}#${id}: ${name}`).toMatch(/: [A-Za-z0-9]+$/);
+    }
   }
 });
 
@@ -85,16 +89,15 @@ test("jobs holding publish identity never restore a cache", () => {
   }
 });
 
-test("program logic lives in scripts, except the reviewed release proposal adapter", () => {
+test("workflow programs live in independently testable scripts", () => {
   // Given: every workflow's text
   // When: embedded interpreters are searched for
   const embedded = workflows.flatMap(({ file, text }) =>
     [...text.matchAll(/bun - [^\n]*<<'BUN'|shell: python|python3 - /g)].map(() => file),
   );
 
-  // Then: only the credentialed release proposal adapter (+ its input check) stays inline, because
-  // that job must not check out repository code; the promotion verifier is a reviewed script file
-  expect(embedded.sort()).toEqual(["release.yml", "release.yml"]);
+  // Then: workflow files contain no embedded Bun or Python programs
+  expect(embedded).toEqual([]);
 });
 
 test("the shared setup action pins its third-party actions by commit", () => {

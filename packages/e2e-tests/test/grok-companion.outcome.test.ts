@@ -1175,6 +1175,32 @@ describe("PR-14d Grok Bot Companion Outcome Suite (T-GCI-01..14 & R4)", () => {
             ) {
               continue;
             }
+            // This validator fixture checks the exact immutable download URLs, not runtime transport.
+            if (
+              rel === "scripts/test/release-workflow.test.ts" &&
+              pattern.label === "raw githubusercontent"
+            ) {
+              continue;
+            }
+            // Reviewed CI tool inputs are fetched only after rejecting mutable or noncanonical refs.
+            const sourceGuard = [
+              'if [[ ! "${SOURCE_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then',
+              '  echo "release-tool-inputs: ERROR" >&2',
+              "  exit 1",
+              "fi",
+            ].join("\n");
+            if (
+              rel === "scripts/ci/fetch-release-tool-inputs.sh" &&
+              pattern.label === "raw githubusercontent" &&
+              content.includes(sourceGuard) &&
+              content.indexOf(sourceGuard) + sourceGuard.length < content.indexOf("curl --fail") &&
+              content.includes(
+                '"https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$SOURCE_SHA/tools/release-please/$name"',
+              ) &&
+              content.match(new RegExp(pattern.regex.source, "gi"))?.length === 1
+            ) {
+              continue;
+            }
             violations.push(`${rel}: ${pattern.label}`);
           }
         }

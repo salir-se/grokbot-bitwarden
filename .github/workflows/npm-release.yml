@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   tag:
-    name: Tag · accept a stable vX.Y.Z or a candidate vX.Y.Z-rc.N
+    name: Tag
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -60,7 +60,7 @@ jobs:
       ref: refs/tags/${{ needs.tag.outputs.tag }}
 
   npm:
-    name: npm · build, smoke-test and stage with OIDC for approval
+    name: Stage
     needs: [tag, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 15

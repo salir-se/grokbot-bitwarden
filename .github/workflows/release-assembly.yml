@@ -40,7 +40,7 @@ jobs:
       ref: ${{ github.sha }}
 
   gates:
-    name: Gates · plugin bundle, notices, Worker dry-runs, Track 1 off
+    name: Gates
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -66,7 +66,7 @@ jobs:
         run: bun scripts/ci/track1-default-off.ts
 
   build:
-    name: Build · ${{ matrix.target }} standalone artifacts + no-PATH smoke
+    name: Build
     needs: gates
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
@@ -103,7 +103,7 @@ jobs:
           retention-days: 30
 
   assemble:
-    name: Assemble · merge both architectures, provenance, retention bundle, draft release
+    name: Assemble
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
