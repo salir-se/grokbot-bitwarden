@@ -21,6 +21,7 @@ import {
   parseHostedOwnerCommand,
   stopAllowance,
 } from "@salir/gbb-common";
+import { parseStrictBooleanFlag } from "@salir/gbb-common/config";
 import { renderSVG } from "uqr";
 
 import { HostedDeliveryHub } from "./hosted-delivery.ts";
@@ -198,6 +199,8 @@ function confirmationCode(random: (size: number) => Uint8Array): string {
 
 type PageMessage =
   | { readonly type: "poll" }
+  | { readonly type: "cli.handoff" }
+  | { readonly type: "source.page"; readonly label: string }
   | { readonly type: "unlocked"; readonly label: string }
   | { readonly type: "bind" }
   | { readonly type: "disconnect" }
@@ -228,11 +231,12 @@ function parsePageMessage(value: unknown): PageMessage | null {
     value.type === "bind" ||
     value.type === "disconnect" ||
     value.type === "account.disconnect" ||
-    value.type === "lock"
+    value.type === "lock" ||
+    value.type === "cli.handoff"
   ) {
     return Object.keys(value).length === 1 ? { type: value.type } : null;
   }
-  if (value.type === "unlocked") {
+  if (value.type === "unlocked" || value.type === "source.page") {
     const account = value.account;
     if (
       Object.keys(value).length !== 2 ||
@@ -243,7 +247,7 @@ function parsePageMessage(value: unknown): PageMessage | null {
     }
     const label = account.label;
     if (typeof label !== "string" || !ACCOUNT_LABEL_RE.test(label)) return null;
-    return { type: "unlocked", label };
+    return { type: value.type, label };
   }
   if (value.type === "policy.set") {
     if (value.mode === "allow_all_timed") {
@@ -322,6 +326,7 @@ export class PairingRoom {
   readonly #webSocketPair: () => { 0: PairingSocket; 1: PairingSocket };
   readonly #push: PairingPushPort | null;
   readonly #hosted: HostedDeliveryHub | null;
+  readonly #localCli: boolean;
   readonly #pendingFillPolicies = new Map<SessionRecord, number>();
   readonly #pendingEnrollment = new Map<SessionRecord, HostedEnrollmentGrant>();
   /**
@@ -336,6 +341,7 @@ export class PairingRoom {
     this.#now = options.now ?? Date.now;
     this.#webSocketPair = options.webSocketPair ?? (() => new WebSocketPair());
     this.#push = options.push ?? null;
+    this.#localCli = options.localCli === true;
     this.#hosted = options.hosted
       ? new HostedDeliveryHub(
           runtime,
@@ -345,6 +351,8 @@ export class PairingRoom {
                 session = id ? this.#state.sessions[id] : undefined;
               if (
                 !session ||
+                session.sourceMode === "cli" ||
+                this.#isCliSocket(socket) ||
                 socket.readyState !== 1 ||
                 !this.#socketAdmitted(socket, session) ||
                 !this.#liveSession(id!, this.#now())
@@ -675,6 +683,9 @@ export class PairingRoom {
     const state = await this.#load();
     const now = this.#now();
 
+    if (path === "/pair/cli/claim") return this.#claimCli(request);
+    const cliSocket = /^\/pair\/cli\/(s\.[A-Za-z0-9_-]{22})\/ws$/.exec(path);
+    if (cliSocket) return this.#openCli(request, cliSocket[1]!);
     if (path === "/pair/resume") return this.#resume(request);
     const settings = /^\/pair\/(s\.[A-Za-z0-9_-]{16,128})\/notifications$/.exec(path);
     if (settings) return this.#notifications(request, settings[1]!);
@@ -748,6 +759,12 @@ export class PairingRoom {
       await this.#armAlarm();
       return;
     }
+    if (
+      this.#isCliSocket(socket) &&
+      typeof message === "string" &&
+      message.includes(HOSTED_CHANNEL)
+    )
+      return;
     if (this.#hosted && typeof message === "string" && message.includes(HOSTED_CHANNEL)) {
       await this.#load();
       try {
@@ -771,6 +788,8 @@ export class PairingRoom {
     const revision = Object.hasOwn(value, "accountRevision") ? value.accountRevision : 0;
     if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return;
     delete value.accountRevision;
+    const generation = value.sourceGeneration;
+    delete value.sourceGeneration;
     const parsed = parsePageMessage(value);
     if (parsed === null) return;
 
@@ -789,9 +808,93 @@ export class PairingRoom {
     }
 
     if (revision !== (session.accountRevision ?? 0)) return;
+    const cliSocket = this.#isCliSocket(socket);
+    if (parsed.type !== "poll" && (generation ?? 0) !== (session.sourceGeneration ?? 0)) return;
+    if (cliSocket && parsed.type === "policy.set" && !this.#sourceLive(sessionId, session, socket))
+      return;
+    if (
+      cliSocket &&
+      ["bind", "cli.handoff", "source.page", "policy.sync", "account.disconnect"].includes(
+        parsed.type,
+      )
+    )
+      return;
+    if (
+      !cliSocket &&
+      session.sourceMode === "cli" &&
+      ["unlocked", "bind", "policy.set", "policy.stop", "policy.sync", "request.decide"].includes(
+        parsed.type,
+      )
+    )
+      return;
     session.lastSeenAt = now;
     switch (parsed.type) {
+      case "cli.handoff": {
+        if (
+          !this.#localCli ||
+          cliSocket ||
+          session.sourceMode === "cli" ||
+          !this.#bound(session) ||
+          !this.#socketUnlocked(socket, session) ||
+          !this.#sourceLive(sessionId, session, socket)
+        )
+          return;
+        const id = token(this.#random),
+          code = `h.${id}.${token(this.#random)}`;
+        const hash = await sha256Hex(code);
+        if (
+          !this.#socketUnlocked(socket, session) ||
+          this.#state.sessions[sessionId]?.sourceMode === "cli" ||
+          this.#ended(sessionId)
+        )
+          return;
+        const attachment = socket.deserializeAttachment() as { browserHash: string };
+        session.cliHandoff = {
+          id,
+          hash,
+          issuer: attachment.browserHash,
+          generation: session.sourceGeneration ?? 0,
+          expiresAt: this.#now() + HANDOFF_TTL_MS,
+          attempts: 0,
+        };
+        await this.#save();
+        if (session.cliHandoff?.id === id && this.#socketUnlocked(socket, session))
+          socket.send(
+            JSON.stringify({
+              type: "cli.handoff",
+              code,
+              expiresInMs: HANDOFF_TTL_MS,
+              accountRevision: revision,
+              sourceGeneration: session.sourceGeneration ?? 0,
+            }),
+          );
+        return;
+      }
+      case "source.page": {
+        if (!this.#localCli || cliSocket || !this.#bound(session) || session.sourceMode !== "cli")
+          return;
+        this.#selectSource(sessionId, session, "webpage");
+        session.accountLabel = parsed.label;
+        this.#markUnlocked(socket, revision);
+        this.#markProof(socket, this.#now());
+        session.state = "active";
+        await this.#hosted?.invalidate(session.connectionHandle);
+        await this.#save();
+        this.#broadcast(sessionId, this.#now());
+        return;
+      }
       case "poll": {
+        if (cliSocket) {
+          if (generation === (session.sourceGeneration ?? 0) && session.cli?.unlocked) {
+            session.cli.lastProofAt = now;
+            session.cli.suspended = false;
+            session.state = "active";
+            this.#markUnlocked(socket, revision);
+          }
+          await this.#save();
+          socket.send(JSON.stringify(this.#stateMessage(sessionId, now)));
+          return;
+        }
         // The heartbeat: only an unlocked, non-passive copy proves the source is still there.
         if (this.#socketUnlocked(socket, session)) this.#markProof(socket, now);
         let dirty = false;
@@ -810,6 +913,17 @@ export class PairingRoom {
         return;
       }
       case "unlocked": {
+        if (cliSocket && session.cli) {
+          session.cli.unlocked = true;
+          session.cli.suspended = false;
+          session.cli.lastProofAt = now;
+          session.accountLabel = parsed.label;
+          session.state = "active";
+          this.#markUnlocked(socket, revision);
+          await this.#save();
+          this.#broadcast(sessionId, now);
+          return;
+        }
         this.#markUnlocked(socket, revision);
         // The unlock report is the source's first proof, so a fresh unlock is never suspended.
         this.#markProof(socket, now);
@@ -871,6 +985,9 @@ export class PairingRoom {
         }
         if (session.boundAt !== null) session.pairingDeadlineAt = now + INITIAL_PAIRING_TTL_MS;
         session.enrollmentGrant = null;
+        session.cli = null;
+        session.cliHandoff = null;
+        session.sourceMode = "webpage";
         session.accountRevision = (session.accountRevision ?? 0) + 1;
         session.state = "opened";
         session.accountLabel = "";
@@ -896,7 +1013,7 @@ export class PairingRoom {
           parsed.mode === "allow_all_timed"
             ? grantTimedAllowance(session.policy, { nowMs: now, duration: parsed.duration })
             : grantUntilDisconnect(session.policy, now);
-        if (this.#hosted) {
+        if (this.#hosted && !cliSocket) {
           session.fillPolicyVersion = 1;
           const revision = (session.policy as { revision: number }).revision;
           session.fillPolicyRevision = revision;
@@ -975,6 +1092,16 @@ export class PairingRoom {
         return;
       }
       case "lock":
+        if (cliSocket && session.cli) {
+          session.cli.unlocked = false;
+          session.cli.lastProofAt = null;
+          session.policy = endAllOnDisconnect(session.policy);
+          session.sourceGeneration = (session.sourceGeneration ?? 0) + 1;
+          session.state = "suspended";
+          this.#withdrawCliRequests(session);
+          await this.#save();
+          this.#broadcast(sessionId, now);
+        }
         this.#markUnlocked(socket, null);
         await this.#hosted?.closed(socket);
         await this.#reconcileSources();
@@ -1000,6 +1127,12 @@ export class PairingRoom {
     if (!session || !this.#socketAdmitted(socket, session)) return;
 
     session.lastSeenAt = this.#now();
+    if (this.#isCliSocket(socket) && session.cli) {
+      session.state = "suspended";
+      await this.#save();
+      this.#broadcast(sessionId, this.#now());
+      return;
+    }
     this.#markUnlocked(socket, null);
     const saved = await this.#reconcileSources();
     if (!saved && this.#openCopies(sessionId) === 0) {
@@ -1063,9 +1196,10 @@ export class PairingRoom {
       if (this.#hosted)
         for (const session of Object.values(this.#state.sessions))
           if (
-            session.fillPolicyVersion !== 1 ||
-            (!decideApproval(session.policy, { nowMs: this.#now() }).promptOwner &&
-              session.fillPolicyRevision !== (session.policy as { revision: number }).revision)
+            session.sourceMode !== "cli" &&
+            (session.fillPolicyVersion !== 1 ||
+              (!decideApproval(session.policy, { nowMs: this.#now() }).promptOwner &&
+                session.fillPolicyRevision !== (session.policy as { revision: number }).revision))
           ) {
             session.policy = stopAllowance(session.policy);
             session.fillPolicyVersion = 1;
@@ -1081,6 +1215,7 @@ export class PairingRoom {
       throw error;
     }
     await this.#expireDue();
+    await this.#reconcileCli();
     await this.#reconcileSources();
     if (cleanup) await this.#cleanup();
     if (this.#hosted && (cleanup || this.#now() - this.#lastHostedSweepAt >= 5_000)) {
@@ -1271,6 +1406,193 @@ export class PairingRoom {
     return this.#redirect(origin, sessionId, cookie);
   }
 
+  #cliRefused(): Response {
+    return privateJson({ error: "CLI_UNAVAILABLE" }, 403);
+  }
+
+  #withdrawCliRequests(session: SessionRecord): void {
+    for (const request of session.requests)
+      if (request.state === "pending") request.state = "expired";
+  }
+
+  #selectSource(id: string, session: SessionRecord, mode: "webpage" | "cli"): void {
+    session.sourceGeneration = (session.sourceGeneration ?? 0) + 1;
+    session.sourceMode = mode;
+    session.cliHandoff = null;
+    session.policy = endAllOnDisconnect(session.policy);
+    session.fillPolicyRevision = null;
+    session.state = "suspended";
+    this.#withdrawCliRequests(session);
+    for (const socket of this.#runtime.sockets())
+      if (this.#attachment(socket) === id) this.#markUnlocked(socket, null);
+    if (mode === "webpage") session.cli = null;
+  }
+
+  async #reconcileCli(): Promise<void> {
+    let changed = false;
+    for (const session of Object.values(this.#state.sessions)) {
+      if (session.sourceMode !== "cli" || !session.cli) continue;
+      const cli = session.cli,
+        age = cli.lastProofAt === null ? 0 : this.#now() - cli.lastProofAt;
+      if (!this.#localCli || (cli.unlocked && age >= 60000)) {
+        cli.unlocked = false;
+        cli.lastProofAt = null;
+        session.sourceGeneration = (session.sourceGeneration ?? 0) + 1;
+        session.policy = endAllOnDisconnect(session.policy);
+        session.state = "suspended";
+        this.#withdrawCliRequests(session);
+        if (!this.#localCli) {
+          session.cli = null;
+          session.sourceMode = "webpage";
+        }
+        changed = true;
+      } else if (cli.unlocked && age > 5000 && !cli.suspended) {
+        cli.suspended = true;
+        session.state = "suspended";
+        this.#withdrawCliRequests(session);
+        changed = true;
+      }
+    }
+    if (changed) await this.#save();
+  }
+
+  async #claimCli(request: Request): Promise<Response> {
+    if (!this.#localCli || request.method !== "POST") return this.#cliRefused();
+    const body = await notificationBody(request, 512);
+    if (!exactFields(body, ["code"]) || typeof body.code !== "string") return this.#cliRefused();
+    const parts = /^h\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{22})$/.exec(body.code);
+    if (!parts) return this.#cliRefused();
+    const found = Object.entries(this.#state.sessions).find(
+      ([, value]) => value.cliHandoff?.id === parts[1],
+    );
+    if (!found) return this.#cliRefused();
+    const [id, session] = found,
+      handoff = session.cliHandoff!;
+    const hash = await sha256Hex(body.code);
+    if (
+      session.cliHandoff !== handoff ||
+      handoff.attempts >= 5 ||
+      this.#now() >= handoff.expiresAt ||
+      handoff.generation !== (session.sourceGeneration ?? 0) ||
+      session.sourceMode === "cli" ||
+      !this.#bound(session)
+    )
+      return this.#cliRefused();
+    const issuerLive = () =>
+      this.#runtime.sockets().some((socket) => {
+        const attachment = socket.deserializeAttachment() as { browserHash?: unknown };
+        return (
+          this.#attachment(socket) === id &&
+          attachment.browserHash === handoff.issuer &&
+          this.#socketUnlocked(socket, session) &&
+          this.#sourceLive(id, session, socket)
+        );
+      });
+    if (!issuerLive()) return this.#cliRefused();
+    if (!sameDigest(hash, handoff.hash)) {
+      handoff.attempts++;
+      await this.#save();
+      return this.#cliRefused();
+    }
+    // Reserve the one-use claim before deriving admission hashes or yielding to storage.
+    session.cliHandoff = null;
+    const control = token(this.#random),
+      resume = token(this.#random);
+    const [controlHash, resumeHash] = await Promise.all([sha256Hex(control), sha256Hex(resume)]);
+    if (
+      session.cliHandoff !== null ||
+      !issuerLive() ||
+      this.#state.sessions[id]?.sourceMode === "cli" ||
+      this.#now() >= handoff.expiresAt ||
+      handoff.generation !== (session.sourceGeneration ?? 0)
+    )
+      return this.#cliRefused();
+    this.#selectSource(id, session, "cli");
+    const selectedGeneration = session.sourceGeneration;
+    session.cli = {
+      controlHash,
+      resumeHash,
+      socketId: "",
+      lastProofAt: null,
+      unlocked: false,
+      suspended: true,
+    };
+    await this.#hosted?.invalidate(session.connectionHandle);
+    if (
+      this.#ended(id) ||
+      this.#state.sessions[id]?.cli?.controlHash !== controlHash ||
+      session.sourceGeneration !== selectedGeneration
+    )
+      return this.#cliRefused();
+    await this.#save();
+    if (
+      this.#ended(id) ||
+      this.#state.sessions[id]?.cli?.controlHash !== controlHash ||
+      session.sourceGeneration !== selectedGeneration
+    )
+      return this.#cliRefused();
+    this.#broadcast(id, this.#now());
+    return privateJson({ path: `/pair/cli/${id}/ws`, token: control, resume });
+  }
+
+  async #openCli(request: Request, id: string): Promise<Response> {
+    if (
+      !this.#localCli ||
+      request.method !== "GET" ||
+      request.headers.get("upgrade")?.toLowerCase() !== "websocket" ||
+      request.headers.get("origin") !== new URL(request.url).origin
+    )
+      return this.#cliRefused();
+    const session = this.#state.sessions[id],
+      cli = session?.cli;
+    const bearer = /^Bearer ([A-Za-z0-9_-]{22})$/.exec(request.headers.get("authorization") ?? "");
+    const resume = request.headers.get("x-cli-resume") ?? "";
+    if (
+      !session ||
+      session.sourceMode !== "cli" ||
+      !cli ||
+      !bearer ||
+      !OPAQUE_TOKEN_RE.test(resume) ||
+      !this.#bound(session)
+    )
+      return this.#cliRefused();
+    const [controlHash, resumeHash] = await Promise.all([sha256Hex(bearer[1]!), sha256Hex(resume)]);
+    if (
+      session.cli !== cli ||
+      !sameDigest(controlHash, cli.controlHash) ||
+      !sameDigest(resumeHash, cli.resumeHash)
+    )
+      return this.#cliRefused();
+    for (const socket of this.#runtime.sockets())
+      if (this.#attachment(socket) === id && this.#isCliSocket(socket)) socket.close(1000);
+    const pair = this.#webSocketPair();
+    cli.socketId = token(this.#random);
+    this.#runtime.accept(pair[1]);
+    pair[1].serializeAttachment({
+      sessionId: id,
+      cli: true,
+      cliSocketId: cli.socketId,
+      unlockedRevision: cli.unlocked ? (session.accountRevision ?? 0) : null,
+    });
+    if (cli.unlocked && request.headers.get("x-cli-unlocked") !== "true") {
+      cli.unlocked = false;
+      cli.lastProofAt = null;
+      session.sourceGeneration = (session.sourceGeneration ?? 0) + 1;
+      session.policy = endAllOnDisconnect(session.policy);
+      session.state = "suspended";
+      this.#withdrawCliRequests(session);
+    }
+    if (cli.unlocked) {
+      cli.lastProofAt = this.#now();
+      cli.suspended = false;
+      session.state = "active";
+    }
+    session.lastSeenAt = this.#now();
+    await this.#save();
+    pair[1].send(JSON.stringify(this.#stateMessage(id, this.#now())));
+    return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
+  }
+
   async #openSocket(sessionId: string, now: number, browserHash: string): Promise<Response> {
     const pair = this.#webSocketPair();
     const client = pair[0];
@@ -1294,6 +1616,11 @@ export class PairingRoom {
     now: number,
   ): {
     type: "state";
+    cliEnabled: boolean;
+    sourceMode: "webpage" | "cli";
+    sourceGeneration: number;
+    cliUnlockRequired: boolean;
+    cliResumeInMs: number;
     accountRevision: number;
     openPages: number;
     handoffSvgPath: string;
@@ -1310,7 +1637,10 @@ export class PairingRoom {
     hostedRequestIds?: string[];
   } {
     const session = this.#state.sessions[sessionId];
-    const state = session?.state ?? "opened";
+    const state =
+      session?.sourceMode === "cli"
+        ? this.#effectiveState(sessionId, session)
+        : (session?.state ?? "opened");
     const display = this.#displayCodes.get(sessionId);
     const challenge =
       session &&
@@ -1333,6 +1663,12 @@ export class PairingRoom {
         : null;
     return {
       type: "state",
+      cliEnabled: this.#localCli,
+      sourceMode: session?.sourceMode ?? "webpage",
+      sourceGeneration: session?.sourceGeneration ?? 0,
+      cliResumeInMs:
+        session?.cli?.lastProofAt == null ? 0 : Math.max(0, session.cli.lastProofAt + 60000 - now),
+      cliUnlockRequired: session?.sourceMode === "cli" && session.cli?.unlocked !== true,
       accountRevision: session?.accountRevision ?? 0,
       openPages: this.#openCopies(sessionId),
       handoffSvgPath: session?.handoffCode ? `/pair/qr/join/${session.handoffCode}.svg` : "",
@@ -1393,6 +1729,8 @@ export class PairingRoom {
     const session = this.#state.sessions[sessionId];
     if (!session || session.state === "revoked") return;
     session.enrollmentGrant = null;
+    session.cli = null;
+    session.cliHandoff = null;
     session.state = "revoked";
     session.terminalReason = reason;
     session.pairingDeadlineAt = null;
@@ -1619,7 +1957,12 @@ export class PairingRoom {
   }
 
   #fillAllowance(session: SessionRecord): HostedFillAllowance | null {
-    if (this.#pendingFillPolicies.has(session) || session.fillPolicyVersion !== 1) return null;
+    if (
+      session.sourceMode === "cli" ||
+      this.#pendingFillPolicies.has(session) ||
+      session.fillPolicyVersion !== 1
+    )
+      return null;
     const decision = decideApproval(session.policy, { nowMs: this.#now() });
     const revision = (session.policy as { revision?: unknown })?.revision;
     return !decision.promptOwner &&
@@ -1813,6 +2156,7 @@ export class PairingRoom {
     const state = this.#effectiveState(sessionId, session);
     if (
       !this.#liveSession(sessionId, now) ||
+      (session.sourceMode === "cli" && (state !== "active" || hosted)) ||
       (state !== "active" &&
         !(
           state === "suspended" &&
@@ -1922,8 +2266,25 @@ export class PairingRoom {
     return session?.browserHashes.some((candidate) => sameDigest(candidate, hash)) ? hash : null;
   }
 
+  #isCliSocket(socket: PairingSocket): boolean {
+    try {
+      return (socket.deserializeAttachment() as { cli?: unknown })?.cli === true;
+    } catch {
+      return false;
+    }
+  }
+
   #socketAdmitted(socket: PairingSocket, session: SessionRecord): boolean {
     try {
+      if (this.#isCliSocket(socket)) {
+        const value = socket.deserializeAttachment() as { cliSocketId?: unknown };
+        return (
+          this.#localCli &&
+          session.sourceMode === "cli" &&
+          !!session.cli &&
+          value.cliSocketId === session.cli.socketId
+        );
+      }
       const attachment: unknown = socket.deserializeAttachment();
       return (
         isRecord(attachment) &&
@@ -1950,6 +2311,8 @@ export class PairingRoom {
       const attachment: unknown = socket.deserializeAttachment();
       return (
         socket.readyState === 1 &&
+        (session.sourceMode !== "cli" ||
+          (this.#isCliSocket(socket) && session.cli?.unlocked === true)) &&
         this.#socketAdmitted(socket, session) &&
         isRecord(attachment) &&
         Number.isSafeInteger(attachment.unlockedRevision) &&
@@ -2001,12 +2364,14 @@ export class PairingRoom {
         ? candidate
         : best,
     );
-    const generation = session.accountRevision ?? 0;
+    const cli = session.sourceMode === "cli";
+    const mode = cli ? "cli" : "webpage";
+    const generation = cli ? (session.sourceGeneration ?? 0) : (session.accountRevision ?? 0);
     return decideBitwardenRelease({
       nowMs: this.#now(),
       retained: {
         connectionId: session.connectionHandle,
-        sourceMode: "webpage",
+        sourceMode: mode,
         sourceGeneration: generation,
         submitted: false,
       },
@@ -2014,18 +2379,18 @@ export class PairingRoom {
       reconnected: false,
       sources: [
         {
-          mode: "webpage",
+          mode,
           generation,
           authoritative: true,
-          explicitlySelected: false,
+          explicitlySelected: cli,
           closed: false,
           locked: false,
           unlockWithdrawn: false,
-          lastProofAtMs: this.#proofAt(source),
+          lastProofAtMs: cli ? (session.cli?.lastProofAt ?? null) : this.#proofAt(source),
           fenced: false,
         },
       ],
-      unlockProof: { kind: "live_source", current: true },
+      unlockProof: { kind: "live_source", current: !cli || session.cli?.unlocked === true },
     }).allowed;
   }
 
@@ -2205,6 +2570,9 @@ export class PairingRoom {
       for (const [id, session] of Object.entries(this.#state.sessions)) {
         if (session.state !== "revoked" && session.pairingDeadlineAt !== null)
           next = Math.min(next, session.pairingDeadlineAt);
+        if (session.cli?.unlocked && session.cli.lastProofAt !== null) {
+          next = Math.min(next, session.cli.lastProofAt + (session.cli.suspended ? 60000 : 5001));
+        }
         if (this.#openCopies(id) === 0)
           next = Math.min(next, session.lastSeenAt + this.#idleTtl(session) + 1);
       }
@@ -2233,6 +2601,8 @@ export class PairingRoom {
       Object.fromEntries(Object.entries(records).map(([key, value]) => [key, { ...value }]));
     const sessions = copy(this.#state.sessions);
     for (const [id, session] of Object.entries(this.#state.sessions)) {
+      if (session.cli) sessions[id]!.cli = { ...session.cli };
+      if (session.cliHandoff) sessions[id]!.cliHandoff = { ...session.cliHandoff };
       const policyPending = this.#pendingFillPolicies.get(session);
       if (
         policyPending !== undefined &&
@@ -2330,9 +2700,15 @@ export class PairingSessionDurableObject {
 
   constructor(
     context: PairingObjectContext,
-    env?: PushEnv & PublicOriginEnv & { readonly APP_ENV?: string },
+    env?: PushEnv &
+      PublicOriginEnv & { readonly APP_ENV?: string; readonly LOCAL_CLI_SOURCE_ENABLED?: string },
   ) {
     const push = createPushPort(env ?? {});
+    const cliFlag = parseStrictBooleanFlag(
+      env?.LOCAL_CLI_SOURCE_ENABLED,
+      "LOCAL_CLI_SOURCE_ENABLED",
+      false,
+    );
     this.#room = new PairingRoom(
       {
         storage: context.storage,
@@ -2344,6 +2720,7 @@ export class PairingSessionDurableObject {
       },
       {
         hosted: env?.APP_ENV === "staging",
+        localCli: cliFlag.ok && cliFlag.value,
         webSocketPair: () => new WebSocketPair(),
         ...(push ? { push } : {}),
       },
@@ -2358,8 +2735,12 @@ export class PairingSessionDurableObject {
     return this.#room.webSocketMessage(socket, message);
   }
 
-  webSocketClose(socket: PairingSocket): Promise<void> {
-    return this.#room.webSocketClose(socket);
+  async webSocketClose(socket: PairingSocket): Promise<void> {
+    try {
+      await this.#room.webSocketClose(socket);
+    } finally {
+      socket.close(1000);
+    }
   }
 
   alarm(): Promise<void> {

@@ -2,6 +2,7 @@ import {
   CONNECTION_HANDLE_RE,
   decideApproval,
   DEFAULT_APPROVAL_POLICY,
+  endAllOnDisconnect,
   type HostedDeliveryPort,
   type HostedEnrollmentGrant,
   isPlainRecord,
@@ -160,7 +161,29 @@ export interface NotificationIntent {
   accountRevision: number;
 }
 
+export interface CliHandoff {
+  id: string;
+  hash: string;
+  issuer: string;
+  generation: number;
+  expiresAt: number;
+  attempts: number;
+}
+
+export interface CliSource {
+  controlHash: string;
+  resumeHash: string;
+  socketId: string;
+  lastProofAt: number | null;
+  unlocked: boolean;
+  suspended: boolean;
+}
+
 export interface SessionRecord {
+  sourceMode?: "webpage" | "cli";
+  sourceGeneration?: number;
+  cliHandoff?: CliHandoff | null;
+  cli?: CliSource | null;
   handoffCode: string;
   handoffExpiresAt: number;
   lastSeenAt: number;
@@ -227,6 +250,7 @@ export interface PairingRuntime {
 
 export interface PairingRoomOptions {
   readonly hosted?: boolean;
+  readonly localCli?: boolean;
   readonly push?: PairingPushPort;
   readonly random?: (size: number) => Uint8Array;
   readonly now?: () => number;
@@ -545,6 +569,60 @@ export function readSessionRecord(
     notificationSubscriptions: [],
     notificationIntents: [],
   };
+  restored.sourceGeneration =
+    Number.isSafeInteger(raw.sourceGeneration) && (raw.sourceGeneration as number) >= 0
+      ? (raw.sourceGeneration as number)
+      : 0;
+  restored.sourceMode = raw.sourceMode === "cli" ? "cli" : "webpage";
+  const cli = raw.cli;
+  const hex = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  restored.cli =
+    isRecord(cli) &&
+    hex(cli.controlHash) &&
+    hex(cli.resumeHash) &&
+    typeof cli.socketId === "string" &&
+    (cli.socketId === "" || OPAQUE_TOKEN_RE.test(cli.socketId)) &&
+    (cli.lastProofAt === null || (isFiniteNumber(cli.lastProofAt) && cli.lastProofAt >= 0)) &&
+    typeof cli.unlocked === "boolean" &&
+    typeof cli.suspended === "boolean"
+      ? {
+          controlHash: cli.controlHash as string,
+          resumeHash: cli.resumeHash as string,
+          socketId: cli.socketId,
+          lastProofAt: cli.lastProofAt as number | null,
+          unlocked: cli.unlocked,
+          suspended: cli.suspended,
+        }
+      : null;
+  const handoff = raw.cliHandoff;
+  restored.cliHandoff =
+    isRecord(handoff) &&
+    typeof handoff.id === "string" &&
+    OPAQUE_TOKEN_RE.test(handoff.id) &&
+    hex(handoff.hash) &&
+    hex(handoff.issuer) &&
+    handoff.generation === restored.sourceGeneration &&
+    isFiniteNumber(handoff.expiresAt) &&
+    Number.isInteger(handoff.attempts) &&
+    (handoff.attempts as number) >= 0 &&
+    (handoff.attempts as number) <= 5
+      ? {
+          id: handoff.id,
+          hash: handoff.hash as string,
+          issuer: handoff.issuer as string,
+          generation: handoff.generation as number,
+          expiresAt: handoff.expiresAt,
+          attempts: handoff.attempts as number,
+        }
+      : null;
+  if (restored.sourceMode === "cli" && !restored.cli) {
+    restored.sourceMode = "webpage";
+    restored.state = restored.state === "revoked" ? "revoked" : "suspended";
+    restored.policy = endAllOnDisconnect(restored.policy);
+    restored.sourceGeneration = Math.min(Number.MAX_SAFE_INTEGER, restored.sourceGeneration + 1);
+    for (const request of restored.requests)
+      if (request.state === "pending") request.state = "expired";
+  }
   if (raw.fillPolicyVersion === 1) {
     restored.fillPolicyVersion = 1;
     restored.fillPolicyRevision =

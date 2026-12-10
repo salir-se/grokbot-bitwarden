@@ -1,12 +1,12 @@
 # Feature Flag Registration: `local_cli_source`
 
 **Flag identifier:** `local_cli_source` (server-side, read by the Track 2 companion Worker `packages/mcp-plugin`)
-**Planned environment variable:** `LOCAL_CLI_SOURCE_ENABLED` (strict `true`/`false`, as other flags)
+**Environment variable:** `LOCAL_CLI_SOURCE_ENABLED` (strict `true`/`false`, as other flags)
 **Default value:** `false`
-**Configuration registry:** not yet in `.env.example.d/`. The environment entry, typed validator and its test land together with the first code that reads the flag (MVP PR 3, server CLI admission), because the [configuration rules](../../architecture/environment-configuration.md#13-config-changes-require-three-updates) treat a variable as incomplete until all three exist.
+**Configuration registry:** `.env.example.d/20-feature-flags.env`, the strict `parseRuntimeConfig` validator and its config tests. The companion Durable Object independently parses the flag and refuses CLI authority unless it is explicitly true.
 **Design decision:** [ADR-050: Persistent local CLI access source](../../adr/0050-persistent-local-cli-access-source.md)
 **Requirements:** [CLI-01..13](../../spec/04-requirements.md#423-persistent-local-cli-access-source), [US-27](../../spec/05-user-stories-acceptance.md#us-27-persistent-local-cli-availability-optional)
-**Tracking cleanup/graduation issue:** not yet opened. It must exist before PR 3 merges any code path that reads this flag; record its link here and in the [operator checklist](../../runbooks/operator-ga-checklists.md).
+**Tracking cleanup/graduation issue:** [#148](https://github.com/salir-se/grokbot-bitwarden/issues/148).
 
 ---
 
@@ -22,12 +22,12 @@ While the flag is off:
 
 Turning the flag on never unlocks a vault, approves a request or creates an allowance by itself. Every release still needs the authoritative source's current unlock proof and a live source lease.
 
-## 2. Current Implementation Status (as of 2026-12-07)
+## 2. Current Implementation Status (as of 2026-12-10)
 
 | Area | Status |
 | --- | --- |
 | Documentation | This registration, ADR-050 and the CLI requirement rows. |
-| Code | None. No service reads the flag yet. |
+| Code | Default-off server handoff/admission/resume gate, page controls and decision-only foreground CLI. |
 | Default | Off. |
 | Who may change it | Operators, per environment, through Worker configuration. No model tool, page message or CLI command can change it. |
 

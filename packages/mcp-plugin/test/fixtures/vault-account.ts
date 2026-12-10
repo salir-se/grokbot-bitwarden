@@ -31,7 +31,7 @@ function b64(bytes: Uint8Array): string {
 }
 
 /** Independent type-2 encryption for registration payloads and item creation. */
-async function encryptType2(key64: Uint8Array, plaintext: Uint8Array): Promise<string> {
+export async function encryptType2(key64: Uint8Array, plaintext: Uint8Array): Promise<string> {
   const iv = new Uint8Array(16);
   crypto.getRandomValues(iv);
   const encKey = await crypto.subtle.importKey(

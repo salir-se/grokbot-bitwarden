@@ -210,6 +210,7 @@ export function startPairingPage(browser?: Window): {
   notifyBitwardenUnlocked(label: string): void;
   notifyBitwardenLocked(): void;
   canConnect(): boolean;
+  isCliSource(): boolean;
   disconnectBitwarden(): void;
   accountRevision(): number;
   focusRequest(id: string): void;
@@ -321,6 +322,13 @@ export function startPairingPage(browser?: Window): {
       },
       snapshot: (message) => accessLog.state(message),
       render,
+      handoff(code, expiresInMs) {
+        cliHandoffDeadline = host.now() + expiresInMs;
+        const value = host.element("cli-handoff-code");
+        if (value) value.textContent = code;
+        const panel = host.element("cli-handoff");
+        if (panel) panel.hidden = false;
+      },
       ending() {
         clearCode();
         storePolicy(host.location.pathname, null);
@@ -338,6 +346,8 @@ export function startPairingPage(browser?: Window): {
     },
   );
   let clockTimer: number | null = null;
+  let cliHandoffDeadline = 0;
+  let localAccountLabel = "Bitwarden account";
   let invitationDeadline = 0;
   let invitationPath = "";
   let requestedFreshInvitation = false;
@@ -473,7 +483,10 @@ export function startPairingPage(browser?: Window): {
     if (elements.renew) {
       elements.renew.hidden = !view.showRenew;
       elements.renew.disabled =
-        !session.isLocallyUnlocked() || session.isStopped() || !session.isOpen();
+        !session.isLocallyUnlocked() ||
+        session.isStopped() ||
+        !session.isOpen() ||
+        session.snapshot()?.sourceMode === "cli";
     }
   }
 
@@ -511,6 +524,7 @@ export function startPairingPage(browser?: Window): {
     if (clockTimer !== null) host.clearTimeout(clockTimer);
     clockTimer = null;
     const now = host.now();
+    if (cliHandoffDeadline && now >= cliHandoffDeadline) clearCliHandoff();
     if (session.expireIfDue(now)) return;
     renderConfirmation();
     const snapshot = session.snapshot();
@@ -577,8 +591,12 @@ export function startPairingPage(browser?: Window): {
       existing.reason.hidden = !item.reason;
       existing.countdown.textContent = `Expires in ${item.countdown}`;
       existing.allow.disabled =
-        !session.isLocallyUnlocked() || session.isStopped() || !session.isOpen();
-      existing.deny.disabled = session.isStopped() || !session.isOpen();
+        !session.isLocallyUnlocked() ||
+        session.isStopped() ||
+        !session.isOpen() ||
+        session.snapshot()?.sourceMode === "cli";
+      existing.deny.disabled =
+        session.isStopped() || !session.isOpen() || session.snapshot()?.sourceMode === "cli";
       return existing.row;
     }
     const row = host.create("li");
@@ -607,6 +625,7 @@ export function startPairingPage(browser?: Window): {
       button.disabled =
         session.isStopped() ||
         !session.isOpen() ||
+        session.snapshot()?.sourceMode === "cli" ||
         (decision === "approve" && !session.isLocallyUnlocked());
       buttons.push(button);
       row.appendChild(button);
@@ -680,7 +699,41 @@ export function startPairingPage(browser?: Window): {
   }
 
   /** The approvals panel: the owner's mode, the allowance, and the request lists. */
+  function clearCliHandoff(): void {
+    cliHandoffDeadline = 0;
+    const code = host.element("cli-handoff-code");
+    if (code) code.textContent = "";
+    const panel = host.element("cli-handoff");
+    if (panel) panel.hidden = true;
+  }
+  function renderCliControls(message: StateMessage): void {
+    const panel = host.element("cli-source");
+    if (panel)
+      panel.hidden = !message.cliEnabled || message.boundAt === null || message.state === "revoked";
+    const cli = message.sourceMode === "cli";
+    const useCli = host.element("use-local-cli") as HTMLButtonElement | null;
+    const usePage = host.element("use-this-page") as HTMLButtonElement | null;
+    if (useCli) {
+      useCli.hidden = cli;
+      useCli.disabled = !session.isLocallyUnlocked() || message.state !== "active";
+    }
+    if (usePage) {
+      usePage.hidden = !cli;
+      usePage.disabled = !session.isLocallyUnlocked();
+    }
+    const status = host.element("cli-source-status");
+    if (status)
+      status.textContent = cli
+        ? "The CLI is the access source. Decisions and approval modes are controlled in its terminal. Unlock this page to switch back."
+        : "This page is the access source. Hand control to a local terminal for longer tasks.";
+    if (cli || message.state === "revoked" || !session.isLocallyUnlocked()) clearCliHandoff();
+    const modes = host.element("approval-mode-controls") as HTMLFieldSetElement | null;
+    if (modes) modes.disabled = cli;
+    if (elements.stopAllowance) elements.stopAllowance.disabled = cli;
+  }
+
   function renderApprovals(message: StateMessage): void {
+    renderCliControls(message);
     const view: ApprovalsView = approvalsView(message.policy, message.requests, Date.now());
 
     if (message.mode !== lastMode) {
@@ -765,6 +818,14 @@ export function startPairingPage(browser?: Window): {
       if (session.isLocallyUnlocked()) session.bind();
     });
   }
+  host.element("use-local-cli")?.addEventListener("click", () => {
+    clearCliHandoff();
+    session.requestCliHandoff();
+  });
+  host.element("use-this-page")?.addEventListener("click", () => {
+    clearCliHandoff();
+    session.selectPage(localAccountLabel);
+  });
   elements.copyInvitation?.addEventListener("click", copyInvitation);
   elements.copyCode?.addEventListener("click", copyCode);
   if (elements.modeAsk) {
@@ -859,7 +920,10 @@ export function startPairingPage(browser?: Window): {
       const settings = host.element("access-settings");
       if (!session.isLocallyUnlocked() && settings && "open" in settings)
         (settings as HTMLDetailsElement).open = true;
+      localAccountLabel = label;
       session.markUnlocked(label);
+      const snapshot = session.snapshot();
+      if (snapshot) renderCliControls(snapshot);
       renderLatestRequests();
     },
     /**
@@ -870,10 +934,12 @@ export function startPairingPage(browser?: Window): {
      */
     notifyBitwardenLocked(): void {
       session.lock();
+      clearCliHandoff();
       renderLatestRequests();
       renderConfirmation();
     },
     canConnect: () => session.canConnect(),
+    isCliSource: () => session.snapshot()?.sourceMode === "cli",
     disconnectBitwarden(): void {
       accessLog.command({ type: "account.disconnect" });
       clearCode();

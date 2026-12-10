@@ -20,6 +20,7 @@ SECTION 1: WORKSPACE & NPM JAVASCRIPT DEPENDENCIES (bun.lock)
 Workspace Packages:
 - @salir/gbb-ap-relay@0.1.0 (packages/ap-relay) | License: Apache-2.0
 - @salir/gbb-browser-receiver@0.1.0 (packages/browser-receiver) | License: Apache-2.0
+- @salir/gbb-cli@0.1.0 (packages/cli) | License: Apache-2.0
 - @salir/gbb-common@0.1.0 (packages/common) | License: Apache-2.0
 - @salir/gbb-e2e-tests@0.1.0 (packages/e2e-tests) | License: Apache-2.0
 - @salir/gbb-fake-user-client@0.1.0 (packages/fake-user-client) | License: Apache-2.0

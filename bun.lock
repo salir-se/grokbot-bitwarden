@@ -26,6 +26,13 @@
         "@salir/gbb-common": "workspace:*",
       },
     },
+    "packages/cli": {
+      "name": "@salir/gbb-cli",
+      "version": "0.1.0",
+      "dependencies": {
+        "@salir/gbb-common": "workspace:*",
+      },
+    },
     "packages/common": {
       "name": "@salir/gbb-common",
       "version": "0.1.0",
@@ -35,10 +42,8 @@
         "@noble/curves": "2.4.0",
         "@noble/hashes": "2.4.0",
         "drizzle-orm": "^0.45.4",
-        "tldts": "7.6.4",
-      },
-      "devDependencies": {
         "hash-wasm": "^4.13.0",
+        "tldts": "7.6.4",
       },
     },
     "packages/e2e-tests": {
@@ -180,6 +185,8 @@
     "@salir/gbb-ap-relay": ["@salir/gbb-ap-relay@workspace:packages/ap-relay"],
 
     "@salir/gbb-browser-receiver": ["@salir/gbb-browser-receiver@workspace:packages/browser-receiver"],
+
+    "@salir/gbb-cli": ["@salir/gbb-cli@workspace:packages/cli"],
 
     "@salir/gbb-common": ["@salir/gbb-common@workspace:packages/common"],
 

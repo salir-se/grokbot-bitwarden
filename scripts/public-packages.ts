@@ -21,6 +21,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
+import { bundledNotices } from "../packages/browser-receiver/build-hosted.ts";
 import { validatePluginBundle } from "./check-plugin-bundle.ts";
 
 export const NPM_PUBLIC_REGISTRY = "https://registry.npmjs.org";
@@ -163,7 +164,7 @@ function publicManifest(spec: PublicPackageSpec, version: string): Record<string
         ? "Non-secret Bitwarden MCP companion for Grok Bot and Cursor."
         : spec.kind === "extension"
           ? "Non-secret Manifest V3 browser companion. It does not read vault data."
-          : "Public command that prints the published grokbot-bitwarden cli version.",
+          : "Preview decision-only owner source with explicit page handoff, terminal approval modes and bounded reconnect.",
     type: "module",
     license: "Apache-2.0",
     repository: { type: "git", url: NPM_REPOSITORY_URL },
@@ -174,7 +175,8 @@ function publicManifest(spec: PublicPackageSpec, version: string): Record<string
     return {
       ...base,
       bin: { "grokbot-bitwarden": "./bin/grokbot-bitwarden.js" },
-      files: ["bin", "README.md", "LICENSE", "NOTICE"],
+      files: ["bin", "README.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"],
+      engines: { bun: ">=1.4.5" },
     };
   }
 
@@ -201,12 +203,12 @@ function publicManifest(spec: PublicPackageSpec, version: string): Record<string
   };
 }
 
-function copyPackageSources(
+async function copyPackageSources(
   spec: PublicPackageSpec,
   repoRoot: string,
   packageDir: string,
   version: string,
-): void {
+): Promise<void> {
   const license = join(repoRoot, "LICENSE");
   if (!existsSync(license)) throw new Error("LICENSE is missing");
 
@@ -236,11 +238,29 @@ function copyPackageSources(
   } else {
     const binDir = join(packageDir, "bin");
     mkdirSync(binDir, { recursive: true });
-    execFileSync("cp", [
-      "-a",
-      join(repoRoot, "packaging/public-cli/bin/grokbot-bitwarden.js"),
-      join(binDir, "grokbot-bitwarden.js"),
-    ]);
+    rmSync(join(binDir, "kdf-worker.js"), { force: true });
+    const worker = await Bun.build({
+      entrypoints: [join(repoRoot, "packages/cli/src/kdf-worker.ts")],
+      target: "bun",
+      format: "esm",
+      minify: false,
+    });
+    if (!worker.success || worker.outputs.length !== 1) throw new Error("CLI_BUILD_FAILED");
+    const built = await Bun.build({
+      entrypoints: [join(repoRoot, "packages/cli/src/index.ts")],
+      target: "bun",
+      format: "esm",
+      minify: false,
+      define: { GBB_CLI_KDF_WORKER: JSON.stringify(await worker.outputs[0]!.text()) },
+    });
+    if (!built.success || built.outputs.length !== 1) throw new Error("CLI_BUILD_FAILED");
+    writeFileSync(join(binDir, "grokbot-bitwarden.js"), await built.outputs[0]!.text(), {
+      mode: 0o755,
+    });
+    writeFileSync(
+      join(packageDir, "THIRD_PARTY_NOTICES.txt"),
+      await bundledNotices([{ name: "hash-wasm", base: join(repoRoot, "packages/common") }]),
+    );
     execFileSync("cp", ["-a", join(repoRoot, "packaging/public-cli/README.md"), packageDir]);
   }
 
@@ -307,7 +327,7 @@ export async function assemblePublicPackages(
   for (const spec of PUBLIC_PACKAGES) {
     const packageDir = join(stageRoot, spec.kind, "package");
     mkdirSync(packageDir, { recursive: true });
-    copyPackageSources(spec, repoRoot, packageDir, version);
+    await copyPackageSources(spec, repoRoot, packageDir, version);
     assertPackageTree(packageDir);
     if (spec.kind === "mcp") {
       const plugin = await validatePluginBundle(packageDir, { expectedVersion: version });
@@ -344,7 +364,7 @@ function loadExtensionWorker(source: string): { loaded: true; manifestVersion: 3
 
 function runCli(packageDir: string): string {
   const bin = join(packageDir, "bin", "grokbot-bitwarden.js");
-  const child = Bun.spawnSync(["bun", bin], { stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawnSync(["bun", bin, "--version"], { stdout: "pipe", stderr: "pipe" });
   if (child.exitCode !== 0) throw new Error("cli exited non-zero");
   return new TextDecoder().decode(child.stdout);
 }

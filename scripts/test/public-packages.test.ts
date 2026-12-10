@@ -17,6 +17,76 @@ import {
 
 const root = resolve(import.meta.dir, "../..");
 
+test("the public CLI installs and executes from a clean consumer without repository files", async () => {
+  // Given: actual packed artifacts and an empty disposable consumer directory.
+  const packageVersion = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
+    .version as string;
+  const scratch = await mkdtemp(join(tmpdir(), "gbb-cli-consumer-"));
+  try {
+    const packages = await assemblePublicPackages({
+      version: packageVersion,
+      repoRoot: root,
+      stageRoot: join(scratch, "artifacts"),
+    });
+    const artifact = packages.find((entry) => entry.kind === "cli")!;
+    expect([...new Bun.Glob("bin/*.js").scanSync({ cwd: artifact.packageDir })]).toEqual([
+      "bin/grokbot-bitwarden.js",
+    ]);
+    const consumer = join(scratch, "consumer");
+    mkdirSync(consumer);
+    writeFileSync(
+      join(consumer, "package.json"),
+      '{"name":"disposable-cli-consumer","private":true}\n',
+    );
+    // When: Bun installs the tarball offline and the mapped executable is launched directly.
+    const installed = Bun.spawnSync(
+      ["bun", "add", "--offline", "--ignore-scripts", artifact.tarball],
+      { cwd: consumer, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(installed.exitCode).toBe(0);
+    const binary = join(consumer, "node_modules/.bin/grokbot-bitwarden");
+    const version = Bun.spawnSync([binary, "--version"], {
+      cwd: consumer,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const help = Bun.spawnSync([binary, "--help"], {
+      cwd: consumer,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const invalid = Bun.spawnSync([binary, "--password", "private-input"], {
+      cwd: consumer,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const noninteractive = Bun.spawnSync(["setsid", binary, "connect"], {
+      cwd: consumer,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 2000,
+    });
+    // Then: public entrypoints work without source/Bun dependencies and private input has no argument/stdin fallback.
+    expect(version.exitCode).toBe(0);
+    expect(new TextDecoder().decode(version.stdout)).toBe(
+      `grokbot-bitwarden-cli ${packageVersion}\n`,
+    );
+    expect(help.exitCode).toBe(0);
+    expect(new TextDecoder().decode(help.stdout)).toContain("decision-only");
+    expect(invalid.exitCode).toBe(1);
+    expect(new TextDecoder().decode(invalid.stderr).includes("private-input")).toBe(false);
+    expect(noninteractive.exitCode).toBe(1);
+    const notices = await Bun.file(
+      join(consumer, "node_modules/@salir/grokbot-bitwarden-cli/THIRD_PARTY_NOTICES.txt"),
+    ).text();
+    expect(notices).toContain("hash-wasm@");
+    expect(notices).toContain("@hpke/core@");
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
 test("three public packages are assembled, smoked, and staged with OIDC", async () => {
   // Given: the repository version and the real npm release workflow
   const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version as string;

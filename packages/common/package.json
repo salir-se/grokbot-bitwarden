@@ -15,7 +15,13 @@
     "./host-ipc": "./src/host-ipc.ts",
     "./bitwarden": "./src/bitwarden/index.ts",
     "./telemetry": "./src/telemetry.ts",
-    "./config": "./src/config.ts"
+    "./config": "./src/config.ts",
+    "./owner-source": "./src/owner-source/index.ts",
+    "./owner-source/kdf-worker": "./src/owner-source/kdf-worker.ts",
+    "./owner-source/session": "./src/owner-source/session.ts",
+    "./owner-source/heartbeat": "./src/owner-source/heartbeat.ts",
+    "./owner-source/approvals": "./src/owner-source/approvals.ts",
+    "./owner-source/view-model": "./src/owner-source/view-model.ts"
   },
   "dependencies": {
     "@hpke/core": "1.10.1",
@@ -23,9 +29,7 @@
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "drizzle-orm": "^0.45.4",
+    "hash-wasm": "^4.13.0",
     "tldts": "7.6.4"
-  },
-  "devDependencies": {
-    "hash-wasm": "^4.13.0"
   }
 }
