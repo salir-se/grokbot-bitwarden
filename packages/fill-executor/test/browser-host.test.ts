@@ -250,6 +250,164 @@ test("pending management target creation reserves its exact context and bounded 
   }
 });
 
+test.each([
+  "delayed-child",
+  "loading-top",
+  "changing-frames",
+  "foreign-subtree",
+  "missing-child",
+  "wrong-owner",
+  "duplicate-frame",
+  "oversized-tree",
+  "unsafe-selection",
+])(
+  "target readiness preserves the pre-input boundary for %s",
+  async (scenario) => {
+    // Given: Chrome owns a fresh tab, while its frame graph or receiver listeners may still be settling.
+    const f = await fixture(["https://login.example.test:8443"]);
+    let host: Awaited<ReturnType<typeof startBrowserHost>> | undefined;
+    let listener: (event: any) => void = () => {};
+    let snapshots = 0,
+      childReads = 0,
+      topReads = 0,
+      selections = 0,
+      focuses = 0,
+      closes = 0;
+    const inspected: number[] = [];
+    const origin = "https://login.example.test:8443";
+    const identity = (id: number) => ({
+      ok: true,
+      target: { tab_id: 1, frame_id: id - 1, document_id: "document-" + id, origin },
+    });
+    const child = { frame: { id: "child", url: origin + "/login", loaderId: "child-document" } };
+    try {
+      await f.host.management.stop();
+      const base = await f.options.browserFactory(f.options.extension, f.options.profileDirectory);
+      host = await startBrowserHost({
+        ...f.options,
+        browserFactory: async () => ({
+          ...base,
+          onEvent: (callback) => {
+            listener = callback;
+            return () => {};
+          },
+          call: async (method, raw, session) => {
+            const value = raw as any;
+            if (method === "Target.createTarget") return { targetId: "new-target" };
+            if (method === "Target.attachToTarget") return { sessionId: "new-session" };
+            if (method === "Runtime.enable") {
+              for (const [id, frameId] of [
+                [1, "top"],
+                [2, "child"],
+                [3, "leaf"],
+              ] as const)
+                listener({
+                  method: "Runtime.executionContextCreated",
+                  sessionId: session,
+                  params: { context: { id, auxData: { isDefault: false, frameId } } },
+                });
+            }
+            if (method === "Page.getFrameTree") {
+              snapshots++;
+              let children: any[] = [child];
+              if (scenario === "changing-frames" && snapshots === 1) children = [];
+              if (scenario === "foreign-subtree")
+                children = [
+                  {
+                    frame: { id: "child", url: "https://other.example.test/foreign" },
+                    childFrames: [{ frame: { id: "leaf", url: origin + "/leaf" } }],
+                  },
+                ];
+              if (scenario === "duplicate-frame") children = [child, child];
+              if (scenario === "oversized-tree")
+                children = Array.from({ length: 32 }, (_, id) => ({
+                  frame: { id: "child-" + id, url: origin + "/child" },
+                }));
+              return {
+                frameTree: {
+                  frame: { id: "top", url: origin, loaderId: "top-document" },
+                  childFrames: children,
+                },
+              };
+            }
+            if (method === "Runtime.evaluate") {
+              if (session !== "new-session") return { result: { value: { ok: true, tab_id: 1 } } };
+              if (value.expression.includes("__gbbFocusFillTarget")) {
+                focuses++;
+                return { result: { value: { ok: true, focused: true } } };
+              }
+              const id = value.contextId;
+              inspected.push(id);
+              if (value.expression.includes("complete:")) {
+                if (id === 2) {
+                  childReads++;
+                  if (
+                    scenario === "missing-child" ||
+                    (scenario === "delayed-child" && childReads < 3)
+                  )
+                    return { result: { value: null } };
+                } else topReads++;
+                const found = identity(id);
+                if (scenario === "wrong-owner") found.target.tab_id = 2;
+                return {
+                  result: {
+                    value: {
+                      identity: found,
+                      complete: scenario !== "loading-top" || topReads >= 3,
+                    },
+                  },
+                };
+              }
+              return { result: { value: identity(id) } };
+            }
+            if (method === "Target.closeTarget") closes++;
+            return {};
+          },
+          dispatch: async (session, command) => {
+            const value = command as any;
+            if (value.operation === "prepareBrowserFence") return { ok: true, fenced: true };
+            if (value.operation === "selectFillTarget") {
+              selections++;
+              if (scenario === "unsafe-selection") return { ok: false };
+              return { ok: true, target: identity(scenario === "foreign-subtree" ? 1 : 2).target };
+            }
+            return base.dispatch(session, command);
+          },
+        }),
+      });
+      await host.management.prepareEnrollment();
+
+      // When: management asks for one independently verified target before requesting any credential.
+      const target = host.management.createFillTarget({
+        context: f.context,
+        url: origin + "/login",
+      });
+      const refused = [
+        "missing-child",
+        "wrong-owner",
+        "duplicate-frame",
+        "oversized-tree",
+        "unsafe-selection",
+      ].includes(scenario);
+      if (refused) await expect(target).rejects.toThrow("BROWSER_HOST_UNAVAILABLE");
+      else expect((await target).origin).toBe(origin);
+
+      // Then: incomplete or invalid evidence never causes focus, and selection refusals are never retried.
+      expect(selections).toBe(refused && scenario !== "unsafe-selection" ? 0 : 1);
+      expect(focuses).toBe(refused ? 0 : 1);
+      expect(closes).toBe(refused ? 1 : 0);
+      if (scenario === "delayed-child") expect(childReads).toBeGreaterThanOrEqual(3);
+      if (scenario === "loading-top") expect(topReads).toBeGreaterThanOrEqual(3);
+      if (scenario === "changing-frames") expect(snapshots).toBeGreaterThanOrEqual(4);
+      if (scenario === "foreign-subtree") expect(inspected.every((id) => id === 1)).toBe(true);
+    } finally {
+      await host?.management.stop();
+      await f.cleanup();
+    }
+  },
+  8000,
+);
+
 test("bounded host receipts exclude unexpected secret fields and raw receiver diagnostics", async () => {
   // Given: the host authenticates the controller while its independently tested receiver port provides replies
   const f = await fixture(),

@@ -546,14 +546,52 @@ export async function startBrowserHost(options: BrowserHostOptions) {
         await transport.call("Page.bringToFront", {}, sessionId);
         const extensionId = new URL(worker.url).hostname;
         const deadline = Date.now() + 5000;
+        const frameSnapshot = async () => {
+          const { frameTree } = await transport.call(
+            "Page.getFrameTree",
+            {},
+            sessionId,
+            Math.max(1, deadline - Date.now()),
+          );
+          const frames = new Set<string>(),
+            eligible = new Set<string>();
+          const documents: unknown[] = [];
+          const visit = (node: any, sameOriginAncestors: boolean) => {
+            if (
+              !identifier(node?.frame?.id) ||
+              frames.has(node.frame.id) ||
+              frames.size >= 32 ||
+              typeof node.frame.url !== "string" ||
+              (node.childFrames !== undefined && !Array.isArray(node.childFrames))
+            )
+              fail();
+            frames.add(node.frame.id);
+            documents.push([node.frame.id, node.frame.loaderId, node.frame.url]);
+            let sameOrigin = false;
+            try {
+              sameOrigin = sameOriginAncestors && new URL(node.frame.url).origin === origin.origin;
+            } catch {
+              // Opaque and not-yet-navigated documents are not fill candidates.
+            }
+            if (sameOrigin) eligible.add(node.frame.id);
+            for (const child of node.childFrames ?? []) visit(child, sameOrigin);
+          };
+          visit(frameTree, true);
+          return { eligible, top: frameTree.frame.id, documents: JSON.stringify(documents) };
+        };
         while (Date.now() < deadline && !stopped) {
+          const snapshot = await frameSnapshot();
+          const readyFrames = new Set<string>();
+          let complete = false;
           for (const candidate of contexts.values()) {
+            const frameId = candidate.auxData?.frameId;
+            if (!snapshot.eligible.has(frameId)) continue;
             let result: any;
             try {
               result = await transport.call(
                 "Runtime.evaluate",
                 {
-                  expression: `globalThis.chrome?.runtime?.id===${JSON.stringify(extensionId)}&&typeof globalThis.__gbbDocumentIdentity==='function'?globalThis.__gbbDocumentIdentity():null`,
+                  expression: `globalThis.chrome?.runtime?.id===${JSON.stringify(extensionId)}&&typeof globalThis.__gbbDocumentIdentity==='function'?(async()=>({identity:await globalThis.__gbbDocumentIdentity(),complete:document.readyState==='complete'}))():null`,
                   contextId: candidate.id,
                   awaitPromise: true,
                   returnByValue: true,
@@ -565,7 +603,8 @@ export async function startBrowserHost(options: BrowserHostOptions) {
               contexts.delete(candidate.id);
               continue;
             }
-            const identity = result?.result?.value;
+            const value = result?.result?.value;
+            const identity = value?.identity;
             if (!identity || identity.ok !== true) continue;
             exact(identity, ["ok", "target"]);
             exact(identity.target, ["tab_id", "frame_id", "document_id", "origin"]);
@@ -578,6 +617,18 @@ export async function startBrowserHost(options: BrowserHostOptions) {
               identity.target.origin !== origin.origin
             )
               fail();
+            readyFrames.add(frameId);
+            if (frameId === snapshot.top && value.complete === true) complete = true;
+          }
+          // A ready top listener does not prove child document_idle listeners exist yet.
+          // Wait without selecting, focusing or releasing credentials, within the original deadline.
+          if (
+            complete &&
+            snapshot.eligible.size > 0 &&
+            [...snapshot.eligible].every((frame) => readyFrames.has(frame)) &&
+            (await frameSnapshot()).documents === snapshot.documents
+          ) {
+            if (stopped || Date.now() >= deadline) fail();
             const selection = await transport.dispatch(worker.sessionId, {
               operation: "selectFillTarget",
               tab_id: found.tab_id,

@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { createConnectionId, ERROR_CODES } from "@salir/gbb-common";
+import { createConnectionId, ERROR_CODES, hashBytes, metadataBytes } from "@salir/gbb-common";
 
 import { recordTestPhase } from "../../../scripts/test/performance.ts";
 import { startLocalWrangler } from "../../../scripts/test/wrangler-harness.ts";
@@ -118,7 +118,20 @@ async function nativeFillFixture() {
       buildId: "receiver-local-fill",
       fillOrigins: [lab.origin],
     });
+    // Test-only routes separate document completion from actual receiver-listener readiness.
+    const delayedContent = await Bun.build({
+      entrypoints: [resolve("packages/browser-receiver/test/fixtures/dom-delayed-content.ts")],
+      target: "browser",
+      format: "iife",
+    });
+    if (!delayedContent.success) throw new Error("NATIVE_FILL_FIXTURE_BUILD_FAILED");
+    await Bun.write(join(extension, "content-script.js"), delayedContent.outputs[0]!);
     const receipt = await Bun.file(join(extension, "build-receipt.json")).json();
+    receipt.resources["content-script.js"] = hashBytes(
+      new Uint8Array(await Bun.file(join(extension, "content-script.js")).arrayBuffer()),
+    );
+    receipt.artifact_sha256 = hashBytes(metadataBytes(receipt.resources));
+    await Bun.write(join(extension, "build-receipt.json"), JSON.stringify(receipt));
     let chromium = process.env.CHROMIUM_BIN;
     if (!chromium) {
       const cache = join(homedir(), ".cache/ms-playwright");
@@ -363,10 +376,12 @@ describe("compiled local receiver-only fill journeys", () => {
     "open-shadow-nested",
     "same-frame-shadow",
     "open-shadow-frame",
+    "listener-delay",
+    "same-frame-listener-delay",
   ])(
     "fills %s through standalone roles without a credential-bearing host API",
     async (path) => {
-      // Given: a new browser context has its own target and independently approved grant.
+      // Given: a new browser context owns a target whose content listener may start after page completion.
       const {
         lab,
         fillTrace,
@@ -400,7 +415,14 @@ describe("compiled local receiver-only fill journeys", () => {
         url: lab.origin + "/" + path,
       });
       expect(target).toMatchObject({ ok: true, target: { origin: lab.origin } });
-      if (["same-frame", "same-frame-shadow", "open-shadow-frame"].includes(path)) {
+      if (
+        [
+          "same-frame",
+          "same-frame-shadow",
+          "open-shadow-frame",
+          "same-frame-listener-delay",
+        ].includes(path)
+      ) {
         expect(target.target.frame_id).toBeGreaterThan(0);
         expect(typeof target.target.document_id).toBe("string");
       }
