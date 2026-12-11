@@ -30,6 +30,6 @@
     "@noble/hashes": "2.4.0",
     "drizzle-orm": "^0.45.4",
     "hash-wasm": "^4.13.0",
-    "tldts": "7.6.4"
+    "tldts": "7.6.6"
   }
 }

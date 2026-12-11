@@ -87,8 +87,8 @@ Locked npm Packages (89 entries from bun.lock):
 - scheduler -> scheduler@0.28.0 | License: MIT | Scope: runtime | Integrity: sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw==
 - source-map -> source-map@0.6.1 | License: BSD-3-Clause | Scope: dev/tooling | Integrity: sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==
 - source-map-support -> source-map-support@0.5.21 | License: MIT | Scope: dev/tooling | Integrity: sha512-uBHU3L3czsIyYXKX88fdrGovxdSCoTGDRZ6SYXtSRxLZUzHg5P/66Ht6uoUlHu9EZod+inXhKo3qQgwXUT/y1w==
-- tldts -> tldts@7.6.4 | License: MIT | Scope: runtime | Integrity: sha512-wp+ZdvQyov404xynNcjbXoJyeGM28W/aCwMmry/rJ+Y0SsObukJYkWwuxWGbNpIjeqMaEbNUtXPNtPPfI5cTFA==
-- tldts-core -> tldts-core@7.6.4 | License: MIT | Scope: runtime | Integrity: sha512-QywQ9lgQyZMuc3NVlqmuxHOhlwirSdvgD/vDLvX8dZYcYgy1cdri5rY/TXDHcF4J3VBSdJLcJNIJI6zGJ7jE+w==
+- tldts -> tldts@7.6.6 | License: MIT | Scope: runtime | Integrity: sha512-adv1gIMp9hXM1LDU2qSVPNvU40sORbc3GFqxN8cyc/dIqEIyOyCrdUu/rTRtnajqbIJtOHcq7To5roZvMymKxw==
+- tldts-core -> tldts-core@7.6.6 | License: MIT | Scope: runtime | Integrity: sha512-WcgEuYSUY9eVtmGxUBFaKiTsjagUcZnyJJQMcP8db+s4jVItviIr6xScEoXHYrncORvePkWp+1r2jINTAJ/v4g==
 - tsx -> tsx@4.23.15 | License: MIT | Scope: dev/tooling | Integrity: sha512-Yiex1Ovn8z2xPpOWckIiysV1SSyRMY9BkLF++q0yKiDxCqRhosKfMg3janKkiLBwZ5c/YryloKwGZcrEmtwxKw==
 - tsx/esbuild -> esbuild@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==
 - tsx/esbuild/@esbuild/aix-ppc64 -> @esbuild/aix-ppc64@0.28.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==

@@ -89,8 +89,8 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     expect(notices).toContain("@hpke/common");
     expect(notices).toContain("@noble/hashes");
     // And: the full private suffix matcher and its dependency retain their published MIT notices.
-    expect(notices).toContain("tldts@7.6.4 (MIT)");
-    expect(notices).toContain("tldts-core@7.6.4 (MIT)");
+    expect(notices).toContain("tldts@7.6.6 (MIT)");
+    expect(notices).toContain("tldts-core@7.6.6 (MIT)");
     for (const [name, digest] of Object.entries(receipt.resources)) {
       expect(hashBytes(new Uint8Array(await Bun.file(join(directory, name)).arrayBuffer()))).toBe(
         digest as string,
