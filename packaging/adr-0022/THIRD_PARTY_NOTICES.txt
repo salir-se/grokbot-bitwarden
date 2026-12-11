@@ -32,7 +32,7 @@ Workspace Packages:
 
 Locked npm Packages (89 entries from bun.lock):
 - @block65/webcrypto-web-push -> @block65/webcrypto-web-push@2.0.0 | License: MIT | Scope: runtime | Integrity: sha512-BMrw8hABq5krABWPy3zFJvBC73HeRkyT/GTZ2AD7wqzo9hd9vO56MstBqjGMIxIw3e4lbRUbYxgihCcfhoTI2g==
-- @cloudflare/workers-types -> @cloudflare/workers-types@5.20261201.1 | License: MIT OR Apache-2.0 | Scope: dev/tooling | Integrity: sha512-L34Vr3QDacBmZY9nVxyqU/dj6XNgl/c+MduZDcxlwE9f4qH7uifcyIfDHmdekn6XFL0VMzpj6Z7QVnuFZ30pug==
+- @cloudflare/workers-types -> @cloudflare/workers-types@5.20261203.1 | License: MIT OR Apache-2.0 | Scope: dev/tooling | Integrity: sha512-eGUKXCBOnUGtTbDp+9KgyGOjVsJzxA3tRVUOy9NPgrBc7r/uI8PVXwigRgO9jVXFlY2lp9UWpyIQKj0pT7wkmQ==
 - @drizzle-team/brocli -> @drizzle-team/brocli@0.10.2 | License: Apache-2.0 | Scope: dev/tooling | Integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==
 - @esbuild-kit/core-utils -> @esbuild-kit/core-utils@3.3.2 | License: MIT | Scope: dev/tooling | Integrity: sha512-sPRAnw9CdSsRmEtnsl2WXWdyquogVpB3yZ3dgwJfe8zrOzTsV7cJvmwrKVa+0ma5BoiGJ+BoqkMvawbayKUsqQ==
 - @esbuild-kit/esm-loader -> @esbuild-kit/esm-loader@2.6.5 | License: MIT | Scope: dev/tooling | Integrity: sha512-FxEMIkJKnodyA1OaCUoEvbYRkoZlLZ4d/eXFu9Fh8CbBBgP5EmZxrfTRyN0qpXZ4vOvqnE5YdRdcrmUUXuU+dA==
