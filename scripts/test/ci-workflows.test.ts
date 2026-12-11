@@ -186,3 +186,18 @@ test("every tracked file that a CI gate reads selects the code lanes", () => {
   ])
     expect(`${path}: ${matches(filters.code, path)}`).toBe(`${path}: true`);
 });
+
+test("React and its renderer stay together in automated dependency updates", () => {
+  // Given: React and React DOM require identical runtime versions to render the install page.
+  const config = Bun.YAML.parse(readFileSync(join(root, ".github/dependabot.yml"), "utf8")) as any;
+  const update = config.updates.find((entry: any) => entry["package-ecosystem"] === "bun");
+
+  // When: Dependabot's package groups are inspected.
+  const packages = ["react", "react-dom", "@types/react", "@types/react-dom"];
+  const paired = Object.values<any>(update.groups ?? {}).some((group) =>
+    packages.every((name) => group.patterns?.includes(name)),
+  );
+
+  // Then: the renderer and both type declarations arrive in the same reviewable PR.
+  expect(paired).toBe(true);
+});
