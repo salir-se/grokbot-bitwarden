@@ -12,6 +12,13 @@ updates:
 
   - package-ecosystem: "bun"
     directory: "/"
+    groups:
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
     schedule:
       interval: "weekly"
     commit-message:
