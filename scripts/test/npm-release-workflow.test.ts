@@ -81,7 +81,7 @@ test("the npm job stages the smoke-tested tarballs with OIDC for human approval"
   expect(steps[publish]?.["working-directory"]).toBeUndefined();
   expect(checkout?.uses).toBe("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1");
   expect(String(checkout?.with?.ref)).toContain("refs/tags/");
-  expect(node?.uses).toBe("actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38");
+  expect(node?.uses).toBe("actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce");
   expect(String(node?.with?.["node-version"])).toBe("24");
   expect(steps.some((step) => step.run?.includes("npm@12.2.3"))).toBe(true);
   expect(steps.find((step) => step.uses === "./.github/actions/setup-bun-workspace")?.with).toEqual(
