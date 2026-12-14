@@ -365,6 +365,14 @@ function pairingSessionPort(env?: McpPluginEnv): PairingSessionPort | null {
               connection,
             })) as unknown as Awaited<ReturnType<HostedDeliveryPort["pair"]>>;
           },
+          async teach(connection, website, point) {
+            return (await command("/pair/internal/hosted", {
+              action: "teach",
+              connection,
+              website,
+              point,
+            })) as unknown as Awaited<ReturnType<NonNullable<HostedDeliveryPort["teach"]>>>;
+          },
           async fields(connection, website) {
             return (await command("/pair/internal/hosted", {
               action: "fields",

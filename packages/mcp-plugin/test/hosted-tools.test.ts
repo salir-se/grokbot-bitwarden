@@ -204,5 +204,25 @@ test("browser discovery warns the agent about inaccessible controls and passkey 
   // Then: inaccessible controls and conditional markup confer no authority.
   expect(instructions).toContain("covered");
   expect(instructions).toContain("non-POST");
+  expect(instructions).toContain("submitter overrides");
   expect(instructions).toContain("no active request");
+});
+
+test("the teaching tool never echoes page data or encourages replay after uncertain delivery", async () => {
+  // Given: a malformed response that includes unrelated private data.
+  const teaching: HostedDeliveryPort = {
+    ...port,
+    async teach() {
+      return { state: "highlighted", label: "private-canary" } as const;
+    },
+  };
+  const args = { connection, website: "https://example.com", point: { x: 0, y: 0, role: "totp" } };
+  // When: the agent proposes one role.
+  const result = await executeHostedTool("bitwarden_browser_teach", args, teaching);
+  // Then: the agent receives a fixed failure without private data or a replay instruction.
+  expect(result.structuredContent).toEqual({
+    ok: false,
+    error: { code: "HOSTED_RESPONSE_REFUSED", isSafeToRetry: false },
+  });
+  expect(JSON.stringify(result)).not.toContain("private-canary");
 });

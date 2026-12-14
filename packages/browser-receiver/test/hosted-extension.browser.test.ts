@@ -101,6 +101,24 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
     }
     expect(ready).toBe(true);
 
+    // When: Chrome gives the action popup focus instead of its parent window.
+    const focus = await call(
+      "Runtime.evaluate",
+      {
+        expression: `(async () => {
+          const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+          const contexts = await chrome.runtime.getContexts({documentUrls:[chrome.runtime.getURL("popup.html")]});
+          return contexts.length === 1 && contexts[0].contextType === "POPUP" &&
+            await chrome.runtime.sendMessage("gbb-teaching-focused-window") === tab.windowId;
+        })()`,
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      workerSession.sessionId,
+    );
+    // Then: the worker receives the binding from the actual focused action popup.
+    expect(focus.result.value).toBe(true);
+
     // Given: Chrome gives the popup a narrow or wide content area.
     for (const width of [320, 440]) {
       // When: the popup lays out its heading and connection cards.
@@ -184,6 +202,34 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
       facades: [],
     });
 
+    // When: an unpaired popup requests teaching or tries to attach extra data.
+    const teaching = await call(
+      "Runtime.evaluate",
+      {
+        expression: `(async () => {
+          const send = extra => chrome.runtime.sendMessage({
+            channel: "gbb-hosted-receiver-v1", kind: "teach-enable", fingerprint: "${first.fingerprint}", ...extra,
+          });
+          return {
+            disabled: document.getElementById("teach-enable").disabled,
+            refused: (await send({})).error,
+            extra: (await send({ point: {} })).error,
+            empty: localStorage.getItem("gbb-teaching-v1") === null,
+          };
+        })()`,
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      popupSession.sessionId,
+    );
+    // Then: the worker enforces pairing and exact message shapes independently of the controls.
+    expect(teaching.result.value).toEqual({
+      disabled: true,
+      refused: "TEACHING_UNAVAILABLE",
+      extra: "INVALID_REQUEST",
+      empty: true,
+    });
+
     // And: stopping the worker discards its identity; the next popup request receives a new epoch and key.
     await call("ServiceWorker.enable", {}, popupSession.sessionId);
     await call("Target.detachFromTarget", { sessionId: workerSession.sessionId });
@@ -193,6 +239,37 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
     expect(restarted.offer.receiver_epoch).not.toBe(first.offer.receiver_epoch);
     expect(restarted.offer.recipient_public_key).not.toBe(first.offer.recipient_public_key);
     expect(restarted.fill).toEqual(first.fill);
+
+    // When: the same URL is opened as an ordinary tab instead of the action popup.
+    const tab = await call("Target.createTarget", { url: popup.url });
+    const tabSession = await call("Target.attachToTarget", {
+      targetId: tab.targetId,
+      flatten: true,
+    });
+    let tabReview: boolean | undefined;
+    const tabDeadline = Date.now() + 3000;
+    while (Date.now() < tabDeadline) {
+      try {
+        const tabResult = await call(
+          "Runtime.evaluate",
+          {
+            expression: `document.getElementById("status")?.textContent.includes("could not be reached")
+            ? !!document.getElementById("teach-clear") : undefined`,
+            returnByValue: true,
+          },
+          tabSession.sessionId,
+        );
+        if (typeof tabResult.result?.value === "boolean") {
+          tabReview = tabResult.result.value;
+          break;
+        }
+      } catch {
+        // The extension document is still loading.
+      }
+      await Bun.sleep(20);
+    }
+    // Then: ordinary tabs cannot present or clear saved examples.
+    expect(tabReview).toBe(false);
   } finally {
     await browser?.stop();
     await rm(scratch, { recursive: true, force: true });

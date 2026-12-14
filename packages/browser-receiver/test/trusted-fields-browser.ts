@@ -12,6 +12,7 @@ type RunScenario = (scenario: string, path?: string) => Promise<Record<string, u
 export async function withTrustedFieldsBrowser(
   content:
     | "trusted-fields-content.ts"
+    | "teaching-content.ts"
     | "technology-content.ts"
     | "segmented-content.ts"
     | "transform-content.ts",

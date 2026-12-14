@@ -278,6 +278,94 @@ async function fixture() {
   };
 }
 
+test("teaching only highlights on a paired receiver and stores no suggestion or field selection", async () => {
+  // Given: an owner has not yet paired a receiver for the connection.
+  const f = await fixture();
+  const point = { x: 17, y: 29, role: "password" as const };
+  expect(await f.hub.teach(C, website, point)).toEqual({ state: "unavailable" });
+  await f.paired();
+  const stored = structuredClone(f.records);
+  const ownerFrames = f.owner.frames.length;
+  expect(await f.hub.teach(C, website + "/login", point)).toEqual({ state: "unavailable" });
+  expect(await f.hub.teach(C, website, { ...point, y: -1 })).toEqual({ state: "unavailable" });
+  expect(f.last("teach")).toBeUndefined();
+
+  // When: the current paired receiver acknowledges a single valid suggestion.
+  f.receiver.onSend = (frame) => {
+    if (frame.kind === "teach") void f.reply(frame.id, { highlighted: true });
+  };
+  expect(await f.hub.teach(C, website, point)).toEqual({ state: "highlighted" });
+
+  // Then: a short-lived point was delivered only to that receiver.
+  expect(f.last("teach")).toEqual({
+    channel: HOSTED_CHANNEL,
+    kind: "teach",
+    accountRevision: 0,
+    id: expect.any(String),
+    website,
+    expires_at_ms: f.now() + 5000,
+    point,
+  });
+  expect(f.owner.frames.length).toBe(ownerFrames);
+
+  // And: no credential request, discovery, delivery or persistent record was created.
+  expect(f.requestCount()).toBe(0);
+  expect(f.records).toEqual(stored);
+  for (const kind of ["discover", "prepare", "deliver"]) expect(f.last(kind)).toBeUndefined();
+});
+
+test("a highlight cannot substitute for discovery and a field list cannot acknowledge teaching", async () => {
+  // Given: a paired receiver sends valid replies for the wrong commands.
+  const f = await fixture();
+  await f.paired();
+  f.receiver.onSend = (frame) => {
+    if (frame.kind === "teach") void f.reply(frame.id, { candidates: [f.candidate()] });
+    if (frame.kind === "discover") void f.reply(frame.id, { highlighted: true });
+  };
+
+  // When: teaching and discovery run concurrently.
+  const results = await Promise.all([
+    f.hub.teach(C, website, { x: 1, y: 2, role: "username" }),
+    f.hub.fields(C, website),
+  ]);
+
+  // Then: neither result grants a highlight or exposes field handles.
+  expect(results).toEqual([{ state: "unavailable" }, { state: "unavailable" }]);
+  expect(f.records.get("hosted-delivery:" + C).discoveries).toEqual([]);
+});
+
+test("teaching shares the discovery limit and retires requests on expiry or receiver loss", async () => {
+  // Given: outstanding teaching requests use the full budget of a paired receiver.
+  for (const event of ["expired", "closed", "invalidated"]) {
+    const f = await fixture();
+    await f.paired();
+    const point = { x: 1, y: 2, role: "totp" as const };
+    const full = Promise.withResolvers<void>();
+    let count = 0;
+    f.receiver.onSend = (frame) => {
+      if (frame.kind === "teach" && ++count === 32) full.resolve();
+    };
+    const pending = Array.from({ length: 32 }, () => f.hub.teach(C, website, point));
+    await full.promise;
+    expect(await f.hub.fields(C, website)).toEqual({ state: "unavailable" });
+    expect(await f.hub.teach(C, website, point)).toEqual({ state: "unavailable" });
+
+    // When: the deadline passes, the receiver leaves, or the owner invalidates the connection.
+    if (event === "expired") {
+      f.advance(5000);
+      await f.hub.sweep();
+    } else if (event === "closed") {
+      f.receiver.close();
+      await f.hub.closed(f.receiver);
+    } else await f.hub.invalidate(C);
+    await f.reply(f.last("teach").id, { highlighted: true });
+
+    // Then: pending highlights are unavailable even after a late acknowledgement.
+    expect((await Promise.all(pending)).every(({ state }) => state === "unavailable")).toBe(true);
+    expect(count).toBe(32);
+  }
+});
+
 test("hosted pairing spends one code grant and requires the receiving key acknowledgement", async () => {
   // Given: a bound connection and a receiver that has not been approved by either side.
   const f = await fixture();
@@ -366,6 +454,25 @@ async function delivering(f: Awaited<ReturnType<typeof fixture>>) {
   expect((await f.hub.fill(p.command)).state).toBe("delivering");
   return { ...p, delivery, deliver: f.last("deliver") };
 }
+
+test("a highlight acknowledgement cannot authorize release or certify credential input", async () => {
+  // Given: a fill is waiting for its bound target to be prepared.
+  const first = await fixture();
+  const preparation = await preparing(first);
+
+  // When: the receiver acknowledges a highlight against that fill request.
+  await first.reply(preparation.prepare.id, { highlighted: true });
+
+  // Then: the source never gets a release request.
+  expect((await first.hub.fill(preparation.command)).state).toBe("refused");
+  expect(first.owner.frames.some((frame) => frame.kind === "release")).toBe(false);
+
+  // And: a highlight sent after delivery never becomes a successful input receipt.
+  const second = await fixture();
+  const delivery = await delivering(second);
+  await second.reply(delivery.deliver.id, { highlighted: true });
+  expect((await second.hub.fill(delivery.command)).state).toBe("input_unknown");
+});
 
 test("a suspended source lease refuses the owner's fill readiness until a fresh heartbeat", async () => {
   // Given: a pending hosted request on an unlocked, paired source

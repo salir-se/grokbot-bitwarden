@@ -507,6 +507,11 @@ footer a {
     gap: 0.6rem;
     font-size: 0.8rem;
   }
+  .masthead .compatibility-link {
+    max-width: 6rem;
+    line-height: 1.25;
+    text-align: center;
+  }
   .masthead > a:last-child {
     display: none;
   }
@@ -625,5 +630,18 @@ footer a {
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+}
+
+@media (max-width: 355px) {
+  .masthead {
+    gap: 0.35rem;
+  }
+  .masthead .wordmark {
+    font-size: 0.82rem;
+    gap: 0.35rem;
+  }
+  .masthead .compatibility-link {
+    max-width: 5rem;
   }
 }

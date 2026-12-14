@@ -13,7 +13,30 @@ flowchart LR
   page --> cli[Local CLI steps]
   page --> extension[Staging receiver setup prompt]
   page --> facts[SEO and answer-engine facts]
+  page --> directory[Website compatibility]
+  survey[Reviewed website survey] --> directory
+  directory --> reports[Public GitHub issue form]
 ```
+
+## Refresh website compatibility
+
+The static `/compatibility` page lists the [reviewed sample](../../scripts/website-smoke.ts). Both build variants include the complete directory. Filtering runs in the browser without a request. The [GitHub report form](../../.github/ISSUE_TEMPLATE/website_compatibility.yml) collects suggestions and changes. Review reports manually. Never visit a submitted private or tenant URL. Add a reviewed public HTTPS sign-in entry to `additional` in the sample for a new website. Keep the initial 32 stable for historical comparisons.
+
+After provisioning [Docker Chrome](../../scripts/ci/provision-docker-chromium.ts), run a fresh discovery-only survey from the repository root. The following commands record the date at the start of the run.
+
+```bash
+mkdir -p .output/identity
+checked="$(date -u +%F)"
+bun run smoke:identity > .output/identity/directory.jsonl &&
+  bun scripts/update-compatibility.ts .output/identity/directory.jsonl "$checked"
+git diff -- sites/gbb/compatibility.json
+bun run smoke:site
+bun test scripts/test/website-smoke.test.ts packages/e2e-tests/test/install-layout.browser.test.ts
+```
+
+The [importer](../../scripts/update-compatibility.ts) validates the full ordered sample, date and closed set of observation fields. Review the [public snapshot](compatibility.json), especially failures and differences between visits, before release. The snapshot contains the reviewed public entry URL and hostname, site name, date, status, numeric HTTP error when known, bounded page conditions and recognized roles. Every row links to the reviewed entry URL, even if the request failed. The importer discards redirected destinations. Reporters never write to this file. For a wrong update, restore the previous reviewed snapshot and matching sample together.
+
+To label a result **Verified sign-in**, independently confirm a signed-in session using an authorized test account after standard setup. Record the client and versions, day, public host and outcome in a sanitized public issue. Add a record to `reviewedSessions` in [the directory model](src/compatibility.ts) with that host, survey date, client, issue number, `sessionConfirmed` and `noSiteSetup`. Only matching, current records with both attestations and selectable fields qualify. A new survey date requires fresh confirmation. A successful submission or a local provider simulation is insufficient. Verify each client separately. Never include a vault identifier, credentials, tenant links, screenshots or private account data.
 
 ## Build and test
 

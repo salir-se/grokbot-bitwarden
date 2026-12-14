@@ -58,6 +58,10 @@ beforeAll(async () => {
           port: 0,
           fetch(request) {
             const path = new URL(request.url).pathname;
+            if (path === "/compatibility")
+              return new Response(Bun.file(join(directory, "compatibility.html")));
+            if (path === "/compatibility.js")
+              return new Response(Bun.file(join(directory, "compatibility.js")));
             if (path === "/") return new Response(Bun.file(join(directory, "index.html")));
             if (
               path === "/gbb-icon.svg" ||
@@ -518,3 +522,87 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
     }
   }, 15000);
 }
+
+if (!deployed)
+  for (const { width, height, staging, name } of cases.filter(
+    (item) => item.staging === item.width < 640,
+  )) {
+    test(`${name} compatibility search and disclosure work without sending a query`, async () => {
+      // Given: a visitor follows the install page link in a real desktop or mobile browser.
+      const { targetId } = await browser!.call("Target.createTarget", { url: "about:blank" });
+      const { sessionId } = await browser!.call("Target.attachToTarget", {
+        targetId,
+        flatten: true,
+      });
+      try {
+        await browser!.call("Target.activateTarget", { targetId });
+        await browser!.call(
+          "Emulation.setDeviceMetricsOverride",
+          { width, height, deviceScaleFactor: 1, mobile: width < 640 },
+          sessionId,
+        );
+        await browser!.call("Page.navigate", { url: servers.get(staging)!.url.href }, sessionId);
+        await ready(sessionId);
+        expect(
+          await evaluate(
+            sessionId,
+            `(()=>{const a=document.querySelector('.compatibility-link'); const r=a.getBoundingClientRect();return r.width>0&&r.right<=innerWidth})()`,
+          ),
+        ).toBe(true);
+        await evaluate(sessionId, "document.querySelector('.compatibility-link').click();true");
+        const deadline = Date.now() + 6000;
+        while (Date.now() < deadline) {
+          if (
+            await evaluate(
+              sessionId,
+              "document.readyState==='complete' && document.querySelector('#filters')?.hidden===false",
+            ).catch(() => false)
+          )
+            break;
+          await Bun.sleep(50);
+        }
+        expect(await evaluate(sessionId, "location.pathname")).toBe("/compatibility");
+        await evaluate(sessionId, "document.fonts.ready.then(()=>true)");
+        await snapshot(sessionId, `compatibility-${name}`, { format: "png" });
+        expect(
+          await evaluate(
+            sessionId,
+            "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
+          ),
+        ).toBe(true);
+        // When: they look up a domain, open its details and narrow the result by status.
+        const result = await evaluate(
+          sessionId,
+          `(()=>{
+        const search=document.querySelector('input'), list=()=>Array.from(document.querySelectorAll('details:not([hidden])'));
+        const lookup=q=>{search.value=q;search.dispatchEvent(new Event('input'))};
+        const before=performance.getEntriesByType('resource').length;
+        lookup('  GITHUB.COM ');
+        const count=list().length;
+        const row=list()[0];
+        row.querySelector('summary').click();
+        const open=row.open;
+        const entry=row.querySelector('summary a');
+        const link=entry?.href==='https://github.com/login' && entry.target==='_blank' && entry.relList.contains("noreferrer") && entry.getBoundingClientRect().width>0;
+        const fits=document.documentElement.scrollWidth<=document.documentElement.clientWidth;
+        document.querySelector('[data-filter='+ (row.dataset.state==='failed'?'selectable':'failed') +']').click();
+        const empty=!document.getElementById('no-results').hidden && !list().length;
+        document.getElementById('clear-filters').click();
+        return {count,open,link,fits,empty,reset:search.value==='' && document.activeElement===search && list().length===document.querySelectorAll('details').length,local:location.search===''&&performance.getEntriesByType('resource').length===before};
+      })()`,
+        );
+        // Then: the matching page is readable, an empty view is recoverable and no request carried their search.
+        expect(result).toEqual({
+          count: 1,
+          open: true,
+          link: true,
+          fits: true,
+          empty: true,
+          reset: true,
+          local: true,
+        });
+      } finally {
+        await browser!.call("Target.closeTarget", { targetId });
+      }
+    }, 30000);
+  }

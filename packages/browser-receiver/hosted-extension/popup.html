@@ -30,6 +30,27 @@
           </p>
         </div>
       </section>
+      <section class="identity teaching" aria-labelledby="teach-heading">
+        <h2 id="teach-heading">Teach a field</h2>
+        <p>
+          Allow one suggestion on this tab for 30 seconds. Check the highlighted field before
+          saving.
+        </p>
+        <p id="teach-status" role="status">Connect and unlock Bitwarden to start.</p>
+        <button id="teach-enable" type="button" disabled>Allow one suggestion</button>
+        <button id="teach-save" type="button" hidden>Save example</button>
+        <button id="teach-discard" type="button" hidden>Discard</button>
+        <p class="hint">
+          Only the role and field categories stay in this browser. Saving never permits a fill,
+          changes detection rules or uploads an example.
+        </p>
+        <details>
+          <summary>Local examples (<span id="teach-count">0</span> of 20)</summary>
+          <ol id="teach-examples"></ol>
+          <button id="teach-clear" type="button">Clear examples</button>
+        </details>
+        <p class="hint" id="teach-notice" role="status"></p>
+      </section>
       <section class="identity" aria-labelledby="connect-title">
         <h2 id="connect-title">Connect to your access page</h2>
         <form id="connect-form">

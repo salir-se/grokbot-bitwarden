@@ -45,6 +45,8 @@ function harness(now?: () => number) {
   const timers: Array<{ callback: () => void; milliseconds: number }> = [];
   let resets = 0;
   let discoveries = 0;
+  let teachingResets = 0;
+  const highlights: unknown[] = [];
   const browser: HostedBrowserPort = {
     reset() {
       resets++;
@@ -65,6 +67,13 @@ function harness(now?: () => number) {
   };
   const channel = new HostedChannel({
     browser,
+    async teach(website, point) {
+      highlights.push({ website, point });
+      return { highlighted: true };
+    },
+    clearTeaching: () => {
+      teachingResets++;
+    },
     serviceOrigin: "https://staging.example.test",
     socket: (url) => {
       urls.push(url);
@@ -87,6 +96,8 @@ function harness(now?: () => number) {
     browser,
     resets: () => resets,
     discoveries: () => discoveries,
+    highlights,
+    teachingResets: () => teachingResets,
   };
 }
 
@@ -510,3 +521,42 @@ test.each(["A".repeat(22), "_".repeat(22), "a".repeat(21), "a".repeat(23)])(
     }
   },
 );
+
+test("only a live paired receiver can display a teaching suggestion once", async () => {
+  // Given: one authenticated channel and a proposed point on the login page.
+  const h = harness();
+  const { socket, context } = await connected(h, true);
+  const frame = {
+    channel: HOSTED_CHANNEL,
+    kind: "teach",
+    accountRevision: 0,
+    id: crypto.randomUUID(),
+    website: "https://example.test",
+    expires_at_ms: Date.now() + 5000,
+    point: { x: 33, y: 54, role: "password" },
+  };
+  try {
+    // When: the receiver sees a valid suggestion twice and an expired suggestion.
+    socket.receive(frame);
+    await settle();
+    expect(socket.sent.at(-1)?.result).toEqual({ highlighted: true });
+    socket.receive(frame);
+    socket.receive({ ...frame, id: crypto.randomUUID(), expires_at_ms: Date.now() - 1 });
+    await settle();
+
+    // Then: only one highlight was requested, with no discovery or fill.
+    expect(h.highlights).toEqual([{ website: frame.website, point: frame.point }]);
+    expect(h.discoveries()).toBe(0);
+    // And: locking the source clears teaching and prevents further highlights.
+    const before = h.teachingResets();
+    socket.receive({ ...context, source: null });
+    await settle();
+    expect(h.teachingResets()).toBeGreaterThan(before);
+    socket.receive({ ...frame, id: crypto.randomUUID() });
+    await settle();
+    expect(h.highlights).toHaveLength(1);
+    expect(socket.sent.at(-1)?.result.state).toBe("unavailable");
+  } finally {
+    await h.channel.reset();
+  }
+});

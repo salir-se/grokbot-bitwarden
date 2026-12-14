@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { launchChromium } from "../packages/fill-executor/src/chromium-pipe.ts";
 import { createDockerChromiumRunner } from "./docker-chromium.ts";
 
-export function destinations() {
-  return [
+export function destinations(args: string[] = []) {
+  const baseline = [
     { site: "Google", url: "https://accounts.google.com/" },
     { site: "Microsoft Entra", url: "https://login.microsoftonline.com/" },
     { site: "Okta Developer", url: "https://developer.okta.com/login/" },
@@ -39,11 +39,40 @@ export function destinations() {
     { site: "X", url: "https://x.com/i/flow/login" },
     { site: "LINE", url: "https://access.line.me/" },
   ];
+  const additional = [
+    { site: "Mozilla", url: "https://accounts.firefox.com/" },
+    { site: "Ubuntu One", url: "https://login.ubuntu.com/" },
+    { site: "Red Hat", url: "https://sso.redhat.com/" },
+    { site: "JetBrains", url: "https://account.jetbrains.com/login" },
+    { site: "Kakao", url: "https://accounts.kakao.com/login" },
+    { site: "Nintendo", url: "https://accounts.nintendo.com/login" },
+    { site: "DigitalOcean", url: "https://cloud.digitalocean.com/login" },
+    { site: "PyPI", url: "https://pypi.org/account/login/" },
+    { site: "npm", url: "https://www.npmjs.com/login" },
+    { site: "Stack Overflow", url: "https://stackoverflow.com/users/login" },
+    { site: "Fastmail", url: "https://app.fastmail.com/login/" },
+    { site: "Zoom", url: "https://zoom.us/signin" },
+    { site: "Figma", url: "https://www.figma.com/login" },
+    { site: "Asana", url: "https://app.asana.com/-/login" },
+    { site: "HubSpot", url: "https://app.hubspot.com/login" },
+    { site: "Stripe", url: "https://dashboard.stripe.com/login" },
+    { site: "Steam", url: "https://store.steampowered.com/login/" },
+    { site: "eBay", url: "https://signin.ebay.com/" },
+    { site: "Etsy", url: "https://www.etsy.com/signin" },
+    { site: "Vimeo", url: "https://vimeo.com/log_in" },
+  ];
+
+  if (!args.length) return [...baseline, ...additional];
+  if (args.length === 1 && args[0] === "--baseline") return baseline;
+  if (args.length === 1 && args[0] === "--additional") return additional;
+  throw new Error("DISCOVERY_SAMPLE_INVALID");
 }
 
 const roles = ["username", "password", "totp", "webauthn"] as const;
 type Signal = (typeof roles)[number];
 const categories = [
+  "text_control",
+  "embedded_panel",
   "non_post",
   "different_origin",
   "encoding",
@@ -77,7 +106,8 @@ type Observation =
       conditions?: string[];
       unavailable?: Signal[];
     }
-  | { status: (typeof failures)[number] };
+  | { status: "http_error"; code?: number }
+  | { status: Exclude<(typeof failures)[number], "http_error"> };
 
 export function validateObservation(raw: unknown): Observation {
   const valid = (list: unknown): list is Signal[] =>
@@ -86,8 +116,20 @@ export function validateObservation(raw: unknown): Observation {
     new Set(list).size === list.length &&
     list.every((entry) => roles.includes(entry));
   if (raw && typeof raw === "object") {
-    const { status, markers, hints, conditions, unavailable } = raw as Record<string, unknown>;
+    const { status, code, markers, hints, conditions, unavailable } = raw as Record<
+      string,
+      unknown
+    >;
     const keys = Object.keys(raw).sort().join();
+    if (
+      keys === "code,status" &&
+      status === "http_error" &&
+      typeof code === "number" &&
+      Number.isInteger(code) &&
+      code >= 400 &&
+      code <= 599
+    )
+      return { status, code };
     if (
       keys === "conditions,hints,markers,status,unavailable" &&
       status === "observed" &&
@@ -137,7 +179,16 @@ export function summarize(rows: Observation[]) {
         if (row.hints.includes(role)) hinted++;
         if (row.markers.includes(role) && row.hints.includes(role)) both++;
       }
-    return { marked, hinted, both, recognized };
+    // Partition independently marked pages. A role available elsewhere on the
+    // same page counts once as selectable even when another control is blocked.
+    return {
+      marked,
+      hinted,
+      both,
+      recognized,
+      unavailableOnly: recognized - both,
+      missed: marked - recognized,
+    };
   }
   return {
     observed: statuses.observed ?? 0,
@@ -240,11 +291,12 @@ export async function observe(
 }
 
 if (import.meta.main) {
+  const sites = destinations(Bun.argv.slice(2));
   const runner = await createDockerChromiumRunner({ publicDiscovery: true });
   try {
     await buildProbe(join(runner.root, "extension"));
     const results: (Observation & { site: string })[] = [];
-    for (const { site, url } of destinations()) {
+    for (const { site, url } of sites) {
       const observation = await observe(url, runner).catch((): Observation => ({
         status: "browser_error",
       }));

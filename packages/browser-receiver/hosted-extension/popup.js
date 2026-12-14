@@ -1,3 +1,5 @@
+import { readExamples, withExample } from "../src/teaching-example.ts";
+
 const installedManifest = chrome.runtime.getManifest();
 document.getElementById("installed-build").textContent =
   installedManifest.version_name ?? installedManifest.version;
@@ -12,9 +14,146 @@ const invitation = document.getElementById("invitation");
 let busy = false;
 let current = null;
 
+const teachingExamplesStore = "gbb-teaching-v1";
+const enable = document.getElementById("teach-enable");
+const save = document.getElementById("teach-save");
+const discard = document.getElementById("teach-discard");
+const notice = document.getElementById("teach-notice");
+const teachingStatus = document.getElementById("teach-status");
+let revision = 0;
+let posting = false;
+let review = null;
+const ownPopup = await chrome.tabs.getCurrent().then(
+  (tab) => !tab,
+  () => false,
+);
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (
+    !ownPopup ||
+    message !== "gbb-teaching-focused-window" ||
+    sender.id !== chrome.runtime.id ||
+    sender.tab !== undefined ||
+    sender.url !== chrome.runtime.getURL("background.js")
+  )
+    return;
+  chrome.windows.getCurrent().then(
+    (owner) =>
+      reply(document.hasFocus() && document.visibilityState === "visible" ? owner.id : null),
+    () => reply(null),
+  );
+  return true;
+});
+
+function describe(example) {
+  const form = { post: "POST form", non_post: "Non-POST form", none: "No form" };
+  return [
+    example.role,
+    example.kind + " input",
+    form[example.form],
+    "Autocomplete " + example.autocomplete,
+  ].join(" · ");
+}
+
+function examples() {
+  try {
+    const records = readExamples(localStorage.getItem(teachingExamplesStore));
+    document.getElementById("teach-count").textContent = String(records.length);
+    document.getElementById("teach-examples").replaceChildren(
+      ...records.map((record) => {
+        const item = document.createElement("li");
+        item.textContent = describe(record);
+        return item;
+      }),
+    );
+  } catch {
+    notice.textContent = "Local storage is unavailable.";
+  }
+}
+
+function display(state) {
+  review = state?.id ? state : null;
+  const ready = current?.state === "ready";
+  enable.hidden = !!review;
+  enable.disabled = !ready;
+  save.hidden = review?.phase !== "review";
+  discard.hidden = !review;
+  if (!review)
+    teachingStatus.textContent = ready
+      ? "Teaching is off."
+      : "Connect and unlock Bitwarden to start.";
+  else {
+    const remaining = Math.max(0, Math.ceil((review.expiresAt - Date.now()) / 1000));
+    const message = review.example ? describe(review.example) : "Waiting for a suggestion";
+    teachingStatus.textContent = review.origin + " · " + remaining + " s · " + message;
+  }
+}
+
+async function teach(kind, extra = {}) {
+  if (posting) return;
+  const change = kind !== "teach-status";
+  const request = ++revision;
+  if (change) {
+    posting = true;
+    notice.textContent = "";
+  }
+  try {
+    const result = await chrome.runtime.sendMessage({
+      channel: "gbb-hosted-receiver-v1",
+      kind,
+      ...extra,
+    });
+    if (request !== revision) return;
+    if (!result?.ok) throw new Error("unavailable");
+    if (kind === "teach-save") {
+      const records = withExample(localStorage.getItem(teachingExamplesStore), result.example);
+      localStorage.setItem(teachingExamplesStore, JSON.stringify(records));
+      examples();
+      notice.textContent = "Example saved in this browser.";
+    }
+    display(result);
+  } catch {
+    if (request !== revision) return;
+    display(null);
+    notice.textContent = "Example unavailable. Check the active page and try again.";
+  } finally {
+    if (request === revision) posting = false;
+  }
+}
+
+enable.addEventListener("click", () => {
+  if (current?.state === "ready") void teach("teach-enable", { fingerprint: current.fingerprint });
+});
+save.addEventListener("click", () => {
+  if (review?.phase === "review") void teach("teach-save", { id: review.id });
+});
+discard.addEventListener("click", () => {
+  if (review) void teach("teach-discard", { id: review.id });
+});
+document.getElementById("teach-clear").addEventListener("click", () => {
+  if (!ownPopup) return;
+  try {
+    localStorage.removeItem(teachingExamplesStore);
+    examples();
+    notice.textContent = "Local examples cleared.";
+  } catch {
+    notice.textContent = "Unable to clear local examples.";
+  }
+});
+if (ownPopup) examples();
+else document.querySelector(".teaching").remove();
+
+function stopReview() {
+  revision++;
+  posting = false;
+  current = null;
+  display(null);
+}
+
 async function load(kind, extra = {}) {
   if (busy) return;
   busy = true;
+  if (kind !== "offer") stopReview();
   reset.disabled = connect.disabled = true;
   try {
     const result = await chrome.runtime.sendMessage({
@@ -53,8 +192,10 @@ async function load(kind, extra = {}) {
     title.textContent = copy[0];
     description.textContent = copy[1];
     feedback.textContent = result.state === "ready" ? "Connected to your access page." : copy[1];
+    if (result.state === "ready") void teach("teach-status");
+    else stopReview();
   } catch {
-    current = null;
+    stopReview();
     feedback.textContent = "The receiver could not be reached. Close this panel and try again.";
   } finally {
     busy = false;

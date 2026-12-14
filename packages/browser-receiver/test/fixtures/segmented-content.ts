@@ -24,9 +24,21 @@ function exercise(scenario: string) {
   else {
     const form = document.createElement("form");
     if (scenario !== "get") form.method = "post";
+    if (scenario === "search") form.setAttribute("role", "search");
     if (scenario === "cross-origin") form.action = "https://other.example.test/";
     document.body.append(form);
     form.append(group);
+  }
+  if (scenario.startsWith("reference")) {
+    group.querySelector("legend")!.remove();
+    const heading = document.createElement("span");
+    heading.id = "purpose";
+    heading.textContent = "Authenticator app code";
+    document.body.prepend(heading);
+    group.setAttribute("aria-labelledby", "purpose");
+    if (scenario === "reference-duplicate") document.body.append(heading.cloneNode(true));
+    if (scenario === "reference-missing") heading.remove();
+    if (scenario === "reference-conflict") group.setAttribute("aria-label", "SMS code");
   }
   const boxes = Array.from({ length }, (_, index) => {
     const box = document.createElement("input");
@@ -125,6 +137,10 @@ function exercise(scenario: string) {
   if (scenario === "expired")
     first.addEventListener("focus", () => {
       now = deadline;
+    });
+  if (scenario === "reference-switched")
+    first.addEventListener("focus", () => {
+      document.getElementById("purpose")!.textContent = "Verification code";
     });
   if (scenario === "switched")
     first.addEventListener("focus", () => {

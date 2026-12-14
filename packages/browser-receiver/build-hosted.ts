@@ -112,7 +112,16 @@ export async function buildHostedReceiver(
     minify: true,
   });
   if (!content.success) throw new Error("Hosted receiver content build failed");
-  for (const name of ["popup.html", "popup.css", "popup.js"]) {
+  const popup = await Bun.build({
+    entrypoints: [join(import.meta.dir, "hosted-extension/popup.js")],
+    target: "browser",
+    format: "esm",
+    outdir,
+    naming: "popup.js",
+    minify: true,
+  });
+  if (!popup.success) throw new Error("Hosted receiver popup build failed");
+  for (const name of ["popup.html", "popup.css"]) {
     await writeFile(
       join(outdir, name),
       (await readFile(join(import.meta.dir, "hosted-extension", name), "utf8")).replaceAll(

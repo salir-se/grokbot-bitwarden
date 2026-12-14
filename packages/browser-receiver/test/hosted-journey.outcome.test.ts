@@ -336,36 +336,47 @@ test.skipIf(!enabled)(
           return undefined;
         });
         phase = "open-action-popup";
-        await page(agent, "about:blank");
+        const teachingPage = await page(agent, lab.origin + "/username");
+        await until(
+          async () =>
+            (await evaluate(
+              agent!,
+              teachingPage.sessionId,
+              "document.readyState==='complete' && !!document.querySelector('input')",
+            )) || undefined,
+        );
         const workerSession = await agent.call("Target.attachToTarget", {
           targetId: target.targetId,
           flatten: true,
         });
         await agent.call("Runtime.runIfWaitingForDebugger", {}, workerSession.sessionId);
-        await until(async () => {
-          try {
-            const result = await evaluate(
-              agent!,
-              workerSession.sessionId,
-              "chrome.action.openPopup().then(()=>({ok:true}),e=>({ok:false,message:String(e.message)}))",
+        const openPopup = async () => {
+          await until(async () => {
+            try {
+              const result = await evaluate(
+                agent!,
+                workerSession.sessionId,
+                "chrome.action.openPopup().then(()=>({ok:true}),e=>({ok:false,message:String(e.message)}))",
+              );
+              return result.ok ? true : undefined;
+            } catch {
+              return undefined;
+            }
+          });
+          phase = "find-action-popup";
+          const popupTarget = await until(async () => {
+            const { targetInfos } = await agent!.call("Target.getTargets");
+            return targetInfos.find(
+              (entry: any) => entry.url === new URL("popup.html", target.url).href,
             );
-            return result.ok ? true : undefined;
-          } catch {
-            return undefined;
-          }
-        });
-        phase = "find-action-popup";
-        const popupTarget = await until(async () => {
-          const { targetInfos } = await agent!.call("Target.getTargets");
-          return targetInfos.find(
-            (entry: any) => entry.url === new URL("popup.html", target.url).href,
-          );
-        });
-        const popupSession = await agent.call("Target.attachToTarget", {
-          targetId: popupTarget.targetId,
-          flatten: true,
-        });
-        const popup = { targetId: popupTarget.targetId, sessionId: popupSession.sessionId };
+          });
+          const popupSession = await agent!.call("Target.attachToTarget", {
+            targetId: popupTarget.targetId,
+            flatten: true,
+          });
+          return { targetId: popupTarget.targetId, sessionId: popupSession.sessionId };
+        };
+        let popup = await openPopup();
         const popupCall = (kind: string, extra: object = {}) =>
           evaluate(
             agent!,
@@ -384,8 +395,107 @@ test.skipIf(!enabled)(
             "document.querySelector('#receiver-approve') === null",
           ),
         ).toBe(true);
+        // Given: a synthetic nonstandard field where discovery has no confident role.
+        phase = "teaching-default-off";
+        const point = await evaluate(
+          agent,
+          teachingPage.sessionId,
+          `(()=>{
+          const input=document.querySelector("input");
+          input.removeAttribute("name"); input.removeAttribute("autocomplete");
+          input.addEventListener("input",()=>document.body.dataset.changed="yes");
+          const rect=input.getBoundingClientRect();
+          return {x:Math.floor(rect.left+rect.width/2),y:Math.floor(rect.top+rect.height/2),role:"username"};
+        })()`,
+        );
+        const propose = () =>
+          tool("bitwarden_browser_teach", {
+            connection: guide.connection,
+            website: lab.origin,
+            point,
+          });
+        expect(await propose()).toEqual({ state: "unavailable" });
+        const inPopup = (script: string) => evaluate(agent!, popup.sessionId, script);
+        const enabledButton = (id: string) =>
+          until(
+            async () =>
+              (await inPopup(
+                `document.getElementById("${id}")?.disabled===false && !document.getElementById("${id}").hidden`,
+              )) || undefined,
+          );
+
+        // When: the owner enables teaching once and a simulated MCP client points at the field.
+        phase = "teaching-enable";
+        await enabledButton("teach-enable");
+        phase = "teaching-waiting";
+        await inPopup("document.getElementById('teach-enable').click();true");
+        await until(async () => (await popupCall("teach-status")).phase === "waiting" || undefined);
+        phase = "teaching-highlight";
+        expect(await propose()).toEqual({ state: "highlighted" });
+        expect(await propose()).toEqual({ state: "unavailable" });
+        expect(
+          await evaluate(
+            agent,
+            teachingPage.sessionId,
+            "!!document.querySelector('[data-gbb-teach]')",
+          ),
+        ).toBe(true);
+        phase = "teaching-review";
+        await enabledButton("teach-save");
+        expect(await inPopup("localStorage.getItem('gbb-teaching-v1') === null")).toBe(true);
+
+        // Then: only an explicit save retains the four categories and the input remains untouched.
+        phase = "teaching-save";
+        await inPopup("document.getElementById('teach-save').click();true");
+        await until(
+          async () =>
+            (await inPopup("document.querySelectorAll('#teach-examples li').length===1")) ||
+            undefined,
+        );
+        expect(
+          await inPopup(`(()=>{
+          const [row]=JSON.parse(localStorage.getItem('gbb-teaching-v1'));
+          return Object.keys(row).sort().join()==='autocomplete,form,kind,role' && row.role==='username' &&
+            row.kind==='text' && row.form==='post' && row.autocomplete==='none';
+        })()`),
+        ).toBe(true);
+        expect(
+          await evaluate(
+            agent,
+            teachingPage.sessionId,
+            "!document.querySelector('[data-gbb-teach]') && !document.body.dataset.changed && !document.querySelector('input').value",
+          ),
+        ).toBe(true);
+        // And: teaching does not change discovery rules, even for this same element.
         await agent.call("Target.closeTarget", { targetId: popup.targetId });
+        await agent.call("Target.activateTarget", { targetId: teachingPage.targetId });
+        phase = "teaching-no-authority";
+        const afterTeaching = await tool("bitwarden_browser_fields", {
+          connection: guide.connection,
+          website: lab.origin,
+        });
+        expect(afterTeaching.candidates?.[0]?.frames?.[0]?.fields?.[0]?.role_hints).toEqual([]);
+        // And: the saved example survives reopening the popup and can be removed.
+        popup = await openPopup();
+        phase = "teaching-clear";
+        await until(
+          async () =>
+            (await inPopup("document.querySelectorAll('#teach-examples li').length===1")) ||
+            undefined,
+        );
+        await inPopup(
+          "document.querySelector('.teaching summary').click();document.getElementById('teach-clear').click();true",
+        );
+        await until(
+          async () =>
+            (await inPopup(
+              "!document.querySelector('#teach-examples li') && !localStorage.getItem('gbb-teaching-v1')",
+            )) || undefined,
+        );
+        await agent.call("Target.closeTarget", { targetId: popup.targetId });
+
         const destination = await page(agent, lab.origin + "/same-frame-shadow");
+        await agent.call("Target.closeTarget", { targetId: teachingPage.targetId });
         await until(async () =>
           (await evaluate(
             agent!,

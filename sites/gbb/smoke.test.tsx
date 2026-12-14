@@ -6,8 +6,10 @@ import { join } from "node:path";
 import manifest from "../../package.json";
 import receiverManifest from "../../packages/browser-receiver/package.json";
 import { PAGE_FONTS } from "../../packages/mcp-plugin/src/page-fonts.ts";
+import { destinations } from "../../scripts/website-smoke.ts";
 import LANDING_FONTS from "./assets/fonts.json";
 import { buildSite, writeSite } from "./build.ts";
+import { checked, directoryRows } from "./src/compatibility.ts";
 import {
   CLI_COMMANDS,
   CLI_REASONS,
@@ -445,4 +447,86 @@ test("critical fonts are discovered before styles and the displayed logo stays s
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("visitors can find the complete compatibility directory before choosing an MCP client", async () => {
+  // Given: both the public and preview install pages.
+  const directory = await mkdtemp(join(tmpdir(), "gbb-directory-"));
+  try {
+    for (const staging of [false, true]) {
+      const site = await buildSite("e".repeat(40), { staging });
+      // When: a visitor follows the link without running any client-side JavaScript.
+      expect(site.html).toContain('href="/compatibility"');
+      await writeSite(site, directory);
+      const html = await Bun.file(join(directory, "compatibility.html")).text();
+
+      // Then: every checked site has a static row and no anonymous check claims successful login.
+      expect(html.match(/<details data-site=/g)?.length).toBe(directoryRows().length);
+      expect(html).toContain("GitHub");
+      // And: every result, including a failed visit, links to its reviewed entry page.
+      for (const { site: name, url } of destinations()) {
+        const entry = html.split('<details data-site="' + name + " ")[1]?.split("</details>")[0];
+        expect(entry?.includes('href="' + url + '"')).toBe(true);
+        expect(entry?.includes('rel="noopener noreferrer"')).toBe(true);
+      }
+      for (const row of directoryRows()) {
+        if (row.code) expect(html).toContain("HTTP " + row.code);
+      }
+
+      const confirmed = directoryRows().filter((row) => row.verified.length > 0);
+      expect(html.includes("No public sign-in has been verified yet")).toBe(confirmed.length === 0);
+      expect(html.match(/data-state="verified"/g)?.length ?? 0).toBe(confirmed.length);
+      expect(html).toContain("MCP client");
+      expect(html).toContain("DOT");
+      expect(html).toContain(
+        staging ? "Staging preview" : "Website autofill is unavailable in this build",
+      );
+      expect(html).toContain('href="https://gbb.salir.one/compatibility"');
+      expect(html).toContain("website_compatibility.yml");
+      expect(html).toContain('src="/compatibility.js"');
+      expect(html).not.toContain("/install.js");
+      expect(site.sitemap).toContain(SITE_ORIGIN + "/compatibility");
+      expect(site.llms).toContain(SITE_ORIGIN + "/compatibility");
+      expect(await Bun.file(join(directory, "compatibility.js")).exists()).toBe(true);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("only separate, current session evidence can qualify a website for a named client", async () => {
+  // Given: Chrome offered both fields, and a reviewer confirmed a session using standard setup.
+  const pages = [
+    {
+      site: "Fixture",
+      host: "login.example.test",
+      url: "https://login.example.test/",
+      status: "observed",
+      hints: ["username", "password"],
+    },
+  ];
+  const proof = {
+    host: "login.example.test",
+    checked,
+    client: "Example client",
+    sessionConfirmed: true,
+    noSiteSetup: true,
+    issue: 123,
+  };
+  // When: the same directory is built with discovery alone and with the reviewed evidence.
+  const lookup = (records: (typeof proof)[]) => directoryRows(records, pages)[0]!;
+  // Then: only the reviewed combination can say verified.
+  expect(lookup([]).state).toBe("selectable");
+  expect(lookup([proof]).state).toBe("verified");
+  expect(directoryRows([proof], [{ ...pages[0]!, hints: ["webauthn"] }])[0]!.state).toBe("missing");
+  expect(directoryRows([proof], [{ ...pages[0]!, status: "http_error" }])[0]!.state).toBe("failed");
+  // And: old evidence, reports without a confirmed session and custom setup cannot grant this status.
+  for (const change of [
+    { checked: "2025-01-01" },
+    { sessionConfirmed: false },
+    { noSiteSetup: false },
+    { issue: 0 },
+    { client: "" },
+  ])
+    expect(lookup([{ ...proof, ...change }]).state).toBe("selectable");
 });

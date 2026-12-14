@@ -19,6 +19,7 @@ import {
   mergeApprovalPolicies,
   parseFieldSelection,
   parseHostedOwnerCommand,
+  parseHostedTeachingPoint,
   stopAllowance,
 } from "@salir/gbb-common";
 import { parseStrictBooleanFlag } from "@salir/gbb-common/config";
@@ -525,6 +526,21 @@ export class PairingRoom {
         const result = await this.#hosted.pair(body.connection);
         await this.#armAlarm();
         return privateJson(result);
+      }
+      if (
+        body.action === "teach" &&
+        exactFields(body, ["action", "connection", "website", "point"]) &&
+        typeof body.website === "string" &&
+        parseWebsite(body.website) === body.website
+      ) {
+        try {
+          const point = parseHostedTeachingPoint(body.point);
+          const result = await this.#hosted.teach(body.connection, body.website, point);
+          await this.#armAlarm();
+          return privateJson(result);
+        } catch {
+          return privateJson({ state: "unavailable" });
+        }
       }
       if (
         body.action === "fields" &&

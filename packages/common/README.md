@@ -141,6 +141,8 @@ Generated additive migration `0004_receiver_session.sql` stores only authority/a
 
 ## Staging hosted browser contracts
 
+The teaching command accepts only an exact origin and a validated viewport point with a proposed field role. A highlight acknowledgement is a separate result and cannot complete preparation or delivery. The receiver alone handles review and local example storage.
+
 `hosted-delivery.ts` defines strict owner/receiver commands, code-derived enrollment grants/receipts and automatic exact-key acknowledgement, transient source identity, opaque field discovery/selection, bounded intents and fixed outcomes. Unknown fields, inconsistent role masks, malformed keys/fingerprints and mismatched shapes refuse. Browser and Worker code import the same browser-safe contracts; source/recipient private keys and raw vault item IDs are not protocol fields. `extension-delivery.ts` remains the signed HPKE envelope primitive and enforces a final binding of at most five seconds. A human intent's 180-second lifetime does not extend that delivery window.
 
 `bun test packages/common/test/hosted-delivery.test.ts packages/common/test/hosted-enrollment.test.ts packages/common/test/extension-delivery.test.ts` checks these seams without Chrome or a vault. Passing codec/crypto tests is not hosted deployment, production Grok authentication or protected browser qualification. The [staging decision](../../docs/adr/0042-staging-hosted-owner-extension-transport.md) records the trusted control plane; the [owner-approved hosted refinement](../../docs/adr/0045-hosted-fill-allowances-and-account-discovery.md) permits explicitly enabled current fill allowances; the stronger native profile remains separate.

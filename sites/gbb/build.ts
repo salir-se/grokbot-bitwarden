@@ -13,6 +13,7 @@ import {
 import { buildLabel } from "../../packages/mcp-plugin/src/public-build.ts";
 import LANDING_FONTS from "./assets/fonts.json";
 import { packageReceiver } from "./package-receiver.ts";
+import { compatibilityMarkup } from "./src/CompatibilityPage.tsx";
 import {
   CLI_COMMANDS,
   CLI_REASONS,
@@ -34,6 +35,7 @@ import {
 } from "./src/content.ts";
 import { renderPage } from "./src/render.tsx";
 
+import compatibilityCss from "./src/compatibility.css" with { type: "text" };
 import css from "./src/styles.css" with { type: "text" };
 
 const rootDir = import.meta.dir;
@@ -102,6 +104,10 @@ export function llmsText(staging = false, setupPrompt = STAGING_GROK_CONNECTOR) 
 > Public install page: ${SITE_ORIGIN}/
 > The Track 2 companion does not read a Bitwarden vault. secretHandling is none.
 
+## Website compatibility
+
+Check the public directory at ${SITE_ORIGIN}/compatibility. Detection alone does not establish a successful sign-in or support for a particular MCP client.
+
 ## Install in Grok Bot
 
 ${staging ? setupPrompt : GROK_CONNECTOR}
@@ -143,6 +149,9 @@ export function sitemapText() {
     <loc>${SITE_ORIGIN}/</loc>
   </url>
   <url>
+    <loc>${SITE_ORIGIN}/compatibility</loc>
+  </url>
+  <url>
     <loc>${SITE_ORIGIN}/llms.txt</loc>
   </url>
 </urlset>
@@ -165,13 +174,34 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   const setupPrompt = options.staging ? stagingGrokConnector(revision) : GROK_CONNECTOR;
   const rendered = renderPage(buildLabel(revision), options.staging, revision);
   const built = await Bun.build({
-    entrypoints: [join(rootDir, "src/main.tsx")],
+    entrypoints: [join(rootDir, "src/main.tsx"), join(rootDir, "src/filter-compatibility.ts")],
     target: "browser",
     minify: true,
     format: "esm",
   });
   if (!built.success) throw new Error("install site bundle failed");
-  const script = await built.outputs[0]!.text();
+  const script = await built.outputs.find((output) => output.path.endsWith("/main.js"))!.text();
+  const compatibilityScript = await built.outputs
+    .find((output) => output.path.endsWith("/filter-compatibility.js"))!
+    .text();
+  const compatibilityHtml = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Website compatibility · Grok Bot / Bitwarden</title>
+  <meta name="description" content="Search public login page checks for the Chrome extension. See which fields were selectable and what your MCP client needs.">
+  <link rel="canonical" href="${SITE_ORIGIN}/compatibility">
+  <link rel="icon" type="image/svg+xml" href="/gbb-icon.svg">
+  <style>${pageFontCss("/fonts", LANDING_FONTS)}
+${compatibilityCss}
+${COFFEE_BUTTON_STYLE}</style>
+</head>
+<body>
+  ${compatibilityMarkup(!!options.staging, buildLabel(revision))}
+  <script type="module" src="/compatibility.js"></script>
+</body>
+</html>`;
   const description = options.staging ? STAGING_PAGE_DESCRIPTION : PAGE_DESCRIPTION;
   const html = `<!doctype html>
 <html lang="en">
@@ -217,6 +247,8 @@ ${COFFEE_BUTTON_STYLE}</style>
   return {
     html,
     script,
+    compatibilityHtml,
+    compatibilityScript,
     llms: llmsText(options.staging, setupPrompt),
     robots: robotsText(),
     sitemap: sitemapText(),
@@ -271,6 +303,8 @@ export async function writeSite(
   await writeFile(join(outDir, "index.html"), pages.html);
   await writeFile(join(outDir, "404.html"), pages.html);
   await writeFile(join(outDir, "install.js"), pages.script);
+  await writeFile(join(outDir, "compatibility.html"), pages.compatibilityHtml);
+  await writeFile(join(outDir, "compatibility.js"), pages.compatibilityScript);
   await writeFile(join(outDir, "llms.txt"), pages.llms);
   await writeFile(join(outDir, "robots.txt"), pages.robots);
   await writeFile(join(outDir, "sitemap.xml"), pages.sitemap);

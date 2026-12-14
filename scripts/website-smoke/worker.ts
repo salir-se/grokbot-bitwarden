@@ -3,10 +3,11 @@ import { HostedBrowser } from "../../packages/browser-receiver/src/hosted-browse
 declare const chrome: any;
 const browser = new HostedBrowser(chrome);
 let expectedTab: number | undefined;
-let httpError = false;
+let httpError: number | undefined;
 chrome.webRequest.onCompleted.addListener(
   (event: { tabId: number; statusCode: number }) => {
-    if (event.tabId === expectedTab) httpError = event.statusCode >= 400;
+    if (event.tabId === expectedTab)
+      httpError = event.statusCode >= 400 ? event.statusCode : undefined;
   },
   { urls: ["https://*/*"], types: ["main_frame"] },
 );
@@ -18,6 +19,7 @@ Object.defineProperty(globalThis, "__gbbReceiverProof", {
         const [blank] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (blank?.url !== "about:blank" || !Number.isInteger(blank.id)) return false;
         expectedTab = blank.id;
+        httpError = undefined;
         const resourceTypes = Object.values(chrome.declarativeNetRequest.ResourceType);
         await chrome.declarativeNetRequest.updateSessionRules({
           removeRuleIds: [1, 2],
@@ -36,10 +38,13 @@ Object.defineProperty(globalThis, "__gbbReceiverProof", {
         });
         return (await chrome.declarativeNetRequest.getSessionRules()).length === 2;
       }
-      if (httpError) return { status: "http_error" };
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab?.id !== expectedTab || !tab?.url?.startsWith("https://"))
         return { status: "navigation_error" };
+      if (httpError)
+        return httpError <= 599
+          ? { status: "http_error", code: httpError }
+          : { status: "http_error" };
       const origin = new URL(tab.url).origin;
       const top = await chrome.webNavigation.getFrame({ tabId: expectedTab, frameId: 0 });
       if (!top?.documentId) return { status: "navigation_error" };

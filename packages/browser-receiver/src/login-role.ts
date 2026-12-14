@@ -1,25 +1,37 @@
 import type { FieldRole } from "@salir/gbb-common/browser";
 
+import { formControls } from "./dom-controls.ts";
+
 const LOGIN_ID =
-  /^(?:user|user[-_]?(?:name|id|login)|e[-_]?mail|login|login[-_]?(?:id|field|fmt)|identifier|identifierId|input[._]username)$/i;
+  /^(?:user|user[-_]?(?:name|id|login)|e[-_]?mail|login|login[-_]?(?:id|field|fmt|name)|identifier|identifierId|input[._](?:username|email)|j_username|user\[(?:login|email|username)\])$/i;
 const CODE_ID =
   /^(?:t?otp(?:[-_]?code)?|totp[-_]?token|app[-_]?totp|one[-_]?time[-_]?code|authenticator(?:[-_]?app)?[-_]?code|input[._]TwoFactorCode)$/i;
 const OTHER_DELIVERY_METHOD =
   /sms|e[-_\s]?mail|phone|mobile|text[-_\s]?message|whats[-_\s]?app|recovery|back[-_\s]?up/i;
 // A password input masks many kinds of data. Include nested Rails and ASP.NET names.
 const MASKED_CODE =
-  /(?:^|[^a-z0-9])(?:(?:recovery|back[-_\s]?up|sms|e[-_\s]?mail|phone|verification|security|authenticator|one[-_\s]?time|pass)[-_\s]?)?(?:pin|code|token|t?otp)(?![a-z0-9])/i;
+  /(?:^|[^a-z0-9])(?:(?:recovery|back[-_\s]?up|sms|e[-_\s]?mail|phone|verification|security|authenticator|one[-_\s]?time|pass|two[-_\s]?factor|2fa|mfa|access|transaction|user)[-_\s]?)?(?:pin|code|token|t?otp)(?![a-z0-9])/i;
 const ONE_TIME_PASSWORD = /one[-_\s]?time[-_\s]?password/i;
 const CARD_CODE =
   /(?:^|[^a-z0-9])(?:card[-_\s]?)?(?:cvv2?|cvc2?|csc|security[-_\s]?code)(?![a-z0-9])/i;
 const NEW_PASSWORD =
-  /(?:^|[^a-z0-9])(?:(?:new|confirm|repeat)[-_\s]?(?:your )?password[12]?|password[12]|password[-_\s]?confirm(?:ation)?)(?![a-z0-9])/i;
+  /(?:^|[^a-z0-9])(?:(?:new|confirm|repeat|retype|verify)[-_\s]?(?:your )?password[12]?|password[12]|(?:new[-_\s]?)?password[-_\s]?(?:confirm(?:ation)?|again))(?![a-z0-9])/i;
 
 const OTHER_PURPOSE =
-  /(?:password|user[-_\s]?name|payment|credit[-_\s]?card|postal|zip[-_\s]?code|(?:^|[^a-z])pin(?:$|[^a-z]))/i;
+  /(?:password|user[-_\s]?name|payment|credit[-_\s]?card|postal|zip[-_\s]?code|(?:coupon|promo(?:tional)?|discount)[-_\s]?code|(?:^|[^a-z])pin(?:$|[^a-z]))/i;
 const AUTHENTICATOR_LABEL =
   /^(?:enter (?:your |the )?)?(?:authenticator(?: app)?(?: code)?|totp(?: code)?)$/i;
 const GROUP = 'fieldset,[role="group"]';
+
+// Scope exclusions to the native owner, including external controls. A separate
+// newsletter on the same page must not suppress the actual login.
+function nonLoginForm(form: HTMLFormElement | null): boolean {
+  if (!form) return false;
+  if (form.getAttribute("role")?.trim().toLowerCase() === "search") return true;
+  return ["id", "name", "aria-label"].some((attribute) =>
+    /(?:newsletter|mailing[-_\s]?list)/i.test(form.getAttribute(attribute) ?? ""),
+  );
+}
 
 // Read bounded label references in this root only. No page text leaves the receiver.
 function conflictingReferences(
@@ -44,7 +56,47 @@ function legend(group: Element) {
   return group.querySelector(":scope > legend")?.textContent ?? null;
 }
 
-function conflictingField(input: HTMLInputElement, role: "password" | "totp"): boolean {
+// Only an unambiguous accessible name can supply missing role evidence.
+// Descriptions can veto a role, but never grant it. Re-read the name on each check.
+function matchesLabel(element: Element, fallback: string | null, expected: RegExp): boolean {
+  const reference = element.getAttribute("aria-labelledby");
+  let label = element.getAttribute("aria-label") ?? fallback;
+  if (reference !== null) {
+    const id = reference.trim();
+    if (!id || id.length > 160 || /\s/.test(id)) return false;
+    const root = element.getRootNode() as Document | ShadowRoot;
+    const matches = root.querySelectorAll(`#${CSS.escape(id)}`);
+    if (matches.length !== 1 || matches[0]!.id !== id) return false;
+    label = matches[0]!.textContent;
+  }
+  return !!label && label.length <= 160 && expected.test(label.trim());
+}
+
+// Account and identity can also mean financial or government identifiers.
+// Require a precise username label and reject competing descriptions.
+function labelledAccount(input: HTMLInputElement): boolean {
+  if (
+    input.type !== "text" ||
+    !/^(?:account|identity)$/i.test(input.name) ||
+    (input.id && input.id !== input.name) ||
+    input.hasAttribute("aria-describedby") ||
+    !input.labels ||
+    input.labels.length > 1
+  )
+    return false;
+  const expected = /^(?:username|email or username|username or email)$/i;
+  const label = input.labels[0]?.textContent ?? null;
+  if (
+    [label, input.getAttribute("aria-label"), input.placeholder, input.title].some(
+      (hint) => hint && (hint.length > 160 || !expected.test(hint.trim())),
+    )
+  )
+    return false;
+  return matchesLabel(input, label, expected);
+}
+
+function conflictingField(input: HTMLInputElement, role: FieldRole): boolean {
+  if (role === "totp" && input.inputMode === "email") return true;
   const conflict = (value: string | null) =>
     !!value &&
     (value.length > 512 ||
@@ -83,7 +135,8 @@ function conflictingField(input: HTMLInputElement, role: "password" | "totp"): b
 // Only an explicitly labeled authenticator group is eligible as one logical code.
 // Isolated boxes and numeric keyboards are insufficient evidence.
 export function authenticatorSegments(first: HTMLInputElement): HTMLInputElement[] | undefined {
-  if (first.maxLength !== 1 || first.autocomplete !== "one-time-code") return;
+  if (first.maxLength !== 1 || first.autocomplete !== "one-time-code" || nonLoginForm(first.form))
+    return;
   const group = first.closest(GROUP);
   if (
     !group ||
@@ -91,8 +144,7 @@ export function authenticatorSegments(first: HTMLInputElement): HTMLInputElement
     group.querySelector('fieldset,[role="group"],textarea,select,[contenteditable]')
   )
     return;
-  const label = group.getAttribute("aria-label") ?? legend(group);
-  if (!label || label.length > 160 || !AUTHENTICATOR_LABEL.test(label.trim())) return;
+  if (!matchesLabel(group, legend(group), AUTHENTICATOR_LABEL)) return;
   const inputs = Array.from(group.querySelectorAll("input"));
   if ((inputs.length !== 6 && inputs.length !== 8) || inputs[0] !== first) return;
   if (
@@ -115,8 +167,8 @@ export function authenticatorSegments(first: HTMLInputElement): HTMLInputElement
   return inputs;
 }
 
-// Chrome drops the whole invalid list on Zoho's identifier step. Require both
-// login identifiers and the exact observed purposes rather than ignoring unknown tokens.
+// Chrome drops invalid lists on Zoho and Logto. Only the exact Zoho pattern
+// also signals conditional WebAuthn.
 function combinedIdentifier(input: HTMLInputElement): boolean {
   return (
     input.type === "text" &&
@@ -139,7 +191,7 @@ export function advertisesPasskey(input: HTMLInputElement): boolean {
 
 /** Match complete field identifiers locally. A numeric keyboard alone says nothing about intent. */
 export function loginRole(input: HTMLInputElement): FieldRole | null {
-  if (input.maxLength === 1) return null;
+  if (input.maxLength === 1 || nonLoginForm(input.form)) return null;
   const purpose = (input.getAttribute("autocomplete") ?? "")
     .trim()
     .toLowerCase()
@@ -159,19 +211,102 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
     return unspecified || purpose === "current-password" ? "password" : null;
   }
 
+  const loginId = identifiers.some((id) => LOGIN_ID.test(id));
   const username = unspecified
-    ? input.type === "email" || identifiers.some((id) => LOGIN_ID.test(id))
-    : purpose === "username" || purpose === "email" || combinedIdentifier(input);
-  const code = unspecified ? codeId : purpose === "one-time-code";
+    ? input.type === "email" || loginId || labelledAccount(input)
+    : purpose === "username" ||
+      purpose === "email" ||
+      // Conditional passkey markup can omit a purpose. Require both login
+      // identifiers and reject conflicting labels before inferring a username.
+      (input.type === "text" &&
+        input.name === "email" &&
+        /^(?:ap_)?email_login$/i.test(input.id) &&
+        input.getAttribute("autocomplete")?.trim().toLowerCase() === "webauthn" &&
+        !conflictingField(input, "username")) ||
+      combinedIdentifier(input) ||
+      (input.type === "text" &&
+        input.name === "identifier" &&
+        /^(?:username\s+email|email\s+username)$/i.test(
+          input.getAttribute("autocomplete")?.trim() ?? "",
+        ));
+  const labelledCode =
+    identifiers.some((id) => /^(?:verification[-_]?)?code$/i.test(id)) &&
+    matchesLabel(
+      input,
+      input.labels?.length === 1 ? input.labels[0]!.textContent : null,
+      AUTHENTICATOR_LABEL,
+    );
+  const code = unspecified ? codeId || labelledCode : purpose === "one-time-code";
 
-  if (username && !code && (input.type === "text" || input.type === "email")) return "username";
+  if (
+    username &&
+    !codeId &&
+    !labelledCode &&
+    (input.type === "text" ||
+      input.type === "email" ||
+      (input.type === "tel" && purpose === "username"))
+  )
+    return "username";
   if (
     code &&
     !username &&
+    !loginId &&
     (input.type === "text" || input.type === "tel") &&
     (input.maxLength < 0 || input.maxLength >= 6) &&
     !conflictingField(input, "totp")
   )
     return "totp";
   return null;
+}
+
+// Only report these weaker paired clues when the form was already refused.
+// Input selection, preparation and focus checks must continue to use loginRole.
+export function blockedFormRole(
+  input: HTMLInputElement,
+  requireRendered: (partner: HTMLInputElement) => void,
+): FieldRole | null {
+  const role = loginRole(input);
+  const form = input.form;
+  if (role || !form || nonLoginForm(form)) return role;
+
+  const controls = formControls(form).filter(
+    (control): control is HTMLInputElement =>
+      control instanceof HTMLInputElement &&
+      ["text", "email", "tel", "password"].includes(control.type),
+  );
+  if (
+    controls.length !== 2 ||
+    controls.some((field) => field.maxLength === 1 || field.matches(":disabled") || field.readOnly)
+  )
+    return null;
+  const user = controls.find((field) => field.type !== "password");
+  const password = controls.find((field) => field.type === "password");
+  if (
+    !user ||
+    !password ||
+    conflictingField(user, "username") ||
+    conflictingField(password, "password")
+  )
+    return null;
+
+  const email = user.type === "email" && user.name === "email" && user.id === "email";
+  const purpose = user.getAttribute("autocomplete")?.trim().toLowerCase();
+  const pairedOptOut =
+    email &&
+    purpose === "none" &&
+    password.name === "password" &&
+    password.getAttribute("autocomplete")?.trim().toLowerCase() === "none";
+  const labelledName =
+    user.type === "text" &&
+    !user.name &&
+    !purpose &&
+    user.labels?.length === 1 &&
+    matchesLabel(user, user.labels[0]!.textContent, /^(?:sign in with )?account name$/i);
+  const pairedLogin =
+    (labelledName || (email && purpose === "username email")) && loginRole(password) === "password";
+  if (!pairedOptOut && !pairedLogin) return null;
+
+  // Hidden helpers and inactive steps cannot corroborate the visible field.
+  requireRendered(input === user ? password : user);
+  return input === user ? "username" : "password";
 }

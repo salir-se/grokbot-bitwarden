@@ -10,6 +10,7 @@ import {
   type HostedReceiverCommand,
   type HostedReceiverFrame,
   type HostedReceiverResult,
+  type HostedTeachingPoint,
   parseHostedReceiverFrame,
   parseHostedReceiverResult,
 } from "@salir/gbb-common/browser";
@@ -29,6 +30,12 @@ export interface HostedSocket {
 export interface HostedChannelOptions {
   readonly browser: HostedBrowserPort | null;
   readonly serviceOrigin: string;
+  readonly teach?: (
+    website: string,
+    point: HostedTeachingPoint,
+    expiresAt: number,
+  ) => Promise<{ highlighted: true }>;
+  readonly clearTeaching?: () => void;
   readonly socket?: (url: string) => HostedSocket;
   readonly every?: (callback: () => void, milliseconds: number) => unknown;
   readonly cancelEvery?: (timer: unknown) => void;
@@ -109,6 +116,7 @@ export class HostedChannel {
     this.#receiver = null;
     this.#sourceKey = "";
     this.options.browser?.reset();
+    this.options.clearTeaching?.();
     if (this.#heartbeat !== undefined) {
       if (this.options.cancelEvery) this.options.cancelEvery(this.#heartbeat);
       else clearInterval(this.#heartbeat as ReturnType<typeof setInterval>);
@@ -161,6 +169,7 @@ export class HostedChannel {
     this.#receiver = null;
     this.#sourceKey = key;
     this.options.browser?.reset();
+    this.options.clearTeaching?.();
     if (key && source && this.#recipient && this.#context && this.options.browser)
       this.#receiver = new TrustedExtensionFillReceiver(
         this.#recipient,
@@ -364,7 +373,15 @@ export class HostedChannel {
     if (receiver && browser && this.#pending < 8) {
       this.#pending++;
       try {
-        if (frame.kind === "discover") {
+        if (frame.kind === "teach") {
+          if (
+            !this.options.teach ||
+            !Number.isSafeInteger(this.#now()) ||
+            this.#now() >= frame.expires_at_ms
+          )
+            refused();
+          result = await this.options.teach(frame.website, frame.point, frame.expires_at_ms);
+        } else if (frame.kind === "discover") {
           if (!Number.isSafeInteger(this.#now()) || this.#now() >= frame.expires_at_ms) refused();
           result = await browser.discover(frame.website, frame.expires_at_ms);
         } else {

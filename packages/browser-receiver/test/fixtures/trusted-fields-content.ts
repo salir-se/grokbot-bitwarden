@@ -99,6 +99,146 @@ function recognitionScenario(mfa: boolean) {
     <label>One time password<input type="password" autocomplete="current-password"></label>
     <input type="password" name="Input.OneTimePassword" autocomplete="current-password">
   </form>`;
+  return tryRoles();
+}
+
+function additionalRoles() {
+  document.body.innerHTML = `<form method="post">
+    <input name="j_username">
+    <input name="loginName" autocomplete="off">
+    <input name="user[login]">
+    <input name="user[email]">
+    <input name="Input.Email">
+    <input type="tel" autocomplete="username webauthn">
+    <label>Authenticator app code<input name="code" autocomplete="off"></label>
+    <input name="verification_code" aria-label="Enter your TOTP code">
+    <span id="method">Authenticator app</span>
+    <input id="code" type="tel" aria-labelledby="method">
+    <input name="user[login_history]">
+    <input name="Input.EmailConfirmation">
+    <input name="j_username_backup">
+    <input type="tel" name="user">
+    <input type="tel" autocomplete="tel">
+    <input name="otp" autocomplete="username">
+    <input name="login" autocomplete="one-time-code">
+    <input name="code" aria-label="Verification code">
+    <input name="code" aria-label="Authenticator app code" placeholder="Recovery code">
+    <input name="code" aria-label="Authenticator app code" autocomplete="cc-csc">
+    <input name="discount" aria-label="Authenticator app code">
+    <input name="code" aria-describedby="method">
+    <input name="code" aria-labelledby="method missing">
+    <input name="code" aria-label="Authenticator app" maxlength="5">
+    <input name="code" type="password" aria-label="Authenticator app">
+    <input type="password" name="twoFactorCode">
+    <input type="password" name="mfaCode">
+    <input type="password" name="accessToken">
+    <input type="password" name="transactionPin">
+    <input type="password" name="userPin">
+    <input type="password" aria-label="Retype password">
+    <input type="password" name="newPasswordConfirmation">
+    <input type="password" name="verifyPassword">
+    <input type="password" name="passwordAgain">
+    <input name="identifier" autocomplete="username email">
+    <input name="identifier" autocomplete="email username">
+    <input name="identifier" autocomplete="username email tel">
+    <input name="identifier" autocomplete="email one-time-code">
+    <input name="postalCode" autocomplete="username email">
+    <input type="tel" name="identifier" autocomplete="username email">
+  </form>`;
+  return tryRoles();
+}
+
+function accountLabels() {
+  document.body.innerHTML = `
+    <form method="post">
+      <label>Username<input name="account"></label>
+      <input name="identity" aria-label="Email or username" autocomplete="off">
+      <span id="identity-title">Username or email</span>
+      <input name="identity" aria-labelledby="identity-title">
+      <input name="account">
+      <input name="identity" placeholder="Username">
+      <input name="account" aria-describedby="identity-title">
+      <input name="account" aria-label="Account number">
+      <input name="account" aria-label="Username" id="otp">
+      <input name="identity" aria-label="Username" autocomplete="one-time-code">
+      <input name="account" aria-label="Username" autocomplete="cc-number">
+      <input name="identity" aria-label="Username" placeholder="Security code">
+      <label>Account number<input name="account" aria-label="Username"></label>
+      <input name="account" aria-labelledby="absent" aria-label="Username">
+      <input name="account_id" aria-label="Username">
+      <input name="identity" aria-label="Username" aria-describedby="purpose">
+      <span id="purpose">Recovery code</span>
+    </form>`;
+  return tryRoles();
+}
+
+function mixedForms() {
+  document.body.innerHTML = `
+    <form method="post" id="newsletter-signup"><input type="email" autocomplete="email"></form>
+    <input form="newsletter-signup" name="user[email]">
+    <form method="post" role="search"><input name="user"></form>
+    <form method="post" aria-label="Mailing list"><input name="email"></form>
+    <form method="post">
+      <input autocomplete="one-time-code" name="promoCode">
+      <input name="otp" aria-label="Coupon code">
+      <input name="otp" placeholder="Discount code">
+      <input name="otp" inputmode="email">
+    </form>
+    <form method="post" id="sign-in">
+      <input name="user[email]"><input type="password">
+    </form>`;
+  return tryRoles();
+}
+
+function blockedPairs() {
+  const stripe =
+    '<label>Email<input type="email" name="email" id="email" autocomplete="username email"></label>';
+  const current = '<input type="password" name="password" autocomplete="current-password">';
+  const ocean =
+    '<label>Email address<input type="email" name="email" id="email" autocomplete="none"></label>';
+  const masked =
+    '<label>Password<input type="password" name="password" autocomplete="none"></label>';
+  const account = '<label>Sign in with account name<input type="text"></label>';
+  const password = '<label>Password<input type="password"></label>';
+  const receiver = new TrustedFields(document);
+  const inspect = (controls: string, covered = false) => {
+    document.body.innerHTML = `<form style="transform:translateY(8px)">${controls}</form>
+      ${covered ? '<div style="position:fixed;inset:0;background:white;z-index:10"></div>' : ""}`;
+    const frame = receiver.discover().frames[0]!;
+    return { handles: frame.fields.length, unavailable: frame.unavailable_roles ?? [] };
+  };
+  const selectable = (controls: string) => {
+    document.body.innerHTML = `<form method="post">${controls}</form>`;
+    return tryRoles();
+  };
+  return {
+    stripe: inspect(stripe + current),
+    digitalOcean: inspect(ocean + masked, true),
+    steam: inspect(account + password),
+    shortLabel: inspect("<label>Account name<input></label>" + password),
+    loneEmail: inspect(ocean),
+    lonePassword: inspect(masked),
+    loneCombined: inspect(stripe),
+    loneAccount: inspect(account),
+    hiddenPassword: inspect(account + password.replace("<input", "<input hidden")),
+    hiddenEmail: inspect(ocean.replace("<input", '<input style="display:none"') + masked),
+    transparentPassword: inspect(stripe + current.replace("<input", '<input style="opacity:0"')),
+    wrongName: inspect(ocean.replace('name="email"', 'name="contact"') + masked),
+    wrongCombinedName: inspect(stripe.replace('name="email"', 'name="contact"') + current),
+    unknownToken: inspect(stripe.replace("username email", "username email tel") + current),
+    registration: inspect(ocean + masked + '<input type="password" autocomplete="new-password">'),
+    recovery: inspect(ocean + masked.replace("Password", "Recovery code")),
+    conflicting: inspect(
+      account.replace("<input", '<input aria-label="Account number"') + password,
+    ),
+    ambiguous: inspect(account + password + password),
+    stripePost: selectable(stripe + current),
+    digitalOceanPost: selectable(ocean + masked),
+    steamPost: selectable(account + password),
+  };
+}
+
+function tryRoles() {
   const fields = new TrustedFields(document);
   const discovery = fields.discover();
   const frame = discovery.frames[0]!;
@@ -153,6 +293,10 @@ function challengeScenario(scenario: string) {
     '<form method="post"><label for="code">Authenticator app</label><input id="code" name="totp" autocomplete="one-time-code"></form>';
   const label = document.querySelector("label")!;
   const input = document.querySelector("input")!;
+  if (scenario.startsWith("challenge-labelled")) {
+    input.name = "code";
+    input.autocomplete = "off";
+  }
   if (scenario === "challenge-reassigned") label.textContent = "SMS code";
   const discovery = receiver.discover();
   const frame = discovery.frames[0]!;
@@ -172,6 +316,10 @@ function challengeScenario(scenario: string) {
     if (scenario === "challenge-expired")
       input.onfocus = () => {
         now = deadline;
+      };
+    if (scenario === "challenge-labelled-lost")
+      input.onfocus = () => {
+        label.firstChild!.textContent = "Code";
       };
     if (scenario === "challenge-switched")
       input.onfocus = () => {
@@ -343,6 +491,10 @@ chrome.runtime.onMessage.addListener(
       reply({ results });
       return;
     }
+    if (message.scenario === "account-labels") return reply(accountLabels());
+    if (message.scenario === "mixed-forms") return reply(mixedForms());
+    if (message.scenario === "blocked-pairs") return reply(blockedPairs());
+    if (message.scenario === "additional-roles") return reply(additionalRoles());
     if (message.scenario === "recognition" || message.scenario === "mfa") {
       reply(recognitionScenario(message.scenario === "mfa"));
       return;
@@ -487,6 +639,26 @@ chrome.runtime.onMessage.addListener(
           },
           { once: true, capture: true },
         );
+      // Model a controlled form whose app state only updates on text-edit events.
+      const edits = new Set<EventTarget>();
+      let editCount = 0;
+      let changes = 0;
+      if (message.scenario === "controlled") {
+        form.addEventListener("input", (event) => {
+          editCount++;
+          if (
+            event instanceof InputEvent &&
+            event.target &&
+            event.bubbles &&
+            event.composed &&
+            event.data === null &&
+            event.dataTransfer === null &&
+            !event.isTrusted
+          )
+            edits.add(event.target);
+        });
+        form.addEventListener("change", () => changes++);
+      }
       phase = "fill";
       const filled = fields.fill(
         operation,
@@ -503,6 +675,7 @@ chrome.runtime.onMessage.addListener(
       reply({
         ok: true,
         fields: filled,
+        ...(message.scenario === "controlled" ? { editCount, accepted: edits.size, changes } : {}),
         safe_metadata: !JSON.stringify(discovery).includes("secret-attribute-canary"),
         frozen: Object.isFrozen(prepared) && Object.isFrozen(prepared.fields),
         matched:

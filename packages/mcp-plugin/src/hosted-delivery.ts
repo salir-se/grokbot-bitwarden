@@ -38,6 +38,8 @@ import {
   type HostedReceiverInfo,
   type HostedReceiverResult,
   type HostedSource,
+  type HostedTeachingPoint,
+  type HostedTeachingResult,
   parseFieldSelection,
   parseHostedAccountsResult,
   parseHostedEnrollmentGrant,
@@ -47,6 +49,7 @@ import {
   parseHostedReceiverCommand,
   parseHostedReceiverResult,
   parseHostedSource,
+  parseHostedTeachingPoint,
 } from "../../common/src/hosted-delivery.ts";
 import type { PairingRuntime, PairingSocket } from "./pairing-room.ts";
 
@@ -121,7 +124,7 @@ interface RecordState {
   discoveries: HostedDiscoveryCandidate[];
   operations: Operation[];
 }
-interface PendingDiscovery {
+interface PendingReceiverQuery {
   connection: string;
   revision: number;
   socketId: string;
@@ -174,7 +177,7 @@ const validOrigin = (value: unknown): value is string => {
 export class HostedDeliveryHub implements HostedDeliveryPort {
   #index: Promise<string[] | null> | undefined;
   readonly #records = new Map<string, Promise<RecordState | null>>();
-  readonly #discovery = new Map<string, PendingDiscovery>();
+  readonly #receiverQueries = new Map<string, PendingReceiverQuery>();
   readonly #accounts = new Map<
     string,
     {
@@ -1097,7 +1100,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         if (this.#valid(record) && this.#receiver(record) === socket) this.#contexts(record);
         return;
       }
-      const waiting = this.#discovery.get(command.id);
+      const waiting = this.#receiverQueries.get(command.id);
       if (
         waiting &&
         waiting.connection === record.connection &&
@@ -1155,44 +1158,61 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     }
   }
 
+  /** Shared, ephemeral receiver requests. Only fields() may retain validated discovery results. */
+  async #queryReceiver(connection: string, website: string, point?: HostedTeachingPoint) {
+    if (!validOrigin(website)) return null;
+    const record = await this.#record(connection, false);
+    if (!record || !this.#paired(record) || this.#receiverQueries.size >= 32) return null;
+    const socket = this.#receiver(record)!;
+    const id = crypto.randomUUID();
+    const revision = record.revision,
+      socketId = record.receiver!.socketId,
+      deadline = this.now() + 5_000;
+    const result = await this.#awaitQuery<PendingReceiverQuery, HostedReceiverResult | null>(
+      this.#receiverQueries,
+      id,
+      socket,
+      {
+        channel: HOSTED_CHANNEL,
+        ...(point ? { kind: "teach", point } : { kind: "discover" }),
+        accountRevision: revision,
+        id,
+        website,
+        expires_at_ms: deadline,
+      },
+      5_000,
+      null,
+      (finish) => ({ connection, revision, socketId, deadline, finish }),
+    );
+    if (!result) return null;
+    await this.#sync(record);
+    // Recheck synchronously at each use, including after any storage write.
+    const current = () =>
+      this.now() < deadline &&
+      this.#paired(record) &&
+      record.revision === revision &&
+      record.receiver?.socketId === socketId;
+    return { record, result, current };
+  }
+  async teach(
+    connection: string,
+    website: string,
+    point: HostedTeachingPoint,
+  ): Promise<HostedTeachingResult> {
+    try {
+      const query = await this.#queryReceiver(connection, website, parseHostedTeachingPoint(point));
+      return {
+        state: query?.current() && "highlighted" in query.result ? "highlighted" : "unavailable",
+      };
+    } catch {
+      return { state: "unavailable" };
+    }
+  }
   async fields(connection: string, website: string): Promise<HostedFieldsResult> {
     try {
-      const record = await this.#record(connection);
-      if (!record || !this.#paired(record) || !validOrigin(website) || this.#discovery.size >= 32)
-        return { state: "unavailable" };
-      const socket = this.#receiver(record)!;
-      const id = crypto.randomUUID();
-      const revision = record.revision,
-        socketId = record.receiver!.socketId,
-        deadline = this.now() + 5_000;
-      const result = await this.#awaitQuery<PendingDiscovery, HostedReceiverResult | null>(
-        this.#discovery,
-        id,
-        socket,
-        {
-          channel: HOSTED_CHANNEL,
-          kind: "discover",
-          accountRevision: revision,
-          id,
-          website,
-          expires_at_ms: deadline,
-        },
-        5_000,
-        null,
-        (finish) => ({ connection, revision, socketId, deadline, finish }),
-      );
-      await this.#sync(record);
-      if (
-        !result ||
-        !("candidates" in result) ||
-        !this.#paired(record) ||
-        record.revision !== revision ||
-        record.receiver?.socketId !== socketId
-      )
-        return { state: "unavailable" };
-      const parsed = parseHostedReceiverResult(result) as {
-        candidates: readonly HostedDiscoveryCandidate[];
-      };
+      const query = await this.#queryReceiver(connection, website);
+      if (!query?.current() || !("candidates" in query.result)) return { state: "unavailable" };
+      const { record, result: parsed } = query;
       if (
         parsed.candidates.some(
           (candidate) =>
@@ -1211,12 +1231,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         },
       }));
       await this.#save(record);
-      if (
-        !this.#paired(record) ||
-        record.revision !== revision ||
-        record.receiver?.socketId !== socketId
-      )
-        return { state: "unavailable" };
+      if (!query.current()) return { state: "unavailable" };
       return {
         state: "ready",
         candidates: structuredClone(record.discoveries.map((candidate) => candidate.discovery)),
@@ -1657,7 +1672,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         await this.#save(record);
       }
     }
-    for (const pending of [...this.#discovery.values()])
+    for (const pending of [...this.#receiverQueries.values()])
       if (receiverSocket && pending.socketId === receiverSocket) pending.finish(null);
   }
   async invalidate(connection: string): Promise<void> {
@@ -1683,7 +1698,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     if (current) record.revision = current.accountRevision;
     await this.#save(record);
     this.#contexts(record);
-    for (const pending of [...this.#discovery.values()])
+    for (const pending of [...this.#receiverQueries.values()])
       if (pending.connection === connection) pending.finish(null);
   }
   async #forget(connection: string, index: string[]): Promise<void> {
@@ -1692,7 +1707,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     try {
       for (const pending of [...this.#accounts.values()])
         if (pending.connection === connection) pending.finish({ state: "unavailable" });
-      for (const pending of [...this.#discovery.values()])
+      for (const pending of [...this.#receiverQueries.values()])
         if (pending.connection === connection) pending.finish(null);
       for (const socket of this.runtime.sockets()) {
         const attachment = this.#attachment(socket);
@@ -1741,7 +1756,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         if (this.hooks.connection(connection) === null) await this.#forget(connection, index);
         else await this.#record(connection, false);
       }
-    for (const pending of [...this.#discovery.values()])
+    for (const pending of [...this.#receiverQueries.values()])
       if (now >= pending.deadline) pending.finish(null);
   }
   async nextDeadline(): Promise<number | null> {
@@ -1767,7 +1782,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         for (const op of record.operations)
           if (!terminal(op.state)) times.push(op.binding?.expires_at_ms ?? op.expiresAt);
       }
-    for (const pending of this.#discovery.values()) times.push(pending.deadline);
+    for (const pending of this.#receiverQueries.values()) times.push(pending.deadline);
     return times.length ? Math.max(this.now() + 1, Math.min(...times)) : null;
   }
 }

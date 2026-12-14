@@ -59,6 +59,23 @@ test("the public website probe can observe visible roles but cannot submit even 
       conditions: ["aria_hidden", "empty_content"],
     });
 
+    // When: an entry page contains a generic text box and a separate embedded panel.
+    await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: `document.body.innerHTML='<iframe width="350" height="250"></iframe><form><input type="text"></form>'`,
+      },
+      sessionId,
+    );
+    // Then: the check can explain the scope without inferring an account role or inspecting the panel.
+    expect(validateObservation(await browser.dispatch(worker.sessionId, {}))).toMatchObject({
+      status: "observed",
+      hints: [],
+      markers: [],
+      unavailable: [],
+      conditions: expect.arrayContaining(["embedded_panel", "text_control", "non_post"]),
+    });
+
     // And: a synthetic same-origin POST issued by the local page is blocked before the server.
     const blocked = await browser.call(
       "Runtime.evaluate",

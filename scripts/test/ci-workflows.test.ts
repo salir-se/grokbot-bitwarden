@@ -259,11 +259,10 @@ test("every tracked file that a CI gate reads selects the code lanes", () => {
     .trim()
     .split("\n");
   // Files no CI lane reads: agent skill content Bun ignores, review routing, the Dependabot
-  // schedule, issue-template routing config, local MCP client settings, and license/notice texts.
+  // schedule, local MCP client settings, and license/notice texts.
   const ungated = [
     ".agents/**",
     ".github/CODEOWNERS",
-    ".github/ISSUE_TEMPLATE/config.yml",
     ".github/dependabot.yml",
     ".mcp.json",
     "LICENSE",
@@ -278,8 +277,9 @@ test("every tracked file that a CI gate reads selects the code lanes", () => {
 
   // Then: it runs the lanes that check it instead of skipping every lane
   expect(skipped).toEqual([]);
-  // And: the install site and its Worker in particular run the full test lanes
+  // And: the install site, its Worker and the public reporting route run the full test lanes
   for (const path of [
+    ".github/ISSUE_TEMPLATE/website_compatibility.yml",
     "sites/gbb/src/InstallPage.tsx",
     "sites/gbb/src/worker.ts",
     "sites/gbb/build.ts",
