@@ -247,6 +247,29 @@ test("CI and release verification require both disposable vault journeys on fres
   }
 });
 
+test("the deployed journey has its own pinned browser and disposable vault on a fresh runner", () => {
+  // Given: deployment smoke runs on a separate runner with no images from verification.
+  const smoke = workflows.find(({ file }) => file === "deploy.yml")!.parsed.jobs.smoke;
+  const lane = steps(smoke);
+
+  // When: the hosted journey starts against the live staging receiver.
+  const journey = lane.findIndex((step) => step.run === "bun run test:docker-hosted");
+
+  // Then: both images are available before the runner attempts an offline container launch.
+  for (const command of [
+    "bun scripts/ci/provision-docker-chromium.ts",
+    "docker compose -f infra/compose.local.yaml pull vaultwarden",
+  ]) {
+    const setup = lane.findIndex((step) => step.run === command && !step.if);
+    expect(setup).toBeGreaterThanOrEqual(0);
+    expect(setup).toBeLessThan(journey);
+  }
+  // And: a failed sign-in fails the workflow without access to deployment credentials.
+  expect(lane[journey]["continue-on-error"]).toBeUndefined();
+  expect(smoke.environment).toBeUndefined();
+  expect(JSON.stringify(smoke)).not.toContain("secrets.");
+});
+
 test("every tracked file that a CI gate reads selects the code lanes", () => {
   // Given: the path filter and every file the repository tracks
   const ci = workflows.find(({ file }) => file === "ci.yml")!.parsed;
