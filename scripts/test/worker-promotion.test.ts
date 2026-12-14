@@ -192,18 +192,7 @@ for (const mode of [
         f.env.CF_KV_ID = "2".repeat(32);
         await writeFile(
           join(f.output, "protection.json"),
-          JSON.stringify({
-            protection_rules:
-              mode === "unprotected"
-                ? []
-                : [
-                    {
-                      type: "required_reviewers",
-                      prevent_self_review: true,
-                      reviewers: [{ id: 1 }],
-                    },
-                  ],
-          }),
+          mode === "unprotected" ? protectionWith("[]") : mainOnly,
         );
       }
       if (mode === "wrong-caller") f.env.CALLER_SHA = "b".repeat(40);
@@ -380,10 +369,11 @@ test("keeps default verification outside protected environments and gives only p
     "utf8",
   );
   const workflow = Bun.YAML.parse(text) as {
-    on: { workflow_dispatch: { inputs: { dry_run: { default: boolean } } } };
+    on: { workflow_run: { workflows: string[]; types: string[] } };
     jobs: Record<
       string,
       {
+        needs?: string | string[];
         environment?: string;
         if?: string;
         env?: Record<string, string>;
@@ -394,16 +384,25 @@ test("keeps default verification outside protected environments and gives only p
   const dryRun = workflow.jobs["dry-run"];
   const publish = workflow.jobs.promote!;
 
-  // When: the default dry-run path is selected independently from real publication
-  expect(workflow.on.workflow_dispatch.inputs.dry_run.default).toBe(true);
-  expect(dryRun).toBeDefined();
+  // When: CI or release assembly completes, only an eligible source can proceed.
+  expect(Object.keys(workflow.on)).toEqual(["workflow_run"]);
+  expect(workflow.on.workflow_run).toEqual({
+    workflows: ["CI · Checks", "Release · 2a Assemble binaries"],
+    types: ["completed"],
+  });
+  expect(workflow.jobs.verify!.needs).toEqual("route");
   expect(dryRun!.environment).toBeUndefined();
-  expect(dryRun!.if).toBe("${{ inputs.dry_run }}");
-  expect(publish.environment).toBe("${{ inputs.environment }}");
-  expect(publish.if).toBe("${{ !inputs.dry_run }}");
+  expect(dryRun!.if).toBeUndefined();
+  expect(publish.environment).toBe("${{ needs.build.outputs.target }}");
+  expect(publish.needs).toEqual(["build", "dry-run"]);
+  expect(JSON.stringify(publish)).toContain("needs.dry-run.outputs.manifest_sha256");
+  expect(JSON.stringify(publish)).toContain("deployment-branch-policies");
+  expect(JSON.stringify(workflow.jobs.smoke)).toContain("test:docker-hosted");
+  expect(JSON.stringify(workflow.jobs.smoke)).toContain("install-layout.browser.test.ts");
 
   // Then: verification has no protected-environment vars/secrets, while publication exposes its token only last
-  expect(Object.values(dryRun!.env!)).toEqual(["", "", "", "", ""]);
+  expect(dryRun!.env!.DRY_RUN).toBe("true");
+  expect(publish.env!.DRY_RUN).toBe("false");
   expect(JSON.stringify(dryRun)).not.toContain("secrets.");
   const dryCommands = dryRun!.steps
     .flatMap((step) => (step.run ?? "").split("\n"))
@@ -476,7 +475,7 @@ test("promotion runs only the reviewed verifier file from the workflow's own com
     // And: tools are installed first, then the file is checked out, verified, and Wrangler runs last
     expect(toolsIndex).toBeGreaterThan(0);
     expect(steps.indexOf(checkouts[0]!)).toBe(toolsIndex + 1);
-    expect(verifyIndex).toBe(toolsIndex + 2);
+    expect(verifyIndex).toBeGreaterThan(toolsIndex + 1);
     expect(steps.at(-1)!.run).toContain("wrangler deploy");
 
     // And: Bun runs it from the tool directory without auto-installing packages or loading a .env file
@@ -526,12 +525,14 @@ for (const scenario of [
       await readFile(new URL("../../.github/workflows/deploy.yml", import.meta.url), "utf8"),
     ) as any;
     const step = workflow.jobs[scenario.job].steps.at(-1);
-    expect(step.env.TARGET_ENV).toBe("${{ inputs.environment }}");
+    expect(step.env.TARGET_ENV).toBe("${{ needs.build.outputs.target }}");
     const runner = await mkdtemp(join(tmpdir(), "gbb-deploy-order-"));
     const bin = join(runner, "bin");
     const log = join(runner, "wrangler.log");
     await mkdir(bin);
     await mkdir(join(runner, "gbb-config"));
+    await mkdir(join(runner, "worker-artifact"));
+    await writeFile(join(runner, "worker-artifact", "manifest.json"), "{}");
     await writeFile(join(bin, "wrangler"), `#!/bin/sh\necho "$*" >> "${log}"\n`, { mode: 0o755 });
     if (scenario.strayConfig)
       await writeFile(join(runner, "gbb-config", "install-site.json"), "{}");
@@ -542,6 +543,7 @@ for (const scenario of [
         env: {
           PATH: `${bin}:${process.env.PATH}`,
           RUNNER_TEMP: runner,
+          GITHUB_OUTPUT: join(runner, "output"),
           TARGET_ENV: scenario.target,
         },
         stdout: "pipe",
@@ -559,6 +561,10 @@ for (const scenario of [
       // Then: the relay and companion deploy first, and the site follows because it binds the companion
       const staging = scenario.target === "staging";
       expect(exit).toBe(scenario.strayConfig ? 1 : 0);
+      if (scenario.job === "dry-run")
+        expect(await readFile(join(runner, "output"), "utf8")).toBe(
+          `manifest_sha256=${digest("{}")}\n`,
+        );
       expect(configs).toEqual(
         scenario.strayConfig
           ? []
@@ -603,10 +609,10 @@ test("verifies the deployed source through the shared full gate before the crede
 
   // Then: verification is the shared gate at the exact deployed commit
   expect(verify.uses).toBe("./.github/workflows/verify-source.yml");
-  expect(verify.with?.ref).toBe("${{ github.sha }}");
+  expect(verify.with?.ref).toBe("${{ github.event.workflow_run.head_sha }}");
 
   // And: bundling waits for it and never runs a second, drifting copy of the gate or its fixtures
-  expect(build.needs).toBe("verify");
+  expect(build.needs).toEqual(["route", "verify"]);
   expect(build.steps!.some((step) => step.run?.includes("bun run verify"))).toBe(false);
   expect(build.steps!.some((step) => step.run?.includes("bun audit"))).toBe(true);
   expect(JSON.stringify(build)).not.toContain("setup-cft");
@@ -641,14 +647,7 @@ for (const mode of [
       f.env.CF_ACCOUNT_ID = "1".repeat(32);
       f.env.CF_D1_ID = "11111111-1111-1111-1111-111111111111";
       f.env.CF_KV_ID = "2".repeat(32);
-      await writeFile(
-        join(f.output, "protection.json"),
-        JSON.stringify({
-          protection_rules: [
-            { type: "required_reviewers", prevent_self_review: true, reviewers: [{ id: 1 }] },
-          ],
-        }),
-      );
+      await writeFile(join(f.output, "protection.json"), mainOnly);
       f.env.CF_PRESENCE_AUDIENCE =
         mode === "http"
           ? "http://relay.example.test"
@@ -694,8 +693,10 @@ for (const mode of [
     }
   });
 
-const protectionWith = (reviewers: string) =>
-  `{"protection_rules":[{"type":"required_reviewers","prevent_self_review":true,"reviewers":${reviewers}}]}`;
+function protectionWith(policies: string) {
+  return `{"total_count":1,"branch_policies":${policies}}`;
+}
+const mainOnly = protectionWith('[{"name":"main","type":"branch"}]');
 
 for (const scenario of [
   {
@@ -718,10 +719,15 @@ for (const scenario of [
     accepted: false,
     manifest: (text: string) => `﻿﻿${text}`,
   },
-  { name: "reviewers listed by id", accepted: true, protection: protectionWith('[{"id":1}]') },
-  { name: "an empty reviewer list", accepted: false, protection: protectionWith("[]") },
-  // NaN counts as a non-empty value, exactly as in the earlier Python verifier this file replaces.
-  { name: "a NaN reviewer value", accepted: true, protection: protectionWith("NaN") },
+  { name: "only main", accepted: true, protection: mainOnly },
+  {
+    name: "a tag named main",
+    accepted: false,
+    protection: mainOnly.replace(':"branch"', ':"tag"'),
+  },
+  { name: "a wildcard", accepted: false, protection: mainOnly.replace("main", "*") },
+  { name: "incomplete policy evidence", accepted: false, protection: mainOnly.replace(":1", ":2") },
+  { name: "a malformed branch list", accepted: false, protection: protectionWith("NaN") },
   {
     name: "an integer longer than 4300 digits",
     accepted: false,
@@ -770,7 +776,7 @@ for (const scenario of [
       });
       await writeFile(
         join(f.output, "protection.json"),
-        "protection" in scenario ? scenario.protection : protectionWith('[{"id":1}]'),
+        "protection" in scenario ? scenario.protection : mainOnly,
       );
 
       // When: the actual verifier checks the request

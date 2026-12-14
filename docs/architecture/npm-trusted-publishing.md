@@ -12,7 +12,7 @@ The first public registry publication covers three packages.
 
 GitHub Actions stages the smoke-tested tarballs on npm with OpenID Connect at every release tag. A maintainer must approve the staged version on npmjs.com with 2FA before anyone can install it. The job requests `id-token: write` on a GitHub-hosted `ubuntu-24.04` runner, uses Node 24 and npm CLI 12.2.3, and builds with the repository's pinned Bun. It reads no stored npm token and performs no `npm login`.
 
-`bun run deploy:staging` publishes Workers `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging` from a maintainer machine. `.github/workflows/deploy.yml` publishes that same pair from `main` when `environment` is `staging` and `dry_run` is false. Presence stays empty and the Tail Worker stays detached.
+`bun run deploy:staging` publishes Workers `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging` from a maintainer machine. `.github/workflows/deploy.yml` publishes that same pair from `main` automatically after successful push CI. Presence stays empty and the Tail Worker stays detached.
 
 ```mermaid
 flowchart TD

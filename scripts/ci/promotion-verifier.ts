@@ -173,15 +173,6 @@ const isObject = (value: unknown): value is Map<string, Json> => value instanceo
 const isInt = (value: unknown): value is JsonInt => value instanceof JsonInt;
 const keysAre = (object: Map<string, Json>, keys: string[]) =>
   object.size === keys.length && keys.every((key) => object.has(key));
-const truthy = (value: Json | undefined): boolean => {
-  if (value === undefined || value === null) return false;
-  if (typeof value === "boolean") return value;
-  if (typeof value === "string" || Array.isArray(value)) return value.length > 0;
-  if (value instanceof Map) return value.size > 0;
-  if (value instanceof JsonInt) return value.value !== 0n;
-  return value.value !== 0;
-};
-
 // ---------------------------------------------------------------------------------------------
 // JSON writer: sorted keys and pure-ASCII output (other characters as lowercase \u escapes), with
 // configurable separators, so the generated configs are stable byte for byte.
@@ -430,17 +421,12 @@ function run(): void {
   if (!dry) {
     const protection = parseJsonBytes(readFileSync(join(output, "protection.json")));
     check(isObject(protection));
-    const rules = protection.get("protection_rules");
-    check(Array.isArray(rules));
-    check(
-      rules.some(
-        (rule) =>
-          isObject(rule) &&
-          rule.get("type") === "required_reviewers" &&
-          rule.get("prevent_self_review") === true &&
-          truthy(rule.get("reviewers")),
-      ),
-    );
+    const count = protection.get("total_count");
+    const branches = protection.get("branch_policies");
+    check(isInt(count) && count.value === 1n);
+    check(Array.isArray(branches) && branches.length === 1);
+    const branch = branches[0];
+    check(isObject(branch) && branch.get("name") === "main" && branch.get("type") === "branch");
   }
 
   for (const worker of ["ap-relay", "mcp-plugin"]) {
