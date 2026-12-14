@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 
+import { parseHostedOwnerCommand } from "@salir/gbb-common/browser";
+
 import type { HeartbeatWorkerPort } from "../pairing-app/heartbeat.ts";
 import {
   createOwnerSource,
@@ -653,6 +655,41 @@ describe("unlock, binding and account reset", () => {
 });
 
 describe("commands", () => {
+  test.each([0, 2])(
+    "the access page can open a hosted source at webpage generation %i",
+    (generation) => {
+      // Given: the owner's active webpage received the current source generation from the room.
+      const h = harness();
+      h.session.connect();
+      h.socket().open();
+      h.socket().state("active", {
+        sourceMode: "webpage",
+        sourceGeneration: generation,
+        accountRevision: 1,
+      });
+      const source = { generation: crypto.randomUUID(), signing_key: btoa("x".repeat(32)) };
+
+      // When: the webpage announces its signing identity and then sends a heartbeat.
+      expect(h.session.sendHosted({ kind: "source.open", source })).toBe(true);
+      h.advance(OWNER_SOURCE_POLL_MS);
+
+      // Then: the strict hosted protocol accepts the identity under its own generation.
+      expect(parseHostedOwnerCommand(h.socket().sent.at(-2))).toEqual({
+        channel: "gbb-hosted-v1",
+        kind: "source.open",
+        accountRevision: 1,
+        source,
+      });
+
+      // And: ordinary room commands keep the current source generation.
+      expect(h.socket().sent.at(-1)).toEqual({
+        type: "poll",
+        accountRevision: 1,
+        sourceGeneration: generation,
+      });
+    },
+  );
+
   test("every command is refused while the socket is not open", () => {
     // Given: a bound source with one waiting request whose socket has just closed
     const h = harness();

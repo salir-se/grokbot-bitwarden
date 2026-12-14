@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { DOCKER_VAULTWARDEN_IMAGE } from "../docker-vault-journey.ts";
+
 const root = resolve(import.meta.dir, "../..");
 const directory = join(root, ".github/workflows");
 const files = readdirSync(directory).filter((file) => file.endsWith(".yml"));
@@ -145,6 +147,106 @@ test("pull requests that change any checked Markdown run the Docs lane", () => {
   expect(matchesDocs("packages/ap-relay/src/index.ts")).toBe(false);
 });
 
+test("the release gate accepts only successful required lanes or intentional path skips", () => {
+  // Given: path selection permits skipping unrelated work only on pull requests.
+  const gate = workflows.find(({ file }) => file === "ci.yml")!.parsed.jobs["code-check"];
+  const decision = steps(gate).find((step) => step.env?.PATHS_RESULT);
+  expect(gate.if).toBe("always()");
+  for (const [lane, path] of [
+    ["CODE", "code"],
+    ["DOCS", "docs"],
+  ]) {
+    expect(gate.env[`${lane}_EXPECTED`]).toBe(
+      "${{ github.event_name == 'pull_request' && needs.changes.outputs." +
+        path +
+        " == 'false' && 'skipped' || 'success' }}",
+    );
+  }
+  expect(decision.env).toEqual({
+    PATHS_RESULT: "${{ needs.changes.result }}",
+    DOCS_RESULT: "${{ needs.docs-check.result }}",
+    QUALITY_RESULT: "${{ needs.quality-check.result }}",
+    TEST_RESULT: "${{ needs.pyramid-tests.result }}",
+  });
+
+  // When: the same decision runs with the actual outcomes of each selected lane.
+  const accepts = (overrides: Record<string, string>) =>
+    Bun.spawnSync(["bash", "-e", "-c", decision.run], {
+      env: {
+        PATHS_RESULT: "success",
+        DOCS_EXPECTED: "success",
+        CODE_EXPECTED: "success",
+        DOCS_RESULT: "success",
+        QUALITY_RESULT: "success",
+        TEST_RESULT: "success",
+        ...overrides,
+      },
+    }).exitCode === 0;
+
+  // Then: a missing, failed or cancelled check never qualifies a release.
+  expect(accepts({})).toBe(true);
+  for (const key of Object.keys(decision.env)) {
+    for (const result of ["skipped", "failure", "cancelled", ""]) {
+      expect(accepts({ [key]: result })).toBe(false);
+    }
+  }
+
+  // And: code-only and docs-only reviews can finish without collecting unrelated coverage.
+  expect(accepts({ DOCS_EXPECTED: "skipped", DOCS_RESULT: "skipped" })).toBe(true);
+  const docsOnly = { CODE_EXPECTED: "skipped", QUALITY_RESULT: "skipped", TEST_RESULT: "skipped" };
+  expect(accepts(docsOnly)).toBe(true);
+  expect(accepts({ ...docsOnly, DOCS_RESULT: "failure" })).toBe(false);
+  for (const step of steps(gate).filter(
+    (entry) =>
+      entry.uses?.startsWith("actions/download-artifact@") ||
+      entry.run?.includes("bun scripts/test-coverage.ts"),
+  ))
+    expect(step.if).toBe("env.CODE_EXPECTED == 'success'");
+});
+
+test("CI and release verification require both disposable vault journeys on fresh runners", () => {
+  // Given: the private driver and hosted transport use the same pinned Docker fixtures.
+  const compose = Bun.YAML.parse(
+    readFileSync(join(root, "infra/compose.local.yaml"), "utf8"),
+  ) as any;
+  expect(compose.services.vaultwarden.image).toBe(DOCKER_VAULTWARDEN_IMAGE);
+
+  // When: the pre-tag matrix, scheduled E2E and shared release checks run.
+  for (const [file, job] of [
+    ["ci.yml", "pyramid-tests"],
+    ["e2e.yml", "e2e"],
+    ["verify-source.yml", "verify"],
+  ] as const) {
+    const lane = steps(workflows.find((entry) => entry.file === file)!.parsed.jobs[job]);
+    const condition = file === "ci.yml" ? "matrix.layer == 'browser'" : undefined;
+    const chrome = lane.findIndex(
+      (step) => step.run === "bun scripts/ci/provision-docker-chromium.ts" && step.if === condition,
+    );
+    const vault = lane.findIndex(
+      (step) =>
+        step.run?.includes(
+          "docker compose -f infra/compose.local.yaml " +
+            (file === "ci.yml" ? "pull vaultwarden" : "up -d --wait"),
+        ) && step.if === condition,
+    );
+
+    const keycloak = lane.findIndex(
+      (step) => step.run === "bun scripts/ci/provision-keycloak.ts" && step.if === condition,
+    );
+    // Then: the lane provisions all three images and either journey can block release.
+    expect(chrome).toBeGreaterThanOrEqual(0);
+    expect(vault).toBeGreaterThanOrEqual(0);
+    expect(keycloak).toBeGreaterThanOrEqual(0);
+    expect(lane[keycloak]["continue-on-error"]).toBeUndefined();
+    for (const command of ["bun run test:docker-oidc", "bun run test:docker-vault"]) {
+      const index = lane.findIndex((step) => step.run === command);
+      expect(index).toBeGreaterThan(Math.max(chrome, vault, keycloak));
+      expect(lane[index].if).toBe(condition);
+      expect(lane[index]["continue-on-error"]).toBeUndefined();
+    }
+  }
+});
+
 test("every tracked file that a CI gate reads selects the code lanes", () => {
   // Given: the path filter and every file the repository tracks
   const ci = workflows.find(({ file }) => file === "ci.yml")!.parsed;
@@ -200,4 +302,29 @@ test("React and its renderer stay together in automated dependency updates", () 
 
   // Then: the renderer and both type declarations arrive in the same reviewable PR.
   expect(paired).toBe(true);
+});
+
+test("the recurring compatibility checks exercise both provider releases without a live tenant", () => {
+  // Given: the existing nightly and on-demand end-to-end lane.
+  const lane = steps(workflows.find((entry) => entry.file === "e2e.yml")!.parsed.jobs.e2e);
+
+  // When: the current provider and disposable browser fixtures are ready.
+  let previous = lane.findIndex((step) => step.run === "bun run test:docker-oidc");
+  expect(previous).toBeGreaterThanOrEqual(0);
+
+  // Then: each additional versioned check is required, with no public account survey.
+  for (const command of [
+    "bun scripts/ci/provision-keycloak.ts --previous",
+    "bun run test:docker-oidc-previous",
+    "bun scripts/docker-dex.ts --provision",
+    "bun run test:docker-dex",
+    "bun run smoke:widgets",
+  ]) {
+    const index = lane.findIndex((step) => step.run === command);
+    expect(index).toBeGreaterThan(previous);
+    expect(lane[index].if).toBeUndefined();
+    expect(lane[index]["continue-on-error"]).toBeUndefined();
+    previous = index;
+  }
+  expect(lane.some((step) => step.run?.includes("smoke:identity"))).toBe(false);
 });

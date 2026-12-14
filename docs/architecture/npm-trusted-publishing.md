@@ -2,7 +2,15 @@
 
 [Candidate proposals](release-candidates.md) · [ADR-030](../adr/0030-npm-trusted-publishing.md) · [ADR-051](../adr/0051-staged-npm-publication-for-every-release-tag.md) · [Workflow](../../.github/workflows/npm-release.yml)
 
-The first public registry publication is three packages: `@salir/grokbot-bitwarden-mcp`, `@salir/grokbot-bitwarden-extension`, and `@salir/grokbot-bitwarden-cli`. The mcp tarball contains `plugins/grok-bitwarden`, a non-secret descriptor, and the Apache-2.0 `LICENSE`. The extension tarball is a Manifest V3 package. The cli tarball prints its published version. GitHub Actions stages the smoke-tested tarballs on npm with OpenID Connect at every release tag. A staged version is not installable until a maintainer approves it on npmjs.com with 2FA, so CI never makes a version public on its own. The job requests `id-token: write` on a GitHub-hosted `ubuntu-24.04` runner, uses Node 24 and npm CLI 12.2.3, and builds with the repository's pinned Bun. It reads no stored npm token and performs no `npm login`.
+The first public registry publication covers three packages.
+
+| Package | What the tarball smoke verifies |
+| --- | --- |
+| `@salir/grokbot-bitwarden-mcp` | The extracted plugin bundle passes its contract and reports the package identity. [Configure the reserved endpoint](../../plugins/grok-bitwarden/README.md#configure-the-connector-before-use) before connecting. |
+| `@salir/grokbot-bitwarden-extension` | A permission-free Manifest V3 descriptor loads with the correct version. Website discovery and filling require the [separate trusted staging receiver](../../packages/browser-receiver/README.md#hosted-enrollment-artifact-and-protected-input-components). |
+| `@salir/grokbot-bitwarden-cli` | The CLI prints its published version. Its [decision-only Preview](../../packages/cli/README.md) requires separate operator enablement. |
+
+GitHub Actions stages the smoke-tested tarballs on npm with OpenID Connect at every release tag. A maintainer must approve the staged version on npmjs.com with 2FA before anyone can install it. The job requests `id-token: write` on a GitHub-hosted `ubuntu-24.04` runner, uses Node 24 and npm CLI 12.2.3, and builds with the repository's pinned Bun. It reads no stored npm token and performs no `npm login`.
 
 `bun run deploy:staging` publishes Workers `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging` from a maintainer machine. `.github/workflows/deploy.yml` publishes that same pair from `main` when `environment` is `staging` and `dry_run` is false. Presence stays empty and the Tail Worker stays detached.
 

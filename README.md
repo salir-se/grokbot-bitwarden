@@ -162,6 +162,8 @@ The current source release candidate is **`v0.1.0-rc.4`**, as recorded in `packa
 
 In the default profile, approving a login records your decision and you sign in yourself. With `APP_ENV=staging` and the hosted receiver flow configured, the additional `bitwarden_browser_*` tools can arrange encrypted delivery of selected approved fields to a Chrome extension. An owner-granted current allowance may authorize input while the source remains unlocked; otherwise local Allow fill is required. Details, limits and the trust assumptions are in the [product requirements](docs/spec/03-prd.md) and the [hosted delivery decision](docs/adr/0042-staging-hosted-owner-extension-transport.md).
 
+See the [browser journey review](docs/analysis/public-release-journeys.md) for what the Grok Bot simulation covers, known provider restrictions and public discovery results.
+
 ## For developers
 
 The project is a Bun + TypeScript monorepo that deploys to Cloudflare Workers and Durable Objects. It runs on a single laptop with no cloud account. [`mise`](https://mise.jdx.dev/) installs the pinned toolchain.

@@ -1,13 +1,15 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 
+import { providerLabel } from "../packages/login-lab/src/keycloak.ts";
 import { createDockerChromiumRunner, runDockerCommand } from "./docker-chromium.ts";
-import { testEnvironment } from "./run-tests.ts";
+import { parseTestResults, testEnvironment } from "./run-tests.ts";
 
 export const DOCKER_VAULTWARDEN_IMAGE =
   "vaultwarden/server:alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191";
 export const DOCKER_VAULT_JOURNEY_TEST =
   "packages/browser-receiver/test/docker-vault-journey.browser.test.ts";
+const HOSTED_JOURNEY_TEST = "packages/browser-receiver/test/hosted-journey.outcome.test.ts";
 const LABEL = "dev.salir.gbb.docker-vault-journey";
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -30,6 +32,22 @@ export interface DockerVaultJourneyRuntime {
   onSignal(listener: (signal: "SIGINT" | "SIGTERM") => void): () => void;
 }
 
+/** Bun exits successfully even if the opt-in test was skipped. Require its explicit result. */
+export function verifyOidcReport(xml: string, previous = false): boolean {
+  try {
+    const results = parseTestResults(xml);
+    const result = results[0];
+    return (
+      results.length === 1 &&
+      result?.status === "pass" &&
+      result.file === HOSTED_JOURNEY_TEST &&
+      result.name.startsWith(providerLabel(previous))
+    );
+  } catch {
+    return false;
+  }
+}
+
 function defaultRuntime(): DockerVaultJourneyRuntime {
   return {
     command: async (args) => {
@@ -39,7 +57,12 @@ function defaultRuntime(): DockerVaultJourneyRuntime {
     },
     chrome: createDockerChromiumRunner,
     test: (file, environment) => {
-      const child = spawn(process.execPath, ["test", file], {
+      const report =
+        environment.GBB_OIDC_JOURNEY === "1"
+          ? resolve(environment.TMPDIR!, "oidc-results.xml")
+          : null;
+      const args = report ? ["--reporter=junit", "--reporter-outfile=" + report] : [];
+      const child = spawn(process.execPath, ["test", ...args, file], {
         cwd: ROOT,
         env: environment,
         detached: true,
@@ -57,7 +80,15 @@ function defaultRuntime(): DockerVaultJourneyRuntime {
         }
       };
       return {
-        exited,
+        exited: exited.then(async (code) => {
+          if (code !== 0 || !report) return code;
+          return verifyOidcReport(
+            await Bun.file(report).text(),
+            environment.GBB_OIDC_PREVIOUS === "1",
+          )
+            ? 0
+            : 1;
+        }),
         stop: async () => {
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
@@ -97,8 +128,12 @@ function defaultRuntime(): DockerVaultJourneyRuntime {
 /** Dedicated local qualification only; never reads vault logs, mounts host vault state or pulls images. */
 export async function runDockerVaultJourney(
   runtime: DockerVaultJourneyRuntime = defaultRuntime(),
-  hosted: boolean | "cli" = false,
+  hosted: boolean | "cli" | "oidc" | "oidc-previous" = false,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Promise<number> {
+  const oidc = hosted === "oidc" || hosted === "oidc-previous";
+  if (oidc && environment.GBB_HOSTED_SERVICE_URL !== undefined)
+    throw new Error("OIDC journey requires local services");
   const owner = crypto.randomUUID().replaceAll("-", "");
   const name = "gbb-vault-journey-" + owner;
   const controller = new AbortController();
@@ -230,13 +265,15 @@ export async function runDockerVaultJourney(
       hosted === "cli"
         ? "packages/cli/test/cli-journey.browser.test.ts"
         : hosted
-          ? "packages/browser-receiver/test/hosted-journey.outcome.test.ts"
+          ? HOSTED_JOURNEY_TEST
           : DOCKER_VAULT_JOURNEY_TEST,
       {
-        ...testEnvironment(process.env),
+        ...testEnvironment(environment),
         ...chrome.env,
         E2E_VAULTWARDEN_URL: origin,
         GBB_DOCKER_VAULT_JOURNEY: "1",
+        GBB_OIDC_JOURNEY: oidc ? "1" : "0",
+        GBB_OIDC_PREVIOUS: hosted === "oidc-previous" ? "1" : "0",
         WRANGLER_SEND_METRICS: "false",
       },
     );
@@ -261,17 +298,22 @@ export async function runDockerVaultJourney(
 
 if (import.meta.main) {
   try {
+    const option = process.argv[2];
+    if (process.argv.length > 3 || (option && !option.startsWith("--")))
+      throw new Error("Docker vault journey unavailable");
+    const mode = option?.slice(2);
     if (
-      process.argv.length !== 2 &&
-      !(process.argv.length === 3 && ["--hosted", "--cli"].includes(process.argv[2]!))
+      mode !== undefined &&
+      mode !== "hosted" &&
+      mode !== "cli" &&
+      mode !== "oidc" &&
+      mode !== "oidc-previous"
     )
       throw new Error("Docker vault journey unavailable");
-    process.exitCode = await runDockerVaultJourney(
-      undefined,
-      process.argv[2] === "--cli" ? "cli" : process.argv[2] === "--hosted",
-    );
+    process.exitCode = await runDockerVaultJourney(undefined, mode === "hosted" ? true : mode);
   } catch (error) {
     const messages = new Set([
+      "OIDC journey requires local services",
       "Docker vault journey unavailable",
       "Docker vault journey interrupted",
       "Docker vault journey deadline",

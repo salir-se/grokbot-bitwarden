@@ -16,6 +16,7 @@ import {
   formControls,
   hasDisallowedTransform,
 } from "./dom-controls.ts";
+import { advertisesPasskey, authenticatorSegments, loginRole } from "./login-role.ts";
 export type {
   FieldRole,
   FieldKind,
@@ -41,6 +42,7 @@ interface Context {
 }
 interface Field {
   input: HTMLInputElement;
+  members: HTMLInputElement[];
   form: HTMLFormElement | null;
   root: Document | ShadowRoot;
   action: string | null;
@@ -52,6 +54,11 @@ interface Operation {
   fields: Array<{ field: Field; role: FieldRole }>;
 }
 const ROLES = ["username", "password", "totp"] as const;
+
+// Only discovery may distinguish an in-viewport control behind an overlay.
+// Every operation still treats the failed hit test as a hard refusal.
+class ObstructedInput extends Error {}
+
 function refuse(): never {
   throw new Error("FIELD_REQUEST_REFUSED");
 }
@@ -65,7 +72,27 @@ function contains(ancestor: Node, element: Element): boolean {
 const hit = (root: Document | ShadowRoot, x: number, y: number): Element | null =>
   walkDeepHit(root, x, y, refuse);
 const active = (root: Document | ShadowRoot): Element | null => walkDeepActive(root, refuse);
-function visible(element: HTMLElement): DOMRect {
+
+/** CSS may center a login panel by translation. Keep rotations, scaling and 3D out of input. */
+function staticTranslation(element: Element, style: CSSStyleDeclaration): boolean {
+  if (
+    style.perspective !== "none" ||
+    !["none", "0deg"].includes(style.rotate) ||
+    !["none", "1"].includes(style.scale) ||
+    element.getAnimations().some((animation) => animation.playState !== "finished")
+  )
+    return false;
+  if (style.translate !== "none") {
+    const offsets = style.translate.split(/\s+/);
+    if (offsets.length > 2 || offsets.some((value) => !/^-?\d+(?:\.\d+)?(?:px|%)$/.test(value)))
+      return false;
+  }
+  if (style.transform === "none") return true;
+  const matrix = new DOMMatrixReadOnly(style.transform);
+  return matrix.is2D && matrix.a === 1 && matrix.b === 0 && matrix.c === 0 && matrix.d === 1;
+}
+
+function visible(element: HTMLElement, bounds?: WeakMap<HTMLElement, DOMRect | null>): DOMRect {
   const view = element.ownerDocument.defaultView;
   if (
     !view ||
@@ -73,9 +100,26 @@ function visible(element: HTMLElement): DOMRect {
     !element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
   )
     refuse();
+  let translated = false;
+  let inaccessible = false;
   for (let current: Element | null = element, depth = 0; current; current = parent(current)) {
     if (++depth > 4096 || current.hasAttribute("inert") || current.hasAttribute("hidden")) refuse();
-    if (hasDisallowedTransform(view.getComputedStyle(current))) refuse();
+    if (current.getAttribute("aria-hidden")?.trim().toLowerCase() === "true") {
+      if (current === element || !bounds) refuse();
+      inaccessible = true;
+    }
+    const style = view.getComputedStyle(current);
+    // Default borders and padding can leave a zero-size helper with a clickable rectangle.
+    if (
+      current === element &&
+      (element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) < 2 ||
+        element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) < 2)
+    )
+      refuse();
+    if (hasDisallowedTransform(style)) {
+      if (!bounds || !staticTranslation(current, style)) refuse();
+      translated = true;
+    }
   }
   const rect = element.getBoundingClientRect();
   if (
@@ -87,6 +131,29 @@ function visible(element: HTMLElement): DOMRect {
     rect.bottom > view.innerHeight
   )
     refuse();
+  // Bind translated geometry to discovery. Movement during focus or input requires fresh discovery.
+  if (bounds) {
+    const prior = bounds.get(element);
+    if (
+      translated &&
+      (Math.abs(rect.width - element.offsetWidth) > 1 ||
+        Math.abs(rect.height - element.offsetHeight) > 1)
+    )
+      refuse();
+    if (prior === undefined) bounds.set(element, translated ? rect : null);
+    else if (
+      translated !== !!prior ||
+      (prior &&
+        (prior.left !== rect.left ||
+          prior.top !== rect.top ||
+          prior.width !== rect.width ||
+          prior.height !== rect.height))
+    )
+      refuse();
+  }
+  // Dialogs can mark the background inaccessible without changing its layout.
+  // Report only aggregate hints after validating the entire rendered control.
+  if (inaccessible) throw new ObstructedInput("FIELD_REQUEST_REFUSED");
   return rect;
 }
 
@@ -98,6 +165,7 @@ export class TrustedFields {
   #operations = new Map<string, Operation>();
   #consumed = new Set<string>();
   #observer: MutationObserver | undefined;
+  #inputBounds = new WeakMap<HTMLElement, DOMRect | null>();
 
   constructor(
     private readonly page: Document = document,
@@ -170,6 +238,12 @@ export class TrustedFields {
     // Script-owned login inputs have no native submission destination.
     if (!form) return null;
     try {
+      const target = (
+        form.getAttribute("target") ||
+        this.page.querySelector("base[target]")?.getAttribute("target") ||
+        ""
+      ).toLowerCase();
+      const topLevel = this.page.defaultView === this.page.defaultView?.top;
       const action = new URL(
         form.getAttribute("action") ?? this.page.location.href,
         this.page.baseURI,
@@ -181,7 +255,9 @@ export class TrustedFields {
         action.origin !== origin ||
         action.username ||
         action.password ||
-        ![null, "", "_self"].includes(form.getAttribute("target")) ||
+        (target !== "" &&
+          target !== "_self" &&
+          !(topLevel && (target === "_top" || target === "_parent"))) ||
         ![null, "application/x-www-form-urlencoded"].includes(form.getAttribute("enctype")) ||
         formControls(form).some((entry) =>
           ["formaction", "formmethod", "formtarget", "formenctype"].some((name) =>
@@ -197,23 +273,41 @@ export class TrustedFields {
   }
 
   #checkField(field: Field, context: Context): void {
-    const input = field.input;
-    if (
-      field.invalid ||
-      input.ownerDocument !== this.page ||
-      input.form !== field.form ||
-      input.getRootNode() !== field.root ||
-      (!field.form && input.hasAttribute("form")) ||
-      input.type !== field.kind ||
-      input.matches(":disabled") ||
-      input.readOnly ||
-      this.#action(field.form, context.origin) !== field.action
-    )
-      refuse();
-    const rect = visible(input);
+    if (field.invalid) refuse();
+    if (field.members.length > 1) {
+      const live = authenticatorSegments(field.input);
+      if (
+        !live ||
+        live.length !== field.members.length ||
+        live.some((entry, index) => entry !== field.members[index])
+      )
+        refuse();
+    }
+    for (const input of field.members) {
+      if (
+        input.ownerDocument !== this.page ||
+        input.form !== field.form ||
+        input.getRootNode() !== field.root ||
+        (!field.form && input.hasAttribute("form")) ||
+        input.type !== field.kind ||
+        input.matches(":disabled") ||
+        input.readOnly
+      )
+        refuse();
+      this.#checkVisibility(input, context);
+    }
+    if (this.#action(field.form, context.origin) !== field.action) refuse();
+  }
+
+  #checkVisibility(input: HTMLInputElement, context: Context): void {
+    const rect = visible(input, context.frames.length ? undefined : this.#inputBounds);
     let x = rect.left + rect.width / 2,
       y = rect.top + rect.height / 2;
-    if (hit(this.page, x, y) !== input) refuse();
+    const target = hit(this.page, x, y);
+    if (target !== input) {
+      if (target && !context.frames.length) throw new ObstructedInput("FIELD_REQUEST_REFUSED");
+      refuse();
+    }
     for (let index = 0; index < context.frames.length; index++) {
       const frame = context.frames[index] as HTMLElement;
       const bounds = visible(frame);
@@ -236,9 +330,11 @@ export class TrustedFields {
               "id",
               "autocomplete",
               "inputmode",
+              "maxlength",
               "disabled",
               "readonly",
               "hidden",
+              "aria-hidden",
               "action",
               "method",
               "target",
@@ -253,9 +349,12 @@ export class TrustedFields {
             return false;
           return (
             record.target === field.form ||
-            contains(record.target, field.input) ||
-            Array.from(record.removedNodes).some(
-              (node) => contains(node, field.input) || node === field.form,
+            field.members.some(
+              (input) =>
+                contains(record.target, input) ||
+                Array.from(record.removedNodes).some(
+                  (node) => contains(node, input) || node === field.form,
+                ),
             )
           );
         })
@@ -270,11 +369,15 @@ export class TrustedFields {
     const context = this.#currentContext();
     this.#observer?.disconnect();
     this.#context = context;
+    this.#inputBounds = new WeakMap();
     this.#fields.clear();
     const view = this.page.defaultView! as Window & typeof globalThis;
     this.#observer = new view.MutationObserver((records) => this.#mutations(records));
     const roots: Array<Document | ShadowRoot> = [this.page];
     const fields: DiscoveredField[] = [];
+    const unavailable = new Set<FieldRole>();
+    const grouped = new Set<HTMLInputElement>();
+    let webauthn = false;
     const forms = new Map<HTMLFormElement | Document | ShadowRoot, string>();
     for (let index = 0; index < roots.length; index++) {
       if (roots.length > 32) refuse();
@@ -286,21 +389,46 @@ export class TrustedFields {
         if (element.shadowRoot) roots.push(element.shadowRoot);
         if (
           !(element instanceof view.HTMLInputElement) ||
+          grouped.has(element) ||
           !["text", "email", "password", "tel"].includes(element.type)
         )
           continue;
         const field: Field = {
           input: element,
+          members: [element],
           form: element.form,
           root,
           action: null,
           kind: element.type,
           invalid: false,
         };
+        const conditional = advertisesPasskey(element);
         try {
+          // Recognition does not grant input. Refused forms never receive a handle.
+          if (field.form && (field.form.getAttribute("method") ?? "get").toLowerCase() !== "post") {
+            const role = loginRole(element);
+            if ((role || conditional) && !element.matches(":disabled") && !element.readOnly) {
+              this.#checkVisibility(element, context);
+              if (role) unavailable.add(role);
+              webauthn ||= conditional;
+            }
+            continue;
+          }
           field.action = this.#action(field.form, context.origin);
+          const segments = authenticatorSegments(element);
+          if (segments) {
+            if (segments.some((box) => box.value !== "")) continue;
+            field.members = segments;
+          }
           this.#checkField(field, context);
-        } catch {
+          if (segments) for (const box of segments) grouped.add(box);
+          webauthn ||= conditional;
+        } catch (error) {
+          if (error instanceof ObstructedInput && field.members.length === 1) {
+            const role = loginRole(element);
+            if (role) unavailable.add(role);
+            webauthn ||= conditional;
+          }
           continue;
         }
         if (fields.length >= 64) refuse();
@@ -308,24 +436,14 @@ export class TrustedFields {
         const group = field.form ?? root;
         const formHandle = forms.get(group) ?? crypto.randomUUID();
         forms.set(group, formHandle);
-        const autocomplete = element.autocomplete.split(/\s+/);
-        const hints: FieldRole[] =
-          element.type === "password"
-            ? ["password"]
-            : autocomplete.includes("one-time-code") || element.inputMode === "numeric"
-              ? ["totp"]
-              : autocomplete.includes("username") ||
-                  element.type === "email" ||
-                  /^(username|email)$/i.test(element.name)
-                ? ["username"]
-                : [];
+        const role = field.members.length > 1 ? "totp" : loginRole(element);
         fields.push(
           Object.freeze({
             field_handle: fieldHandle,
             form_handle: formHandle,
             ordinal: fields.length + 1,
             kind: element.type as FieldKind,
-            role_hints: Object.freeze(hints),
+            role_hints: Object.freeze(role ? [role] : []),
           }),
         );
         this.#fields.set(fieldHandle, field);
@@ -342,6 +460,8 @@ export class TrustedFields {
           frame_handle: crypto.randomUUID(),
           origin_chain: Object.freeze(context.documents.map(() => context.origin)),
           fields: Object.freeze(fields),
+          ...(webauthn ? { webauthn_autocomplete: true as const } : {}),
+          ...(unavailable.size ? { unavailable_roles: Object.freeze([...unavailable]) } : {}),
         }),
       ]),
     });
@@ -388,12 +508,13 @@ export class TrustedFields {
         !ROLES.includes(selected.role) ||
         roles.has(selected.role) ||
         handles.has(selected.field_handle) ||
-        (selected.role === "password"
-          ? field.kind !== "password"
-          : selected.role === "username"
-            ? !["text", "email"].includes(field.kind)
-            : !["text", "tel"].includes(field.kind)) ||
-        field.input.value !== ""
+        !discovery.frames[0]!.fields.some(
+          (candidate) =>
+            candidate.field_handle === selected.field_handle &&
+            candidate.role_hints.includes(selected.role),
+        ) ||
+        (field.members.length > 1 ? "totp" : loginRole(field.input)) !== selected.role ||
+        field.members.some((input) => input.value !== "")
       )
         refuse();
       this.#checkField(field, context);
@@ -458,7 +579,7 @@ export class TrustedFields {
         )
       )
         refuse();
-      const entered = new Map<Field, string>();
+      const entered = new Map<HTMLInputElement, string>();
       let focused: HTMLInputElement | undefined;
       const check = () => {
         this.#flush();
@@ -473,9 +594,18 @@ export class TrustedFields {
         const context = this.#checkContext();
         if (!context.documents.at(-1)!.hasFocus()) refuse();
         if (focused && (!this.page.hasFocus() || active(this.page) !== focused)) refuse();
-        for (const { field } of operation.fields) {
+        for (const { field, role } of operation.fields) {
           this.#checkField(field, context);
-          if (field.input.value !== (entered.get(field) ?? "")) refuse();
+          const length = (supplied[role] as string).length;
+          if (field.members.length > 1) {
+            if (role !== "totp" || length !== field.members.length) refuse();
+          } else if (
+            loginRole(field.input) !== role ||
+            (field.input.maxLength >= 0 && length > field.input.maxLength)
+          )
+            refuse();
+          for (const input of field.members)
+            if (input.value !== (entered.get(input) ?? "")) refuse();
         }
       };
       const view = this.page.defaultView! as Window & typeof globalThis;
@@ -485,18 +615,25 @@ export class TrustedFields {
       )!.set!;
       check();
       for (const { field, role } of operation.fields) {
-        check();
-        field.input.focus({ preventScroll: true });
-        focused = field.input;
-        check();
-        possibleInput = true;
-        setter.call(field.input, supplied[role] as string);
-        entered.set(field, supplied[role] as string);
-        check();
-        field.input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
-        check();
-        field.input.dispatchEvent(new view.Event("change", { bubbles: true }));
-        check();
+        const value = supplied[role] as string;
+        for (const [index, input] of field.members.entries()) {
+          const part = field.members.length === 1 ? value : value[index]!;
+          check();
+          input.focus({ preventScroll: true });
+          focused = input;
+          check();
+          possibleInput = true;
+          setter.call(input, part);
+          entered.set(input, part);
+          check();
+          input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
+          // Some segmented widgets advance focus. Only the next bound sibling is eligible.
+          const next = field.members[index + 1];
+          if (next && active(this.page) === next) focused = next;
+          check();
+          input.dispatchEvent(new view.Event("change", { bubbles: true }));
+          check();
+        }
       }
       return operation.fields.map(({ role }) => role);
     } catch {

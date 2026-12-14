@@ -1,66 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
-import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
-import { launchChromium } from "./chromium.ts";
+import { withTrustedFieldsBrowser } from "./trusted-fields-browser.ts";
 
 test("trusted Chrome field handles bind actual fields and refuse stale or unsafe selections", async () => {
   // Given: actual HTTPS documents and an MV3 extension with normal browser security.
-  const scratch = await mkdtemp(join(tmpdir(), "gbb-trusted-fields-"));
-  const lab = await startHttpsLoginLab();
-  let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
-  try {
-    const extension = join(scratch, "extension");
-    await mkdir(extension);
-    for (const [file, name] of [
-      ["trusted-fields-worker.ts", "worker.js"],
-      ["trusted-fields-content.ts", "content.js"],
-    ] as const) {
-      const built = await Bun.build({
-        entrypoints: [join(import.meta.dir, "fixtures", file)],
-        outdir: extension,
-        naming: name,
-        target: "browser",
-        format: "iife",
-      });
-      expect(built.success).toBe(true);
-    }
-    await writeFile(
-      join(extension, "manifest.json"),
-      JSON.stringify({
-        manifest_version: 3,
-        name: "Trusted field handles proof",
-        version: "0.1.0",
-        permissions: ["tabs", "webNavigation"],
-        host_permissions: ["https://login.example.test/*", "https://other.example.test/*"],
-        background: { service_worker: "worker.js" },
-        content_scripts: [
-          {
-            matches: ["https://login.example.test/*", "https://other.example.test/*"],
-            js: ["content.js"],
-            all_frames: true,
-          },
-        ],
-      }),
-    );
-    browser = await launchChromium(extension, join(scratch, "profile"), undefined, {
-      hosts: ["login.example.test", "other.example.test"],
-      spki: lab.spki,
-    });
-    const worker = await browser.worker();
-    const run = async (scenario: string, path = "/standard") => {
-      const url = lab.origin + path + "?case=" + crypto.randomUUID();
-      const { targetId } = await browser!.call("Target.createTarget", { url });
-      try {
-        await browser!.call("Target.activateTarget", { targetId });
-        return await browser!.dispatch(worker.sessionId, { url, scenario });
-      } finally {
-        await browser!.call("Target.closeTarget", { targetId });
-      }
-    };
-
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
     // When: Grok selects discovered role handles in ordinary, open-shadow and nested same-origin documents.
     for (const [scenario, path, depth] of [
       ["normal", "/standard", 1],
@@ -107,6 +51,104 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
       input_count: 0,
     });
 
+    // Given: an identity provider targets the top or parent window on its own page.
+    // When: the same POST form is displayed at top level and in a child frame.
+    // Then: only targets resolving to that document are selectable, never named windows or popups.
+    expect(await run("targets")).toEqual({ results: [1, 1, 0, 0] });
+    expect(await run("targets", "/same-frame")).toEqual({ results: [0, 0, 0, 0] });
+
+    // Given: a provider uses nonstandard passkey and identifier markup alongside a zero-size helper.
+    // When: Chrome discards the autocomplete list or the list contains a conflicting purpose.
+    // Then: only the exact, corroborated identifier gets a login role and markup hint.
+    expect(await run("provider-hints")).toEqual({
+      results: [
+        { roles: [["username"]], marker: true },
+        ...Array.from({ length: 3 }, () => ({ roles: [[]], marker: false })),
+      ],
+    });
+
+    // Given: a mix of login aliases, code fields and unrelated or ambiguous controls.
+    // When: a caller tries to select even the fields without hints.
+    const recognition = await run("recognition");
+
+    // Then: only compatible login roles can be selected, even by handle.
+    const roles = [
+      ["username"], // login by name
+      ["username"], // user_id by id
+      ["username"], // text input with email autocomplete
+      ["username"], // numeric username with a WebAuthn hint
+      ["totp"], // tel input with otp id
+      ["totp"], // authenticator_code
+      [], // new-password
+      [], // numeric postal code
+      [], // payment card security code
+      [], // split one-character OTP
+      [], // unrelated login_history
+      [], // one-time-code on a password control
+      ["username"], // identifier with autocomplete off
+      [], // conflicting username and code aliases
+      [], // masked OTP
+      [], // confirmation password
+      ["password"], // section-prefixed current password
+      [], // unrelated autocomplete overrides a login alias
+      ["username"], // user_login
+      ["username"], // login_field
+      [], // password change
+      [], // password change confirmation
+      [], // registration password
+      [], // registration confirmation
+      [], // masked verification code
+      [], // masked CVV
+      [], // nested Rails confirmation
+      [], // nested new password
+      [], // SMS label
+      [], // payment placeholder contradicts the login hint
+      [], // confirmation label
+      [], // masked card CVC
+      ["password"], // nested current password
+      [], // a stand-alone digit cannot receive a username
+      [], // a masked digit cannot receive a password
+      [], // a PIN conflicts with a generic code purpose
+      [], // a nested password alias conflicts with a generic code purpose
+      [], // CAS authenticator token
+      [], // masked verification token
+      [], // token label contradicts a password name
+      ["password"], // ZITADEL password token and matching password name
+      [], // unrelated masked token
+      ["username"], // Duende model-bound field
+      [], // a partial model name does not qualify
+      [], // a masked one-time password is not an account password
+      [], // the associated label can contradict a current-password hint
+      [], // a password hint cannot override a model-bound OTP
+    ];
+    expect(recognition).toEqual({ hints: roles, accepted: roles });
+
+    // Given: an authenticator prompt may share the same autocomplete hint as an alternative method.
+    // When: the caller requests even the fields marked for other delivery methods.
+    const challenge = await run("mfa");
+
+    // Then: authenticator identifiers and one-time password labels remain candidates.
+    // And: numeric input alone and explicit SMS, phone, email and recovery prompts do not qualify.
+    // And: masking an alternate code or PIN never makes it an eligible login password.
+    // And: an explicit conflicting method on the enclosing group also vetoes the field.
+    const codes = [
+      ...Array.from({ length: 6 }, () => ["totp"]),
+      ...Array.from({ length: 20 }, () => []),
+    ];
+    expect(challenge).toEqual({ hints: codes, accepted: codes });
+
+    // Given: the password step has been replaced by an authenticator challenge.
+    // When: the second step gets fresh handles and a still-current code.
+    // Then: it receives the complete code including leading zeroes.
+    expect(await run("challenge-current")).toEqual({ fresh: true, matched: true });
+
+    // And: stale method choices and exact counter expiry during focus stop input.
+    for (const scenario of ["challenge-reassigned", "challenge-expired", "challenge-switched"]) {
+      expect(await run(scenario)).toEqual({ code: "FIELD_REQUEST_REFUSED", touched: false });
+    }
+    // And: a method change after the first effect leaves the outcome uncertain.
+    expect(await run("challenge-changed")).toEqual({ code: "FIELD_INPUT_UNKNOWN", touched: true });
+
     // Given: Google-style script-owned inputs with a hidden, form-less password step.
     // When: the username is filled and the visible password step is discovered afresh.
     const google = await run("formless-google-steps");
@@ -115,6 +157,7 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
       ok: true,
       fields_filled: ["password"],
       hidden_password_excluded: true,
+      webauthn_autocomplete: true,
       new_discovery: true,
       matched: true,
       safe_metadata: true,
@@ -173,6 +216,9 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
       "revoked",
       "ambiguous",
       "number-totp",
+      "otp-too-long",
+      "password-becomes-code",
+      "otp-shrinks-on-focus",
       "clobbered-elements-override",
     ]) {
       const result = await run(scenario);
@@ -199,9 +245,5 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
       expect(result.ok).toBe(false);
       expect(result.input_count).toBe(0);
     }
-  } finally {
-    await browser?.stop();
-    await lab.stop();
-    await rm(scratch, { recursive: true, force: true });
-  }
+  });
 }, 60_000);

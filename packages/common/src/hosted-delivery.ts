@@ -32,6 +32,9 @@ export interface DiscoveredField {
   readonly role_hints: readonly FieldRole[];
 }
 export interface DiscoveredFrame {
+  /** Conditional UI hint only. Never an assertion or permission to authenticate. */
+  readonly webauthn_autocomplete?: true;
+  readonly unavailable_roles?: readonly FieldRole[];
   readonly frame_handle: string;
   readonly origin_chain: readonly string[];
   readonly fields: readonly DiscoveredField[];
@@ -447,7 +450,18 @@ export function parseFieldDiscovery(raw: unknown): FieldDiscovery {
       top = origin(value.top_origin);
     if (!Array.isArray(value.frames) || value.frames.length !== 1) refused();
     const frames = value.frames.map((raw) => {
-      const frame = object(raw, ["frame_handle", "origin_chain", "fields"]);
+      const marked = raw != null && Object.hasOwn(raw, "webauthn_autocomplete");
+      const unavailable = raw != null && Object.hasOwn(raw, "unavailable_roles");
+      const frame = object(raw, [
+        "frame_handle",
+        "origin_chain",
+        "fields",
+        ...(marked ? ["webauthn_autocomplete"] : []),
+        ...(unavailable ? ["unavailable_roles"] : []),
+      ]);
+      if (marked && frame.webauthn_autocomplete !== true) refused();
+      const blocked = unavailable ? roles(frame.unavailable_roles) : [];
+      if (unavailable && !blocked.length) refused();
       if (
         !Array.isArray(frame.origin_chain) ||
         frame.origin_chain.length < 1 ||
@@ -480,6 +494,8 @@ export function parseFieldDiscovery(raw: unknown): FieldDiscovery {
       return {
         frame_handle: uuid(frame.frame_handle),
         origin_chain: frame.origin_chain as string[],
+        ...(marked ? { webauthn_autocomplete: true as const } : {}),
+        ...(unavailable ? { unavailable_roles: blocked } : {}),
         fields,
       };
     });

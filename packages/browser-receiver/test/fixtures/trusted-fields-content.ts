@@ -17,6 +17,183 @@ function inputs(): HTMLInputElement[] {
   return found;
 }
 
+function recognitionScenario(mfa: boolean) {
+  // Keep the labels and identifiers in the document. Only roles leave the fixture.
+  document.body.innerHTML = mfa
+    ? `<form method="post">
+    <input name="authenticatorAppCode" inputmode="numeric">
+    <input id="app_totp" type="tel" autocomplete="off">
+    <input name="totp-token" type="text">
+    <input autocomplete="one-time-code">
+    <label>One-time password<input name="oneTimePassword" autocomplete="one-time-code"></label>
+    <input name="otp" aria-label="Time-based one time password">
+    <input name="verification_code" inputmode="numeric">
+    <input name="smsCode" autocomplete="one-time-code">
+    <input id="email_otp" autocomplete="one-time-code">
+    <input name="Input.RecoveryCode" autocomplete="one-time-code">
+    <input name="backup-code" autocomplete="one-time-code">
+    <input name="otp" aria-label="Code sent by text message">
+    <input name="otp" placeholder="E-mail confirmation code">
+    <input name="otp" title="Enter your backup code">
+    <label>SMS code<input name="totp" autocomplete="one-time-code"></label>
+    <label for="alternate">Phone code</label>
+    <input id="alternate" autocomplete="one-time-code">
+    <span id="method">Recovery key</span>
+    <input name="otp" aria-labelledby="method">
+    <input name="otp" aria-describedby="method">
+    <input name="totp" autocomplete="one-time-code" id="smsChallenge">
+    <input name="pin" inputmode="numeric" maxlength="6">
+    <input type="password" name="Input.RecoveryCode" autocomplete="off">
+    <input type="password" id="smsOTP">
+    <input type="password" name="pin" inputmode="numeric">
+    <fieldset><legend>Code sent by SMS</legend><input autocomplete="one-time-code"></fieldset>
+    <div role="group" aria-label="Recovery code"><input name="otp"></div>
+    <div role="group" aria-describedby="method"><input name="totp"></div>
+  </form>`
+    : `<form method="post">
+    <input name="login">
+    <input id="user_id">
+    <input autocomplete="email">
+    <input name="identifier" inputmode="numeric" autocomplete="username webauthn">
+    <input id="otp" type="tel" maxlength="6">
+    <input name="authenticator_code" inputmode="numeric">
+    <input type="password" autocomplete="new-password">
+    <input name="postalCode" inputmode="numeric">
+    <input name="otp" inputmode="numeric" autocomplete="cc-csc">
+    <input name="totp" autocomplete="one-time-code" maxlength="1">
+    <input name="login_history">
+    <input type="password" autocomplete="one-time-code">
+    <input name="identifier" autocomplete="off">
+    <input id="loginId" name="totp">
+    <input type="password" name="otp">
+    <input type="password" name="confirm_password">
+    <input type="password" autocomplete="section-login CURRENT-PASSWORD">
+    <input name="login" autocomplete="postal-code">
+    <input name="user_login">
+    <input id="login_field">
+    <input type="password" name="new_password1">
+    <input type="password" name="new_password2">
+    <input type="password" name="password1">
+    <input type="password" name="password2">
+    <input type="password" name="verificationCode" autocomplete="off">
+    <input type="password" name="cvv">
+    <input type="password" name="user[password_confirmation]" id="user_password_confirmation">
+    <input type="password" name="account[new_password]">
+    <input type="password" aria-label="SMS code">
+    <input type="password" autocomplete="current-password" placeholder="Card security code">
+    <label>Confirm your password<input type="password"></label>
+    <input type="password" name="cardCvc">
+    <input type="password" name="user[password]" aria-label="Account password">
+    <input name="username" maxlength="1">
+    <input type="password" maxlength="1">
+    <input name="pin" autocomplete="one-time-code">
+    <input name="user[password]" autocomplete="one-time-code">
+    <input type="password" name="token" autocomplete="off">
+    <input type="password" id="verificationToken" autocomplete="current-password">
+    <label>Authenticator token<input type="password" name="password"></label>
+    <input type="password" name="password" autocomplete="password">
+    <input type="password" name="token" autocomplete="password">
+    <input name="Input.Username">
+    <input name="Input.UsernameHistory">
+    <input type="password" autocomplete="off" name="one-time-password">
+    <label>One time password<input type="password" autocomplete="current-password"></label>
+    <input type="password" name="Input.OneTimePassword" autocomplete="current-password">
+  </form>`;
+  const fields = new TrustedFields(document);
+  const discovery = fields.discover();
+  const frame = discovery.frames[0]!;
+  const roles = ["username", "password", "totp"] as const;
+  const accepted = frame.fields.map((field) =>
+    roles.filter((role) => {
+      try {
+        const operation = crypto.randomUUID();
+        fields.prepare(
+          {
+            discovery_id: discovery.discovery_id,
+            frame_handle: frame.frame_handle,
+            fields: [{ field_handle: field.field_handle, role }],
+          },
+          operation,
+          Date.now() + 5000,
+        );
+        fields.cancel(operation);
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+  );
+  return { hints: frame.fields.map((field) => field.role_hints), accepted };
+}
+
+function challengeScenario(scenario: string) {
+  document.body.innerHTML = '<form method="post"><input type="password"></form>';
+  let now = Date.now();
+  const receiver = new TrustedFields(document, () => now);
+  const credentials = receiver.discover();
+  const original = credentials.frames[0]!;
+  const passwordOperation = crypto.randomUUID();
+  receiver.prepare(
+    {
+      discovery_id: credentials.discovery_id,
+      frame_handle: original.frame_handle,
+      fields: [{ role: "password", field_handle: original.fields[0]!.field_handle }],
+    },
+    passwordOperation,
+    now + 5000,
+  );
+  receiver.fill(
+    passwordOperation,
+    SecretBytes.fromUtf8(JSON.stringify({ password: crypto.randomUUID() })),
+    () => true,
+  );
+
+  history.pushState({}, "", "/challenge");
+  document.body.innerHTML =
+    '<form method="post"><label for="code">Authenticator app</label><input id="code" name="totp" autocomplete="one-time-code"></form>';
+  const label = document.querySelector("label")!;
+  const input = document.querySelector("input")!;
+  if (scenario === "challenge-reassigned") label.textContent = "SMS code";
+  const discovery = receiver.discover();
+  const frame = discovery.frames[0]!;
+  if (scenario === "challenge-reassigned") label.textContent = "Authenticator app";
+  const operation = crypto.randomUUID();
+  const deadline = now + 1000;
+  try {
+    receiver.prepare(
+      {
+        discovery_id: discovery.discovery_id,
+        frame_handle: frame.frame_handle,
+        fields: [{ role: "totp", field_handle: frame.fields[0]!.field_handle }],
+      },
+      operation,
+      now + 5000,
+    );
+    if (scenario === "challenge-expired")
+      input.onfocus = () => {
+        now = deadline;
+      };
+    if (scenario === "challenge-switched")
+      input.onfocus = () => {
+        label.firstChild!.textContent = "SMS code";
+      };
+    if (scenario === "challenge-changed")
+      input.oninput = () => {
+        input.placeholder = "Email code";
+      };
+    receiver.fill(operation, SecretBytes.fromUtf8('{"totp":"001234"}'), () => true, deadline);
+    return {
+      fresh: credentials.discovery_id !== discovery.discovery_id,
+      matched: input.value === "001234",
+    };
+  } catch (error) {
+    return {
+      code: error instanceof Error ? error.message : "unknown",
+      touched: input.value !== "",
+    };
+  }
+}
+
 function formlessScenario(scenario: string) {
   // Google desktop preloads a hidden password step without native form owners.
   document.body.innerHTML = `<main><section id="identifier-step"><input name="identifier" autocomplete="username webauthn"></section><section id="password-step" hidden><input name="Passwd" type="password" autocomplete="current-password"></section><button type="button">Next</button></main>`;
@@ -105,6 +282,7 @@ function formlessScenario(scenario: string) {
       ok: true,
       fields_filled: filled,
       hidden_password_excluded: hiddenPasswordExcluded,
+      webauthn_autocomplete: first.discovery.frames[0]!.webauthn_autocomplete === true,
       new_discovery: selected.discovery.discovery_id !== first.discovery.discovery_id,
       matched: username.value === "synthetic-user" && password.value === "synthetic-password",
       safe_metadata: safeMetadata,
@@ -136,6 +314,43 @@ chrome.runtime.onMessage.addListener(
       reply({ ready: true });
       return;
     }
+    if (message.scenario === "provider-hints") {
+      const results = [];
+      for (const [name, tokens] of [
+        ["login_id", "webauthn username email"],
+        ["login_id", "webauthn username one-time-code"],
+        ["login_id", "webauthn username cc-number"],
+        ["postalCode", "webauthn username email"],
+      ] as const) {
+        document.body.innerHTML = `<form method="post"><input id="loginId" name="${name}" autocomplete="${tokens}"><input type="password" autocomplete="current-password" style="width:0;height:0"></form>`;
+        const frame = new TrustedFields(document).discover().frames[0]!;
+        results.push({
+          roles: frame.fields.map((f) => f.role_hints),
+          marker: !!frame.webauthn_autocomplete,
+        });
+      }
+      reply({ results });
+      return;
+    }
+    if (message.scenario === "targets") {
+      const results = [];
+      for (const target of ["_top", "_parent", "_blank", "other"]) {
+        document.body.innerHTML =
+          '<form method="post"><input autocomplete="username webauthn"></form>';
+        document.querySelector("form")!.target = target;
+        results.push(new TrustedFields(document).discover().frames[0]!.fields.length);
+      }
+      reply({ results });
+      return;
+    }
+    if (message.scenario === "recognition" || message.scenario === "mfa") {
+      reply(recognitionScenario(message.scenario === "mfa"));
+      return;
+    }
+    if (message.scenario?.startsWith("challenge-")) {
+      reply(challengeScenario(message.scenario));
+      return;
+    }
     if (message.scenario?.startsWith("formless-")) {
       try {
         reply(formlessScenario(message.scenario));
@@ -162,6 +377,7 @@ chrome.runtime.onMessage.addListener(
     const otp = document.createElement("input");
     otp.type = message.scenario === "number-totp" ? "number" : "text";
     otp.autocomplete = "one-time-code";
+    if (message.scenario === "otp-too-long") otp.maxLength = 6;
     form.append(otp);
     if (message.kind === "setup") {
       reply({ ok: true });
@@ -170,7 +386,11 @@ chrome.runtime.onMessage.addListener(
     let now = Date.now();
     const fields = new TrustedFields(document, () => now);
     const item = SecretBytes.fromUtf8(
-      '{"username":"synthetic-user","password":"synthetic-password","totp":"001234"}',
+      JSON.stringify({
+        username: "synthetic-user",
+        password: "synthetic-password",
+        totp: message.scenario === "otp-too-long" ? "00123456" : "001234",
+      }),
     );
     let phase = "discover";
     try {
@@ -215,6 +435,17 @@ chrome.runtime.onMessage.addListener(
       if (message.scenario === "foreign-handle") selected[0]!.field_handle = crypto.randomUUID();
       phase = "prepare";
       const prepared = fields.prepare(selection, operation, now + 5_000);
+      if (message.scenario === "password-becomes-code")
+        form.addEventListener(
+          "focus",
+          () =>
+            inputs()
+              .find((field) => field.type === "password")!
+              .setAttribute("aria-label", "SMS verification code"),
+          { capture: true, once: true },
+        );
+      if (message.scenario === "otp-shrinks-on-focus")
+        form.addEventListener("focus", () => (otp.maxLength = 1), { capture: true, once: true });
       if (message.scenario === "replace") {
         const password = inputs().find((field) => field.type === "password")!;
         password.replaceWith(password.cloneNode());

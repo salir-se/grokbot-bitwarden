@@ -4,6 +4,8 @@ Status: proposed assertion design, with an explicit browser capability probe. No
 
 A website passkey signs one WebAuthn challenge. It is not a value for a form field. The passkey used to log in to or unlock Bitwarden is a separate credential and ceremony; the [existing Bitwarden passkey proposal](../adr/0032-anonymous-session-and-bitwarden-passkey-control.md) remains unchanged. This design concerns passkeys already stored for destination websites, while keeping their private keys in the owner's trusted source.
 
+The staging receiver exposes a fixed per-frame `webauthn_autocomplete` marker for rendered markup. This includes unavailable fields behind an overlay or on non-POST forms and certain nonstandard token lists. A marker alone says nothing about whether Chrome will offer a passkey. Only the [disposable test extension](../../packages/browser-receiver/test/passkey-request.browser.test.ts) attaches a proxy for the local HTTPS fixture. It distinguishes focused autocomplete from an actual assertion request and declines the latter without any signing. No production proxy permission is added.
+
 ## Browser capability and current proof
 
 Chrome's [`webAuthenticationProxy` API](https://developer.chrome.com/docs/extensions/reference/api/webAuthenticationProxy) is available to Manifest V3 extensions on Chrome 115 and later. Attaching suspends regular WebAuthn handling and fails if another extension owns the proxy. The receiver must not disable or detach a competing extension. Its own proxy must detach when the authorized session ends; cancellation must reach both sides.

@@ -17,9 +17,9 @@ The counter advances when a reviewed candidate proposal is merged and records it
 
 - Run `bun run format && bun run verify` and the separate full-history `bun run check:release-policy` gate, install the isolated tool with its frozen lock and ignored scripts, run `bun run qualify:release-please`, and run an unfiltered audit from `tools/release-please`. The explicit CI/release lane performs full-history policy validation, offline qualification and the isolated tool audit. General local verification checks the static policy through tests and does not require full Git history or GitHub metadata. Inspect the [tool inventory and integrity boundary](../../tools/release-please/README.md); the application's license gate is unchanged.
 - Inspect the workflow run's exact source SHA and the candidate. Keep the first manifest `{}` until a reviewed proposal records a candidate; do not seed a stable version to make the bot appear initialized. Do not insert `Release-As` into config, commits or merged-PR override blocks. A blocked historical directive requires explicit policy review, not a bypass.
-- GitHub's repository setting currently reports **`can_approve_pull_request_reviews:false`**, with default workflow permissions **read** (read-only verification on 2026-12-02). The old release job failed because GitHub Actions was not permitted to create/approve PRs. Job-level write permissions do not override that restriction. This change leaves that setting unchanged; the proposal job can therefore still fail at PR creation and must report the failure. Do not claim release automation is operational until an authorized setting change and a real draft proposal are reviewed.
+- A read-only check on 14 December 2026 in Stockholm reported default workflow permissions of **read** and `can_approve_pull_request_reviews=true`. The December 2 check had found the latter disabled. Recheck the [workflow permission setting](https://github.com/salir-se/grokbot-bitwarden/settings/actions) before relying on automation. Allowing a bot to create pull requests also permits approval when its token has the relevant write permission. Require independent human review and resolve the [repository governance gaps](../analysis/public-release-journeys.md#repository-settings) before release.
 - Inspect any existing `release-please--branches--main` branch after prior failed jobs. Branch creation/update can have succeeded before PR creation was denied. Do not treat that branch as a published release or delete unrelated changes automatically.
-- Once artifact readiness is reviewed, explicitly authorize the narrow bot-PR setting if desired; keep the default workflow permission read. Verify a real draft candidate PR and its changes before considering it mergeable. No release PR is merged and no account setting is changed by this preparation task.
+- Keep the default workflow permission read. Review the combined bot permission and its use by each workflow. Verify a real draft candidate PR and its changes before considering it mergeable. No release PR is merged and no account setting is changed by this preparation task.
 
 ## Before merging a candidate PR
 
@@ -41,7 +41,7 @@ Release tags are created only by **Release · 0 Create tag** (`.github/workflows
 
 ### Procedure
 
-1. Merge the reviewed candidate (or release) pull request. Wait until `Gate` is green on the merge commit.
+1. Merge the reviewed candidate (or release) pull request. Wait until `Gate`, `Docs` and `browser` all succeed on the merge commit.
 2. In the Actions tab run **Release · 0 Create tag** from `main`. Inputs: `ref` is `main`, a `hotfix/NAME` branch or a full 40-character commit SHA; `version` is optional and defaults to the `package.json` version at that commit; tick `dry_run` to see the decision without writing anything.
    ```bash
    gh workflow run release-tag.yml --ref main -f ref=main -f dry_run=true
@@ -63,7 +63,7 @@ The tag `vV` may be created on commit C only if all of the following hold, check
 - **Allowed sources:** C is reachable from `origin/main` or from an `origin/hotfix/*` branch. A commit on `main` is treated as `main` even if a hotfix branch also contains it.
 - **Versions follow history:** every existing tag on an older commit in C's history has a lower version, and every existing tag on a newer commit that contains C has a higher version. An older commit can never get a higher version than a newer one on the same line.
 - **Hotfix lines:** for a commit that is only on a `hotfix/*` branch, the base is the highest tag in its history (none means `HOTFIX_NO_BASE`). V may not reach or pass the tag of a newer release line that is not in its history, and V keeps the base's major.minor. Prereleases such as `0.1.1-rc.1` are allowed on the same terms.
-- **CI passed:** the latest `Gate` check run for C succeeded. `CI · Checks` runs on pushes and pull requests for `hotfix/*` branches, so hotfix commits have one. This is the aggregate check formerly named `CI result · all lanes + combined coverage`; only its display name changed.
+- **CI passed.** The latest `Gate`, `Docs` and `browser` checks for C must all succeed. The [aggregate gate](ci-cd.md#inside-each-workflow) accepts explicit path exclusions on pull requests. Requiring both named lanes at tag time excludes partial reviews. Pushes to `main` and `hotfix/*` run all lanes.
 
 `v*` tags that are not SemVer still count for the first two tag rules but cannot be ordered, so they are ignored by the history rules.
 
@@ -112,8 +112,8 @@ The release page publishes one file per audience, not every build output. The me
 | --- | --- |
 | `gbb-<version>-linux-x64.zip` | Folder `gbb-<version>-linux-x64/` with `gbb-controller` and `gbb-authority` (mode 0755), `LICENSE`, `THIRD_PARTY_NOTICES.txt` |
 | `gbb-<version>-linux-arm64.zip` | The same for arm64 |
-| `gbb-browser-receiver-<version>.zip` | The browser extension, unchanged from the build |
-| `grok-bitwarden-plugin-<version>.zip` | The Grok Bot companion plugin, unchanged from the build |
+| `gbb-browser-receiver-<version>.zip` | Local synthetic Chromium receiver for testing. Credential filling is disabled. The [trusted staging receiver](../../packages/browser-receiver/README.md#hosted-enrollment-artifact-and-protected-input-components) has separate distribution and a matching build receipt. |
+| `grok-bitwarden-plugin-<version>.zip` | The Grok Bot companion plugin. Configure the [reserved endpoint](../../plugins/grok-bitwarden/README.md#configure-the-connector-before-use) before connecting. |
 | `gbb-<version>-compliance.zip` | Every other bundle file: SBOMs, artifact inventories, the ADR-0022 runtime-source and relink records, and the bundle's own `CHECKSUMS.sha256` and provenance |
 | `gbb-<version>.intoto.jsonl` | Provenance with the bundle's build parameters; its subjects are the five ZIPs |
 | `SHA256SUMS` | Checksums of the six files above; `sha256sum --check --ignore-missing SHA256SUMS` verifies a download folder as it is |

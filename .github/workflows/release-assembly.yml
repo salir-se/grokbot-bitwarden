@@ -12,10 +12,10 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Target release tag (e.g. v0.1.0)"
+        description: "Existing tag for the assembled commit. Leave empty for dry assembly."
         required: false
         type: string
-        default: "v0.1.0"
+        default: ""
       publish_release:
         description: "Create a draft GitHub Release after qualification checks pass"
         required: false
@@ -144,8 +144,11 @@ jobs:
         run: |
           # One download per audience; the merged bundle stays the retained evidence.
           # Without a release tag the packaging still runs, under package.json's version.
-          version="${TAG_NAME#v}"
-          if [[ -z "$version" ]]; then version="$(jq -r .version package.json)"; fi
+          version="$(jq -er .version package.json)"
+          if [[ -n "$TAG_NAME" && "$TAG_NAME" != "v$version" ]]; then
+            echo "::error::Release tag and package version disagree"
+            exit 1
+          fi
           publish="$RUNNER_TEMP/release-publish"
           bun scripts/ci/package-release-assets.ts "$RUNNER_TEMP/release-final" "$publish" "$version"
           (cd "$publish" && sha256sum --check --quiet SHA256SUMS)
@@ -189,7 +192,10 @@ jobs:
           # A tag with a SemVer prerelease part (v0.1.0-rc.1) stays a draft marked prerelease.
           prerelease=()
           if [[ "$TAG_NAME" == *-* ]]; then prerelease=(--prerelease); fi
-          gh release create "$TAG_NAME" \
+          test "$TAG_NAME" = "v$(jq -er .version package.json)"
+          tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG_NAME" --jq .sha)"
+          test "$tag_commit" = "$GITHUB_SHA"
+          gh release create "$TAG_NAME" --verify-tag \
             --draft "${prerelease[@]}" \
             --title "$title" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \

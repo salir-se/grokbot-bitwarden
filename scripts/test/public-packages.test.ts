@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import {
   assemblePublicPackages,
   PUBLIC_PACKAGE_NAMES,
+  runPublicPackagesCli,
   smokePublicPackage,
 } from "../public-packages.ts";
 import {
@@ -130,6 +131,66 @@ test("three public packages are assembled, smoked, and staged with OIDC", async 
   const publishAt = workflow.indexOf("Stage on npm with OIDC for human approval");
   expect(smokeAt).toBeGreaterThan(0);
   expect(publishAt).toBeGreaterThan(smokeAt);
+});
+
+test("the public packages explain what must be configured and reject altered tarball capabilities", async () => {
+  // Given: a distributor packages the non-secret companion and extension descriptor.
+  const { version } = await Bun.file(join(root, "package.json")).json();
+  const stageRoot = await mkdtemp(join(tmpdir(), "gbb-verify-packed-"));
+  try {
+    const packages = await assemblePublicPackages({
+      version,
+      repoRoot: root,
+      stageRoot: join(stageRoot, ".output/public-npm"),
+    });
+    const extension = packages.find((entry) => entry.kind === "extension")!;
+    const plugin = packages.find((entry) => entry.kind === "mcp")!;
+
+    // When: a consumer reads the included setup instructions.
+    const readme = await Bun.file(join(extension.packageDir, "README.md")).text();
+    const pluginReadme = await Bun.file(join(plugin.packageDir, "README.md")).text();
+
+    // Then: setup distinguishes the descriptor from the staging receiver and an active endpoint.
+    expect(readme).toContain("descriptor only");
+    expect(readme).toContain("trusted-hosted-receiver-v1");
+    expect(pluginReadme).toContain("Replace the reserved `.example`");
+
+    // And: smoke must independently check the extracted files, even after a valid build.
+    const changed = join(stageRoot, "changed.tgz");
+    const repack = (cwd: string) => {
+      expect(
+        Bun.spawnSync(["tar", "-czf", changed, "--exclude=*.tgz", "."], { cwd }).exitCode,
+      ).toBe(0);
+    };
+    writeFileSync(join(plugin.packageDir, "mcp.json"), "{}");
+    repack(plugin.packageDir);
+    await expect(smokePublicPackage(changed)).rejects.toThrow("plugin contract failed");
+
+    const manifestFile = join(extension.packageDir, "manifest.json");
+    const base = await Bun.file(manifestFile).json();
+    for (const change of [
+      { permissions: ["tabs"] },
+      { name: "" },
+      { version: "999" },
+      { version_name: "other" },
+    ]) {
+      writeFileSync(manifestFile, JSON.stringify({ ...base, ...change }));
+      repack(extension.packageDir);
+      await expect(smokePublicPackage(changed)).rejects.toThrow("extension descriptor");
+    }
+
+    // And: renaming an otherwise valid descriptor tarball cannot qualify it as the MCP plugin.
+    writeFileSync(plugin.tarball, readFileSync(extension.tarball));
+    const issues: string[] = [];
+    expect(
+      await runPublicPackagesCli(["smoke", "--version", version], stageRoot, (issue) =>
+        issues.push(issue),
+      ),
+    ).toBe(1);
+    expect(issues).toEqual(["public package identity mismatch"]);
+  } finally {
+    await rm(stageRoot, { recursive: true, force: true });
+  }
 });
 
 test("the cli, mcp descriptor, and extension service worker agree across two reads", async () => {

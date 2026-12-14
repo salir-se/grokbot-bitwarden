@@ -210,7 +210,9 @@ export function createOwnerSource(
         JSON.stringify({
           ...message,
           accountRevision,
-          ...(latestSnapshot?.sourceGeneration !== undefined || port.sourceKind === "cli"
+          // Hosted commands carry their own strict envelope and signing generation.
+          ...(message.channel !== HOSTED_CHANNEL &&
+          (latestSnapshot?.sourceGeneration !== undefined || port.sourceKind === "cli")
             ? { sourceGeneration }
             : {}),
         }),

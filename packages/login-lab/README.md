@@ -4,6 +4,18 @@ Zero-dependency local Bun HTTP server (`startLoginLabServer`) serving realistic 
 
 The HTTPS component fixture also includes `/same-frame-listener-delay`, whose child `/frame-listener-delay` is used with a test-only delayed content entry. It proves page completion and a ready top document do not establish that every eligible child listener is ready. The harness must observe the actual fixed extension document identity before selection; no production readiness or safety guard is relaxed.
 
+The local `/segmented` form checks the disposable username and password before showing a method picker. The same browser can then submit an eight-box code to a single-use verifier with a separate secure cookie. The lab offers SMS, email and recovery prompts without sending any messages. The server independently checks the current code. This fixture establishes form acceptance only. The OpenID Connect test additionally checks application session state.
+
+The optional `providerPage` callback serves a separate HTTPS test site. It handles every request, so provider scripts have no route to lab samples. [Dex](../../scripts/docker-dex.ts) uses a GET-only loopback proxy. The [widget smoke check](../../scripts/widget-smoke.ts) serves digest-verified assets and simulated configuration under a local content security policy.
+
+## Disposable OpenID Connect provider
+
+Use `bun scripts/ci/provision-keycloak.ts` to pull the pinned [Keycloak image](https://www.keycloak.org/server/containers) in addition to the Vaultwarden and Chrome fixtures, then run `bun run test:docker-oidc` from the repository root. The [launcher](src/keycloak.ts) streams one disposable realm over stdin to volatile storage. Only a loopback port is published. The test shuts down its own container and the provider has an independent lifetime limit. There is no administrator login, public tenant or persistent realm.
+
+The default qualification uses Keycloak 26.8.2. To exercise the same journey on 26.8.1, use `bun scripts/ci/provision-keycloak.ts --previous` followed by `bun run test:docker-oidc-previous`. Both test runs require a passing result for their selected version. Only the default run qualifies the release workflow.
+
+The lab serves the provider's own login and OTP pages over HTTPS at `login.example.test`. The [single-browser relying party](src/oidc.ts) at `workspace.company.test` requires a configured organization and uses an authorization code, [S256 PKCE](https://www.rfc-editor.org/rfc/rfc7636.html), a browser-bound single-use state and a nonce. It checks the signature and [identity claims](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) before issuing a short-lived HttpOnly session. The lab works only with its fixed issuer, client and signing algorithm. Never deploy this development provider or fixture as an application authentication service.
+
 ## Responsibilities
 
 1. **Atomic Parallel Test Server**: Binds to `127.0.0.1` on ephemeral port `0` by default so concurrent test suites never collide on TCP ports.

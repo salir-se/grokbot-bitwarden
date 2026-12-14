@@ -238,11 +238,77 @@ test("release notes for a stable version carry no prerelease warning, and a miss
   // Then: there is no warning and the entry is present
   expect(notes).not.toContain("[!WARNING]");
   expect(notes).toContain("stable entry");
+  expect(notes).toContain("local synthetic");
+  expect(notes).not.toContain("receives approved fills");
+  expect(notes).toContain("reserved `.example`");
 
   // And: a version without its own changelog section is refused
   expect(() =>
     releaseNotes({ version: "0.3.0", changelog, repository: "salir-se/grokbot-bitwarden" }),
   ).toThrow("No changelog section for 0.3.0");
+});
+
+test("a draft requires an existing release tag for the exact assembled version and commit", async () => {
+  // Given: a build of a candidate with a disposable release folder and a simulated GitHub client.
+  const workflow = Bun.YAML.parse(
+    await readFile(join(root, ".github/workflows/release-assembly.yml"), "utf8"),
+  ) as any;
+  const draft = workflow.jobs.assemble.steps.find((step: any) => step.id === "draft");
+  await writeFile(join(dir, "package.json"), JSON.stringify({ version: VERSION }));
+  await writeFile(join(dir, "release-title.txt"), "Test draft");
+  const sha = "a".repeat(40);
+  const run = (tag: string, remote: string) =>
+    Bun.spawnSync(
+      [
+        "bash",
+        "-e",
+        "-c",
+        `
+    gh() {
+      if [[ "$1" == api ]]; then
+        [[ "$2" == "repos/owner/project/commits/refs/tags/$TAG_NAME" && -n "$REMOTE" ]] || return 1
+        echo "$REMOTE"
+      else
+        echo "$@"
+      fi
+    }
+    ${draft.run}
+  `,
+      ],
+      {
+        cwd: dir,
+        env: {
+          TAG_NAME: tag,
+          REMOTE: remote,
+          GITHUB_SHA: sha,
+          GITHUB_REPOSITORY: "owner/project",
+          RUNNER_TEMP: dir,
+          PATH: process.env.PATH,
+        },
+      },
+    );
+
+  // When: a maintainer requests a draft with no tag, a missing tag or a tag on other bytes.
+  for (const [tag, remote] of [
+    ["", sha],
+    ["v" + VERSION, ""],
+    ["v" + VERSION, "b".repeat(40)],
+    ["v0.1.0", sha],
+  ] as const) {
+    const result = run(tag, remote);
+    // Then: no release is created, even if the request supplied a seemingly valid version.
+    expect(result.stdout.toString()).not.toContain("release create");
+    expect(result.exitCode).not.toBe(0);
+  }
+
+  // And: a matched candidate remains a verified prerelease draft, while dry assembly defaults to source.
+  const valid = run("v" + VERSION, sha);
+  expect(valid.exitCode).toBe(0);
+  expect(valid.stdout.toString()).toContain("release create v" + VERSION);
+  expect(valid.stdout.toString()).toContain("--verify-tag");
+  expect(valid.stdout.toString()).toContain("--draft");
+  expect(valid.stdout.toString()).toContain("--prerelease");
+  expect(workflow.on.workflow_dispatch.inputs.release_tag.default).toBe("");
 });
 
 test("the release workflow publishes the packaged folder with generated title and notes", async () => {

@@ -259,7 +259,7 @@ CLI-10 sets the heartbeat cadence at 1500 ms for both sources ([CLI-10](04-requi
 
 ## Independent execution and performance evidence
 
-The execution lanes, timing reports and suite hygiene rules are policy in the [testing strategy](../architecture/testing-strategy.md#execution-lanes-and-timing-evidence), following the owner-selected [test-pyramid execution decision](../adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md). For acceptance: every discovered suite executes exactly once, lane reports are complete and bound to the revision, all implemented lanes pass, and the configured line and function coverage floors (at least 85%) hold. All implemented security, refusal, canary and recovery cases remain required. The load/soak lane has no implemented suite yet, so it does not close load or production latency acceptance.
+The execution lanes, timing reports and suite hygiene rules are policy in the [testing strategy](../architecture/testing-strategy.md#execution-lanes-and-timing-evidence), following the owner-selected [test-pyramid execution decision](../adr/0031-independent-test-pyramid-jobs-and-timing-evidence.md). For acceptance: every discovered suite executes exactly once, lane reports are complete and bound to the revision, all implemented lanes pass, and the configured line and function coverage floors (at least 85%) hold. All implemented security, refusal, canary and recovery cases remain required. The load lane checks one local 100-request pairing burst, isolation across clients and rate-limit recovery across restart. Production latency, concurrent browser capacity, regional load and sustained soak acceptance remain open.
 
 ## Persistent CLI Preview qualification
 

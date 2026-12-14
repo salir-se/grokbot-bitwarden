@@ -52,6 +52,12 @@ jobs:
           echo "AAC_FIXTURE_DIR=$fixture_dir" >> "$GITHUB_ENV"
       - name: Format, types, all test layers, docs, licenses and SOPS (bun run verify)
         run: bun run verify
+      - name: Provision pinned Keycloak for the local identity provider
+        run: bun scripts/ci/provision-keycloak.ts
+      - name: Qualify the hosted MCP and receiver journey with local OIDC
+        run: bun run test:docker-oidc
+      - name: Qualify the private actor journey
+        run: bun run test:docker-vault
       - name: Tear down Vaultwarden
         if: always()
         run: docker compose -f infra/compose.local.yaml down -v

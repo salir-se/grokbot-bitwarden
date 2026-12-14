@@ -12,6 +12,7 @@ const unavailable = () => new Error("Docker Chrome unavailable");
 const execFileAsync = promisify(execFile);
 
 interface DockerChromiumConfig {
+  publicDiscovery?: boolean;
   root: string;
   owner: string;
   uid: number;
@@ -87,11 +88,19 @@ export function dockerChromiumArguments(
     "--user",
     `${config.uid}:${config.gid}`,
     "--env",
-    `HOME=${config.root}`,
-    "--network=host",
+    `HOME=${config.publicDiscovery ? paths[0] : config.root}`,
+    ...(config.publicDiscovery
+      ? [
+          "--network=bridge",
+          "--cap-drop=ALL",
+          "--security-opt=no-new-privileges",
+          "--tmpfs",
+          `${paths[0]}:rw,nosuid,nodev,size=256m,uid=${config.uid},gid=${config.gid}`,
+        ]
+      : ["--network=host"]),
     "--stop-timeout=2",
     "--volume",
-    `${config.root}:${config.root}:rw`,
+    config.publicDiscovery ? `${paths[1]}:${paths[1]}:ro` : `${config.root}:${config.root}:rw`,
     "--entrypoint",
     "/bin/sh",
     DOCKER_CHROMIUM_IMAGE,
@@ -122,7 +131,12 @@ export async function bridgeDockerChromium(
 
 /** One owner per test subprocess. Stop in finally, including failed test commands. */
 export async function createDockerChromiumRunner(
-  options: { docker?: string; command?: DockerCommand; workspace?: string } = {},
+  options: {
+    docker?: string;
+    command?: DockerCommand;
+    workspace?: string;
+    publicDiscovery?: boolean;
+  } = {},
 ) {
   if (options.workspace) {
     if (!isAbsolute(options.workspace)) throw unavailable();
@@ -173,6 +187,7 @@ export async function createDockerChromiumRunner(
     const image = await command(["image", "inspect", DOCKER_CHROMIUM_IMAGE, "--format", "{{.Id}}"]);
     if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw unavailable();
     const config: DockerChromiumConfig = {
+      publicDiscovery: options.publicDiscovery === true,
       root,
       owner,
       docker,

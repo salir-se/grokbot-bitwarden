@@ -3,10 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { hashBytes } from "@salir/gbb-common/browser";
+import { type FieldDiscovery, type FieldRole, hashBytes } from "@salir/gbb-common/browser";
 
 import { startLocalWrangler } from "../../../scripts/test/wrangler-harness.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
+import { providerLabel } from "../../login-lab/src/keycloak.ts";
 import {
   bearerFor,
   createLoginItem,
@@ -18,12 +19,14 @@ import { launchChromium } from "./chromium.ts";
 
 type Browser = Awaited<ReturnType<typeof launchChromium>>;
 const enabled = process.env.GBB_DOCKER_VAULT_JOURNEY === "1" && !!process.env.E2E_VAULTWARDEN_URL;
-async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
+const deployed = process.env.GBB_HOSTED_SERVICE_URL;
+const oidc = process.env.GBB_OIDC_JOURNEY === "1" && !deployed;
+async function until<T>(read: () => Promise<T | undefined>, intervalMs = 25): Promise<T> {
   const end = Date.now() + 15000;
   while (Date.now() < end) {
     const value = await read();
     if (value !== undefined) return value;
-    await Bun.sleep(25);
+    await Bun.sleep(intervalMs);
   }
   throw new Error("HOSTED_JOURNEY_DEADLINE");
 }
@@ -46,11 +49,15 @@ async function page(browser: Browser, url: string) {
 // Outcome test: actual staging-mode Worker/DO, owner page, unpacked receiver and encrypted Vaultwarden data.
 // outcome-flags: APP_ENV=staging enables the trusted hosted transport; no protected-host authority is fabricated.
 test.skipIf(!enabled)(
-  "hosted journey discovers accounts and fills login and TOTP with manual and timed consent",
+  oidc
+    ? providerLabel(process.env.GBB_OIDC_PREVIOUS === "1") +
+        "hosted login follows provider redirects and verifies the local application session"
+    : "hosted login and TOTP resolve account ambiguity, follow synthetic SSO and respect denial and disconnect",
   async () => {
     // Given: disposable Docker Chrome profiles and a real vault; only the fixed vault upstream is adapted locally.
-    const scratch = await mkdtemp(join(tmpdir(), "gbb-hosted-journey-"));
+    let scratch: string | undefined;
     const lab = await startHttpsLoginLab({
+      ...(oidc ? { oidc: true } : {}),
       totp: { secret: new TextEncoder().encode("12345678901234567890"), digits: 8 },
     });
     let worker: Awaited<ReturnType<typeof startLocalWrangler>> | undefined;
@@ -61,12 +68,12 @@ test.skipIf(!enabled)(
     const relayRequests: string[] = [];
     let phase = "setup";
     try {
+      scratch = await mkdtemp(join(tmpdir(), "gbb-hosted-journey-"));
       const config = join(scratch, "wrangler.toml");
       await writeFile(
         config,
         `name = "gbb-hosted-test"\nmain = ${JSON.stringify(resolve("packages/mcp-plugin/src/worker.ts"))}\ncompatibility_date = "2026-12-01"\ncompatibility_flags = ["nodejs_compat"]\n[vars]\nAPP_ENV = "staging"\n[[durable_objects.bindings]]\nname = "PAIRING_SESSIONS"\nclass_name = "PairingSessionDurableObject"\n[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["PairingSessionDurableObject"]\n`,
       );
-      const deployed = process.env.GBB_HOSTED_SERVICE_URL;
       if (deployed && deployed !== "https://gbb.salir.one")
         throw new Error("STAGING_TARGET_REFUSED");
       worker = deployed
@@ -173,7 +180,7 @@ test.skipIf(!enabled)(
       );
       owner = await launchChromium(ownerExtension, join(scratch, "owner-profile"));
       agent = await launchChromium(extension, join(scratch, "agent-profile"), undefined, {
-        hosts: ["login.example.test", "other.example.test"],
+        hosts: ["login.example.test", "other.example.test", "workspace.company.test"],
         spki: lab.spki,
       });
 
@@ -393,46 +400,158 @@ test.skipIf(!enabled)(
           destination.sessionId,
           "(()=>{const d=document.querySelector('iframe').contentDocument;d.defaultView.__delegatedInputs=0;d.addEventListener('input',()=>d.defaultView.__delegatedInputs++);return true})()",
         );
-        const fields = async () =>
+        const fields = async (role: FieldRole, website = lab.origin) =>
           until(async () => {
             const found = await tool("bitwarden_browser_fields", {
               connection: guide.connection,
-              website: lab.origin,
+              website,
             });
-            const discovery = found.candidates?.find((entry: any) =>
-              entry.frames[0].fields.some((field: any) => field.role_hints.includes("totp")),
+            const candidates = (found.candidates ?? []) as FieldDiscovery[];
+            const matches = candidates.filter((entry) =>
+              entry.frames[0]!.fields.some((field) => field.role_hints.includes(role)),
             );
-            return discovery;
+            if (matches.length > 1) throw new Error("AMBIGUOUS_DOCUMENT");
+            return matches[0];
           });
         phase = "discover-fields";
-        await fields();
+        await fields("totp");
         // When: Grok asks for eligible accounts, it receives only temporary choices and capabilities.
         phase = "discover-accounts";
-        const accounts = await until(async () => {
-          const result = await tool("bitwarden_browser_accounts", {
-            connection: guide.connection,
-            website: lab.origin,
+        const chooseAccount = async (website = lab.origin) => {
+          const accounts = await until(async () => {
+            const result = await tool("bitwarden_browser_accounts", {
+              connection: guide.connection,
+              website,
+            });
+            return result.state === "ready" ? result : undefined;
           });
-          return result.state === "ready" ? result : undefined;
-        });
-        expect(accounts.count).toBe(2);
-        expect(accounts.accounts.every((entry: any) => /^Account [12]$/.test(entry.label))).toBe(
-          true,
-        );
-        const accountHandle = accounts.accounts.find((entry: any) =>
-          entry.fields_available.includes("totp"),
-        )?.account_handle;
-        expect(typeof accountHandle).toBe("string");
+          expect(accounts.count).toBe(2);
+          expect(accounts.accounts.every((entry: any) => /^Account [12]$/.test(entry.label))).toBe(
+            true,
+          );
+          const matches = accounts.accounts.filter((entry: any) =>
+            entry.fields_available.includes("totp"),
+          );
+          expect(matches.length).toBe(1);
+          expect(typeof matches[0].account_handle).toBe("string");
+          return matches[0].account_handle as string;
+        };
+        let accountHandle = await chooseAccount();
+
         // Then: the selected handle binds both login steps to the same item, including its authenticator.
-        const request = (mode: string, key: string, selection?: object) =>
+        const request = (
+          mode: "login" | FieldRole,
+          key: string,
+          selection?: object,
+          selected: string | null = accountHandle,
+          website = lab.origin,
+        ) =>
           tool("bitwarden_browser_fill", {
             connection: guide.connection,
-            website: lab.origin,
+            website,
             mode,
             idempotency_key: key,
-            account_handle: accountHandle,
+            ...(selected ? { account_handle: selected } : {}),
             ...(selection ? { selection } : {}),
           });
+        const selectFields = (discovery: FieldDiscovery, roles: FieldRole[]) => {
+          const frame = discovery.frames[0]!;
+          return {
+            discovery_id: discovery.discovery_id,
+            frame_handle: frame.frame_handle,
+            fields: roles.map((role) => {
+              const matches = frame.fields.filter((field) => field.role_hints.includes(role));
+              if (matches.length !== 1) throw new Error("AMBIGUOUS_FIELD");
+              return { role, field_handle: matches[0]!.field_handle };
+            }),
+          };
+        };
+        const watchForInput = async (sessionId: string) => {
+          const posts = lab.counters.posts;
+          await evaluate(
+            agent!,
+            sessionId,
+            "window.__inputs=0;document.addEventListener('input',()=>window.__inputs++);true",
+          );
+          return async () => {
+            expect(
+              await evaluate(
+                agent!,
+                sessionId,
+                "window.__inputs===0 && document.querySelector('input').value===''",
+              ),
+            ).toBe(true);
+            expect(lab.counters.posts).toBe(posts);
+          };
+        };
+        const waitForApproval = () =>
+          until(async () =>
+            (await evaluate(
+              owner!,
+              ownerPage.sessionId,
+              "Array.from(document.querySelectorAll('#hosted-fill-list button')).some(b=>b.textContent === 'Allow fill' && !b.disabled)",
+            ))
+              ? true
+              : undefined,
+          );
+        const fill = async (
+          mode: "login" | FieldRole,
+          automatic: boolean,
+          website = lab.origin,
+        ) => {
+          phase = (automatic ? "automatic-" : "manual-") + "approve-" + mode;
+          const key = crypto.randomUUID();
+          const selected = website === lab.origin ? accountHandle : await chooseAccount(website);
+          const operation = (selection?: object) =>
+            request(mode, key, selection, selected, website);
+          const initial = await operation();
+          expect(["pending", ...(automatic ? ["ready"] : [])]).toContain(initial.state);
+          if (!automatic) {
+            await waitForApproval();
+            await evaluate(
+              owner!,
+              ownerPage.sessionId,
+              "Array.from(document.querySelectorAll('#hosted-fill-list button')).find(b=>b.textContent === 'Allow fill' && !b.disabled).click();true",
+            );
+          }
+          await until(async () => ((await operation()).state === "ready" ? true : undefined));
+          if (automatic) {
+            expect(
+              await evaluate(
+                owner!,
+                ownerPage.sessionId,
+                "Array.from(document.querySelectorAll('#hosted-fill-list button')).some(b=>['Allow fill','Deny'].includes(b.textContent))",
+              ),
+            ).toBe(false);
+          }
+          // Avoid crossing the verifier's counter boundary during the round trip.
+          const remaining = 30_000 - (Date.now() % 30_000);
+          if (mode === "totp" && remaining < 4_000) await Bun.sleep(remaining + 100);
+          const roles: FieldRole[] = mode === "login" ? ["username", "password"] : [mode];
+          const discovery = await fields(roles[0]!, website);
+          const selection = selectFields(discovery, roles);
+          phase = (automatic ? "automatic-" : "manual-") + "deliver-" + mode;
+          const dispatched = await operation(selection);
+          phase += "-" + dispatched.state;
+          const receipt = await until(async () => {
+            const result = await operation();
+            if (["refused", "expired", "input_unknown", "unavailable"].includes(result.state))
+              throw new Error("HOSTED_JOURNEY_DELIVERY_" + result.state);
+            return result.state === "filled" ? result : undefined;
+          });
+          expect(receipt.fields_filled).toEqual(roles);
+          await until(async () =>
+            (await evaluate(
+              owner!,
+              ownerPage.sessionId,
+              "document.querySelector('#hosted-fill-list').textContent.includes('Requested fields filled')",
+            ))
+              ? true
+              : undefined,
+          );
+          expect(await operation()).toEqual(receipt);
+        };
+
         for (const automatic of [false, true]) {
           if (automatic) {
             // Given: a new empty login form; the receiver correctly refuses overwriting filled inputs.
@@ -464,73 +583,34 @@ test.skipIf(!enabled)(
                 ? true
                 : undefined,
             );
-          }
-          for (const mode of ["login", "totp"] as const) {
-            phase = (automatic ? "automatic-" : "manual-") + "approve-" + mode;
-            const key = crypto.randomUUID();
-            const initial = await request(mode, key);
-            expect(["pending", ...(automatic ? ["ready"] : [])]).toContain(initial.state);
-            if (!automatic) {
-              await until(async () =>
-                (await evaluate(
-                  owner!,
-                  ownerPage.sessionId,
-                  "Array.from(document.querySelectorAll('#hosted-fill-list button')).some(b=>b.textContent === 'Allow fill' && !b.disabled)",
-                ))
-                  ? true
-                  : undefined,
-              );
-              await evaluate(
-                owner,
-                ownerPage.sessionId,
-                "Array.from(document.querySelectorAll('#hosted-fill-list button')).find(b=>b.textContent === 'Allow fill' && !b.disabled).click();true",
-              );
-            }
-            await until(async () =>
-              (await request(mode, key)).state === "ready" ? true : undefined,
-            );
-            if (automatic) {
-              expect(
-                await evaluate(
-                  owner,
-                  ownerPage.sessionId,
-                  "Array.from(document.querySelectorAll('#hosted-fill-list button')).some(b=>['Allow fill','Deny'].includes(b.textContent))",
-                ),
-              ).toBe(false);
-            }
-            const discovery = await fields();
-            const frame = discovery.frames[0];
-            const roles = mode === "login" ? ["username", "password"] : ["totp"];
-            const selection = {
-              discovery_id: discovery.discovery_id,
-              frame_handle: frame.frame_handle,
-              fields: roles.map((role) => ({
-                role,
-                field_handle: frame.fields.find((field: any) => field.role_hints.includes(role))
-                  .field_handle,
-              })),
-            };
-            phase = (automatic ? "automatic-" : "manual-") + "deliver-" + mode;
-            const dispatched = await request(mode, key, selection);
-            phase += "-" + dispatched.state;
-            const receipt = await until(async () => {
-              const result = await request(mode, key);
-              if (["refused", "expired", "input_unknown", "unavailable"].includes(result.state))
-                throw new Error("HOSTED_JOURNEY_DELIVERY_" + result.state);
-              return result.state === "filled" ? result : undefined;
+
+            // When: the agent asks for automatic login without choosing between two accounts.
+            phase = "automatic-ambiguous-account";
+            await fields("username");
+            const ambiguousKey = crypto.randomUUID();
+            const unselected = () => request("login", ambiguousKey, undefined, null);
+            const ambiguous = await until(async () => {
+              const result = await unselected();
+              return result.state === "pending" ? undefined : result;
             });
-            expect(receipt.fields_filled).toEqual(roles);
-            await until(async () =>
-              (await evaluate(
-                owner!,
-                ownerPage.sessionId,
-                "document.querySelector('#hosted-fill-list').textContent.includes('Requested fields filled')",
-              ))
-                ? true
-                : undefined,
-            );
-            expect(await request(mode, key)).toEqual(receipt);
+
+            // Then: ambiguity ends this operation. Same-key polling cannot fill either login.
+            expect(ambiguous).toMatchObject({ state: "needs_account", fields_filled: [] });
+            expect(await unselected()).toEqual(ambiguous);
+            expect(
+              await evaluate(
+                agent,
+                destination.sessionId,
+                "document.querySelector('iframe').contentWindow.__delegatedInputs",
+              ),
+            ).toBe(3);
+
+            // And: rediscovery and a new operation are required to use the chosen account.
+            accountHandle = await chooseAccount();
+            expect((await request("login", ambiguousKey)).state).toBe("conflict");
           }
+          await fill("login", automatic);
+          await fill("totp", automatic);
         }
         phase = "verify-input";
         const result = await evaluate(
@@ -554,6 +634,269 @@ test.skipIf(!enabled)(
         await until(async () => (lab.counters.matchingTotpPosts === 1 ? true : undefined));
         expect(lab.counters.matchingPosts).toBe(1);
         expect(lab.counters.crossOriginPosts).toBe(0);
+        if (!deployed) {
+          // Given: the site offers passkey autocomplete while a fill allowance is active.
+          phase = "passkey-offer";
+          const offer = await page(agent, lab.origin + "/passkey-offer");
+          const initialPosts = lab.counters.posts;
+
+          // When: the simulated client checks for a user-mediated sign-in option.
+          const options = (await fields("username")).frames[0]!;
+          expect(options.webauthn_autocomplete).toBe(true);
+
+          // Then: it leaves the choice with the owner and makes no fill or submit request.
+          expect(options.fields.map((field) => field.role_hints)).toEqual([["username"]]);
+          expect(
+            await evaluate(
+              agent,
+              offer.sessionId,
+              "document.querySelector('input').value==='' && document.body.dataset.inputs==='0'",
+            ),
+          ).toBe(true);
+          expect(lab.counters.posts).toBe(initialPosts);
+
+          // Given: a verified login is followed by a choice of second factors.
+          phase = "select-second-factor";
+          const segmented = await page(agent, lab.origin + "/segmented");
+          const inspect = (expression: string) => evaluate(agent!, segmented.sessionId, expression);
+          const submit = () => inspect("document.querySelector('form').requestSubmit();true");
+          const before = lab.counters.posts;
+          const matches = lab.counters.matchingPosts;
+          await fill("login", true);
+          await submit();
+          await until(async () =>
+            (await inspect(
+              "document.readyState==='complete' && location.pathname==='/segmented/challenge' && !!document.querySelector('#methods')",
+            ))
+              ? true
+              : undefined,
+          );
+          expect(lab.counters.matchingPosts).toBe(matches + 1);
+
+          // When: the site offers SMS, email and recovery codes with one-time-code autocomplete.
+          for (const method of ["sms", "email", "recovery"]) {
+            phase = "reject-" + method;
+            expect(
+              await inspect(
+                `(document.getElementById('${method}').click(),document.querySelector('input').autocomplete==='one-time-code')`,
+              ),
+            ).toBe(true);
+            const challenge = await until(async () => {
+              const result = await tool("bitwarden_browser_fields", {
+                connection: guide.connection,
+                website: lab.origin,
+              });
+              return result.state === "ready" && result.candidates.length === 1
+                ? (result.candidates[0] as FieldDiscovery)
+                : undefined;
+            });
+            // Then: the receiver saw the actual control and did not offer a credential or enter anything.
+            expect(challenge.frames[0]!.fields.length).toBe(1);
+            expect(challenge.frames[0]!.fields[0]!.role_hints).toEqual([]);
+            expect(
+              await inspect(
+                "document.querySelector('input').value==='' && document.body.dataset.inputs==='0'",
+              ),
+            ).toBe(true);
+          }
+
+          // When: the simulated client switches to the authenticator and requests one logical fill.
+          phase = "segmented-authenticator";
+          await inspect("document.getElementById('authenticator').click();true");
+          const code = await fields("totp");
+          expect(code.frames[0]!.fields.length).toBe(1);
+          expect(await inspect("document.querySelectorAll('fieldset input').length===8")).toBe(
+            true,
+          );
+          await fill("totp", true);
+
+          // Then: each box receives exactly one digit even with retries. Only the client submits.
+          phase = "verify-segmented-authenticator";
+          expect(
+            await inspect(
+              "Array.from(document.querySelectorAll('fieldset input')).every(box=>box.dataset.inputs==='1'&&box.value.length===1)",
+            ),
+          ).toBe(true);
+          expect(lab.counters.posts).toBe(before + 1);
+          await submit();
+          await until(async () => (lab.counters.matchingTotpPosts === 2 ? true : undefined));
+          expect(lab.counters.posts).toBe(before + 2);
+          expect(lab.counters.crossOriginPosts).toBe(0);
+        }
+
+        // Given: consent is current and the agent has discovered an eligible username.
+        phase = "replace-selected-username";
+        const replaceable = await page(agent, lab.origin + "/username");
+        const original = selectFields(await fields("username"), ["username"]);
+        const key = crypto.randomUUID();
+        const postsBeforeReplacement = lab.counters.posts;
+        await until(async () =>
+          (await request("username", key)).state === "ready" ? true : undefined,
+        );
+
+        // When: the website swaps in an identical-looking control before delivery.
+        await evaluate(
+          agent,
+          replaceable.sessionId,
+          `(()=>{
+          const input=document.querySelector("input");
+          window.__inputs=0;
+          document.addEventListener("input",()=>window.__inputs++);
+          input.replaceWith(input.cloneNode(true));
+          return true;
+        })()`,
+        );
+        await request("username", key, original);
+
+        // Then: consent cannot transfer to the replacement, even on a retry.
+        const terminal = await until(async () => {
+          const outcome = await request("username", key);
+          return ["preparing", "pending", "ready"].includes(outcome.state) ? undefined : outcome;
+        });
+        phase = "replacement-" + terminal.state;
+        expect(terminal).toMatchObject({ state: "refused", fields_filled: [] });
+        expect(await request("username", key, original)).toEqual(terminal);
+        expect(
+          await evaluate(
+            agent,
+            replaceable.sessionId,
+            "window.__inputs===0 && document.querySelector('input').value===''",
+          ),
+        ).toBe(true);
+        expect(lab.counters.posts).toBe(postsBeforeReplacement);
+
+        if (!deployed) {
+          // Given: the replacement is still empty and a fresh operation has automatic consent.
+          phase = "lost-acknowledgement";
+          const retryKey = crypto.randomUUID();
+          const selection = selectFields(await fields("username"), ["username"]);
+          const retry = (selected?: object) => request("username", retryKey, selected);
+          await until(async () => ((await retry()).state === "ready" ? true : undefined));
+
+          // When: the website receives the username but the receiver's success reply is lost.
+          await evaluate(
+            agent,
+            workerSession.sessionId,
+            `(() => {
+              const send = WebSocket.prototype.send;
+              globalThis.__droppedReceipt = false;
+              WebSocket.prototype.send = function(data) {
+                const frame = typeof data === "string" && JSON.parse(data);
+                if (frame.kind === "receiver.reply" && frame.result?.state === "filled") {
+                  WebSocket.prototype.send = send;
+                  globalThis.__droppedReceipt = true;
+                  return;
+                }
+                return send.call(this, data);
+              };
+              return true;
+            })()`,
+          );
+          await retry(selection);
+          await until(async () =>
+            (await evaluate(agent!, workerSession.sessionId, "globalThis.__droppedReceipt"))
+              ? true
+              : undefined,
+          );
+          // And: the site clears its input, so overwrite protection cannot mask duplicate input.
+          expect(
+            await evaluate(
+              agent,
+              replaceable.sessionId,
+              `(() => {
+                const input = document.querySelector("input");
+                if (window.__inputs !== 1 || !input.value) return false;
+                input.value = "";
+                return true;
+              })()`,
+            ),
+          ).toBe(true);
+          expect((await retry(selection)).state).toBe("delivering");
+          const uncertain = await until(async () => {
+            const result = await retry();
+            return result.state === "delivering" ? undefined : result;
+          }, 250);
+
+          // Then: the agent sees uncertainty, even when it retries the exact selection.
+          phase += "-" + uncertain.state;
+          expect(uncertain).toMatchObject({ state: "input_unknown", fields_filled: [] });
+          expect(await retry(selection)).toEqual(uncertain);
+          expect(await retry()).toEqual(uncertain);
+
+          // And: the page sees exactly one input event and no submission.
+          expect(
+            await evaluate(
+              agent,
+              replaceable.sessionId,
+              "window.__inputs===1 && document.querySelector('input').value===''",
+            ),
+          ).toBe(true);
+          expect(lab.counters.posts).toBe(postsBeforeReplacement);
+        }
+
+        if (!deployed) {
+          // Given: an active owner and a ready username request under a current allowance.
+          phase = "prepare-before-suspension";
+          const resumePage = await page(agent, lab.origin + "/username");
+          const selection = selectFields(await fields("username"), ["username"]);
+          const expectNoInput = await watchForInput(resumePage.sessionId);
+          phase = "confirm-active-owner";
+          accountHandle = await chooseAccount();
+          const suspendedKey = crypto.randomUUID();
+          const status = async () =>
+            (await tool("bitwarden_pairing_status", { connection: guide.connection })).state;
+          expect(await status()).toBe("active");
+          const current = await until(async () => {
+            const result = await request("username", suspendedKey);
+            phase = "prepare-before-suspension-" + result.state;
+            return result.state === "pending" ? undefined : result;
+          });
+          expect(current.state).toBe("ready");
+
+          // When: Chrome freezes the access page beyond its five-second source lease.
+          phase = "suspended-owner";
+          await owner.call("Page.setWebLifecycleState", { state: "frozen" }, ownerPage.sessionId);
+          const suspended = await until(async () => {
+            const state = await status();
+            return state === "active" ? undefined : state;
+          }, 250);
+          expect(suspended).toBe("suspended");
+          expect(
+            await tool("bitwarden_browser_accounts", {
+              connection: guide.connection,
+              website: lab.origin,
+            }),
+          ).toEqual({ state: "unavailable" });
+
+          // Then: the previously ready operation expires without release or input.
+          phase = "refuse-suspended-delivery";
+          await request("username", suspendedKey, selection);
+          const refusal = await until(async () => {
+            const result = await request("username", suspendedKey);
+            return ["preparing", "releasing"].includes(result.state) ? undefined : result;
+          }, 250);
+          expect(refusal).toMatchObject({ state: "refused", fields_filled: [] });
+          await expectNoInput();
+
+          // When: the owner resumes and proves liveness, account discovery recovers.
+          phase = "resume-owner";
+          await owner.call("Page.setWebLifecycleState", { state: "active" }, ownerPage.sessionId);
+          await until(async () => ((await status()) === "active" ? true : undefined), 250);
+          expect(await request("username", suspendedKey, selection)).toEqual(refusal);
+          accountHandle = await chooseAccount();
+          await expectNoInput();
+
+          // Then: only a newly requested fill enters the username.
+          await fill("username", true);
+          expect(
+            await evaluate(
+              agent,
+              resumePage.sessionId,
+              "window.__inputs===1 && document.querySelector('input').value!==''",
+            ),
+          ).toBe(true);
+        }
+
         // And: stopping the allowance restores explicit consent for the next operation.
         phase = "stop-timed-allowance";
         await evaluate(
@@ -570,22 +913,97 @@ test.skipIf(!enabled)(
             ? true
             : undefined,
         );
-        const manualKey = crypto.randomUUID();
-        expect((await request("username", manualKey)).state).toBe("pending");
+        // Given: a synthetic relying party redirects the browser to the provider's username step.
+        phase = "synthetic-sso-redirect";
+        const relyingParty = `https://other.example.test:${lab.port}`;
+        const staged = await page(agent, relyingParty + "/sso/start");
         await until(async () =>
           (await evaluate(
-            owner!,
-            ownerPage.sessionId,
-            "Array.from(document.querySelectorAll('#hosted-fill-list button')).some(b=>b.textContent === 'Allow fill' && !b.disabled)",
+            agent!,
+            staged.sessionId,
+            `document.readyState==='complete' && document.hasFocus() && location.href===${JSON.stringify(lab.origin + "/sso/username")}`,
           ))
             ? true
             : undefined,
         );
+        // When: the agent asks for fields using the original website after the redirect.
+        phase = "reject-relying-party-discovery";
+        const wrongOrigin = await tool("bitwarden_browser_fields", {
+          connection: guide.connection,
+          website: relyingParty,
+        });
+
+        // Then: no provider handles are disclosed until the agent discovers the new origin.
+        expect(wrongOrigin).toEqual({ state: "unavailable" });
+        phase = "username-only-discovery";
+        const username = await fields("username");
+        expect(username.top_origin).toBe(lab.origin);
+        expect(username.frames[0]!.fields.map((field) => field.role_hints)).toEqual([["username"]]);
+        const beforeDenial = lab.counters.posts;
+        const expectDeniedWithoutInput = await watchForInput(staged.sessionId);
+
+        // When: the owner denies the request after ending the timed allowance.
+        phase = "deny-username";
+        const manualKey = crypto.randomUUID();
+        expect((await request("username", manualKey)).state).toBe("pending");
+        await waitForApproval();
         await evaluate(
           owner,
           ownerPage.sessionId,
           "Array.from(document.querySelectorAll('#hosted-fill-list button')).find(b=>b.textContent==='Deny').click();true",
         );
+        // Then: the denial is final even if the agent submits valid field handles afterward.
+        await until(async () =>
+          (await request("username", manualKey)).state === "denied" ? true : undefined,
+        );
+        const denied = await request("username", manualKey, selectFields(username, ["username"]));
+        expect(denied).toMatchObject({
+          state: "denied",
+          fields_filled: [],
+        });
+        await expectDeniedWithoutInput();
+
+        // When: fresh manual approval lets the agent submit the username and discover a new document.
+        await fill("username", false);
+        phase = "submit-username";
+        await evaluate(
+          agent,
+          staged.sessionId,
+          "document.querySelector('form').requestSubmit();true",
+        );
+        await until(async () => (lab.counters.usernamePosts === 1 ? true : undefined));
+        const password = await fields("password");
+        expect(password.discovery_id !== username.discovery_id).toBe(true);
+        expect(password.frames[0]!.fields.map((field) => field.role_hints)).toEqual([["password"]]);
+
+        // Then: a separate approval fills only the password. The website verifies both POSTs independently.
+        await fill("password", false);
+        phase = "submit-password";
+        await evaluate(
+          agent,
+          staged.sessionId,
+          "document.querySelector('form').requestSubmit();true",
+        );
+        await until(async () => (lab.counters.passwordPosts === 1 ? true : undefined));
+        // And: the provider returns the browser via a clean GET with no credentials or tokens.
+        phase = "synthetic-sso-return";
+        await until(async () =>
+          (await evaluate(
+            agent!,
+            staged.sessionId,
+            `location.href===${JSON.stringify(relyingParty + "/sso/return")} && document.title==='Synthetic provider return'`,
+          ))
+            ? true
+            : undefined,
+        );
+        expect(
+          await tool("bitwarden_browser_fields", {
+            connection: guide.connection,
+            website: lab.origin,
+          }),
+        ).toEqual({ state: "unavailable" });
+        expect(lab.counters.posts).toBe(beforeDenial + 2);
+        expect(lab.counters.crossOriginPosts).toBe(0);
         expect(
           await evaluate(
             owner,
@@ -593,6 +1011,104 @@ test.skipIf(!enabled)(
             "document.documentElement.scrollWidth <= window.innerWidth",
           ),
         ).toBe(true);
+        // Given: a script-owned login shares the page with registration, address and card fields.
+        phase = "dynamic-login";
+        const beforeDynamic = lab.counters.matchingPosts;
+        const beforeSubmit = lab.counters.posts;
+        const dynamic = await page(agent, lab.origin + "/dynamic-login");
+        const firstStep = await fields("username");
+        const hints = (step: FieldDiscovery) =>
+          step.frames[0]!.fields.flatMap((field) => field.role_hints);
+        expect(hints(firstStep)).toEqual(["username"]);
+        expect(
+          await evaluate(
+            agent,
+            dynamic.sessionId,
+            "document.forms.length===0 && document.querySelectorAll('aside input').length===3",
+          ),
+        ).toBe(true);
+
+        // When: the site replaces the username step, the agent discovers and approves the password separately.
+        await fill("username", false);
+        await evaluate(agent, dynamic.sessionId, "document.querySelector('#next').click();true");
+        const nextStep = await fields("password");
+        expect(hints(nextStep)).toEqual(["password"]);
+        expect(nextStep.discovery_id !== firstStep.discovery_id).toBe(true);
+        await fill("password", false);
+
+        // Then: only the intended controls receive input, and one same-origin POST matches both values.
+        phase = "verify-dynamic-login";
+        expect(
+          await evaluate(
+            agent,
+            dynamic.sessionId,
+            "document.forms.length===0 && document.querySelector('aside').dataset.inputs==='0' && Array.from(document.querySelectorAll('aside input')).every(i=>i.value==='')",
+          ),
+        ).toBe(true);
+        expect(lab.counters.posts).toBe(beforeSubmit);
+        await evaluate(agent, dynamic.sessionId, "document.querySelector('#submit').click();true");
+        await until(async () =>
+          lab.counters.matchingPosts === beforeDynamic + 1 ? true : undefined,
+        );
+        expect(lab.counters.posts).toBe(beforeSubmit + 1);
+        expect(lab.counters.crossOriginPosts).toBe(0);
+
+        if (oidc) {
+          phase = "local-oidc-provider";
+          const selectProviderAccount = async () => {
+            accountHandle = await chooseAccount();
+          };
+          const { runOidcJourney } = await import("./fixtures/oidc-journey.ts");
+          await runOidcJourney({
+            agent,
+            lab,
+            fields,
+            fill,
+            tool,
+            selectProviderAccount,
+            connection: guide.connection,
+          });
+        }
+
+        // Given: the owner's mobile-sized access page can approve a pending username request.
+        phase = "pending-before-disconnect";
+        const pendingPage = await page(agent, lab.origin + "/username");
+        const pendingFields = await fields("username");
+        const pendingSelection = selectFields(pendingFields, ["username"]);
+        const pendingKey = crypto.randomUUID();
+        const expectRevokedWithoutInput = await watchForInput(pendingPage.sessionId);
+        expect((await request("username", pendingKey)).state).toBe("pending");
+        await waitForApproval();
+
+        // When: Disconnect wins the race with a stale approval click on the previous row.
+        phase = "disconnect-with-pending-approval";
+        await evaluate(
+          owner,
+          ownerPage.sessionId,
+          `(() => {
+          const stale = Array.from(document.querySelectorAll('#hosted-fill-list button'))
+            .find(b=>b.textContent === 'Allow fill' && !b.disabled);
+          document.querySelector('#disconnect').click();
+          stale.click();
+          return true;
+        })()`,
+        );
+
+        // Then: the previous field selection and account can no longer authorize input.
+        const revoked = await until(async () => {
+          const result = await request("username", pendingKey);
+          return result.state === "pending" ? undefined : result;
+        });
+        expect(revoked).toMatchObject({ state: "refused", fields_filled: [] });
+        expect(await request("username", pendingKey, pendingSelection)).toEqual(revoked);
+        expect(
+          await tool("bitwarden_browser_accounts", {
+            connection: guide.connection,
+            website: lab.origin,
+          }),
+        ).toEqual({ state: "unavailable" });
+        await expectRevokedWithoutInput();
+
         expect(relayRequests.some((path) => path.endsWith("/sync"))).toBe(true);
         const transcript = JSON.stringify(transcripts);
         expect(
@@ -617,7 +1133,13 @@ test.skipIf(!enabled)(
               "actual disposable Vaultwarden through browser-local fixed upstream adapter; not Bitwarden Cloud",
             browser: "actual Docker Chrome",
             pairing: true,
-            freshApprovals: 2,
+            freshApprovals: 6,
+            dynamicLoginWithoutDecoyInput: true,
+            deniedWithoutInput: true,
+            ambiguousAccountRequiresNewOperation: true,
+            disconnectRefusesPendingApproval: true,
+            separateUsernameAndPasswordPosts: true,
+            syntheticCrossOriginProviderRedirect: true,
             timedAutomaticFills: 2,
             readOnlyAutomaticActivity: true,
             eligibleAccounts: 2,
@@ -636,11 +1158,6 @@ test.skipIf(!enabled)(
             JSON.stringify(evidence, null, 2) + "\n",
           );
         }
-        await evaluate(
-          owner,
-          ownerPage.sessionId,
-          "document.querySelector('#disconnect').click();true",
-        );
       } finally {
         detach();
         await Promise.allSettled(relayWork);
@@ -648,18 +1165,18 @@ test.skipIf(!enabled)(
     } catch (error) {
       const safe =
         error instanceof Error &&
-        /^(?:SAFE_OWNER_UNLOCK|HOSTED_JOURNEY_DELIVERY)_[A-Z_a-z]+$/.test(error.message)
+        /^(?:SAFE_OWNER_UNLOCK|HOSTED_JOURNEY_DELIVERY|OIDC)_[A-Z_a-z]+$/.test(error.message)
           ? error.message
           : "";
       throw new Error(
-        "Hosted journey failed during " + phase + " " + safe + " routes=" + relayRequests.join(","),
+        "Hosted journey failed during " + phase + " " + safe + " requests=" + relayRequests.length,
       );
     } finally {
       account?.userKey.fill(0);
       await Promise.allSettled([owner?.stop(), agent?.stop()]);
       await worker?.stop();
       await lab.stop();
-      await rm(scratch, { recursive: true, force: true });
+      if (scratch) await rm(scratch, { recursive: true, force: true });
     }
   },
   120000,
