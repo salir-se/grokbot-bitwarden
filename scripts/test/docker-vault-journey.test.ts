@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import manifest from "../../package.json";
 import { keycloakImage } from "../../packages/login-lab/src/keycloak.ts";
+import { createDockerChromiumRunner, runDockerCommand } from "../docker-chromium.ts";
 import {
   DOCKER_VAULT_JOURNEY_TEST,
   DOCKER_VAULTWARDEN_IMAGE,
@@ -27,6 +28,7 @@ function fixture(
   } = {},
 ) {
   const commands: string[][] = [];
+  const timeouts: (number | undefined)[] = [];
   const deadlines = new Map<number, () => void>();
   const environments: NodeJS.ProcessEnv[] = [];
   const tests: string[] = [];
@@ -36,7 +38,8 @@ function fixture(
   let detachedSignals = 0;
   let finish: (code: number) => void = () => {};
   const runtime: DockerVaultJourneyRuntime = {
-    command: async (args) => {
+    command: async (args, timeout) => {
+      timeouts.push(timeout);
       commands.push([...args]);
       if (args[0] === "image") return "sha256:" + "a".repeat(64);
       if (args[0] === "run") {
@@ -90,6 +93,7 @@ function fixture(
   return {
     runtime,
     commands,
+    timeouts,
     deadlines,
     environments,
     tests,
@@ -184,7 +188,7 @@ test("the overall 180-second deadline stops a stalled test and cleans its contai
   h.deadlines.get(180000)!();
 
   // Then: no private subprocess detail is reported and both containers are cleaned.
-  await expect(running).rejects.toThrow("Docker vault journey deadline");
+  await expect(running).rejects.toThrow(/^Docker vault journey deadline \(test\) elapsed_ms=\d+$/);
   expect(h.childStops()).toBe(1);
   expect(h.chromeStops()).toBe(1);
   expect(h.commands.some((args) => args[0] === "rm")).toBe(true);
@@ -200,7 +204,9 @@ test("unhealthy Vaultwarden has a separate bounded readiness failure before Chro
   h.deadlines.get(30000)!();
 
   // Then: Vaultwarden is removed and no browser or test is started.
-  await expect(running).rejects.toThrow("Docker vault journey readiness deadline");
+  await expect(running).rejects.toThrow(
+    /^Docker vault journey readiness deadline \(readiness\) elapsed_ms=\d+ probes=1$/,
+  );
   expect(h.tests).toHaveLength(0);
   expect(h.chromeStops()).toBe(0);
   expect(h.commands.some((args) => args[0] === "rm")).toBe(true);
@@ -214,7 +220,7 @@ test.each(["0.0.0.0:49123", "127.0.0.1:0", "example.invalid:49123"])(
 
     // When: setup tries to select the disposable vault.
     await expect(runDockerVaultJourney(h.runtime)).rejects.toThrow(
-      "Docker vault journey unavailable",
+      /^Docker vault journey unavailable \(port\) elapsed_ms=\d+ reason=invalid-response$/,
     );
 
     // Then: no caller-selected destination enters tests and the owned container is removed.
@@ -223,13 +229,111 @@ test.each(["0.0.0.0:49123", "127.0.0.1:0", "example.invalid:49123"])(
   },
 );
 
+test("a cold runner allows time for first Docker startup without extending cleanup", async () => {
+  // Given: the hosted journey runs on a fresh machine with both images already pulled.
+  const h = fixture();
+
+  // When: the journey prepares the pinned vault and starts the browser.
+  await runDockerVaultJourney(h.runtime, true);
+
+  // Then: only image inspection and container creation use the longer startup budget.
+  expect(h.commands.map(([command], i) => [command, h.timeouts[i]])).toEqual([
+    ["image", 30000],
+    ["run", 30000],
+    ["port", undefined],
+    ["rm", undefined],
+  ]);
+});
+
+test.each([
+  ["missing", "image", "docker-missing"],
+  ["image", "image", "docker-exit exit_code=125"],
+  ["run", "start", "docker-exit exit_code=125"],
+] as const)(
+  "hosted CI diagnoses Docker failure (%s) without printing process output",
+  async (command, stage, reason) => {
+    // Given: Docker is missing or fails partway through setup with private output.
+    const directory = await mkdtemp(join(tmpdir(), "gbb-journey-diagnostics-"));
+    try {
+      if (command !== "missing") {
+        await writeFile(
+          join(directory, "docker"),
+          [
+            "#!/bin/sh",
+            'echo "private daemon detail $*" >&2',
+            'if [ "$1" = "$FAIL_AT" ]; then echo "private stdout"; exit 125; fi',
+            'printf "sha256:%064d\\n" 0',
+          ].join("\n"),
+          { mode: 0o700 },
+        );
+      }
+
+      // When: the same launcher as staging runs with a disposable Docker substitute.
+      const result = Bun.spawnSync(
+        [process.execPath, join(import.meta.dir, "../docker-vault-journey.ts"), "--hosted"],
+        { env: { PATH: directory, FAIL_AT: command, TMPDIR: directory } },
+      );
+
+      // Then: CI receives only the stage, duration and safe failure details.
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout.toString()).toBe("");
+      expect(result.stderr.toString().replace(/elapsed_ms=\d+/, "elapsed_ms=N")).toBe(
+        `Docker vault journey unavailable (${stage}) elapsed_ms=N reason=${reason}\n`,
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a Docker timeout reports the enforced browser inspection budget without private output", async () => {
+  // Given: the browser image check stalls after writing a private diagnostic.
+  const h = fixture();
+  h.runtime.chrome = () =>
+    createDockerChromiumRunner({
+      docker: process.execPath,
+      command: () =>
+        runDockerCommand(
+          process.execPath,
+          ["-e", "console.error('private detail');setInterval(()=>{},1000)"],
+          40,
+        ),
+    });
+
+  // When: Docker exceeds its own limit before the overall journey deadline.
+  const running = runDockerVaultJourney(h.runtime, true);
+
+  // Then: operators can distinguish the command timeout from a Docker exit.
+  await expect(running).rejects.toThrow(
+    /^Docker vault journey unavailable \(browser\) elapsed_ms=\d+ reason=docker-timeout limit_ms=40$/,
+  );
+});
+
+test("a cleanup failure keeps the original startup diagnostic", async () => {
+  // Given: the vault fails to start and Docker cannot confirm its removal.
+  const h = fixture({ startFails: true });
+  const command = h.runtime.command;
+  h.runtime.command = async (args) => {
+    if (args[0] === "rm" || args[0] === "ps") throw new Error("private cleanup detail");
+    return command(args);
+  };
+
+  // When: the journey stops before launching any tests.
+  const running = runDockerVaultJourney(h.runtime);
+
+  // Then: both failures are visible without forwarding either error.
+  await expect(running).rejects.toThrow(
+    /^Docker vault journey unavailable \(start\) elapsed_ms=\d+ reason=unexpected cleanup=failed$/,
+  );
+});
+
 test("an ambiguous container-start failure still cleans that exact owned name", async () => {
   // Given: Docker may have created the named container before its CLI failed.
   const h = fixture({ startFails: true });
 
   // When: setup cannot confirm successful startup.
   await expect(runDockerVaultJourney(h.runtime)).rejects.toThrow(
-    "Docker vault journey unavailable",
+    /^Docker vault journey unavailable \(start\) elapsed_ms=\d+ reason=unexpected$/,
   );
 
   // Then: cleanup targets only the name reserved for this invocation.
