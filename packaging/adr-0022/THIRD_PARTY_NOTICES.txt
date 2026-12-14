@@ -30,7 +30,7 @@ Workspace Packages:
 - @salir/gbb-mcp-plugin@0.1.0 (packages/mcp-plugin) | License: Apache-2.0
 - @salir/gbb-install-site@0.1.0 (sites/gbb) | License: Apache-2.0
 
-Locked npm Packages (90 entries from bun.lock):
+Locked npm Packages (89 entries from bun.lock):
 - @block65/webcrypto-web-push -> @block65/webcrypto-web-push@2.0.0 | License: MIT | Scope: runtime | Integrity: sha512-BMrw8hABq5krABWPy3zFJvBC73HeRkyT/GTZ2AD7wqzo9hd9vO56MstBqjGMIxIw3e4lbRUbYxgihCcfhoTI2g==
 - @cloudflare/workers-types -> @cloudflare/workers-types@5.20261207.1 | License: MIT OR Apache-2.0 | Scope: dev/tooling | Integrity: sha512-VTDKl/dJDuNCBNEu95D1CPEV+y69Ak3lFw2xdgVyv29zHjGPYJrPbVN0fKqtPx6rUUjOhWVcOOZhN9ieixLq3Q==
 - @drizzle-team/brocli -> @drizzle-team/brocli@0.10.2 | License: Apache-2.0 | Scope: dev/tooling | Integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==
@@ -65,8 +65,7 @@ Locked npm Packages (90 entries from bun.lock):
 - @hpke/common -> @hpke/common@1.13.0 | License: MIT | Scope: runtime | Integrity: sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA==
 - @hpke/core -> @hpke/core@1.10.1 | License: MIT | Scope: runtime | Integrity: sha512-VZOk0rHC4vPsbW/fIRz7Q2IviSl0+9dRhP9yi/PmkKVKjj4vZDs1ufkN47twBFLZmiw37YFtTqBrxKAI7dlOrg==
 - @noble/ciphers -> @noble/ciphers@2.5.0 | License: MIT | Scope: runtime | Integrity: sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww==
-- @noble/curves -> @noble/curves@2.4.0 | License: MIT | Scope: runtime | Integrity: sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==
-- @noble/curves/@noble/hashes -> @noble/hashes@2.4.0 | License: MIT | Scope: runtime | Integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==
+- @noble/curves -> @noble/curves@2.5.0 | License: MIT | Scope: runtime | Integrity: sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==
 - @noble/hashes -> @noble/hashes@2.5.0 | License: MIT | Scope: runtime | Integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==
 - @types/bun -> @types/bun@1.4.5 | License: MIT | Scope: dev/tooling | Integrity: sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q==
 - @types/node -> @types/node@26.6.11 | License: MIT | Scope: dev/tooling | Integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==
