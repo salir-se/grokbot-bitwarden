@@ -85,6 +85,17 @@ test("every discovered suite belongs to exactly one test pyramid or tooling lane
   expect(testLayer("scripts/test/worker-artifacts.integration.test.ts")).toBe("tooling");
 });
 
+test("the load lane includes a runnable local pairing workload", () => {
+  // Given: the release checks must exercise concurrent pairing requests without external clients.
+  const workload = "packages/mcp-plugin/test/pairing-room.load.test.ts";
+
+  // When: the runner builds the load lane inventory.
+  const load = discoverTests().filter((file) => testLayer(file) === "load");
+
+  // Then: losing or misclassifying the local workload fails verification.
+  expect(load).toContain(workload);
+});
+
 test("slow-test evidence keeps every result above 100ms without copying private diagnostics", () => {
   // Given: Bun reports fast, slow, failed and skipped cases alongside untrusted assertion output.
   const collect = collectTestOutput();

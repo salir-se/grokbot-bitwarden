@@ -7,7 +7,7 @@
 #
 # Rules and failure codes: docs/architecture/release-candidates.md#release-tags (ADR-0049).
 # Tags pushed with the workflow token start no push-triggered workflow, so `assemble` dispatches
-# Release · 2a at the new tag. Stable tags still need Release · 2b dispatched by a maintainer.
+# Release · 2a and Release · 2b at the new tag.
 # Map of every workflow: docs/architecture/ci-cd.md
 name: Release · 0 Create tag
 
@@ -67,19 +67,23 @@ jobs:
           REF: ${{ inputs.ref }}
           VERSION: ${{ inputs.version }}
         run: bun scripts/release-tag-policy.ts --ref "$REF" --version "$VERSION"
-      - name: Require a successful CI result for the exact commit
+      - name: Require the aggregate, documentation and browser checks for the exact commit
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.policy.outputs.sha }}
           CHECK: Gate
+          DOCS_CHECK: Docs
+          BROWSER_CHECK: browser
         run: |
-          result="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" \
-            -f check_name="$CHECK" -f filter=latest \
-            --jq '[.check_runs[].conclusion] | if length > 0 and all(. == "success") then "success" else "missing" end')"
-          if [ "$result" != success ]; then
-            echo "::error title=Release tag refused (CI_NOT_GREEN)::'$CHECK' has not succeeded for $SHA. See docs/architecture/release-candidates.md#release-tag-codes"
-            exit 1
-          fi
+          for required in "$CHECK" "$DOCS_CHECK" "$BROWSER_CHECK"; do
+            result="$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" \
+              -f check_name="$required" -f filter=latest \
+              --jq '[.check_runs[].conclusion] | if length > 0 and all(. == "success") then "success" else "missing" end')"
+            if [ "$result" != success ]; then
+              echo "::error title=Release tag refused (CI_NOT_GREEN)::'$required' has not succeeded for $SHA. See docs/architecture/release-candidates.md#release-tag-codes"
+              exit 1
+            fi
+          done
       - name: Summarize the validated tag
         env:
           SHA: ${{ steps.policy.outputs.sha }}

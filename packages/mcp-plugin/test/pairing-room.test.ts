@@ -17,7 +17,6 @@ import {
   PAIRING_ORIGIN,
   type PairingAttemptView,
   PairingRoom,
-  type PairingRuntime,
   PairingSessionDurableObject,
   type PairingSocket,
   RATE_WINDOW_MS,
@@ -27,6 +26,7 @@ import {
   sessionStorageKey,
 } from "../src/pairing-room.ts";
 import { parseWebsite } from "../src/pairing-state.ts";
+import { MemoryRuntime } from "./fixtures/pairing-runtime.ts";
 
 const START = 1_700_000_000_000;
 const SESSION_PATH_RE = /^\/pair\/s\.[A-Za-z0-9_-]{22}$/;
@@ -71,38 +71,6 @@ class FakeSocket implements PairingSocket {
 
   deserializeAttachment(): unknown {
     return this.attachment;
-  }
-}
-
-class MemoryRuntime implements PairingRuntime {
-  readonly records = new Map<string, unknown>();
-  readonly live: PairingSocket[] = [];
-  alarm: number | null = null;
-
-  readonly storage = {
-    get: async (key: string) => this.records.get(key),
-    put: async (key: string, value: unknown) => {
-      this.records.set(key, structuredClone(value));
-    },
-    delete: async (key: string) => {
-      this.records.delete(key);
-    },
-    getAlarm: async () => this.alarm,
-    setAlarm: async (time: number) => {
-      if (time <= 0) throw new TypeError("setAlarm() cannot be called with an alarm time <= 0");
-      this.alarm = time;
-    },
-    deleteAlarm: async () => {
-      this.alarm = null;
-    },
-  };
-
-  sockets(): readonly PairingSocket[] {
-    return this.live;
-  }
-
-  accept(socket: PairingSocket): void {
-    this.live.push(socket);
   }
 }
 

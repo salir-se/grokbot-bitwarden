@@ -180,3 +180,42 @@ test("owner receipt frames allow only bounded terminal metadata", () => {
   ])
     expect(() => parseHostedOwnerFrame({ ...frame, receipts })).toThrow("HOSTED_MESSAGE_REFUSED");
 });
+
+test("WebAuthn autocomplete is an optional frame hint and never a fill role", () => {
+  // Given: a destination offering conditional passkey UI beside its username input.
+  const found = discovery();
+  const frame = found.frames[0]!;
+  const page = (extra: object) => ({ ...found, frames: [{ ...frame, ...extra }] });
+  const offered = page({ webauthn_autocomplete: true });
+  // When: discovery crosses the browser and companion boundaries.
+  // Then: only the fixed marker is retained and older replies still parse.
+  expect(parseFieldDiscovery(offered)).toEqual(offered);
+  expect(parseFieldDiscovery(found)).toEqual(found);
+  for (const change of [
+    { webauthn_autocomplete: false },
+    { webauthn_autocomplete: "unknown" },
+    { challenge: "unknown" },
+    { fields: [{ ...frame.fields[0], role_hints: ["passkey"] }] },
+  ])
+    expect(() => parseFieldDiscovery(page(change))).toThrow("HOSTED_MESSAGE_REFUSED");
+  // And: no credential selection can treat a passkey like a field.
+  expect(() =>
+    parseFieldSelection({ ...selection(), fields: [{ field_handle: id(), role: "passkey" }] }),
+  ).toThrow("HOSTED_MESSAGE_REFUSED");
+});
+
+test("visible roles on refused forms have no selectable handles", () => {
+  // Given: a script-backed sign-in form without a safe POST destination.
+  const source = discovery();
+  const reply = (roles: unknown) => ({
+    ...source,
+    frames: [{ ...source.frames[0], fields: [], unavailable_roles: roles }],
+  });
+  // When: the browser reports only a fixed list of unavailable roles.
+  // Then: no field reference is invented and free text or duplicates are refused.
+  expect<unknown>(parseFieldDiscovery(reply(["username", "password"]))).toEqual(
+    reply(["username", "password"]),
+  );
+  for (const roles of [[], ["password", "password"], ["passkey"], ["arbitrary"], {}])
+    expect(() => parseFieldDiscovery(reply(roles))).toThrow("HOSTED_MESSAGE_REFUSED");
+});

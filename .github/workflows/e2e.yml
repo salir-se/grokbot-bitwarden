@@ -25,7 +25,7 @@ jobs:
     name: E2E
     if: github.event_name != 'pull_request' || github.event.label.name == 'run-e2e'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -42,6 +42,23 @@ jobs:
 
       - name: Run E2E test suite
         run: bun run test:e2e
+
+      - name: Provision pinned Keycloak for the local identity provider
+        run: bun scripts/ci/provision-keycloak.ts
+      - name: Qualify the hosted MCP and receiver journey with local OIDC
+        run: bun run test:docker-oidc
+      - name: Qualify the private actor journey
+        run: bun run test:docker-vault
+      - name: Provision the previous stable Keycloak release
+        run: bun scripts/ci/provision-keycloak.ts --previous
+      - name: Repeat the local OIDC journey on the previous release
+        run: bun run test:docker-oidc-previous
+      - name: Provision the two pinned Dex releases
+        run: bun scripts/docker-dex.ts --provision
+      - name: Check both stock Dex forms without submitting
+        run: bun run test:docker-dex
+      - name: Check the pinned Okta and Auth0 widgets on loopback
+        run: bun run smoke:widgets
 
       - name: Tear down E2E containers
         if: always()

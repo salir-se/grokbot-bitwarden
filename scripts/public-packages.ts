@@ -163,7 +163,7 @@ function publicManifest(spec: PublicPackageSpec, version: string): Record<string
       spec.kind === "mcp"
         ? "Non-secret Bitwarden MCP companion for Grok Bot and Cursor."
         : spec.kind === "extension"
-          ? "Non-secret Manifest V3 browser companion. It does not read vault data."
+          ? "Non-secret Manifest V3 descriptor only. No website discovery or autofill."
           : "Preview decision-only owner source with explicit page handoff, terminal approval modes and bounded reconnect.",
     type: "module",
     license: "Apache-2.0",
@@ -226,14 +226,17 @@ async function copyPackageSources(
       version?: string;
       version_name?: string;
     };
-    const numericVersion = version.split("-")[0]!;
-    manifest.version = numericVersion;
+    manifest.version = numericExtensionVersion(version);
     manifest.version_name = version;
     writeFileSync(join(packageDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     execFileSync("cp", ["-a", join(extensionDir, "background.js"), packageDir]);
     writeFileSync(
       join(packageDir, "README.md"),
-      "# Grokbot Bitwarden extension\n\nManifest V3 package. The service worker does not read vault data.\n",
+      "# Grok Bot Bitwarden extension\n\nThis package is a non-secret Manifest V3 descriptor only. " +
+        "It cannot pair, read vault data, discover login fields or fill credentials.\n\n" +
+        "For a trusted staging browser, obtain the separate `trusted-hosted-receiver-v1` archive " +
+        "and matching build receipt from your staging operator. " +
+        "The GitHub release receiver ZIP is for local synthetic tests only.\n",
     );
   } else {
     const binDir = join(packageDir, "bin");
@@ -306,14 +309,28 @@ function packDirectory(packageDir: string): string {
   return tarball;
 }
 
+async function assertPluginContract(packageDir: string, version: string): Promise<void> {
+  const plugin = await validatePluginBundle(packageDir, { expectedVersion: version });
+  if (!plugin.ok) {
+    throw new Error(
+      `plugin contract failed: ${plugin.issues.map((issue) => issue.code).join(", ")}`,
+    );
+  }
+}
+
+function numericExtensionVersion(version: string): string {
+  const numeric = normalizeVersion(version).split("-")[0]!;
+  if (numeric.split(".").some((part) => Number(part) > 65535) || numeric === "0.0.0")
+    throw new Error("Invalid extension version");
+  return numeric;
+}
+
 /** Packs mcp, the browser extension, and the cli at the repository version. */
 export async function assemblePublicPackages(
   options: AssemblePublicPackagesOptions,
 ): Promise<AssembledPublicPackage[]> {
   const version = normalizeVersion(options.version);
-  const numericVersion = version.split("-")[0]!;
-  if (numericVersion.split(".").some((part) => Number(part) > 65535) || numericVersion === "0.0.0")
-    throw new Error("Invalid extension version");
+  numericExtensionVersion(version);
   const repoRoot = options.repoRoot ?? resolve(import.meta.dir, "..");
   const rootVersion = readRootVersion(repoRoot);
   if (rootVersion !== version) {
@@ -329,14 +346,7 @@ export async function assemblePublicPackages(
     mkdirSync(packageDir, { recursive: true });
     await copyPackageSources(spec, repoRoot, packageDir, version);
     assertPackageTree(packageDir);
-    if (spec.kind === "mcp") {
-      const plugin = await validatePluginBundle(packageDir, { expectedVersion: version });
-      if (!plugin.ok) {
-        throw new Error(
-          `plugin contract failed: ${plugin.issues.map((issue) => issue.code).join(", ")}`,
-        );
-      }
-    }
+    if (spec.kind === "mcp") await assertPluginContract(packageDir, version);
     packed.push({
       kind: spec.kind,
       name: spec.name,
@@ -370,7 +380,10 @@ function runCli(packageDir: string): string {
 }
 
 /** Extracts one public tarball and reads its consumer-facing output twice. */
-export async function smokePublicPackage(tarball: string): Promise<PublicPackageSmoke> {
+export async function smokePublicPackage(
+  tarball: string,
+  expected?: { name: string; version: string },
+): Promise<PublicPackageSmoke> {
   if (!existsSync(tarball)) throw new Error(`tarball not found: ${tarball}`);
   const dest = await mkdtemp(join(tmpdir(), "gbb-public-npm-"));
   try {
@@ -388,6 +401,9 @@ export async function smokePublicPackage(tarball: string): Promise<PublicPackage
     if (!spec || manifest.private !== undefined || typeof manifest.version !== "string") {
       throw new Error("public package manifest was not one of the three publishable names");
     }
+    if (expected && (expected.name !== spec.name || expected.version !== manifest.version)) {
+      throw new Error("public package identity mismatch");
+    }
 
     if (spec.kind === "cli") {
       const first = runCli(packageDir);
@@ -404,12 +420,24 @@ export async function smokePublicPackage(tarball: string): Promise<PublicPackage
     }
 
     if (spec.kind === "mcp") {
+      await assertPluginContract(packageDir, manifest.version);
       const imported = (await import(pathToFileURL(join(packageDir, "index.js")).href)) as {
-        mcpCompanionDescriptor: () => { kind: string; secretHandling: string; name: string };
+        mcpCompanionDescriptor: () => {
+          kind: string;
+          secretHandling: string;
+          name: string;
+          version: string;
+        };
       };
       const first = imported.mcpCompanionDescriptor();
       const second = imported.mcpCompanionDescriptor();
-      if (JSON.stringify(first) !== JSON.stringify(second) || first.secretHandling !== "none") {
+      if (
+        JSON.stringify(first) !== JSON.stringify(second) ||
+        first.secretHandling !== "none" ||
+        first.kind !== spec.kind ||
+        first.name !== spec.name ||
+        first.version !== manifest.version
+      ) {
         throw new Error("mcp descriptor was not a stable non-secret companion");
       }
       return {
@@ -424,13 +452,32 @@ export async function smokePublicPackage(tarball: string): Promise<PublicPackage
       readFileSync(join(packageDir, "manifest.json"), "utf8"),
     ) as {
       manifest_version?: number;
+      name?: string;
+      version?: string;
+      version_name?: string;
       background?: { service_worker?: string };
     };
+    const descriptorKeys = [
+      "manifest_version",
+      "name",
+      "description",
+      "version",
+      "version_name",
+      "background",
+    ];
     if (
       extensionManifest.manifest_version !== 3 ||
-      extensionManifest.background?.service_worker !== "background.js"
+      typeof extensionManifest.name !== "string" ||
+      !extensionManifest.name.trim() ||
+      extensionManifest.version !== numericExtensionVersion(manifest.version) ||
+      extensionManifest.version_name !== manifest.version ||
+      extensionManifest.background?.service_worker !== "background.js" ||
+      Object.keys(extensionManifest.background).length !== 1 ||
+      Object.keys(extensionManifest).some((key) => !descriptorKeys.includes(key))
     ) {
-      throw new Error("extension package is not Manifest V3");
+      throw new Error(
+        "extension descriptor must be a version-matched, permission-free Manifest V3 package",
+      );
     }
     const source = readFileSync(join(packageDir, "background.js"), "utf8");
     return {
@@ -461,11 +508,15 @@ export async function runPublicPackagesCli(
     }
     if (command === "smoke") {
       const stageRoot = join(repoRoot, ".output/public-npm");
+      const releaseVersion = normalizeVersion(version);
       for (const spec of PUBLIC_PACKAGES) {
         const packageDir = join(stageRoot, spec.kind, "package");
         const file = spec.name.replace("@", "").replace("/", "-");
-        const tarball = join(packageDir, `${file}-${normalizeVersion(version)}.tgz`);
-        const smoked = await smokePublicPackage(tarball);
+        const tarball = join(packageDir, `${file}-${releaseVersion}.tgz`);
+        const smoked = await smokePublicPackage(tarball, {
+          name: spec.name,
+          version: releaseVersion,
+        });
         console.log(`[public-smoke] ${smoked.name}@${smoked.version}`);
       }
       return 0;

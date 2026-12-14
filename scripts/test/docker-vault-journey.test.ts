@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+import manifest from "../../package.json";
+import { keycloakImage } from "../../packages/login-lab/src/keycloak.ts";
 import {
   DOCKER_VAULT_JOURNEY_TEST,
   DOCKER_VAULTWARDEN_IMAGE,
   type DockerVaultJourneyRuntime,
   runDockerVaultJourney,
+  verifyOidcReport,
 } from "../docker-vault-journey.ts";
 
 async function settle() {
@@ -276,6 +282,130 @@ test("the hosted journey command selects the actual network test with the same d
   expect(h.chromeStops()).toBe(1);
   expect(h.childStops()).toBe(1);
 });
+
+test("the OIDC command runs the complete hosted journey with the additional local provider", async () => {
+  // Given: the operator explicitly requests the local provider journey.
+  const h = fixture();
+  expect(manifest.scripts["test:docker-oidc"]).toBe("bun scripts/docker-vault-journey.ts --oidc");
+
+  // When: local qualification starts without a deployed-service override.
+  expect(await runDockerVaultJourney(h.runtime, "oidc", { GBB_OIDC_PREVIOUS: "1" })).toBe(0);
+
+  // Then: the hosted test cannot be skipped by an absent provider, vault or opt-in flag.
+  expect(h.tests).toEqual(["packages/browser-receiver/test/hosted-journey.outcome.test.ts"]);
+  expect(h.environments[0]).toMatchObject({
+    GBB_OIDC_JOURNEY: "1",
+    GBB_OIDC_PREVIOUS: "0",
+    GBB_DOCKER_VAULT_JOURNEY: "1",
+    E2E_VAULTWARDEN_URL: "http://127.0.0.1:49123",
+  });
+  expect(h.environments[0]!.GBB_HOSTED_SERVICE_URL).toBeUndefined();
+  expect(h.childStops()).toBe(1);
+  expect(h.chromeStops()).toBe(1);
+});
+
+test("the earlier provider version requires a separate local run", async () => {
+  // Given: an operator requests a compatibility check.
+  const h = fixture();
+
+  // When: the test starts against the previous provider release.
+  expect(await runDockerVaultJourney(h.runtime, "oidc-previous", {})).toBe(0);
+
+  // Then: it runs the same full hosted journey under a distinct version.
+  expect(h.tests).toEqual(["packages/browser-receiver/test/hosted-journey.outcome.test.ts"]);
+  expect(h.environments[0]).toMatchObject({ GBB_OIDC_JOURNEY: "1", GBB_OIDC_PREVIOUS: "1" });
+  expect(manifest.scripts["test:docker-oidc-previous"]).toBe(
+    "bun scripts/docker-vault-journey.ts --oidc-previous",
+  );
+});
+
+test("a deployed target blocks local OIDC before starting any services", async () => {
+  // Given: the operator has configured a separate staging verification target.
+  const h = fixture();
+  const env = { GBB_HOSTED_SERVICE_URL: "https://gbb.salir.one", GBB_OIDC_JOURNEY: "1" };
+
+  // When: the local-only OIDC launcher sees the target, it refuses it.
+  await expect(runDockerVaultJourney(h.runtime, "oidc", env)).rejects.toThrow(
+    "OIDC journey requires local services",
+  );
+  await expect(runDockerVaultJourney(h.runtime, "oidc-previous", env)).rejects.toThrow(
+    "OIDC journey requires local services",
+  );
+  expect(h.commands).toHaveLength(0);
+  expect(h.tests).toHaveLength(0);
+
+  // Then: the existing deployed hosted launcher still selects the target, with no local OIDC.
+  expect(await runDockerVaultJourney(h.runtime, true, env)).toBe(0);
+  expect(h.environments[0]!.GBB_HOSTED_SERVICE_URL).toBe(env.GBB_HOSTED_SERVICE_URL);
+  expect(h.environments[0]!.GBB_OIDC_JOURNEY).toBe("0");
+});
+
+test("a clean exit with only a skipped or unrelated test cannot qualify OIDC", () => {
+  // Given: Bun reports the hosted test's completion separately from its process exit code.
+  const report = (
+    name: string,
+    skipped: boolean,
+  ) => `<testsuites tests="1" failures="0" skipped="${Number(skipped)}">
+    <testcase file="packages/browser-receiver/test/hosted-journey.outcome.test.ts" name="${name}" time="1">
+      ${skipped ? "<skipped/>" : ""}
+    </testcase></testsuites>`;
+
+  // When: the single local OIDC test completes successfully.
+  expect(verifyOidcReport(report("OIDC: Keycloak 26.8.2 hosted journey", false))).toBe(true);
+
+  // Then: skipped, missing and ordinary hosted runs still fail the qualification.
+  expect(verifyOidcReport(report("OIDC: Keycloak 26.8.2 hosted journey", true))).toBe(false);
+  expect(verifyOidcReport(report("hosted journey", false))).toBe(false);
+  expect(verifyOidcReport("")).toBe(false);
+  const previous = report("OIDC: Keycloak 26.8.1 hosted journey", false);
+  expect(verifyOidcReport(previous)).toBe(false);
+  expect(verifyOidcReport(previous, true)).toBe(true);
+});
+
+test.each([
+  [0, false],
+  [1, false],
+  [0, true],
+] as const)(
+  "CI provisions only the pinned local provider image and respects Docker exit %i",
+  async (exitCode, previous) => {
+    // Given: a disposable fake Docker executable records only the requested image.
+    const directory = await mkdtemp(join(tmpdir(), "gbb-oidc-provision-"));
+    try {
+      await writeFile(
+        join(directory, "docker"),
+        '#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS"\necho "private daemon detail" >&2\nexit "$CODE"\n',
+        { mode: 0o700 },
+      );
+
+      // When: CI attempts to provision Keycloak before running the local OIDC journey.
+      const args = join(directory, "args");
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          join(import.meta.dir, "../ci/provision-keycloak.ts"),
+          ...(previous ? ["--previous"] : []),
+        ],
+        {
+          env: { PATH: directory, ARGS: args, CODE: String(exitCode) },
+        },
+      );
+
+      // Then: the pinned image and exit status match, without forwarding daemon diagnostics.
+      expect(result.exitCode).toBe(exitCode);
+      expect(keycloakImage).toMatch(/^quay\.io\/keycloak\/keycloak:[\d.]+@sha256:[a-f0-9]{64}$/);
+      expect(await Bun.file(args).text()).toBe(
+        `pull\n${previous ? "quay.io/keycloak/keycloak:26.8.1@sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332" : keycloakImage}\n`,
+      );
+      expect(result.stdout.toString()).toBe("");
+      expect(result.stderr.toString()).toBe(
+        exitCode ? "Docker Keycloak provisioning failed\n" : "",
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 test("the CLI journey selects the packed owner terminal with disposable services", async () => {
   // Given: the existing owned Docker service lifecycle.

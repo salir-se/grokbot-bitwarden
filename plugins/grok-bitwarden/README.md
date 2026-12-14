@@ -6,6 +6,10 @@ Thin Track 2 **Public MCP Companion** package (`qualificationStatus: "unqualifie
 
 The public npm package name for this bundle is `@salir/grokbot-bitwarden-mcp`. The packed tarball adds the Apache-2.0 license and project attribution beside these files. The release ZIP also includes the generated third-party notices.
 
+## Configure the connector before use
+
+Replace the reserved `.example` address in your local copy of `mcp.json` with the HTTPS endpoint supplied by your trusted operator. Keep the `/mcp` path and use `?client=grokbot` for Grok Bot or `?client=cursor` for Cursor. Keep credentials and authentication headers out of this file. The npm entry point reports the package identity only. Your operator must run the companion service separately.
+
 ## Bundle Layout
 
 ```text
@@ -51,7 +55,7 @@ flowchart TB
 # Validate plugin bundle layout, version lockstep, <150-line SKILL.md, zero secrets, and R4 invariants
 bun run check:plugin
 
-# Run MCP companion preflight diagnostics (and optionally probe a live endpoint)
+# From the repository root, check setup and optionally probe your configured HTTPS endpoint
 bun run mcp:doctor --json
-bun run mcp:doctor --endpoint https://mcp.grokbot-bitwarden.example/mcp --json
+bun run mcp:doctor --endpoint "$(jq -r '.mcpServers["bitwarden-companion"].url' plugins/grok-bitwarden/mcp.json)" --json
 ```

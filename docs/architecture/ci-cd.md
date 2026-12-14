@@ -8,12 +8,12 @@ Every workflow name starts with its phase, so the Actions tab lists them in pipe
 | --- | --- | --- | --- |
 | **CI · Checks** | `ci.yml` | Pull request to `main`, a stacked `train/*` or a `hotfix/*` branch, push to `main` or a `hotfix/*` branch, manual | Pass/fail for docs, static checks and nine test layers; combined coverage |
 | **CI · E2E** | `e2e.yml` | Nightly 03:00 UTC, manual, or the `run-e2e` label on a pull request | End-to-end evidence against local Vaultwarden + pinned Chrome |
-| **Release · 0 Create tag** | `release-tag.yml` | Manual, from `main` only | One validated annotated `v*` tag on a `main` or `hotfix/*` commit with a green CI result, then a dispatch of 2a at that tag |
+| **Release · 0 Create tag** | `release-tag.yml` | Manual, from `main` only | One validated annotated `v*` tag on a `main` or `hotfix/*` commit with successful checks, then dispatches of 2a and 2b at that tag |
 | **Release · 1 Candidate PR** | `release.yml` | Push to `main` | A **draft** pull request bumping to the next `0.1.0-rc.N`. No tag, no release |
 | **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, dispatch at the tag by 0, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; on tags a draft GitHub Release with seven files (one ZIP per audience) and generated notes |
 | **Release · 2b Publish npm** | `npm-release.yml` | Dispatch from Release · 0 at every new tag, push of a `v*` tag by a person, manual dispatch for an existing tag | Three public npm packages, staged with OIDC for a maintainer's 2FA approval |
 | **Deploy · Cloudflare Workers** | `deploy.yml` | Manual only | A credential-free dry run, or publication of the exact verified Worker bundles; on `staging` also the install site at `gbb.salir.one` |
-| **Shared · Verify source** | `verify-source.yml` | Called by 2a, 2b and the Worker deploy | `bun run verify` at the exact release or deploy source, with the same Chrome, Docker Chrome, Vaultwarden and Agent Access fixtures `ci.yml` gives each layer |
+| **Shared · Verify source** | `verify-source.yml` | Called by 2a, 2b and the Worker deploy | `bun run verify` and both disposable vault journeys at the exact release or deploy source, using the same pinned fixtures as CI |
 
 ## How a change travels
 
@@ -41,10 +41,12 @@ Starting a release and deploying are human steps. Only **Release · 0 Create tag
 
 Each workflow file starts with a comment that shows its job graph. Summary:
 
-- **CI · Checks:** `Paths` decides which lanes a pull request needs. Any Markdown change (root files, `docs/`, `.github/` templates and the READMEs under `packages/`, `plugins/`, `schemas/`, `sites/` and `tools/`) or a change to the docs-check or spec-generator script selects `Docs`. `Docs`, `Static` and the named test layers (`unit`, `contract`, `protocol`, `integration`, `browser`, `security`, `chaos`, `load`, `tooling`; `fail-fast: false`) run in parallel. `Gate` joins the static and test lanes, enforces the combined coverage floor, and writes a per-lane table to the run page. On push to `main`, every lane runs.
-- **Release · 0 Create tag:** `Validate` (read-only) runs the [release tag policy](release-candidates.md#release-tags) from `main`'s own checkout and requires a green `Gate` for the commit. `Tag` is the only job with `contents: write`; it checks out nothing and creates the annotated tag through the GitHub API. `Mark` updates the merged candidate's release labels. Tags created with the workflow token start no push-triggered workflow, so `Assemble` (`actions: write`) dispatches 2a at the tag. `dry_run` stops after `Validate`.
+- **CI · Checks** runs `Docs`, `Static` and the nine test layers in parallel. `Paths` selects `Docs` for changes to checked Markdown, the docs checker or spec generator. `Gate` requires successful path selection and every selected lane, including `Docs` on documentation-only reviews. It accepts skips only for explicit pull request path exclusions and enforces combined coverage whenever code tests run. Push and manual runs require every lane.
+- **CI · E2E**, the **CI · Checks** browser lane and **Shared · Verify source** each run two [disposable vault journeys](testing-strategy.md#hosted-delivery-tests-run-the-smallest-relevant-slice-first) separately from the ordinary test layers. The hosted journey drives MCP, a local Worker, the owner page and Chrome receiver without Grok Bot. It also requires a successful OpenID Connect exchange through digest-pinned Keycloak and an authenticated application response. The actor journey uses a private test driver. Both require digest-pinned Docker Chrome and Vaultwarden. They establish local fixture behavior only. Deployed staging, Bitwarden Cloud, real Grok Bot and third-party website compatibility require separate evidence.
+- **CI · E2E** also checks the previous stable Keycloak release, two stock Dex forms and two releases each of Okta Sign-In Widget and Auth0 Lock. The [provider results](../analysis/public-release-journeys.md) distinguish discovery, local input and session verification. Public account entry pages stay outside CI.
+- **Release · 0 Create tag** runs the [release tag policy](release-candidates.md#release-tags) from `main`'s own checkout. `Validate` requires successful `Gate`, `Docs` and `browser` checks on the exact commit so a partially selected pull request cannot qualify it. `Tag` alone has `contents: write` and creates the annotated tag through the GitHub API without checking out code. `Mark` updates the merged candidate's release labels. Tags created with the workflow token start no push-triggered workflow, so `Assemble` dispatches 2a and 2b at the tag. `dry_run` stops after `Validate`.
 - **Release · 1 Candidate PR:** `Policy` qualifies the pinned release-please offline, freezes the next candidate and dry-runs it read-only. `Proposal` is a fresh job with write identity that materializes only three reviewed helper files from the workflow commit and never loads arbitrary project code. See [the runbook](release-candidates.md).
-- **Release · 2a Assemble binaries:** `Verify` → `Gates` (plugin bundle, notices drift, Worker dry-runs, Track 1 default-off) → `Build` (one matrix for linux-x64 and linux-arm64, each with a no-system-Bun smoke) → `Assemble` (merge, provenance, checksums, retention bundle, then package the published ZIPs, title and notes, and draft the release).
+- **Release · 2a Assemble binaries** verifies the source, checks notices and default-off native activation, then builds and smoke-tests Linux x64 and arm64 binaries. Assembly produces ZIPs, provenance, checksums, retention materials and release notes. For a dry assembly, dispatch from a branch with the tag blank and publication off. Packaging reads the version from `package.json`. A draft requires a matching existing tag pointing to the assembled commit.
 - **Release · 2b Publish npm:** `Tag` accepts `vX.Y.Z` (dist-tag `latest`) or `vX.Y.Z-rc.N` (dist-tag `next`) → `Verify` → `Stage` builds, smoke-tests and stages with `npm stage publish`. Nothing is installable until a maintainer approves the staged versions on npmjs.com with 2FA. The file name `npm-release.yml` is part of the npm trusted-publisher grant: do not rename it.
 - **Deploy · Cloudflare Workers:** `Verify` runs the shared full gate (`verify-source.yml`) at the dispatched commit, then `Build` audits and bundles without credentials: `ap-relay`, `mcp-plugin` and the staging variant of the install site (`sites/gbb`), whose static assets travel as a hashed inventory in the same digest-bound manifest. Then `Dryrun` (default) or `Promote` (protected environment, exact source SHA and manifest digest) runs. Both deploy `ap-relay`, then `mcp-plugin`, then, for `staging` only, the install site, which forwards connector and access-page paths to the companion. Production has no reviewed site domain, so it never publishes the site. See [the promotion runbook](../runbooks/verified-worker-promotion.md#install-site-in-the-artifact).
 
@@ -72,7 +74,12 @@ Update the repository's required checks whenever a job name in this table change
 ## Run the same checks locally
 
 ```bash
+bun scripts/ci/provision-docker-chromium.ts
+docker compose -f infra/compose.local.yaml pull vaultwarden
 bun run format && bun run verify
+bun scripts/ci/provision-keycloak.ts
+bun run test:docker-oidc
+bun run test:docker-vault
 ```
 
 ```bash

@@ -45,7 +45,7 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     name: "bitwarden_browser_fields",
     title: "Discover browser field handles",
     description:
-      "Reads safe field metadata from the paired receiver's active HTTPS page. Returns opaque discovery/frame/field handles, kinds and role hints only, never values, labels or selectors. Same-origin nested frames and open shadow roots are supported; unsupported targets refuse. Handles last 30 seconds. The owner trusts your browser runtime; this is not protected observation isolation.",
+      "Reads safe field metadata from the paired receiver's active HTTPS page. Returns opaque discovery/frame/field handles, kinds and hints only, never values, labels or selectors. webauthn_autocomplete means a rendered field advertises conditional passkey UI, even if covered. It proves no active request. Hand passkeys to the owner. unavailable_roles lists roles on non-POST forms or covered controls without selectable handles. Do not try to fill them. Discover again after the owner clears any overlay. A one-time-code field may be SMS or email. Confirm the site requests an authenticator before selecting TOTP. A supported group of six or eight digit boxes has one handle. Never select individual boxes or guess a method. Same-origin nested frames and open shadow roots are supported. Handles last 30 seconds. The owner trusts your browser runtime.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,

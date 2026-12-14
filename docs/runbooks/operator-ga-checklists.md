@@ -11,8 +11,8 @@
 - [x] Browser admission is documented as a per-room Secure, HttpOnly, SameSite=Lax `__Host-` cookie with one-time thirty-second invitations and a fixed ten-minute unfinished-setup deadline; a copied long-lived URL alone cannot admit another browser.
 - [x] Feature-flag tracking records exist for the native provider ([issue #24](https://github.com/salir-se/grokbot-bitwarden/issues/24), [graduation checklist](../reference/feature-flags/credential-provider-bitwarden.md)) and optional item-name discovery ([issue #26](https://github.com/salir-se/grokbot-bitwarden/issues/26), [graduation checklist](../reference/feature-flags/allow-item-name-discovery.md)). Their existence does not close activation gates.
 - [ ] Keep the decision-only CLI Preview off by default. Its typed configuration, server gate and [graduation issue #148](https://github.com/salir-se/grokbot-bitwarden/issues/148) are registered; support qualification and an owner decision in the [local CLI graduation checklist](../reference/feature-flags/local-cli-source.md) remain required before enabling or removing the gate.
-- [ ] Retain exact-commit integrated `bun run format && bun run verify` and `bun run audit` evidence after the train is assembled. Record test-layer outcomes, combined line/function coverage and all skips/gaps; the load layer's lack of a workload is not a passing load test.
-- [ ] Make documentation failure block release qualification. The current CI aggregate reports `docs-check` but its final success condition explicitly checks only static/test results; require the separate documentation check and correct the aggregate before relying on its success for tagging.
+- [ ] Retain exact-commit integrated `bun run format && bun run verify` and `bun run audit` evidence after the train is assembled. Record test-layer outcomes, combined line/function coverage and all skips or gaps. The local pairing burst checks limits. Record full browser concurrency, regional load and soak qualification separately.
+- [x] [CI qualification](../architecture/ci-cd.md#inside-each-workflow) requires every selected lane, including documentation. The browser lane and shared release verification require separate hosted and private actor journeys against disposable Vaultwarden. Both run locally without Grok Bot. The hosted command requires a passing [Keycloak and relying-party journey](../analysis/public-release-journeys.md).
 
 The [scoped verification report](../reviews/security-audit/release-readiness-2026-12-09.md) records the source fixes under this train and their remaining qualification limits. It is not approval to deploy, publish a tag or enable native credentials.
 
@@ -40,10 +40,12 @@ Complete these steps separately for staging and production. Select exactly one `
 
 Verify live settings before releasing; files in the repository express intent rather than proof of those settings.
 
+Run `bun scripts/github-governance.ts` locally with your existing GitHub CLI access. It makes read-only requests to `salir-se/grokbot-bitwarden` and reports the main commit, [named CI checks](../architecture/ci-cd.md#required-status-checks), owner and team eligibility, bot permissions and environment reviews. It compares the live ownership file with the local checkout. Exit 0 means the inspected controls passed, 1 means a confirmed gap, and 2 means inconclusive evidence only. Resolve any `unknown` entries even alongside confirmed gaps. Inspect administrator bypass policies and the actual release run separately. The [combined Actions setting](../architecture/release-candidates.md#operator-steps-before-enabling-proposal-writes) affects both PR creation and approval. The command changes no settings.
+
 - [ ] Verify the maintainer, security and platform teams named in `.github/CODEOWNERS` exist and can review the protected paths.
 - [ ] Require reviewed pull requests on `main`, code-owner review, all applicable static/test/documentation checks and restricted force-push/deletion permissions. Record exact required check names and branch/ruleset configuration.
 - [ ] Confirm GitHub Actions cannot approve its own pull requests and that staging/production environments require reviewers with self-review prevented. The promotion verifier checks that environment rule, but the live API result still needs evidence.
-- [ ] Ensure release-tag qualification depends on documentation success as well as code/tests, and review the full exact-SHA workflow run rather than the colour of one aggregate check.
+- [ ] Inspect the exact commit’s `Gate`, `Docs` and `browser` checks before tagging. Confirm the browser job actually ran both Docker journeys and retain the results. This matters for earlier commits that predate the workflow change.
 
 ## Native activation gates remain open
 

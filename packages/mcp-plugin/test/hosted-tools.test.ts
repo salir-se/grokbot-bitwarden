@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import type { HostedDeliveryPort } from "@salir/gbb-common/browser";
 
-import { executeHostedTool } from "../src/hosted-tools.ts";
+import { executeHostedTool, HOSTED_MCP_TOOLS } from "../src/hosted-tools.ts";
 
 const connection = "c.abcdefghijklmnopqrstuv";
 const port: HostedDeliveryPort = {
@@ -179,4 +179,30 @@ test("a missing or malformed hub answer tells the agent the same call is safe to
     ok: false,
     error: { code: "HOSTED_UNAVAILABLE", isSafeToRetry: false },
   });
+});
+
+test("the browser tool describes one authenticator choice and an owner handoff for passkeys", () => {
+  // Given: a client is deciding whether to request input from the receiving browser.
+  const tool = HOSTED_MCP_TOOLS.find((t) => t.name === "bitwarden_browser_fields")!;
+
+  // When: it reads the advertised instructions for choosing a control.
+  const guidance = tool.description;
+
+  // Then: it must check the delivery method and never treat each digit as an independent credential.
+  expect(guidance).toContain("one handle");
+  expect(guidance).toContain("authenticator");
+  expect(guidance).toContain("Hand passkeys to the owner");
+});
+
+test("browser discovery warns the agent about inaccessible controls and passkey markup", () => {
+  // Given: a destination with a covered or non-POST login form.
+  const tool = HOSTED_MCP_TOOLS.find(({ name }) => name === "bitwarden_browser_fields")!;
+
+  // When: the simulated client reads the available discovery instructions.
+  const instructions = tool.description;
+
+  // Then: inaccessible controls and conditional markup confer no authority.
+  expect(instructions).toContain("covered");
+  expect(instructions).toContain("non-POST");
+  expect(instructions).toContain("no active request");
 });

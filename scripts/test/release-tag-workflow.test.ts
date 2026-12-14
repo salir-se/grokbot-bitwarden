@@ -91,6 +91,12 @@ test("validation runs the policy from main's own checkout and requires green CI 
   expect(ci.jobs["code-check"].name).toBe("Gate");
   expect(check?.env.CHECK).toBe(ci.jobs["code-check"].name);
 
+  // And: a partial pull request gate or an older gate omitting Docs cannot qualify a release.
+  expect(check?.env.DOCS_CHECK).toBe(ci.jobs["docs-check"].name);
+  expect(ci.jobs["pyramid-tests"].strategy.matrix.layer).toContain(check?.env.BROWSER_CHECK);
+  expect(check?.run).toContain('for required in "$CHECK" "$DOCS_CHECK" "$BROWSER_CHECK"');
+  expect(check?.run).toContain('check_name="$required"');
+
   // And: the validated SHA, version and tag are handed on
   expect(Object.keys(job.outputs).sort()).toEqual(["prerelease", "sha", "tag", "version"]);
 });

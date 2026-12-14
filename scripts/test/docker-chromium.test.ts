@@ -362,3 +362,16 @@ test.each([
   },
   6000,
 );
+
+test("public website discovery isolates each browser from the host and writable project files", () => {
+  // Given: a discovery-only profile opening untrusted public content.
+  const caller = { ...config, publicDiscovery: true };
+  // When: the disposable browser starts.
+  const args = dockerChromiumArguments(caller, chromeArguments(caller.root), "b".repeat(32));
+  // Then: only the extension is mounted read-only and the profile stays in the container.
+  expect(args).not.toContain("--network=host");
+  expect(args).toContain("--network=bridge");
+  expect(args).toContain(`${caller.root}/extension:${caller.root}/extension:ro`);
+  expect(args).not.toContain(`${caller.root}:${caller.root}:rw`);
+  expect(args).toContain("--cap-drop=ALL");
+});

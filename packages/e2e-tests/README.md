@@ -16,7 +16,7 @@ End-to-end, real-vault, browser-fill, lifecycle-recovery, and security-canary ve
    - **`T-FIL-10` Lost Fill Acknowledgment (`SUBMISSION_UNKNOWN`)**: Drops the fill receipt after browser submission and verifies `SUBMISSION_UNKNOWN` / `ask_user` persists across SQLite snapshot restoration without replay.
    - **`T-SEC-10` / `T-SEC-15` Cleanup Quarantine**: Verifies unconfirmed target destruction keeps browser observations (`dom`, `screenshot`, `accessibility`) and generic browser input quarantined.
 3. **Real-Vault & Schema Smoke Checks (`test/e2e-smoke.test.ts`, `test/migrations.test.ts`)**: Exercises SQLite/D1 migrations and optional self-hosted **Vaultwarden** container health/config checks gated on `E2E_VAULTWARDEN_URL` (`infra/compose.local.yaml`, `127.0.0.1:8088`).
-4. **CI/CD E2E Lane**: Executed automatically on `main` pushes, PRs labeled `run-e2e`, and nightly via [`.github/workflows/e2e.yml`](../../.github/workflows/e2e.yml) with pinned Chrome for Testing (`setup-cft`). Disposable Vaultwarden stays local and is not a production Bitwarden vault.
+4. **CI/CD E2E Lane**: Executed on demand, on PRs labeled `run-e2e`, and nightly via [`.github/workflows/e2e.yml`](../../.github/workflows/e2e.yml) with pinned Chrome for Testing (`setup-cft`). Disposable Vaultwarden stays local and is not a production Bitwarden vault.
 
 ## Architecture Overview (C4 Deployment / E2E Topology)
 
@@ -71,17 +71,19 @@ mise run dev:down
 ```
 
 - During fast workspace verification (`bun run verify` / `bun test`), tests gated on `E2E_VAULTWARDEN_URL` skip cleanly while the full local BrowserHost/Chromium/Wrangler/FUC security and lifecycle tests execute end-to-end.
-- In GitHub Actions, [`.github/workflows/e2e.yml`](../../.github/workflows/e2e.yml) provisions pinned Chrome for Testing (`./.github/actions/setup-cft`), starts Vaultwarden (`--wait`), runs `bun run test:e2e`, and cleans up both containers and `CHROMIUM_FIXTURE_DIR` in `if: always()`.
+- In GitHub Actions, [`.github/workflows/e2e.yml`](../../.github/workflows/e2e.yml) provisions pinned Chrome for Testing (`./.github/actions/setup-cft`), starts Vaultwarden (`--wait`), runs `bun run test:e2e` and both disposable Docker vault journeys, and cleans up both containers and `CHROMIUM_FIXTURE_DIR` in `if: always()`.
 
 ## Test execution and timings
 
-The required CI pyramid now runs browser, security canary and chaos cases as independent jobs, with Vaultwarden probes provisioned in the integration lane. The scheduled/manual E2E workflow remains additional qualification. `bun run test` executes the complete serial inventory; scoped `test:<layer>` commands and `.output/test-performance/` evidence expose every result above 100 ms. The load/soak job explicitly reports that its suite is not implemented.
+The required CI pyramid now runs browser, security canary and chaos cases as independent jobs, with Vaultwarden probes provisioned in the integration lane. The browser lane and the shared source verification workflow require the two Docker vault journeys. The scheduled/manual E2E workflow remains additional qualification. `bun run test` executes the complete serial inventory; scoped `test:<layer>` commands and `.output/test-performance/` evidence expose every result above 100 ms. The load/soak job explicitly reports that its suite is not implemented.
 
 ## Isolated hosted delivery qualification
 
 The trusted hosted profile has its small unit/browser suites beside their production packages, so installation, fake browser APIs, real page layouts/frames, pairing, consent, encrypted delivery and receipt/lifecycle failures can be repeated independently. Use the [command and evidence matrix](../../docs/architecture/testing-strategy.md#hosted-delivery-tests-run-the-smallest-relevant-slice-first) before running a full journey.
 
 `bun run test:docker-vault` runs the existing real-vault actor/driver qualification. `bun run test:docker-hosted` instead composes the actual owner page, local Worker/DO, metadata MCP and installable trusted receiver through their network channels, with real disposable Vaultwarden and Docker Chrome. Both require the preprovisioned immutable images and owned cleanup documented in [the Docker decision](../../docs/adr/0041-trusted-agent-browser-docker-qualification.md). Ordinary test runs may skip opt-in scenarios; a skip is no execution evidence, and the dedicated runner fails on missing prerequisites.
+
+`bun run test:docker-oidc` runs the entire local hosted journey with an additional [disposable Keycloak provider](../login-lab/README.md), separate OTP page and independently checked application session. The dedicated command requires an executed passing OIDC case and refuses deployed overrides.
 
 These use scripted owner decisions and local website/upstream fixtures. Record deployed staging separately at the actual source/build/extension revision. Physical phone notification receipt, actual Grok installation and live public website authentication need their own observations. Input success, form submission and signed-in state are distinct. The trusted-browser profile does not satisfy protected native observation-isolation canaries, which remain required for that separate profile.
 
