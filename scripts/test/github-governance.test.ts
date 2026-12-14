@@ -6,14 +6,17 @@ import { assessGovernance, requiredChecks } from "../github-governance.ts";
 const sha = "a".repeat(40);
 const ownerFile = readFileSync(new URL("../../.github/CODEOWNERS", import.meta.url), "base64");
 const review = { require_code_owner_reviews: true, required_approving_review_count: 1 };
-const rule = {
-  type: "required_reviewers",
-  prevent_self_review: true,
-  reviewers: [{ type: "Team", reviewer: { id: 1, name: "private-name" } }],
+const rule = { type: "branch_policy" };
+const policy = {
+  deployment_branch_policy: { custom_branch_policies: true, protected_branches: false },
 };
+const mainOnly = { total_count: 1, branch_policies: [{ type: "branch", name: "main" }] };
 const environments = (staging: unknown[], production: unknown[]) => [
-  { total_count: 2, environments: [{ name: "staging", protection_rules: staging }] },
-  { total_count: 2, environments: [{ name: "production", protection_rules: production }] },
+  { total_count: 2, environments: [{ name: "staging", ...policy, protection_rules: staging }] },
+  {
+    total_count: 2,
+    environments: [{ name: "production", ...policy, protection_rules: production }],
+  },
 ];
 function settings(): Record<string, unknown> {
   return {
@@ -35,6 +38,8 @@ function settings(): Record<string, unknown> {
       })),
     ],
     "environments?per_page=100": environments([rule], [rule]),
+    "environments/staging/deployment-branch-policies": mainOnly,
+    "environments/production/deployment-branch-policies": mainOnly,
     "actions/permissions/workflow": {
       default_workflow_permissions: "read",
       can_approve_pull_request_reviews: false,
@@ -95,7 +100,7 @@ test("active rules can supply protections when classic protections are absent", 
   expect(inspect(data).status).toBe("ready");
 });
 
-test("a missing lane, invalid owners, permissive bots and unenforced reviewers are distinct gaps", () => {
+test("a missing lane, invalid owners, permissive bots and unsafe deployment rules are distinct gaps", () => {
   // Given: passing CI runs alone do not ensure that merges require them.
   const data = settings();
   data["branches/main/protection"] = {
@@ -120,10 +125,11 @@ test("a missing lane, invalid owners, permissive bots and unenforced reviewers a
     default_workflow_permissions: "write",
     can_approve_pull_request_reviews: true,
   };
-  data["environments?per_page=100"] = environments(
-    [{ ...rule, prevent_self_review: false }],
-    [{ ...rule, reviewers: [] }],
-  );
+  data["environments?per_page=100"] = environments([rule, { type: "required_reviewers" }], [rule]);
+  data["environments/production/deployment-branch-policies"] = {
+    total_count: 1,
+    branch_policies: [{ type: "tag", name: "main" }],
+  };
 
   // When: a maintainer checks the repository.
   const report = inspect(data);
@@ -170,12 +176,9 @@ test("API failures and incomplete evidence never certify a release or expose dia
 });
 
 test("malformed evidence or a different ownership file cannot pass as a reviewed configuration", () => {
-  // Given: a complete-looking environment response with no valid reviewer identity.
+  // Given: a complete-looking environment response with incomplete branch policy evidence.
   const data = settings();
-  data["environments?per_page=100"] = environments(
-    [{ ...rule, reviewers: [{ type: "User", reviewer: { id: 0 } }] }],
-    [rule],
-  );
+  data["environments/staging/deployment-branch-policies"] = { ...mainOnly, total_count: 2 };
   data[`contents/.github/CODEOWNERS?ref=${sha}`] = { encoding: "base64", content: "YWJj" };
 
   // When: the API returns unexpected values for the permissions and review record.

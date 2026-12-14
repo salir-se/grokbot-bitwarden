@@ -129,22 +129,21 @@ export function assessGovernance(read: (args: readonly string[]) => string = gh)
     if (!entry) return "gap";
     const rules = records(entry.protection_rules);
     if (!rules || rules.some((rule) => typeof rule.type !== "string")) return "unknown";
-    const review = rules.find((rule) => rule.type === "required_reviewers");
-    if (!review || review.prevent_self_review === false) return "gap";
-    const reviewers = records(review.reviewers);
-    if (review.prevent_self_review !== true || !reviewers) return "unknown";
-    if (!reviewers.length) return "gap";
-    return reviewers.some((r) => {
-      const id = object(r.reviewer)?.id;
-      return (
-        (r.type === "User" || r.type === "Team") &&
-        typeof id === "number" &&
-        Number.isSafeInteger(id) &&
-        id > 0
-      );
-    })
+    const policy = object(entry.deployment_branch_policy);
+    if (
+      !policy ||
+      policy.custom_branch_policies !== true ||
+      policy.protected_branches !== false ||
+      rules.length !== 1 ||
+      rules[0]?.type !== "branch_policy"
+    )
+      return "gap";
+    const response = object(get(`environments/${name}/deployment-branch-policies`));
+    const branches = records(response?.branch_policies);
+    if (!branches || response?.total_count !== branches.length) return "unknown";
+    return branches.length === 1 && branches[0]?.name === "main" && branches[0].type === "branch"
       ? "ready"
-      : "unknown";
+      : "gap";
   }
 
   const checks = {

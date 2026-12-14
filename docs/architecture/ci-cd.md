@@ -12,7 +12,7 @@ Every workflow name starts with its phase, so the Actions tab lists them in pipe
 | **Release · 1 Candidate PR** | `release.yml` | Push to `main` | A **draft** pull request bumping to the next `0.1.0-rc.N`. No tag, no release |
 | **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, dispatch at the tag by 0, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; on tags a draft GitHub Release with seven files (one ZIP per audience) and generated notes |
 | **Release · 2b Publish npm** | `npm-release.yml` | Dispatch from Release · 0 at every new tag, push of a `v*` tag by a person, manual dispatch for an existing tag | Three public npm packages, staged with OIDC for a maintainer's 2FA approval |
-| **Deploy · Cloudflare Workers** | `deploy.yml` | Manual only | A credential-free dry run, or publication of the exact verified Worker bundles; on `staging` also the install site at `gbb.salir.one` |
+| **Deploy · Cloudflare Workers** | `deploy.yml` | Successful main push CI or stable tag assembly | Staging publishes Workers, the site and receiver at `gbb.salir.one`. Production publishes Workers for verified main releases once provisioned. |
 | **Shared · Verify source** | `verify-source.yml` | Called by 2a, 2b and the Worker deploy | `bun run verify` and both disposable vault journeys at the exact release or deploy source, using the same pinned fixtures as CI |
 
 ## How a change travels
@@ -32,10 +32,11 @@ flowchart LR
   assemble --> verify[Shared · Verify source]
   npm --> verify
   deploy --> verify
-  main -->|operator dispatch| deploy[Deploy · Cloudflare Workers]
+  main -->|green push CI to staging| deploy[Deploy · Cloudflare Workers]
+  assemble -->|stable main tag to production| deploy
 ```
 
-Starting a release and deploying are human steps. Only **Release · 0 Create tag** creates a tag, after its checks pass; a draft release is published by a person, and nothing deploys on push.
+**Release · 0 Create tag** creates tags after its checks pass. Cloudflare delivery is automatic. Publishing the draft GitHub Release and approving staged npm packages remain separate.
 
 ## Inside each workflow
 
@@ -49,7 +50,7 @@ Each workflow file starts with a comment that shows its job graph. Summary:
 - **Release · 1 Candidate PR:** `Policy` qualifies the pinned release-please offline, freezes the next candidate and dry-runs it read-only. `Proposal` is a fresh job with write identity that materializes only three reviewed helper files from the workflow commit and never loads arbitrary project code. See [the runbook](release-candidates.md).
 - **Release · 2a Assemble binaries** verifies the source, checks notices and default-off native activation, then builds and smoke-tests Linux x64 and arm64 binaries. Assembly produces ZIPs, provenance, checksums, retention materials and release notes. For a dry assembly, dispatch from a branch with the tag blank and publication off. Packaging reads the version from `package.json`. A draft requires a matching existing tag pointing to the assembled commit.
 - **Release · 2b Publish npm:** `Tag` accepts `vX.Y.Z` (dist-tag `latest`) or `vX.Y.Z-rc.N` (dist-tag `next`) → `Verify` → `Stage` builds, smoke-tests and stages with `npm stage publish`. Nothing is installable until a maintainer approves the staged versions on npmjs.com with 2FA. The file name `npm-release.yml` is part of the npm trusted-publisher grant: do not rename it.
-- **Deploy · Cloudflare Workers:** `Verify` runs the shared full gate (`verify-source.yml`) at the dispatched commit, then `Build` audits and bundles without credentials: `ap-relay`, `mcp-plugin` and the staging variant of the install site (`sites/gbb`), whose static assets travel as a hashed inventory in the same digest-bound manifest. Then `Dryrun` (default) or `Promote` (protected environment, exact source SHA and manifest digest) runs. Both deploy `ap-relay`, then `mcp-plugin`, then, for `staging` only, the install site, which forwards connector and access-page paths to the companion. Production has no reviewed site domain, so it never publishes the site. See [the promotion runbook](../runbooks/verified-worker-promotion.md#install-site-in-the-artifact).
+- **Deploy · Cloudflare Workers** runs its policy from `main` and rebuilds the exact triggering commit. Verification covers migrations, browser journeys and the full local gate. The isolated dry run and publication check the same source, manifest and files. Only publication can use Cloudflare credentials. Staging then checks the deployed receiver receipt, hosted journey and desktop and mobile layouts. See [the promotion runbook](../runbooks/verified-worker-promotion.md#install-site-in-the-artifact).
 
 ## Conventions
 
