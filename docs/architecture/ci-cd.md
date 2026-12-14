@@ -12,7 +12,7 @@ Every workflow name starts with its phase, so the Actions tab lists them in pipe
 | **Release · 1 Candidate PR** | `release.yml` | Push to `main` | A **draft** pull request bumping to the next `0.1.0-rc.N`. No tag, no release |
 | **Release · 2a Assemble binaries** | `release-assembly.yml` | Push of any `v*` tag, dispatch at the tag by 0, manual | Linux x64/arm64 binaries, ZIPs, SBOMs, checksums, provenance, ADR-0022 retention bundle; on tags a draft GitHub Release with seven files (one ZIP per audience) and generated notes |
 | **Release · 2b Publish npm** | `npm-release.yml` | Dispatch from Release · 0 at every new tag, push of a `v*` tag by a person, manual dispatch for an existing tag | Three public npm packages, staged with OIDC for a maintainer's 2FA approval |
-| **Deploy · Cloudflare Workers** | `deploy.yml` | Successful main push CI or stable tag assembly | Staging publishes Workers, the site and receiver at `gbb.salir.one`. Production publishes Workers for verified main releases once provisioned. |
+| **Deploy · Cloudflare Workers** | `deploy.yml` | Successful main push CI, manual staging redeployment from main, or stable tag assembly | Staging publishes Workers, the site and receiver at `gbb.salir.one`. Production publishes Workers for verified main releases once provisioned. |
 | **Shared · Verify source** | `verify-source.yml` | Called by 2a, 2b and the Worker deploy | `bun run verify` and both disposable vault journeys at the exact release or deploy source, using the same pinned fixtures as CI |
 
 ## How a change travels
@@ -36,7 +36,7 @@ flowchart LR
   assemble -->|stable main tag to production| deploy
 ```
 
-**Release · 0 Create tag** creates tags after its checks pass. Cloudflare delivery is automatic. Publishing the draft GitHub Release and approving staged npm packages remain separate.
+**Release · 0 Create tag** creates tags after its checks pass. Cloudflare delivery is automatic. Maintainers can also [redeploy the current main commit to staging](../runbooks/verified-worker-promotion.md#redeploy-staging). Publishing the draft GitHub Release and approving staged npm packages remain separate.
 
 ## Inside each workflow
 

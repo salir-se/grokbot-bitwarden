@@ -1,4 +1,4 @@
-/** Route completed builds using the policy on main, without fetching or executing their code. */
+/** Route automatic delivery and manual staging requests using the policy on main. */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -13,7 +13,30 @@ interface Run {
   path: string;
 }
 
-export function deliveryTarget(run: Run, repository: string, get: (path: string) => any) {
+type Lookup = (path: string) => any;
+
+function successfulMainPush(sha: string, repository: string, get: Lookup): Run {
+  const ci = get(`actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${sha}&per_page=1`)
+    .workflow_runs?.[0];
+  if (
+    ci?.head_sha !== sha ||
+    ci.head_branch !== "main" ||
+    ci.event !== "push" ||
+    ci.path !== ".github/workflows/ci.yml" ||
+    ci.head_repository?.full_name !== repository ||
+    ci.conclusion !== "success"
+  )
+    throw Error("The selected commit needs successful push CI on main.");
+  return ci;
+}
+
+export function manualStagingSource(ref: string, sha: string, repository: string, get: Lookup) {
+  if (ref !== "refs/heads/main" || !/^[a-f0-9]{40}$/.test(sha))
+    throw Error("Manual staging delivery requires a commit on main.");
+  return successfulMainPush(sha, repository, get);
+}
+
+export function deliveryTarget(run: Run, repository: string, get: Lookup) {
   const sha = run.head_sha;
   const ref = run.head_branch;
   if (
@@ -42,17 +65,7 @@ export function deliveryTarget(run: Run, repository: string, get: (path: string)
       get(`compare/${sha}...main`).merge_base_commit?.sha !== sha
     )
       throw Error("The release tag must resolve to the assembled commit on main.");
-    const ci = get(
-      `actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${sha}&per_page=1`,
-    ).workflow_runs?.[0];
-    if (
-      ci?.head_sha !== sha ||
-      ci.head_branch !== "main" ||
-      ci.event !== "push" ||
-      ci.head_repository?.full_name !== repository ||
-      ci.conclusion !== "success"
-    )
-      throw Error("The tagged commit needs successful push CI on main.");
+    successfulMainPush(sha, repository, get);
     const manifest = get(`contents/package.json?ref=${sha}`);
     if ("v" + JSON.parse(Buffer.from(manifest.content, "base64").toString()).version !== ref)
       throw Error("Tag and package version disagree.");
@@ -74,7 +87,7 @@ export function deliveryTarget(run: Run, repository: string, get: (path: string)
     env.protection_rules?.length !== 1 ||
     env.protection_rules[0].type !== "branch_policy"
   )
-    throw Error("Automatic delivery requires a branch policy with no additional approval gates.");
+    throw Error("Delivery requires a branch policy with no additional approval gates.");
   return target;
 }
 
@@ -82,15 +95,25 @@ if (import.meta.main) {
   const { GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_OUTPUT } = process.env;
   if (!GITHUB_EVENT_PATH || !GITHUB_REPOSITORY || !GITHUB_OUTPUT)
     throw Error("Missing workflow context.");
-  const run = JSON.parse(readFileSync(GITHUB_EVENT_PATH, "utf8")).workflow_run;
-  const target = deliveryTarget(run, GITHUB_REPOSITORY, (path) =>
+  const get: Lookup = (path) =>
     JSON.parse(
       execFileSync("gh", ["api", `repos/${GITHUB_REPOSITORY}/${path}`], {
         encoding: "utf8",
         timeout: 30000,
       }),
-    ),
-  );
-  if (target) appendFileSync(GITHUB_OUTPUT, `target=${target}\n`);
+    );
+  const manual = process.env.GITHUB_EVENT_NAME === "workflow_dispatch";
+  const run: Run = manual
+    ? manualStagingSource(
+        process.env.GITHUB_REF ?? "",
+        process.env.GITHUB_SHA ?? "",
+        GITHUB_REPOSITORY,
+        get,
+      )
+    : JSON.parse(readFileSync(GITHUB_EVENT_PATH, "utf8")).workflow_run;
+  const target = deliveryTarget(run, GITHUB_REPOSITORY, get);
+  if (manual && target !== "staging")
+    throw Error("The selected commit is no longer current. Start a new staging run from main.");
+  if (target) appendFileSync(GITHUB_OUTPUT, `target=${target}\nsource_sha=${run.head_sha}\n`);
   else console.log("Skipping delivery. This run has no eligible provisioned target.");
 }

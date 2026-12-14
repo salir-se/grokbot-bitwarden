@@ -369,7 +369,7 @@ test("keeps default verification outside protected environments and gives only p
     "utf8",
   );
   const workflow = Bun.YAML.parse(text) as {
-    on: { workflow_run: { workflows: string[]; types: string[] } };
+    on: { workflow_dispatch: null; workflow_run: { workflows: string[]; types: string[] } };
     jobs: Record<
       string,
       {
@@ -384,8 +384,13 @@ test("keeps default verification outside protected environments and gives only p
   const dryRun = workflow.jobs["dry-run"];
   const publish = workflow.jobs.promote!;
 
-  // When: CI or release assembly completes, only an eligible source can proceed.
-  expect(Object.keys(workflow.on)).toEqual(["workflow_run"]);
+  // When: an operator requests staging, there is no target, source or policy override.
+  expect(Object.keys(workflow.on).sort()).toEqual(["workflow_dispatch", "workflow_run"]);
+  expect(workflow.on.workflow_dispatch).toBeNull();
+  expect(workflow.jobs.route!.if).toMatch(
+    /^github.ref == 'refs\/heads\/main' &&\s*\(github.event_name == 'workflow_dispatch' \|\|/,
+  );
+  // And: the existing automatic triggers remain available.
   expect(workflow.on.workflow_run).toEqual({
     workflows: ["CI · Checks", "Release · 2a Assemble binaries"],
     types: ["completed"],
@@ -428,6 +433,9 @@ test("keeps default verification outside protected environments and gives only p
     job.steps.find((step) => step.run?.includes("promotion-verifier.ts"));
   expect(shared(dryRun!)).toBeDefined();
   expect(shared(dryRun!)).toEqual(shared(publish));
+  expect(shared(publish)?.env?.CALLER_SHA).toBe(
+    "${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}",
+  );
   expect(publish.env!.CF_PRESENCE_AUDIENCE).toBe("${{ vars.PRESENCE_AUDIENCE }}");
   expect(publish.env!.CF_PRESENCE_CONTROLLERS).toBe("${{ vars.PRESENCE_CONTROLLERS }}");
 });
@@ -598,7 +606,13 @@ test("verifies the deployed source through the shared full gate before the crede
         uses?: string;
         with?: Record<string, string>;
         needs?: string | string[];
-        steps?: Array<{ uses?: string; run?: string }>;
+        outputs?: Record<string, string>;
+        steps?: Array<{
+          uses?: string;
+          run?: string;
+          with?: Record<string, string>;
+          env?: Record<string, string>;
+        }>;
       }
     >;
   };
@@ -609,7 +623,16 @@ test("verifies the deployed source through the shared full gate before the crede
 
   // Then: verification is the shared gate at the exact deployed commit
   expect(verify.uses).toBe("./.github/workflows/verify-source.yml");
-  expect(verify.with?.ref).toBe("${{ github.event.workflow_run.head_sha }}");
+  const source = "${{ needs.route.outputs.source_sha }}";
+  expect(workflow.jobs.route!.outputs?.source_sha).toBe("${{ steps.route.outputs.source_sha }}");
+  expect(verify.with?.ref).toBe(source);
+  expect(build.steps!.find((step) => step.uses?.startsWith("actions/checkout@"))?.with?.ref).toBe(
+    source,
+  );
+  expect(
+    build.steps!.find((step) => step.run?.includes("build-worker-artifacts.ts"))?.env?.SOURCE_SHA,
+  ).toBe(source);
+  expect(build.outputs?.source_sha).toBe(source);
 
   // And: bundling waits for it and never runs a second, drifting copy of the gate or its fixtures
   expect(build.needs).toEqual(["route", "verify"]);
