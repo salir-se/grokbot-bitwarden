@@ -44,10 +44,18 @@ export function isCompanionPath(pathname: string): boolean {
   );
 }
 
-function withSecurityHeaders(response: Response): Response {
+function withSecurityHeaders(response: Response, pathname: string): Response {
   const secured = new Response(response.body, response);
   for (const [name, value] of Object.entries(STATIC_SECURITY_HEADERS))
     secured.headers.set(name, value);
+  // Only the install page has a user-initiated player. Keep all other routes frame-free.
+  if (pathname === "/" || pathname === "/index.html") {
+    secured.headers.set(
+      "content-security-policy",
+      STATIC_SECURITY_HEADERS["content-security-policy"] +
+        "; frame-src https://www.youtube-nocookie.com/embed/",
+    );
+  }
   return secured;
 }
 
@@ -59,6 +67,6 @@ export default {
       return env.MCP.fetch(request);
     }
 
-    return withSecurityHeaders(await env.ASSETS.fetch(request));
+    return withSecurityHeaders(await env.ASSETS.fetch(request), url.pathname);
   },
 };

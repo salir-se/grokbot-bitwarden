@@ -289,3 +289,80 @@ test("visible roles on refused forms have no selectable handles", () => {
   for (const roles of [[], ["password", "password"], ["passkey"], ["arbitrary"], {}])
     expect(() => parseFieldDiscovery(reply(roles))).toThrow("HOSTED_MESSAGE_REFUSED");
 });
+
+test("owner review carries only a decision and private live request identity", () => {
+  // Given: a pending request for the current source, exact origin and paired browser.
+  const base = { channel: HOSTED_CHANNEL, accountRevision: 1, id: id() } as const;
+  const site = { website: "https://example.com", expires_at_ms: 5000 };
+  const review = { ...base, ...site, kind: "teach.review", source_generation: id() } as const;
+  const decision = { ...base, kind: "teach.decision", approved: false } as const;
+  const resolution = {
+    ...base,
+    ...site,
+    id: id(),
+    kind: "teach.resolve",
+    approved: true,
+    review_id: review.id,
+  } as const;
+  const discover = { ...base, ...site, kind: "discover", review_id: review.id } as const;
+
+  // When: each peer validates its own message.
+  expect(parseHostedOwnerFrame(review)).toEqual(review);
+  expect(parseHostedOwnerCommand(decision)).toEqual(decision);
+  expect(parseHostedReceiverFrame(resolution)).toEqual(resolution);
+  expect(parseHostedReceiverFrame(discover)).toEqual(discover);
+  expect(parseHostedReceiverResult({ reviewed: true })).toEqual({ reviewed: true });
+
+  // Then: free text, invalid identifiers and implied approvals are refused.
+  expect(() => parseHostedOwnerFrame({ ...review, label: "private" })).toThrow();
+  expect(() => parseHostedOwnerCommand({ ...decision, approved: 1 })).toThrow();
+  expect(() => parseHostedReceiverFrame({ ...resolution, approved: "yes" })).toThrow();
+  expect(() => parseHostedReceiverFrame({ ...discover, review_id: "missing" })).toThrow();
+  expect(() => parseHostedReceiverResult({ reviewed: true, prepared: true })).toThrow();
+});
+
+test("only explicit owner consent can request a categorized field pattern", () => {
+  // Given: an approved suggestion and its separate, optional contribution.
+  const base = {
+    channel: HOSTED_CHANNEL,
+    accountRevision: 1,
+    id: id(),
+    approved: true,
+    share: true,
+  } as const;
+  const decision = { ...base, kind: "teach.decision" } as const;
+  const resolution = {
+    ...base,
+    kind: "teach.resolve",
+    review_id: id(),
+    website: "https://example.com",
+    expires_at_ms: 5000,
+  } as const;
+  const pattern = { family: "member", suffix: "id", name_shape: "stem", id_shape: "stem" } as const;
+  const reply = { reviewed: true, pattern } as const;
+
+  // When: the access page opts in and the receiver confirms the live target.
+  expect(parseHostedOwnerCommand(decision)).toEqual(decision);
+  expect(parseHostedReceiverFrame(resolution)).toEqual(resolution);
+  expect(parseHostedReceiverResult(reply)).toEqual(reply);
+
+  // Then: denial, extra fields, free text and agent-controlled sharing fail closed.
+  for (const extra of [{ share: false }, { share: 1 }, { approved: false }]) {
+    expect(() => parseHostedOwnerCommand({ ...decision, ...extra })).toThrow();
+    expect(() => parseHostedReceiverFrame({ ...resolution, ...extra })).toThrow();
+  }
+  for (const extra of [
+    { family: "private" },
+    { suffix: "private" },
+    { name_shape: "customer-9" },
+    { id_shape: 1 },
+    { website: "https://example.com" },
+    { value: "private" },
+  ])
+    expect(() =>
+      parseHostedReceiverResult({ ...reply, pattern: { ...pattern, ...extra } }),
+    ).toThrow();
+  expect(() =>
+    parseHostedTeachingPoint({ role: "username", x: 1, y: 2, review: "owner", share: true }),
+  ).toThrow();
+});

@@ -50,7 +50,7 @@ export async function startLocalWrangler(config: string) {
       }),
     ]);
     clearTimeout(timer!);
-    return { url, stop };
+    return { url, stop, stateDirectory: state };
   } catch (error) {
     clearTimeout(timer!);
     await stop();

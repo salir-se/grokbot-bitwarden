@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -77,7 +78,7 @@ test.skipIf(!enabled)(
       if (deployed && deployed !== "https://gbb.salir.one")
         throw new Error("STAGING_TARGET_REFUSED");
       worker = deployed
-        ? { url: deployed, stop: async () => {} }
+        ? { url: deployed, stop: async () => {}, stateDirectory: "" }
         : await startLocalWrangler(config);
       let rpc = 0;
       const tool = async (name: string, args: object) => {
@@ -1163,6 +1164,157 @@ test.skipIf(!enabled)(
         expect(lab.counters.posts).toBe(beforeSubmit + 1);
         expect(lab.counters.crossOriginPosts).toBe(0);
 
+        // Given: the agent needs a protected invoice, but the paired browser cannot classify Member ID.
+        phase = "recovery-open";
+        const portal = await page(agent, lab.origin + "/member-login");
+        const visit = (expression: string) => evaluate(agent!, portal.sessionId, expression);
+        const review = (expression: string) => evaluate(owner!, ownerPage.sessionId, expression);
+        await until(async () => (await visit("!!document.querySelector('#member')")) || undefined);
+        const invoice = () =>
+          visit("fetch('/member-invoice',{cache:'no-store'}).then(r=>r.status)");
+        expect(await invoice()).toBe(401);
+        const unknown = async () => {
+          const entry = await fields("password");
+          expect(entry.frames[0]!.fields.map((f) => f.role_hints)).toEqual([[], ["password"]]);
+        };
+        await unknown();
+        const unchanged = await watchForInput(portal.sessionId);
+        const proposeMember = async () => {
+          const xy = await visit(
+            "(()=>{const b=document.querySelector('#member').getBoundingClientRect();return {x:Math.floor(b.left+b.width/2),y:Math.floor(b.top+b.height/2)}})()",
+          );
+          return tool("bitwarden_browser_teach", {
+            connection: guide.connection,
+            website: lab.origin,
+            point: { ...xy, role: "username", review: "owner" },
+          });
+        };
+        // When: the proposed field has conflicting evidence or the form is unsafe.
+        phase = "recovery-ineligible";
+        for (const [selector, attribute, value] of [
+          ["#member", "autocomplete", "one-time-code"],
+          ["#member", "aria-label", "Card number"],
+          ["form", "method", "get"],
+          ["form", "action", "https://other.example.test/"],
+          ["#password", "autocomplete", "new-password"],
+          ["#password", "hidden", ""],
+        ]) {
+          phase = "recovery-ineligible-" + selector + "-" + attribute;
+          await visit(
+            `(()=>{const el=document.querySelector('${selector}');const old=el.getAttribute('${attribute}');window.undo=()=>old===null?el.removeAttribute('${attribute}'):el.setAttribute('${attribute}',old);el.setAttribute('${attribute}','${value}');return true})()`,
+          );
+          expect(await proposeMember()).toEqual({ state: "unavailable" });
+          expect(await review("!!document.querySelector('#review-username')")).toBe(false);
+          await unchanged();
+          await visit("window.undo();true");
+        }
+
+        // And: inspect only the dedicated local SQLite table, never pairing state or the deployed service.
+        const backendPatterns = () => {
+          const rows: unknown[] = [];
+          for (const file of new Bun.Glob("**/*.sqlite").scanSync({
+            cwd: worker!.stateDirectory,
+            absolute: true,
+          })) {
+            const db = new Database(file, { readonly: true });
+            try {
+              if (
+                db
+                  .query(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='username_patterns_v1'",
+                  )
+                  .get()
+              )
+                rows.push(
+                  ...db
+                    .query("SELECT family,suffix,name_shape,id_shape FROM username_patterns_v1")
+                    .all(),
+                );
+            } finally {
+              db.close();
+            }
+          }
+          return rows;
+        };
+        const expectedPatterns = [
+          { family: "member", suffix: "id", name_shape: "stem", id_shape: "stem" },
+        ];
+        // When: denial and a stale target override opt-in, and ordinary approval remains private.
+        for (const decision of ["deny", "replace", "change", "share", "approve"]) {
+          phase = "recovery-" + decision;
+          const result = proposeMember().catch(() => ({ state: "failed" }));
+          await until(
+            async () => (await review("!!document.querySelector('#review-username')")) || undefined,
+          );
+          expect(await visit("!!document.querySelector('[data-gbb-teach]')")).toBe(true);
+          await unchanged();
+          if (decision === "replace")
+            await visit(
+              "(()=>{const m=document.querySelector('#member');m.replaceWith(m.cloneNode());return true})()",
+            );
+          expect(
+            await review("document.querySelector('#share-username-pattern')?.checked===false"),
+          ).toBe(true);
+          if (!deployed && decision !== "change") {
+            expect(
+              await review(
+                "(()=>{const box=document.querySelector('#share-username-pattern');box.click();return box.checked})()",
+              ),
+            ).toBe(true);
+          }
+          const button = decision === "deny" ? "#decline-username" : "#review-username";
+          expect(
+            await review(
+              `(()=>{const b=document.querySelector('${button}');b.scrollIntoView({block:'center',behavior:'instant'});const box=b.getBoundingClientRect();if(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==b)return false;b.click();return true})()`,
+            ),
+          ).toBe(true);
+          expect(await result).toEqual({
+            state: ["approve", "change", "share"].includes(decision)
+              ? "retry_allowed"
+              : "unavailable",
+          });
+          await unchanged();
+          if (!deployed) {
+            phase = "recovery-collection-" + decision;
+            if (decision === "share" || decision === "approve") {
+              await until(async () => (backendPatterns().length === 1 ? true : undefined));
+              expect(backendPatterns()).toEqual(expectedPatterns);
+            } else expect(backendPatterns()).toEqual([]);
+          }
+          if (decision === "change" || decision === "share") {
+            await fields("username");
+            await visit(
+              "(()=>{const m=document.querySelector('#member');m.remove();document.querySelector('label').after(m);return true})()",
+            );
+          }
+          if (decision !== "approve") await unknown();
+        }
+        // Then: review alone leaves the session unauthenticated. A new approved fill and submission are required.
+        phase = "recovery-retry";
+        expect(await invoice()).toBe(401);
+        expect((await fields("username")).frames[0]!.fields.map((f) => f.role_hints)).toEqual([
+          ["username"],
+          ["password"],
+        ]);
+        await unchanged();
+        await fill("login", false);
+        expect(await invoice()).toBe(401);
+        await unknown();
+        phase = "recovery-session";
+        await visit("document.querySelector('button').click();true");
+        await until(
+          async () =>
+            (await visit("document.title==='Member invoice'").catch(() => false)) || undefined,
+        );
+        expect(await invoice()).toBe(200);
+        expect(JSON.stringify(transcripts).includes("name_shape")).toBe(false);
+        // And: the protected page shows the requested invoice and readable payment status.
+        phase = "recovery-invoice-text";
+        expect(
+          await visit("document.querySelector('p')?.textContent === 'Invoice 1042 · Paid'"),
+        ).toBe(true);
+        await agent.call("Target.closeTarget", { targetId: portal.targetId });
+
         if (oidc) {
           phase = "local-oidc-provider";
           const selectProviderAccount = async () => {
@@ -1243,7 +1395,7 @@ test.skipIf(!enabled)(
               "actual disposable Vaultwarden through browser-local fixed upstream adapter; not Bitwarden Cloud",
             browser: "actual Docker Chrome",
             pairing: true,
-            freshApprovals: 6,
+            freshApprovals: 7,
             dynamicLoginWithoutDecoyInput: true,
             deniedWithoutInput: true,
             ambiguousAccountRequiresNewOperation: true,

@@ -1,4 +1,4 @@
-import { SecretBytes } from "@salir/gbb-common/browser";
+import { isCanonicalUuid, SecretBytes } from "@salir/gbb-common/browser";
 
 import { type FieldSelection, TrustedFields } from "./trusted-fields.ts";
 
@@ -21,7 +21,7 @@ export function installTrustedFieldContent(
   runtime: TrustedFieldRuntime,
   page: Document = document,
   workerPath = "background.js",
-): void {
+): TrustedFields {
   const fields = new TrustedFields(page);
   runtime.onMessage.addListener((message, sender, reply) => {
     if (
@@ -36,9 +36,18 @@ export function installTrustedFieldContent(
     const value = message as Record<string, unknown>;
     if (value.channel !== "gbb-trusted-fields-v1") return;
     try {
-      const keys = Object.keys(value).sort().join();
+      const reviewId = Object.hasOwn(value, "review_id") ? value.review_id : undefined;
+      if (
+        Object.hasOwn(value, "review_id") &&
+        (!isCanonicalUuid(reviewId) || !["discover", "prepare"].includes(String(value.kind)))
+      )
+        throw Error();
+      const keys = Object.keys(value)
+        .filter((key) => key !== "review_id")
+        .sort()
+        .join();
       if (value.kind === "discover" && keys === "channel,kind")
-        reply({ ok: true, discovery: fields.discover() });
+        reply({ ok: true, discovery: fields.discover(reviewId as string | undefined) });
       else if (
         value.kind === "prepare" &&
         keys === "channel,expires_at_ms,kind,operation_id,selection"
@@ -49,6 +58,7 @@ export function installTrustedFieldContent(
             value.selection as FieldSelection,
             value.operation_id as string,
             value.expires_at_ms as number,
+            reviewId as string | undefined,
           ),
         });
       else if (
@@ -92,4 +102,5 @@ export function installTrustedFieldContent(
       });
     }
   });
+  return fields;
 }

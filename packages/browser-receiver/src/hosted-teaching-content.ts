@@ -5,8 +5,9 @@ import {
 } from "@salir/gbb-common/browser";
 
 import { deepHit } from "./dom-controls.ts";
+import { usernamePattern } from "./login-role.ts";
 import type { TrustedFieldRuntime } from "./trusted-field-content.ts";
-import { visible } from "./trusted-fields.ts";
+import { type TrustedFields, visible } from "./trusted-fields.ts";
 
 const lifetime = 30_000;
 
@@ -125,6 +126,7 @@ export function installHostedTeachingContent(
   page: Document = document,
   workerPath = "background.js",
   now = Date.now,
+  fields?: TrustedFields,
 ) {
   const view = page.defaultView!;
   let pending:
@@ -151,13 +153,19 @@ export function installHostedTeachingContent(
 
   function command(value: Record<string, unknown>) {
     const keys = Object.keys(value).sort().join();
-    if (value.kind === "confirm" && keys === "channel,id,kind") {
+    const share =
+      value.kind === "approve" && keys === "channel,id,kind,share" && value.share === true;
+    if (
+      share ||
+      ((value.kind === "confirm" || value.kind === "approve") && keys === "channel,id,kind")
+    ) {
       const active = pending;
       try {
         const time = now();
         if (
           !active ||
           active.id !== value.id ||
+          !!active.point.review !== (value.kind === "approve") ||
           !Number.isSafeInteger(time) ||
           time >= active.expires ||
           active.expires - time > lifetime ||
@@ -182,6 +190,8 @@ export function installHostedTeachingContent(
           next.summary.autocomplete !== prior.summary.autocomplete
         )
           return null;
+        if (active.point.review) fields!.approveRetry(active.id, next.input);
+        if (share) return { summary: next.summary, pattern: usernamePattern(next.input) };
         return next.summary;
       } finally {
         clear();
@@ -198,6 +208,10 @@ export function installHostedTeachingContent(
       return null;
     const point = parseHostedTeachingPoint(value.point);
     const target = targetAt(page, point);
+    if (point.review) {
+      if (!fields) refuse();
+      fields.reviewUsername(value.id, target.input);
+    }
     const events = new AbortController();
     const marker = indicator(page, target.rect);
     pending = {

@@ -1,15 +1,21 @@
-# Start Living Tutorial Workflow
+# Start a tutorial
 
-Delegate to the registered `tutorial-creator` sub-agent using the `living-tutorial-workflow` skill (or execute the skill directly if delegation is unavailable) to create an educational video about **[feature name, issue, PR, or user workflow]**.
+Replace the bracketed text and use the request that fits.
 
-Investigate the actual repository, source code, tests, documentation, Git history, demo UI, previous content and available recording, narration and editing tools before asking me questions. Find the feature's human value, explore distinct story premises, and choose a truthful, engaging audio-first narrative that earns visual attention and builds positive product associations. Execute the complete skill workflow, including evidence collection, technique selection, creative diversity and independent validation.
+## Create a local video
 
-Default to `video` mode. Use only authorized tools and safe demo data. If video production is blocked, preserve the validated script, storyboard and other completed artifacts and explain exactly what remains. Ask only for consequential missing information or necessary permission. Do not publish automatically or modify product code. Save outputs in a project-local run directory, not the skill folder.
+> Use the Living Tutorial Workflow to make a video about [task or feature] for [audience]. Verify the real workflow, tell the story so it works with the screen off, and show proof of the result. Use safe demo data and the project's approved tools. Deliver the local video, captions and any limitations. Keep it unpublished.
 
-Optional overrides: `MODE=script|preview|video`, `LANGUAGE`, `AUDIENCE`, `CHANNEL`, `DURATION`, `OUTPUT`, `BRAND`, `CONSTRAINTS`.
+## Review the story first
 
-The parent must pass the feature, project context, mode and constraints to the child, then verify its returned manifest and artifacts. Do not recursively delegate or start duplicate runs.
+> Prepare a scenario about [task or feature]. Give me the opening question, the complete spoken story and the evidence you’ll show at the end. Include a local audio draft if available. Wait for my review before recording.
 
-Apply the real-project FT01–FT15 rules: identify the product early, assume first-time product users unless explicitly scoped otherwise, explain choices and optional paths, narrate exact navigation, show meaningful product usage and verified outcomes. Use the reference account/environment, production profile, local draft voice and independent scenario/render review. Target about three numbered bronze progress medals where meaningful; justify deviations. Retiming and re-review are mandatory when the voice changes. Deliver revision-specific review artifacts and accessible local files; never treat one video's approval as permission for another.
+## Record an approved scenario
 
-Apply FT15: discover and reuse approved demo music where appropriate; prefer instrumental, series-consistent tracks. Keep speech dominant using ducking and smooth fades/loops. Verify the actual final mix and retime it after voice or edit changes. Use silence if music is unsuitable or unapproved.
+> Record [approved scenario or revision] in [format]. Keep the agreed story and timing constraints. Recheck the product behavior and call out any material change to the promise. Verify the final export and give me the local file.
+
+## Revise an existing cut
+
+> Revise [video or run] to address [feedback]. Preserve the earlier version and the parts already approved. Recheck the affected narration, visuals, timing and final export.
+
+Add constraints such as language, duration, brand treatment, aspect ratio or output directory only when they matter. The [skill](SKILL.md) handles discovery, stage records and verification.

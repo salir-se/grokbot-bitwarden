@@ -38,9 +38,9 @@ Choose only the command for your host; change the skill path if installed elsewh
 
 ## Invoke
 
-> Delegate to the tutorial-creator sub-agent using the living-tutorial-workflow skill to create a video about [feature or issue]. Investigate the repository and available tools autonomously. Do not publish. If the agent is unavailable, run the skill directly.
+> Use the Living Tutorial Workflow to show how [audience] can [finish a task]. Make the story work with the screen off. Verify the result in a safe demo and deliver the local video with captions.
 
-Use `START_PROMPT.md` for the fuller human launch prompt. Default `video` mode; `script` and `preview` are available. The agent discovers the feature, verifies claims, selects a unique story, writes audio and visual plans, validates the result and produces local media if authorized tools permit.
+Choose a [starting prompt](START_PROMPT.md) to create a video, review a scenario, record an approved story or revise an earlier cut. The [five-step guide](SKILL.md) groups the full workflow and links to the detailed stage contracts. The default mode is `video`. You can also request `script` or `preview`.
 
 ## Layout
 

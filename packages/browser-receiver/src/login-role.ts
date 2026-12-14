@@ -1,4 +1,8 @@
-import type { FieldRole } from "@salir/gbb-common/browser";
+import {
+  type FieldRole,
+  parseUsernamePattern,
+  type UsernamePattern,
+} from "@salir/gbb-common/browser";
 
 import { formControls } from "./dom-controls.ts";
 
@@ -187,6 +191,67 @@ export function advertisesPasskey(input: HTMLInputElement): boolean {
       /^password\s+webauthn$/i.test(input.getAttribute("autocomplete")?.trim() ?? "") &&
       loginRole(input) === "password")
   );
+}
+
+/** Reduce the label and identifiers locally. Only fixed categories can cross the receiver boundary. */
+export function usernamePattern(input: HTMLInputElement): UsernamePattern | null {
+  const hint = input.labels?.length === 1 ? (input.labels[0]!.textContent?.trim() ?? "") : "";
+  const match = /^(member|customer|employee|subscriber|client) (id|number)$/i.exec(hint);
+  if (!match) return null;
+  const family = match[1]!.toLowerCase();
+  const shape = (raw: string) => {
+    if (!raw) return "absent";
+    const value = raw.toLowerCase();
+    if (value === family) return "stem";
+    if (!value.startsWith(family)) return null;
+    const suffix = value.slice(family.length).replace(/^[-_]/, "");
+    return suffix === "id" || suffix === "number" ? suffix : null;
+  };
+  const name_shape = shape(input.name),
+    id_shape = shape(input.id);
+  if (!name_shape || !id_shape) return null;
+  return parseUsernamePattern({ family, suffix: match[2]!.toLowerCase(), name_shape, id_shape });
+}
+
+/** Owner review is limited to an otherwise unknown, explicitly labelled account identifier. */
+export function reviewPasswordPartner(input: HTMLInputElement): HTMLInputElement | null {
+  const form = input.form;
+  if (
+    !form ||
+    nonLoginForm(form) ||
+    input.type !== "text" ||
+    input.maxLength === 1 ||
+    loginRole(input) !== null ||
+    input.hasAttribute("autocomplete") ||
+    input.hasAttribute("aria-labelledby") ||
+    input.hasAttribute("aria-describedby") ||
+    input.labels?.length !== 1 ||
+    conflictingField(input, "username")
+  )
+    return null;
+  const label = input.labels[0]!;
+  const hint = label.textContent?.trim() ?? "";
+  if (
+    !usernamePattern(input) ||
+    !form.contains(label) ||
+    !form.contains(input) ||
+    [input.placeholder, input.title, input.getAttribute("aria-label")].some(
+      (text) => text && text.trim() !== hint,
+    )
+  )
+    return null;
+  const controls = formControls(form).filter(
+    (control) => !control.matches("button,input[type=hidden],input[type=submit]"),
+  );
+  if (controls.length !== 2 || !controls.includes(input)) return null;
+  const partner = controls.find((control) => control !== input);
+  return partner instanceof HTMLInputElement &&
+    partner.type === "password" &&
+    form.contains(partner) &&
+    partner.autocomplete === "current-password" &&
+    loginRole(partner) === "password"
+    ? partner
+    : null;
 }
 
 /** Match complete field identifiers locally. A numeric keyboard alone says nothing about intent. */

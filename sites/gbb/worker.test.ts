@@ -181,3 +181,20 @@ test("every route the companion's relay serves is reachable through the host", a
   expect(forwarded.map((call) => call.path)).toEqual(paths);
   expect(assets).toEqual([]);
 });
+
+test("only the homepage may embed the privacy-enhanced YouTube player", async () => {
+  // Given: the install host shares its origin with other pages.
+  const { env } = standIns();
+  // When: a visitor opens the homepage or another static route.
+  for (const path of ["/", "/index.html", "/compatibility", "/llms.txt"]) {
+    const response = await worker.fetch(new Request("https://gbb.salir.one" + path), env);
+    const policy = response.headers.get("content-security-policy") ?? "";
+
+    // Then: only the demo page can load the player, and framing the site stays forbidden.
+    if (path === "/" || path === "/index.html") {
+      expect(policy).toContain("frame-src https://www.youtube-nocookie.com/embed/");
+    } else expect(policy).not.toContain("youtube");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  }
+});

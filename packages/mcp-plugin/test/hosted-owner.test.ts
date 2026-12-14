@@ -988,3 +988,39 @@ test("the manual DOM shows Grok's fixed account with an enabled approval instead
   expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
   f.flow.stop();
 });
+
+test("the access page reviews one current username without consenting to a fill", async () => {
+  // Given: a paired and unlocked owner page with manual consent.
+  const f = await fixture(1);
+  const source = await f.enrolled();
+  const prompt = {
+    channel: "gbb-hosted-v1",
+    kind: "teach.review",
+    accountRevision: 0,
+    id: crypto.randomUUID(),
+    website: f.intent.website,
+    source_generation: source.generation,
+    expires_at_ms: f.now() + 30_000,
+  } as const;
+  const send = (review: typeof prompt) => f.frame(review as any);
+  send({ ...prompt, source_generation: crypto.randomUUID() });
+  expect(f.view().review).toBeUndefined();
+  send(prompt);
+  expect(f.view().review?.website).toBe(prompt.website);
+
+  // When: an old button fires, then the owner reviews once and tries to approve again.
+  f.flow.decideUsername(crypto.randomUUID(), true);
+  f.flow.decideUsername(prompt.id, true);
+  f.flow.decideUsername(prompt.id, true);
+  expect(f.view().review).toBeUndefined();
+  const next = { ...prompt, id: crypto.randomUUID() };
+  send(next);
+  f.advance(30_000);
+  f.flow.decideUsername(next.id, true);
+
+  // Then: only one decision was sent. Expiry and replay release no credentials.
+  const decisions = f.commands.filter((c) => c.kind === "teach.decision");
+  expect(decisions).toEqual([{ kind: "teach.decision", id: prompt.id, approved: true }]);
+  expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+  f.flow.stop();
+});

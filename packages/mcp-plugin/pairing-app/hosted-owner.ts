@@ -34,7 +34,9 @@ interface OwnerPage {
   onAccountReset(listener: () => void): void;
   onState(listener: (state: SessionState) => void): void;
 }
+type UsernameReview = Extract<HostedOwnerFrame, { kind: "teach.review" }>;
 export interface HostedOwnerViewState {
+  readonly review?: UsernameReview;
   readonly receipts: readonly HostedFillOutcome[];
   readonly fillAllowance: boolean;
   readonly fingerprint: string | null;
@@ -395,7 +397,26 @@ export function createHostedOwner(options: OwnerOptions) {
       context.source.signing_key === session.publicSigningKey
     );
   }
+  let review: UsernameReview | undefined;
+  let reviewTimer: number | null = null;
+  function clearReview() {
+    if (reviewTimer !== null) cancel(reviewTimer);
+    reviewTimer = null;
+    review = undefined;
+  }
+  function reviewCurrent(frame: UsernameReview) {
+    const time = now();
+    return (
+      current() &&
+      !allowance() &&
+      frame.source_generation === session?.generation &&
+      frame.accountRevision === page.accountRevision() &&
+      time < frame.expires_at_ms &&
+      frame.expires_at_ms - time <= 30_000
+    );
+  }
   function revoke(notify = true): void {
+    clearReview();
     serial++;
     if (ackTimer !== null) cancel(ackTimer);
     ackTimer = null;
@@ -419,7 +440,9 @@ export function createHostedOwner(options: OwnerOptions) {
   }
   function render(): void {
     const ready = current();
+    if (review && !reviewCurrent(review)) clearReview();
     options.view.render({
+      ...(review ? { review } : {}),
       receipts: context?.receipts ?? [],
       fillAllowance: allowance() !== null,
       accounts: [...accounts].flatMap(([website, group]) =>
@@ -652,6 +675,18 @@ export function createHostedOwner(options: OwnerOptions) {
   }
   page.hosted.onMessage((frame) => {
     if (stopped || !online || frame.accountRevision !== page.accountRevision()) return;
+    if (frame.kind === "teach.review") {
+      if (review || !reviewCurrent(frame)) return;
+      review = frame;
+      reviewTimer = later(() => {
+        if (review === frame) {
+          clearReview();
+          render();
+        }
+      }, frame.expires_at_ms - now());
+      render();
+      return;
+    }
     if (frame.kind === "accounts.query") {
       void discover(frame);
       return;
@@ -796,6 +831,19 @@ export function createHostedOwner(options: OwnerOptions) {
   });
   render();
   return {
+    decideUsername(id: string, approved: boolean, share = false) {
+      if (!review || review.id !== id) return;
+      const valid = reviewCurrent(review);
+      clearReview();
+      if (valid)
+        page.hosted.send({
+          kind: "teach.decision",
+          id,
+          approved,
+          ...(approved && share ? { share: true as const } : {}),
+        });
+      render();
+    },
     setAccountAlias(handle: string, raw: string): boolean {
       const label = raw.trim();
       if (!label || label.length > 64 || /[\u0000-\u001f\u007f]/.test(label)) return false;
@@ -944,7 +992,11 @@ export function wireHostedOwner(
             : state.fillAllowance;
         if (panel) panel.classList.toggle("readonly-fills", readonly);
         if (heading)
-          heading.textContent = readonly ? "Automatic fill activity" : "Allow this fill?";
+          heading.textContent = state.review
+            ? "Is this the username field?"
+            : readonly
+              ? "Automatic fill activity"
+              : "Allow this fill?";
         if (badge)
           badge.textContent = readonly ? "Grok Bot is using your allowance" : "Grok Bot is asking";
         if (step) step.textContent = readonly ? "Read-only progress" : "One-time permission";
@@ -1071,6 +1123,44 @@ export function wireHostedOwner(
           }
           return row;
         });
+        if (state.review) {
+          const { id, website } = state.review;
+          const row = document.createElement("li"),
+            heading = document.createElement("h3"),
+            note = document.createElement("p");
+          heading.textContent = website;
+          note.textContent =
+            "Grok Bot suggests using the highlighted account ID as the username for one sign-in attempt on this page. Check the highlight in the browser. You’ll approve the fill separately.";
+          row.append(heading, note);
+          const sharing = document.createElement("label");
+          const optIn = document.createElement("input");
+          optIn.id = "share-username-pattern";
+          optIn.type = "checkbox";
+          optIn.autocomplete = "off";
+          optIn.checked = false;
+          sharing.append(
+            optIn,
+            document.createTextNode("Share this field pattern to improve recognition"),
+          );
+          const privacy = document.createElement("p");
+          privacy.id = "share-pattern-note";
+          privacy.textContent =
+            "Optional. We keep field categories for up to 30 days. The example excludes the site, page text and values.";
+          optIn.setAttribute("aria-describedby", privacy.id);
+          row.append(sharing, privacy);
+          for (const approved of [true, false]) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.id = approved ? "review-username" : "decline-username";
+            button.textContent = approved ? "Use as username once" : "Decline";
+            if (!approved) button.className = "secondary";
+            button.addEventListener("click", () =>
+              flow.decideUsername(id, approved, optIn.checked),
+            );
+            row.append(button);
+          }
+          rows.unshift(row);
+        }
         const receipts = state.receipts.map((receipt) => {
           const row = document.createElement("li");
           row.id = `hosted-request-${receipt.request_id}`;

@@ -10,6 +10,7 @@ import {
   REQUEST_HANDLE_RE,
 } from "@salir/gbb-common";
 
+import type { LearningSql } from "./field-learning.ts";
 import { HOSTED_PUBLIC_ORIGIN } from "./public-origin.ts";
 import { type PairingPushPort, parsePushSubscription, type PushSubscription } from "./push.ts";
 
@@ -232,6 +233,7 @@ export interface PairingSocket {
 
 /** The part of Durable Object storage the room relies on. */
 export interface PairingStorage {
+  readonly sql?: LearningSql;
   get(key: string): Promise<unknown>;
   put(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<void>;

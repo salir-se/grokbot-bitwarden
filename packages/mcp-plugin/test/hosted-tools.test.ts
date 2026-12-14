@@ -226,3 +226,36 @@ test("the teaching tool never echoes page data or encourages replay after uncert
   });
   expect(JSON.stringify(result)).not.toContain("private-canary");
 });
+
+test("an agent can request owner review of one unknown username, without asking for a fill", async () => {
+  // Given: the owner's decision allows a fresh discovery, with no credential authority.
+  const args = {
+    connection,
+    website: "https://login.example.test",
+    point: { x: 12, y: 14, role: "username", review: "owner" } as const,
+  };
+  let asked = 0;
+  const recovery: HostedDeliveryPort = {
+    ...port,
+    async teach(_, __, point) {
+      expect(point).toEqual(args.point);
+      asked++;
+      return { state: "retry_allowed" };
+    },
+  };
+  // When: the agent offers a username and then tries other roles or arbitrary page data.
+  const call = (point: object) =>
+    executeHostedTool("bitwarden_browser_teach", { ...args, point }, recovery);
+  const result = await call(args.point);
+
+  // Then: only the bounded username suggestion reaches the owner.
+  expect(result.structuredContent).toEqual({ state: "retry_allowed" });
+  for (const extra of [
+    { role: "password" },
+    { role: "totp" },
+    { review: "automatic" },
+    { selector: "input" },
+  ])
+    expect((await call({ ...args.point, ...extra })).isError).toBe(true);
+  expect(asked).toBe(1);
+});

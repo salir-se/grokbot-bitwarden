@@ -24,7 +24,7 @@
     {
       "id": "G04",
       "name": "Audio independence",
-      "criterion": "Narration-only reconstruction of procedural path and outcomes; nonprocedural story intelligible without screen; exact impractical strings have a written equivalent.",
+      "criterion": "With visuals hidden, retell the goal, why the choices matter and the outcome. Separately reconstruct any promised procedure and provide written equivalents for impractical strings. Identify the review method and cite specific lines or timecodes.",
       "blocking": true,
       "allow_na": false
     },
@@ -73,7 +73,7 @@
     {
       "id": "G11",
       "name": "Editorial appeal",
-      "criterion": "Concrete opening, reason to continue, memorable idea, share or reference rationale.",
+      "criterion": "Identify the specific opening question or need, a reason to keep listening, the line that pays it off and why someone would share or revisit the result. A list of correctly narrated actions alone is insufficient.",
       "blocking": true,
       "allow_na": false
     },

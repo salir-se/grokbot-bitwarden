@@ -28,8 +28,31 @@ export interface HostedTeachingPoint {
   readonly x: number;
   readonly y: number;
   readonly role: FieldRole;
+  readonly review?: "owner";
 }
-export type HostedTeachingResult = { readonly state: "highlighted" | "unavailable" };
+const families = ["member", "customer", "employee", "subscriber", "client"] as const;
+const shapes = ["absent", "stem", "id", "number"] as const;
+/** Version one describes unknown text usernames beside a current password in a native same-origin POST form. */
+export interface UsernamePattern {
+  readonly family: (typeof families)[number];
+  readonly suffix: "id" | "number";
+  readonly name_shape: (typeof shapes)[number];
+  readonly id_shape: (typeof shapes)[number];
+}
+export function parseUsernamePattern(raw: unknown): UsernamePattern {
+  const value = object(raw, ["family", "suffix", "name_shape", "id_shape"]);
+  const choice = <T extends string>(choices: readonly T[], v: unknown) =>
+    choices.find((item) => item === v) ?? refused();
+  return {
+    family: choice(families, value.family),
+    suffix: choice(["id", "number"] as const, value.suffix),
+    name_shape: choice(shapes, value.name_shape),
+    id_shape: choice(shapes, value.id_shape),
+  };
+}
+export type HostedTeachingResult = {
+  readonly state: "highlighted" | "retry_allowed" | "unavailable";
+};
 export type FieldKind = "text" | "email" | "password" | "tel" | "number";
 export interface DiscoveredField {
   readonly field_handle: string;
@@ -126,6 +149,15 @@ export type HostedOwnerFrame =
   | HostedOwnerContext
   | {
       readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "teach.review";
+      readonly id: string;
+      readonly website: string;
+      readonly source_generation: string;
+      readonly expires_at_ms: number;
+      readonly accountRevision: number;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
       readonly kind: "accounts.query";
       readonly accountRevision: number;
       readonly id: string;
@@ -178,6 +210,14 @@ export type HostedOwnerCommand =
     }
   | {
       readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "teach.decision";
+      readonly share?: true;
+      readonly id: string;
+      readonly approved: boolean;
+      readonly accountRevision: number;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
       readonly kind: "accounts.result";
       readonly accountRevision: number;
       readonly id: string;
@@ -198,6 +238,7 @@ export interface HostedDiscoveryCandidate {
 }
 export type HostedReceiverResult =
   | { readonly candidates: readonly HostedDiscoveryCandidate[] }
+  | { readonly reviewed: true; readonly pattern?: UsernamePattern }
   | { readonly highlighted: true }
   | { readonly prepared: true }
   | {
@@ -240,7 +281,19 @@ export type HostedReceiverFrame =
     }
   | {
       readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "teach.resolve";
+      readonly share?: true;
+      readonly id: string;
+      readonly approved: boolean;
+      readonly review_id: string;
+      readonly website: string;
+      readonly expires_at_ms: number;
+      readonly accountRevision: number;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
       readonly kind: "discover";
+      readonly review_id?: string;
       readonly accountRevision: number;
       readonly id: string;
       readonly website: string;
@@ -258,6 +311,7 @@ export type HostedReceiverFrame =
   | {
       readonly channel: typeof HOSTED_CHANNEL;
       readonly kind: "prepare";
+      readonly review_id?: string;
       readonly accountRevision: number;
       readonly id: string;
       readonly binding: ExtensionFillBinding;
@@ -386,6 +440,11 @@ export function parseHostedAccountsResult(raw: unknown): HostedAccountsResult {
   });
 }
 
+function shareKeys(value: Record<string, unknown>) {
+  if (!Object.hasOwn(value, "share")) return [];
+  if (value.share !== true || value.approved !== true) refused();
+  return ["share"];
+}
 function refused(): never {
   throw new Error("HOSTED_MESSAGE_REFUSED");
 }
@@ -446,8 +505,11 @@ function guarded<T>(parse: () => T): T {
 
 export function parseHostedTeachingPoint(raw: unknown): HostedTeachingPoint {
   return guarded(() => {
-    const point = object(raw, ["x", "y", "role"]);
+    const review = typeof raw === "object" && raw !== null && Object.hasOwn(raw, "review");
+    const point = object(raw, ["x", "y", "role", ...(review ? ["review"] : [])]);
+    if (review && (point.review !== "owner" || point.role !== "username")) refused();
     return {
+      ...(review ? { review: "owner" as const } : {}),
       x: count(point.x, 0, 65535),
       y: count(point.y, 0, 65535),
       role: role(point.role),
@@ -718,6 +780,14 @@ function intent(raw: unknown): HostedFillIntent {
 }
 export function parseHostedReceiverResult(raw: unknown): HostedReceiverResult {
   return guarded(() => {
+    if (raw && typeof raw === "object" && Object.hasOwn(raw, "reviewed")) {
+      const share = Object.hasOwn(raw, "pattern");
+      const result = object(raw, share ? ["reviewed", "pattern"] : ["reviewed"]);
+      if (result.reviewed !== true) refused();
+      return share
+        ? { reviewed: true, pattern: parseUsernamePattern(result.pattern) }
+        : { reviewed: true };
+    }
     if (raw && typeof raw === "object" && Object.hasOwn(raw, "highlighted")) {
       if (object(raw, ["highlighted"]).highlighted !== true) refused();
       return { highlighted: true };
@@ -814,6 +884,11 @@ export function parseHostedOwnerCommand(raw: unknown): HostedOwnerCommand {
         base(value, ["operation_id"]);
         uuid(value.operation_id);
         break;
+      case "teach.decision":
+        base(value, ["id", "approved", ...shareKeys(value)]);
+        uuid(value.id);
+        if (typeof value.approved !== "boolean") refused();
+        break;
       case "accounts.result":
         base(value, ["id", "result"]);
         uuid(value.id);
@@ -833,7 +908,7 @@ export function parseHostedOwnerCommand(raw: unknown): HostedOwnerCommand {
 export function parseHostedOwnerFrame(raw: unknown): HostedOwnerFrame {
   return guarded(() => {
     const value = envelope(raw);
-    if (value.kind === "accounts.query") {
+    if (value.kind === "accounts.query" || value.kind === "teach.review") {
       base(value, ["id", "website", "source_generation", "expires_at_ms"]);
       uuid(value.id);
       origin(value.website);
@@ -924,18 +999,47 @@ export function parseHostedReceiverFrame(raw: unknown): HostedReceiverFrame {
         receiver(value.receiver);
         if (value.source !== null) parseHostedSource(value.source);
         break;
+      case "teach.resolve":
+        base(value, [
+          "id",
+          "website",
+          "expires_at_ms",
+          "review_id",
+          "approved",
+          ...shareKeys(value),
+        ]);
+        uuid(value.id);
+        uuid(value.review_id);
+        origin(value.website);
+        count(value.expires_at_ms, 1);
+        if (typeof value.approved !== "boolean") refused();
+        break;
       case "discover":
       case "teach":
         if (value.kind === "teach") {
           base(value, ["id", "website", "expires_at_ms", "point"]);
           parseHostedTeachingPoint(value.point);
-        } else base(value, ["id", "website", "expires_at_ms"]);
+        } else {
+          base(value, [
+            "id",
+            "website",
+            "expires_at_ms",
+            ...(Object.hasOwn(value, "review_id") ? ["review_id"] : []),
+          ]);
+          if (Object.hasOwn(value, "review_id")) uuid(value.review_id);
+        }
         uuid(value.id);
         origin(value.website);
         count(value.expires_at_ms, 1);
         break;
       case "prepare":
-        base(value, ["id", "binding", "selection"]);
+        base(value, [
+          "id",
+          "binding",
+          "selection",
+          ...(Object.hasOwn(value, "review_id") ? ["review_id"] : []),
+        ]);
+        if (Object.hasOwn(value, "review_id")) uuid(value.review_id);
         uuid(value.id);
         parseExtensionFillBinding(value.binding);
         parseFieldSelection(value.selection);

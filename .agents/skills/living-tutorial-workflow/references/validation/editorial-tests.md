@@ -8,8 +8,8 @@ Perform separate review passes. Each finding needs a stable ID, exact location/e
 | Promise map | Match title, thumbnail, opening, promise IDs, scenes and closure | Every promised value delivered without artificial delay |
 | First sentence / bridge | Read scene opening/closing lines in sequence | Causal continuity; no unexplained context switch |
 | Delete scene | Remove each questionable scene | Loss of relevant narrative, emotional, educational or brand value justifies keeping it |
-| Black Screen | Read narration only, or play audio-only if actual track exists | Main story, results and conclusion understood; distinguish text review vs listening |
-| Podcast | Listen/read aloud and critique speech | Natural phrasing, meaning, rhythm; actual voice must be reviewed in production |
+| Black Screen | Run the [listener test](../stages/11-audio-script.md#listener-test) on the current revision. Hide all visuals. | Record the listener’s retelling and the procedural path separately. Cite the line that explains why an action matters and the line that resolves the original goal. |
+| Podcast | Listen to the draft or read the script aloud. Identify a moment that sounds like a checklist, an unexplained action or a rushed turn. | Record the method and line or timecode, any edit and its recheck. Review the actual final voice separately. Word alignment and loudness measurements alone cannot establish conversational delivery. |
 | Glance | Follow only signaled visual events | Cue before event, processing time, spoken meaning |
 | Interruption | Skip a short passage and check recovery at next anchor | Can rejoin without constant recaps |
 | Expert / novice | Examine two attention plans and prerequisites | Experts can skip known steps; novices have enough support |

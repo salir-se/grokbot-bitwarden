@@ -409,6 +409,8 @@ As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the
 
 - AC-30.19 Given a directory entry, even a failed check, when I follow its domain link, then a separate tab opens the reviewed public entry URL without a referrer or opener. HTTP errors show a numeric status when available.
 
+- AC-30.20 Given a desktop or mobile visitor, when the homepage opens, then the demo link leads to an experimental sign-in preview with a local poster and no third-party player request. Choosing play loads the captioned video in place and sends only the site origin as its referrer. With scripts disabled the poster links directly to the same YouTube video.
+
 ## US-31 Open the access page from a short-lived phone link [M]
 
 As a Vault Owner, I start pairing from Grok Bot and open its three-minute bootstrap link on my own trusted device, outside the agent browser. First claim admits that browser with a private per-room cookie and starts a fixed ten-minute setup window. Other tabs and refreshes in that browser work, but copying the page address into a different browser does not admit it. I use the current thirty-second QR or its copyable invitation to admit another browser; a new-browser redemption consumes and rotates that invitation. The long-lived page address stays private. Unlock happens on the page itself ([US-36](#us-36-unlock-bitwarden-on-the-access-page-m)); no passkey is available. I must finish the owner-read code confirmation within ten minutes, regardless of refreshing, renewing codes or handing off. Expiry locks the page and requires a fresh pairing. The separate five-minute admitted-browser bootstrap retry and 24-hour no-open-copy idle lifetime never extend that setup window.
@@ -639,8 +641,12 @@ As a Vault Owner, I can verify the agent browser and approve one selected login 
 - AC-45.25 Given an application that listens for text edits, when username, password and TOTP are filled in separate approved controls, then each receives one synthetic input event with no value in its event data, followed by one change event while the operation remains valid. Replaying the operation produces no additional event.
 
 - AC-45.26 Given a bare conditional WebAuthn marker, when both identifiers specify the email login and no conflicting signals exist, then username selection is possible. Weak paired clues in non-POST forms may only add unavailable roles. Hidden partners cannot supply the evidence.
-- AC-45.27 Given a paired and unlocked staging receiver with local teaching off, when an agent requests a highlight, then the request returns unavailable. After the owner enables one suggestion, a compatible point on the same active document highlights the field without input. Expiry, tab changes, navigation, stale elements, lock or receiver reset invalidate review.
+- AC-45.27 Given a paired and unlocked staging receiver with local teaching off, when an agent requests a local example without owner review, then the request returns unavailable. After the owner enables one suggestion, a compatible point on the same active document highlights the field without input. Expiry, tab changes, navigation, stale elements, lock or receiver reset invalidate review.
 - AC-45.28 Given a highlighted control, when the owner saves a revalidated example, then only its role, type, form and autocomplete categories enter a list of at most 20 distinct local examples. The owner can discard or clear examples. The client cannot read the list. Neither discovery nor fill authority changes.
+- AC-45.29 Given an already paired staging browser with a live unlocked source and Ask every time, when Grok Bot points to an unrecognized Member ID beside a current password, then the owner can review the highlighted username on the access page. The owner never opens the extension. Decline, expiry, an automatic allowance or a changed field cannot authorize a retry.
+- AC-45.30 Given the owner chooses **Use as username once**, when the agent rediscovers the login fields, then a fresh **Allow fill** is still required. The correction expires within 30 seconds and is consumed at preparation. The invoice remains protected until the agent submits and a separate authenticated request succeeds. No correction persists for future fills.
+- AC-45.31 Given a pending username review, when the owner leaves sharing unchecked, declines or the field changes before confirmation, then the backend records no example. The agent cannot opt in or retrieve patterns. The separate popup workflow remains local.
+- AC-45.32 Given the owner chooses to share and confirms a live target, when the extension returns an approved pattern, then only its category, suffix, name shape, ID shape and expiry are stored. Duplicate reports neither increase the row count nor extend retention. Cleanup proceeds after the session ends. Storage failure leaves the one-use correction and separate credential consent unchanged.
 
 ## US-46 Test each delivery seam independently before a full journey [M]
 
@@ -720,7 +726,7 @@ As a visitor, I can read the connection labels, address the brand link through s
 - **AC-53.1**: Given desktop and mobile widths, when the small hero labels render, then their foreground/background contrast is at least 4.5:1.
 - **AC-53.2**: Given the visible Grok Bot / Bitwarden wordmark, when Chrome exposes the link to assistive technology, then its accessible name matches that visible text.
 - **AC-53.3**: Given a fresh browser, when it follows the declared icon or requests /favicon.ico, then it receives a complete image rather than a 404 HTML fallback.
-- **AC-53.4**: Given the shipped minified client, when inspected and loaded, then it contains only the small copy enhancement without development diagnostics and retains functional copy controls.
+- **AC-53.4**: Given the shipped minified client, when inspected and loaded, then it contains only the copy and click-to-play enhancements without development diagnostics and retains functional copy controls.
 - **AC-53.5**: Given fresh profiles without extensions or retained page storage, when desktop and mobile Lighthouse audits run, then these four regressions are absent and the actual scores, configuration and source build are retained.
 
 ## US-54: Load the landing page without avoidable browser work
