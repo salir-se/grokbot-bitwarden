@@ -706,6 +706,8 @@ An authorized field fill tolerates cosmetic class/style changes caused by focus 
 
 Public extension packages use Chrome-compatible numeric versions and retain the complete release label in `version_name`. The public MCP package is `@salir/grokbot-bitwarden-mcp`. Receiver and companion release ZIPs carry `LICENSE`, `NOTICE` and third-party notices; npm tarballs preserve project attribution. Release provenance identifies each compiled architecture's upstream Bun digest. These packaging repairs do not qualify the synthetic receiver ZIP for protected production fill or close native activation gates.
 
+After CI passes on a same-repository pull request, reviewers can install the public MCP, extension and CLI packages from commit-specific pkg.pr.new links. These previews retain the repository version and leave npm staging and approval unchanged.
+
 ## Release-readiness documentation and evidence boundaries
 
 Public setup/status documentation SHALL identify the source release candidate and distinguish the default decision-only MCP companion, the explicitly enabled staging trusted-browser fill profile, and the protected native profile whose activation gates remain open. Staging input places selected fields in a trusted receiver/destination browser; neither a successful fill nor a local test establishes protection from that host or successful website authentication.
@@ -1534,6 +1536,7 @@ As a maintainer, I approve three public packages that CI staged on npm from smok
 - AC-29.4 Given the npm workflow, When it is reviewed, Then the staging job has `id-token: write`, runs on `ubuntu-24.04` after verify and smoke, and accepts only a stable `vX.Y.Z` or a candidate `vX.Y.Z-rc.N` tag. Provenance is requested when the run is on the tag. The job reads no stored npm token. It stages the mcp, extension, and cli tarballs with `npm stage publish` and never publishes directly.
 - AC-29.6 Given Release · 0 Create tag creates a release tag, When it finishes, Then it starts the npm workflow at that tag, and the three packages wait under Staged Packages on npmjs.com: a candidate under the `next` dist-tag, a stable version under `latest`. Nothing is installable until a maintainer approves it with 2FA.
 - AC-29.5 Given a local staging publish, When `bun run deploy:staging` runs, Then it deploys only `grokbot-bitwarden-ap-relay-staging` and `grokbot-bitwarden-mcp-plugin-staging`, leaves presence audience and controllers empty, and does not attach the Tail Worker. The CI job `.github/workflows/deploy.yml` is the same pair from `main` with `environment=staging` and `dry_run=false`.
+- AC-29.7 Given a same-repository pull request passes CI, When its head builds and all three public tarballs pass smoke tests, Then one updated PR comment links to those exact packages on pkg.pr.new by commit. Forks, pushes, manual runs and failed checks publish no previews.
 
 ## US-30 Copy install instructions from the public page [M]
 

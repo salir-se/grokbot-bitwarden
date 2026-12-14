@@ -273,3 +273,32 @@ jobs:
             .output/test-performance/summary.md
             .output/test-performance/combined.json
           if-no-files-found: warn
+
+  preview:
+    name: Preview
+    needs: code-check
+    # Gate accepts deliberate path skips, so check its result even when a lane was skipped.
+    if: >-
+      !cancelled() && needs.code-check.result == 'success' &&
+      github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # pkg.pr.new links to the PR head, while Gate tests the merge commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun-workspace
+        with:
+          mise-cache: "false"
+          bun-cache: "false"
+      - run: bun run build:public-packages
+      - run: bun run smoke:public-packages
+      - name: Publish the three tested tarballs in one PR comment
+        run: |
+          version=$(bun -p 'require("./package.json").version')
+          bun run pkg-pr-new publish --no-compact --no-template --comment=update --commentWithSha --packageManager=bun,npm \
+            "./.output/public-npm/mcp/package/salir-grokbot-bitwarden-mcp-$version.tgz" \
+            "./.output/public-npm/extension/package/salir-grokbot-bitwarden-extension-$version.tgz" \
+            "./.output/public-npm/cli/package/salir-grokbot-bitwarden-cli-$version.tgz"
