@@ -1,8 +1,10 @@
 import {
   type FillTarget,
   type HostedTeachingPoint,
+  isCanonicalUuid,
   parseFillTarget,
   parseHostedTeachingPoint,
+  parseUsernamePattern,
 } from "@salir/gbb-common/browser";
 
 import type { HostedChromeApi } from "./hosted-browser.ts";
@@ -13,6 +15,7 @@ const off = { ok: true, phase: "off" } as const;
 
 interface Session {
   id: string;
+  ownerReview: boolean;
   target: FillTarget;
   expiresAt: number;
   phase: "waiting" | "checking" | "review";
@@ -112,7 +115,7 @@ export class HostedTeaching {
   }
 
   discard(id: string) {
-    if (this.#session?.id !== id) refused();
+    if (this.#session?.id !== id || this.#session.ownerReview) refused();
     this.clear();
     return off;
   }
@@ -128,13 +131,14 @@ export class HostedTeaching {
     };
   }
 
-  async enable() {
+  async enable(reviewId?: string) {
     if (this.#session) refused();
     const generation = this.#generation;
     const target = await this.#target();
     if (this.#session || this.#generation !== generation) refused();
     const session: Session = {
-      id: crypto.randomUUID(),
+      id: reviewId ?? crypto.randomUUID(),
+      ownerReview: !!reviewId,
       target,
       expiresAt: this.now() + 30_000,
       phase: "waiting",
@@ -148,7 +152,7 @@ export class HostedTeaching {
 
   async status() {
     const session = this.#session;
-    if (!session) return off;
+    if (!session || session.ownerReview) return off;
     try {
       await this.#current(session);
       return this.#summary(session);
@@ -158,11 +162,25 @@ export class HostedTeaching {
     }
   }
 
-  async teach(website: string, raw: HostedTeachingPoint, deadline: number) {
-    const session = this.#session;
-    if (!session || session.phase !== "waiting" || session.target.origin !== website) refused();
+  async teach(website: string, raw: HostedTeachingPoint, deadline: number, reviewId?: string) {
     const point = parseHostedTeachingPoint(raw);
-    this.#assertLive(session, deadline);
+    if (point.review) {
+      if (!isCanonicalUuid(reviewId)) refused();
+      await this.enable(reviewId);
+    }
+    const session = this.#session;
+    if (
+      !session ||
+      session.phase !== "waiting" ||
+      session.ownerReview !== !!point.review ||
+      (session.ownerReview && session.id !== reviewId)
+    )
+      refused();
+    if (session.target.origin !== website) {
+      if (session.ownerReview) this.clear();
+      refused();
+    }
+    if (!session.ownerReview) this.#assertLive(session, deadline);
     session.phase = "checking";
     try {
       await this.#current(session, deadline);
@@ -178,17 +196,56 @@ export class HostedTeaching {
     }
   }
 
-  async save(id: string) {
+  async resolve(id: string, approved: boolean, deadline: number, share = false) {
     const session = this.#session;
-    if (!session || session.id !== id || session.phase !== "review" || !session.example) refused();
+    if (!session?.ownerReview || session.id !== id || session.phase !== "review") refused();
+    if (!approved) this.clear();
+    else {
+      const { pattern } = await this.#confirm(id, true, deadline, share);
+      if (share && pattern) return { reviewed: true, pattern } as const;
+    }
+    return { reviewed: true } as const;
+  }
+  async save(id: string) {
+    return this.#confirm(id, false);
+  }
+  async #confirm(id: string, remote: boolean, deadline?: number, share = false) {
+    const session = this.#session;
+    if (
+      !session ||
+      session.ownerReview !== remote ||
+      session.id !== id ||
+      session.phase !== "review" ||
+      !session.example
+    )
+      refused();
     session.phase = "checking";
     try {
-      await this.#current(session);
-      const response = await this.#send(session, { kind: "confirm", id });
-      const example = contentExample(response, session.example.role);
+      await this.#current(session, deadline);
+      const response = await this.#send(session, {
+        kind: remote ? "approve" : "confirm",
+        id,
+        ...(remote && share ? { share: true } : {}),
+      });
+      let summary = response,
+        pattern;
+      if (share) {
+        if (
+          !remote ||
+          !response ||
+          typeof response !== "object" ||
+          !("summary" in response) ||
+          !("pattern" in response) ||
+          Object.keys(response).length !== 2
+        )
+          refused();
+        summary = response.summary;
+        pattern = parseUsernamePattern(response.pattern);
+      }
+      const example = contentExample(summary, session.example.role);
       if (JSON.stringify(example) !== JSON.stringify(session.example)) refused();
-      await this.#current(session);
-      return { ok: true, example };
+      await this.#current(session, deadline);
+      return { ok: true, example, ...(pattern ? { pattern } : {}) };
     } finally {
       if (session === this.#session) this.clear();
     }

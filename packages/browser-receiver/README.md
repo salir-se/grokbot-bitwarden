@@ -231,7 +231,19 @@ Cosmetic class/style mutations during focus or input do not invalidate selected 
 
 ## Teach a field in hosted Chrome
 
-Teaching runs in the paired staging extension. It requires the user to have access to the actual hosted Chrome popup. This popup shares the trusted agent browser. It provides local review and cannot authenticate a person independently of that browser. It has no authority to release credentials.
+### Agent-led recovery
+
+Start with the paired staging browser, an unlocked source and **Ask every time**. If discovery finds a password but leaves the account ID unclassified, the agent calls [the teaching tool](../../docs/spec/06-tool-contracts.md#611-staging-hosted-trusted-browser-tools) with `point.review` set to `owner` and role `username`. The owner checks the highlighted field and exact origin, then chooses **Use as username once** or **Decline** on the access page. No extension popup is needed during recovery.
+
+Only an empty, unclassified text input with a matching native Member, Customer, Client, Employee or Subscriber ID or Number label is eligible. Require a top-level same-origin HTTPS POST login with a current password. Conflicting hints, additional editable controls and automatic allowances block review. Allow up to 30 seconds to review. After `retry_allowed`, immediately rediscover both fields and request a fresh **Allow fill**. The mapping lasts at most 30 seconds for one preparation on that unchanged page. It never trains a permanent rule. Grok Bot clicks **Sign in** and verifies protected application state.
+
+### Contribute a pattern for review
+
+On the access page, **Share this field pattern to improve recognition** starts unchecked on each proposal. It takes effect only with **Use as username once** and a successful recheck. The extension sends a small set of categories to the MCP backend through the existing private receiver channel. For example, a Member ID field can contribute the family `member`, suffix `id` and two `stem` categories for its name and ID. The example contains no domain, URL, label text, raw attributes, coordinates, values or connection identifiers. [Backend retention and scope](../mcp-plugin/README.md#field-pattern-storage) describe how these categories expire. Sharing does not change the live rules or grant access. The optional local examples below are never uploaded.
+
+### Optional local examples
+
+Local example collection runs in the paired staging extension. It requires the user to have access to the actual hosted Chrome popup. This popup shares the trusted agent browser. It provides local review and cannot authenticate a person independently of that browser. It has no authority to release credentials.
 
 1. With the source unlocked, open the sign-in page in the active tab. Open the receiver popup and choose **Allow one suggestion**. The window lasts 30 seconds.
 2. Ask the agent to call [the teaching tool](../../docs/spec/06-tool-contracts.md#611-staging-hosted-trusted-browser-tools) for one visible field. Use viewport coordinates in CSS pixels. The extension checks the hit target without focusing, clicking, reading values or typing. It accepts a text, telephone, email or password input in the top document or an open shadow root. Embedded frames and passkey prompts are outside this first version.

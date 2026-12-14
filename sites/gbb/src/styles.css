@@ -294,6 +294,59 @@ button {
   background: var(--accent);
   cursor: pointer;
 }
+.hero-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.8rem 1.6rem;
+}
+.demo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.55rem 0;
+  font-weight: 700;
+}
+.demo-link span {
+  font-size: 0.75rem;
+}
+.demo {
+  align-items: center;
+}
+.demo .section-intro a {
+  color: var(--accent);
+  font-weight: 700;
+}
+.demo-player {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: #103eaa;
+}
+.demo-player img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.demo-player span {
+  position: absolute;
+  bottom: 13%;
+  left: 6.6%;
+  padding: 0.45em 1em;
+  font-size: clamp(0.8rem, 1.3vw, 1rem);
+  font-weight: 700;
+  border-radius: 2rem;
+  color: var(--ink);
+  background: #fff;
+}
+.demo-player:is(:hover, :focus-visible) span {
+  background: #8ef2d4;
+}
 .hero .button-link {
   color: #104cbd;
   background: #fff;

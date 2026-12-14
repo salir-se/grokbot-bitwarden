@@ -34,7 +34,14 @@ export interface HostedChannelOptions {
     website: string,
     point: HostedTeachingPoint,
     expiresAt: number,
+    reviewId?: string,
   ) => Promise<{ highlighted: true }>;
+  readonly resolveTeaching?: (
+    id: string,
+    approved: boolean,
+    deadline: number,
+    share?: boolean,
+  ) => Promise<Extract<HostedReceiverResult, { reviewed: true }>>;
   readonly clearTeaching?: () => void;
   readonly socket?: (url: string) => HostedSocket;
   readonly every?: (callback: () => void, milliseconds: number) => unknown;
@@ -380,10 +387,27 @@ export class HostedChannel {
             this.#now() >= frame.expires_at_ms
           )
             refused();
-          result = await this.options.teach(frame.website, frame.point, frame.expires_at_ms);
+          result = await this.options.teach(
+            frame.website,
+            frame.point,
+            frame.expires_at_ms,
+            ...(frame.point.review ? [frame.id] : []),
+          );
+        } else if (frame.kind === "teach.resolve") {
+          if (!this.options.resolveTeaching || this.#now() >= frame.expires_at_ms) refused();
+          result = await this.options.resolveTeaching(
+            frame.review_id,
+            frame.approved,
+            frame.expires_at_ms,
+            frame.share,
+          );
         } else if (frame.kind === "discover") {
           if (!Number.isSafeInteger(this.#now()) || this.#now() >= frame.expires_at_ms) refused();
-          result = await browser.discover(frame.website, frame.expires_at_ms);
+          result = await browser.discover(
+            frame.website,
+            frame.expires_at_ms,
+            ...(frame.review_id ? [frame.review_id] : []),
+          );
         } else {
           const binding = frame.binding;
           if (
@@ -394,7 +418,11 @@ export class HostedChannel {
             refused();
           result =
             frame.kind === "prepare"
-              ? await browser.prepare(binding, frame.selection)
+              ? await browser.prepare(
+                  binding,
+                  frame.selection,
+                  ...(frame.review_id ? [frame.review_id] : []),
+                )
               : await receiver.fill(frame.delivery, binding);
         }
         result = parseHostedReceiverResult(result);

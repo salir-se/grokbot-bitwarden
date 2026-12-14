@@ -530,3 +530,23 @@ test("only separate, current session evidence can qualify a website for a named 
   ])
     expect(lookup([{ ...proof, ...change }]).state).toBe("selectable");
 });
+
+test("visitors can choose to watch the sign-in preview without loading a third-party player on entry", async () => {
+  // Given: either version of the install page, including a browser without JavaScript.
+  for (const staging of [false, true]) {
+    const { html, script } = await buildSite("e".repeat(40), { staging });
+
+    // When: a visitor finds the demo from the main setup area.
+    expect(html).toContain('href="#demo"');
+    const demo = html.split('<section id="demo"')[1]?.split("</section>")[0] ?? "";
+
+    // Then: a local preview explains the simulation and has a direct YouTube fallback.
+    expect(demo).toContain("simulated Grok Bot");
+    expect(demo).toContain('src="/invoice-preview.webp"');
+    expect(demo).toMatch(/href="https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}"/);
+    expect(html).not.toContain("<iframe");
+    // And: playback uses the privacy-enhanced host only after activation.
+    expect(script).toContain("www.youtube-nocookie.com/embed/");
+    expect(script).toContain("referrerPolicy");
+  }
+});

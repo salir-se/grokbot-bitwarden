@@ -219,3 +219,27 @@ test("the popup retains only a bounded set of distinct enum examples", () => {
         rows = withExample(JSON.stringify(rows), { ...shape, role, kind, form });
   expect(rows).toHaveLength(20);
 });
+
+test("access-page review is separate from the popup and bound to the exact live document", async () => {
+  // Given: an agent points to a username on a paired browser without a popup session.
+  const { controller, page, sent } = fixture();
+  const id = crypto.randomUUID();
+  await controller.teach(origin, { ...suggestion, review: "owner" }, 5500, id);
+
+  // When: a popup tries to save it or a different approval is replayed.
+  await expect(controller.save(id)).rejects.toThrow();
+  await expect(controller.resolve(crypto.randomUUID(), true, 5500)).rejects.toThrow();
+  // Then: only the current owner decision can confirm this specific suggestion once.
+  expect(await controller.resolve(id, true, 5500)).toEqual({ reviewed: true });
+  await expect(controller.resolve(id, true, 5500)).rejects.toThrow();
+  expect(sent.filter((r) => r.message.kind === "approve")).toHaveLength(1);
+
+  // And: replacing the page or letting the review expire cancels the offer.
+  for (const reason of ["navigation", "timeout"]) {
+    const fresh = crypto.randomUUID();
+    await controller.teach(origin, { ...suggestion, review: "owner" }, page.now + 5000, fresh);
+    if (reason === "navigation") page.document = "replacement";
+    else page.now += 30001;
+    await expect(controller.resolve(fresh, true, page.now + 5000)).rejects.toThrow();
+  }
+});

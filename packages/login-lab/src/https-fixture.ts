@@ -151,6 +151,7 @@ export async function startHttpsLoginLab(
       policyPassed: 0,
     };
     let challenge: string | undefined;
+    let memberSession: string | undefined;
     let oidc: Awaited<ReturnType<typeof startKeycloak>> | undefined;
     const server = Bun.serve({
       hostname: "127.0.0.1",
@@ -164,6 +165,51 @@ export async function startHttpsLoginLab(
           return oidc ? oidc.handle(request) : new Response(null, { status: 404 });
         // Synthetic SSO redirects only. The relying party never receives a token or POST body.
         const provider = url.hostname === "login.example.test";
+        if (provider && (url.pathname === "/member-login" || url.pathname === "/member-invoice")) {
+          const headers = {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+          };
+          if (url.pathname === "/member-invoice") {
+            const signedIn =
+              memberSession &&
+              request.headers
+                .get("cookie")
+                ?.split(/; */)
+                .includes("__Host-member=" + memberSession);
+            return signedIn
+              ? new Response(
+                  "<!doctype html><title>Member invoice</title><h1>Member invoice</h1><p>Invoice 1042 · Paid</p>",
+                  { headers },
+                )
+              : new Response(null, { status: 401, headers });
+          }
+          if (request.method === "GET")
+            return new Response(
+              `<!doctype html><title>Member portal</title><h1>Member portal</h1>
+ <form method="post" action="/member-login">
+ <label for="member">Member ID</label><input id="member" name="member" type="text">
+ <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password">
+ <button>Sign in</button></form>`,
+              { headers },
+            );
+          if (request.method !== "POST" || request.headers.get("origin") !== url.origin)
+            return new Response(null, { status: 403 });
+          counters.posts++;
+          const body = await request.formData();
+          if (body.get("member") !== sample.username || body.get("password") !== sample.password)
+            return new Response(null, { status: 401, headers });
+          memberSession = crypto.randomUUID();
+          return new Response(null, {
+            status: 303,
+            headers: {
+              location: "/member-invoice",
+              "cache-control": "no-store",
+              "set-cookie":
+                "__Host-member=" + memberSession + "; Path=/; Secure; HttpOnly; SameSite=Strict",
+            },
+          });
+        }
         if (provider && request.method === "GET" && url.pathname === "/passkey-offer")
           return new Response(
             `<!doctype html><title>Sign in</title><body data-inputs="0">

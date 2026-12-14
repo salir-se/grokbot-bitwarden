@@ -288,6 +288,10 @@ export async function writeSite(
     join(outDir, "brand-256.webp"),
     new Uint8Array(await Bun.file(join(rootDir, "assets/brand-256.webp")).arrayBuffer()),
   );
+  await writeFile(
+    join(outDir, "invoice-preview.webp"),
+    new Uint8Array(await Bun.file(join(rootDir, "assets/invoice-preview.webp")).arrayBuffer()),
+  );
   // ICO wraps our existing project PNG so implicit browser requests also receive a real icon.
   const icon = Buffer.from(ACCESS_ICON_192_BASE64, "base64");
   const favicon = Buffer.alloc(22 + icon.length);

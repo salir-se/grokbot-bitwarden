@@ -190,6 +190,8 @@ button:disabled { opacity: .6; cursor: wait; }
 #hosted-fill-list h3 { margin: 0 0 .4rem; color: #102f64; font-size: 1.2rem; font-weight: 700; }
 #hosted-fill-list p { margin-bottom: .35rem; color: var(--muted); font-size: .9rem; }
 #hosted-fill-list label { display: grid; gap: .5rem; margin: .5rem 0 .7rem; font-size: 1rem; font-weight: 600; }
+#hosted-fill-list label:has(#share-username-pattern) { display:flex; align-items:flex-start; margin:.4rem 0 0; gap:.6rem; cursor:pointer; }
+#share-username-pattern { flex:none; width:1.25rem; height:1.25rem; margin:.1rem 0 0; accent-color:var(--accent); }
 #hosted-fill-list select { width: 100%; max-width: 100%; min-height: 3rem; padding: .7rem; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid #aebdd2; border-radius: .5rem; }
 #hosted-fill-list .secondary, #receiver-copy { border-color: var(--line); background: var(--surface); color: var(--ink); }
 #receiver-pairing { margin-top: 1rem; padding-top: .5rem; color: var(--muted); font-size: .85rem; }

@@ -75,9 +75,9 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
   },
   {
     name: "bitwarden_browser_teach",
-    title: "Suggest a field for local review",
+    title: "Suggest a sign-in field for review",
     description:
-      "Only when the owner enables teaching in the paired extension popup, point at one visible input in the active HTTPS page. Use top-level viewport CSS pixels measured from the top left. The owner reviews the highlight in the popup. This suggestion never types, approves a fill, or changes recognition. Send no page text, field values, or selectors. Unavailable means stop.",
+      "For a missing username on a sign-in form, use point.review = 'owner' to ask the owner on the access page to recognize the highlighted member or customer ID once. On retry_allowed, immediately rediscover with bitwarden_browser_fields and request a separately approved login fill. Without review, only suggest a local example when the owner enables teaching in the extension popup. Use top-level viewport CSS pixels on the active HTTPS page. Never send text, values or selectors. Unavailable means stop.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -103,6 +103,7 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
             x: { type: "integer", minimum: 0, maximum: 65535 },
             y: { type: "integer", minimum: 0, maximum: 65535 },
             role: { type: "string", enum: ["username", "password", "totp"] },
+            review: { type: "string", enum: ["owner"] },
           },
         },
       },
@@ -300,7 +301,7 @@ export async function executeHostedTool(
       if (
         !result ||
         !exact(result, ["state"]) ||
-        !["unavailable", "highlighted"].includes(result.state)
+        !["unavailable", point.review ? "retry_allowed" : "highlighted"].includes(result.state)
       )
         throw Error();
       return reply({ state: result.state });

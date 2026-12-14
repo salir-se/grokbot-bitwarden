@@ -21,6 +21,7 @@ import {
   authenticatorSegments,
   blockedFormRole,
   loginRole,
+  reviewPasswordPartner,
 } from "./login-role.ts";
 export type {
   FieldRole,
@@ -377,7 +378,125 @@ export class TrustedFields {
     if (this.#observer) this.#mutations(this.#observer.takeRecords());
   }
 
-  discover(): FieldDiscovery {
+  #retry:
+    | undefined
+    | {
+        id: string;
+        input: HTMLInputElement;
+        valid: () => boolean;
+        clear: () => void;
+        approve: () => void;
+        approved: boolean;
+        operation?: string;
+      };
+
+  reviewUsername(id: string, input: HTMLInputElement) {
+    this.#retry?.clear();
+    const context = this.#currentContext(),
+      form = input.form,
+      url = this.page.location.href;
+    const action = this.#action(form, context.origin);
+    const password = reviewPasswordPartner(input);
+    if (
+      !isCanonicalUuid(id) ||
+      context.frames.length ||
+      !form ||
+      typeof action !== "string" ||
+      input.getRootNode() !== this.page ||
+      input.value !== "" ||
+      !password ||
+      password.value !== ""
+    )
+      refuse();
+    this.#checkField(
+      { input, form, action, root: this.page, kind: "text", members: [input], invalid: false },
+      context,
+    );
+    this.#checkField(
+      {
+        input: password,
+        form,
+        action,
+        root: this.page,
+        kind: "password",
+        members: [password],
+        invalid: false,
+      },
+      context,
+    );
+    const view = this.page.defaultView!;
+    const lifetime = new AbortController();
+    const clear = () => {
+      observer.disconnect();
+      lifetime.abort();
+      view.clearTimeout(timer);
+      if (this.#retry?.id === id) this.#retry = undefined;
+    };
+    const observer = new MutationObserver(clear);
+    observer.observe(form, {
+      attributes: true,
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    let deadline = this.now() + 30_000;
+    let timer = view.setTimeout(clear, 30_000);
+    const approve = () => {
+      view.clearTimeout(timer);
+      deadline = this.now() + 30_000;
+      timer = view.setTimeout(clear, 30_000);
+    };
+    const options = { signal: lifetime.signal };
+    this.page.addEventListener("visibilitychange", clear, options);
+    view.addEventListener("pagehide", clear, options);
+    view.navigation?.addEventListener("currententrychange", clear, options);
+    const valid = () => {
+      const now = this.now();
+      if (
+        !Number.isSafeInteger(now) ||
+        now >= deadline ||
+        deadline - now > 30_000 ||
+        observer.takeRecords().length ||
+        this.page.location.href !== url ||
+        input.form !== form ||
+        !input.isConnected ||
+        reviewPasswordPartner(input) !== password ||
+        this.#action(form, context.origin) !== action
+      ) {
+        clear();
+        return false;
+      }
+      return true;
+    };
+    this.#retry = { id, input, valid, clear, approve, approved: false };
+  }
+
+  approveRetry(id: string, input: HTMLInputElement) {
+    const retry = this.#retry;
+    if (
+      !retry ||
+      retry.approved ||
+      id !== retry.id ||
+      input !== retry.input ||
+      input.value !== "" ||
+      !retry.valid()
+    )
+      refuse();
+    retry.approve();
+    retry.approved = true;
+  }
+
+  #retryRole(input: HTMLInputElement, id?: string, operation?: string): "username" | null {
+    const retry = this.#retry;
+    return retry?.approved &&
+      retry.input === input &&
+      (operation ? retry.operation === operation : retry.id === id && !retry.operation) &&
+      retry.valid()
+      ? "username"
+      : null;
+  }
+
+  discover(reviewId?: string): FieldDiscovery {
     const context = this.#currentContext();
     this.#observer?.disconnect();
     this.#context = context;
@@ -456,7 +575,10 @@ export class TrustedFields {
         const group = field.form ?? root;
         const formHandle = forms.get(group) ?? crypto.randomUUID();
         forms.set(group, formHandle);
-        const role = field.members.length > 1 ? "totp" : loginRole(element);
+        const role =
+          field.members.length > 1
+            ? "totp"
+            : (loginRole(element) ?? this.#retryRole(element, reviewId));
         fields.push(
           Object.freeze({
             field_handle: fieldHandle,
@@ -492,6 +614,7 @@ export class TrustedFields {
     selection: FieldSelection,
     operationId: string,
     expiresAt: number,
+    reviewId?: string,
   ): PreparedFieldSelection {
     this.#flush();
     const discovery = this.#discovery;
@@ -533,7 +656,9 @@ export class TrustedFields {
             candidate.field_handle === selected.field_handle &&
             candidate.role_hints.includes(selected.role),
         ) ||
-        (field.members.length > 1 ? "totp" : loginRole(field.input)) !== selected.role ||
+        (field.members.length > 1
+          ? "totp"
+          : (loginRole(field.input) ?? this.#retryRole(field.input, reviewId))) !== selected.role ||
         field.members.some((input) => input.value !== "")
       )
         refuse();
@@ -555,6 +680,10 @@ export class TrustedFields {
         ),
       ),
     });
+    if (fields.some(({ field }) => field.input === this.#retry?.input && !loginRole(field.input))) {
+      if (!roles.has("password") || roles.size !== 2) refuse();
+      this.#retry!.operation = operationId;
+    }
     this.#operations.set(operationId, { prepared, fields });
     return prepared;
   }
@@ -620,7 +749,8 @@ export class TrustedFields {
           if (field.members.length > 1) {
             if (role !== "totp" || length !== field.members.length) refuse();
           } else if (
-            loginRole(field.input) !== role ||
+            (loginRole(field.input) ?? this.#retryRole(field.input, undefined, operationId)) !==
+              role ||
             (field.input.maxLength >= 0 && length > field.input.maxLength)
           )
             refuse();

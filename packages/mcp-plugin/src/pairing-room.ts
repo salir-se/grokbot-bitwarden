@@ -25,6 +25,7 @@ import {
 import { parseStrictBooleanFlag } from "@salir/gbb-common/config";
 import { renderSVG } from "uqr";
 
+import { FieldLearningStore } from "./field-learning.ts";
 import { HostedDeliveryHub } from "./hosted-delivery.ts";
 import { notificationAsset, resumePage } from "./notification-assets.ts";
 import { ACCESS_PAGE_HEADERS, accessPage, noticePage, pairingAsset } from "./pairing-page.ts";
@@ -327,6 +328,7 @@ export class PairingRoom {
   readonly #webSocketPair: () => { 0: PairingSocket; 1: PairingSocket };
   readonly #push: PairingPushPort | null;
   readonly #hosted: HostedDeliveryHub | null;
+  readonly #learning: FieldLearningStore | null;
   readonly #localCli: boolean;
   readonly #pendingFillPolicies = new Map<SessionRecord, number>();
   readonly #pendingEnrollment = new Map<SessionRecord, HostedEnrollmentGrant>();
@@ -343,10 +345,13 @@ export class PairingRoom {
     this.#webSocketPair = options.webSocketPair ?? (() => new WebSocketPair());
     this.#push = options.push ?? null;
     this.#localCli = options.localCli === true;
+    this.#learning =
+      options.hosted && runtime.storage.sql ? new FieldLearningStore(runtime.storage.sql) : null;
     this.#hosted = options.hosted
       ? new HostedDeliveryHub(
           runtime,
           {
+            collectPattern: (pattern) => this.#learning?.collect(pattern, this.#now()),
             owner: (socket) => {
               const id = this.#attachment(socket),
                 session = id ? this.#state.sessions[id] : undefined;
@@ -2579,10 +2584,21 @@ export class PairingRoom {
   async #armAlarm(): Promise<void> {
     const alarm = await this.#runtime.storage.getAlarm();
     const hostedDeadline = await this.#hosted?.nextDeadline();
-    if (this.#isEmpty() && hostedDeadline == null) {
+    let cleanup: number | null = null;
+    if (this.#learning) {
+      try {
+        this.#learning.prune(this.#now());
+        cleanup = this.#learning.nextExpiry();
+      } catch {
+        // Retry an unavailable contribution store independently of the session deadlines.
+        cleanup = this.#now() + 3_600_000;
+      }
+    }
+    if (this.#isEmpty() && hostedDeadline == null && cleanup === null) {
       if (alarm !== null) await this.#runtime.storage.deleteAlarm();
     } else {
-      let next = this.#now() + IDLE_SESSION_TTL_MS;
+      let next = this.#isEmpty() ? Infinity : this.#now() + IDLE_SESSION_TTL_MS;
+      if (cleanup !== null) next = Math.min(next, cleanup);
       for (const [id, session] of Object.entries(this.#state.sessions)) {
         if (session.state !== "revoked" && session.pairingDeadlineAt !== null)
           next = Math.min(next, session.pairingDeadlineAt);

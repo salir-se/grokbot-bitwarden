@@ -4,7 +4,17 @@ Track 2 **Streamable HTTP MCP Companion** hosted on **Cloudflare Workers** ([`AD
 
 Add the Worker's HTTPS `/mcp` URL (or install the thin package in `plugins/grok-bitwarden/`) for Grok Bot or Cursor. See the [connection guide](../../docs/guides/grokbot-connection-guide.md) for setup, hosting, publication, and the Track 1 native-provider boundary.
 
+## Field pattern storage
+
+The staging [agent-led recovery](../browser-receiver/README.md#agent-led-recovery) flow supports voluntary contributions. The owner checks a separate option on the access page. The MCP client cannot request sharing or read stored examples. The hub accepts a contribution only from the paired receiver after the owner's positive decision and successful live revalidation. A correction represents a proposed field role, never a successful login.
+
+The [private SQLite table](src/field-learning.ts) in the existing SQLite-backed pairing Durable Object is created idempotently. It is separate from the session snapshot and needs no new binding. Each `username_patterns_v1` row represents an unknown text field on an eligible native POST form paired with a current password. The four key columns hold a label family, ID or number suffix, and the shapes of the field's name and ID. Each shape is absent, the family stem, or the stem with an ID or number suffix. The 160 possible combinations contain no raw page text, URLs, account IDs, values or exact event times. Duplicates are ignored. The room alarm removes rows at UTC midnight on day 30 even after sessions close. The store is best effort. A failure grants no authority and leaves the retry independent.
+
+There is no public query API or automatic rule promotion. Future processing should reproduce each candidate and its misleading alternatives on synthetic forms before changing recognition. To retire the store, stop collection first and allow the remaining samples to expire before dropping the table. Run `bun test packages/mcp-plugin/test/field-learning.integration.test.ts` for SQLite validation and expiry and `bun run test:docker-hosted` for the actual access-page and receiver path.
+
 ## Responsibilities
+
+For [agent-led recovery](../browser-receiver/README.md#agent-led-recovery), send `bitwarden_browser_teach` the paired connection, exact HTTPS origin and a point such as `{"x":214,"y":338,"role":"username","review":"owner"}`. Wait for the owner's access-page decision. Only `retry_allowed` calls for immediate rediscovery and a new, separately approved login fill. The agent submits and checks the protected page. This requires Ask every time. The review reference is private to the live browser and source.
 
 For [local field teaching](../browser-receiver/README.md#teach-a-field-in-hosted-chrome), an MCP client calls `bitwarden_browser_teach` with its paired connection, exact HTTPS origin and a point such as `{"x":214,"y":338,"role":"username"}`. The hub forwards that transient suggestion to the current receiver. It stores no example. The client must stop after the response. Run `bun test packages/mcp-plugin/test/hosted.protocol.test.ts packages/mcp-plugin/test/hosted-delivery.test.ts` to check the protocol and relay.
 

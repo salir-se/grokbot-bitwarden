@@ -32,6 +32,7 @@ export function installHostedWorker(
     ...(teaching
       ? {
           teach: teaching.teach.bind(teaching),
+          resolveTeaching: teaching.resolve.bind(teaching),
           clearTeaching: () => teaching.clear(),
         }
       : {}),

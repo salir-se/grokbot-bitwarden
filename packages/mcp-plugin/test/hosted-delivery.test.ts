@@ -1800,3 +1800,106 @@ test("transient storage failures recover cleanly without poisoning the hosted in
   expect(f.records.get("hosted-delivery:index")).toBeUndefined();
   expect((await f.hub.pair(C)).state).toBe("waiting_browser");
 });
+
+test("a review needs a current source, manual consent and a live receiver acknowledgement", async () => {
+  // Given: an agent requesting a username review on a paired browser.
+  const f = await fixture();
+  await f.paired();
+  const propose = () =>
+    f.hub.teach(C, website, { x: 10, y: 15, role: "username", review: "owner" });
+  expect(await propose()).toEqual({ state: "unavailable" });
+  await f.ownerCommand({ kind: "source.open", source: f.source });
+  f.setAllowance({ revision: 7, expires_at_ms: f.now() + 60_000 });
+  expect(await propose()).toEqual({ state: "unavailable" });
+  expect(f.last("teach")).toBeUndefined();
+  f.setAllowance(null);
+  const stored = structuredClone(f.records);
+  let stale = true;
+  f.receiver.onSend = (frame) => {
+    if (frame.kind === "teach") void f.reply(frame.id, { highlighted: true });
+    if (frame.kind === "teach.resolve")
+      void f.reply(frame.id, stale ? { highlighted: true } : { reviewed: true });
+  };
+  f.owner.onSend = (frame) => {
+    if (frame.kind === "teach.review")
+      void f.ownerCommand({ kind: "teach.decision", id: frame.id, approved: true });
+  };
+  // When: a stale acknowledgement is followed by a fresh owner and browser confirmation.
+  expect(await propose()).toEqual({ state: "unavailable" });
+  stale = false;
+  expect(await propose()).toEqual({ state: "retry_allowed" });
+  expect(f.records).toEqual(stored);
+  const reviewId = f.last("teach").id;
+
+  // Then: no credential request is created and discovery carries a private, expiring reference.
+  expect(f.requestCount()).toBe(0);
+  await f.discover();
+  expect(f.last("discover").review_id).toBe(reviewId);
+  f.advance(30_000);
+  await f.discover();
+  expect(f.last("discover").review_id).toBeUndefined();
+});
+
+test("losing the owner during a suggestion prevents a late approval", async () => {
+  // Given: a live review that requires the current paired owner.
+  const f = await fixture();
+  await f.paired();
+  await f.ownerCommand({ kind: "source.open", source: f.source });
+  f.receiver.onSend = (frame) => {
+    if (frame.kind === "teach") void f.reply(frame.id, { highlighted: true });
+    if (frame.kind === "teach.resolve") void f.reply(frame.id, { reviewed: true });
+  };
+  // When: the owner disconnects before the decision arrives.
+  f.owner.onSend = (frame) => {
+    if (frame.kind === "teach.review")
+      void f.hub
+        .closed(f.owner)
+        .then(() => f.ownerCommand({ kind: "teach.decision", id: frame.id, approved: true }));
+  };
+  const result = await f.hub.teach(C, website, { x: 10, y: 15, role: "username", review: "owner" });
+
+  // Then: the agent has no retry or grant.
+  expect(result).toEqual({ state: "unavailable" });
+  expect(f.requestCount()).toBe(0);
+});
+
+test("a shared pattern requires owner opt-in and live confirmation and never changes the agent result", async () => {
+  // Given: an agent requesting review, and a receiver that might volunteer unsolicited data.
+  const f = await fixture();
+  const pattern = { family: "member", suffix: "id", name_shape: "stem", id_shape: "stem" } as const;
+  const samples: unknown[] = [];
+  f.hooks.collectPattern = (observation) => {
+    samples.push(observation);
+    throw Error("storage offline");
+  };
+  await f.paired();
+  await f.ownerCommand({ kind: "source.open", source: f.source });
+  let share = false;
+  f.receiver.onSend = (frame) => {
+    if (frame.kind === "teach") void f.reply(frame.id, { highlighted: true });
+    if (frame.kind === "teach.resolve") void f.reply(frame.id, { reviewed: true, pattern });
+  };
+  f.owner.onSend = (frame) => {
+    if (frame.kind === "teach.review")
+      void f.ownerCommand({
+        kind: "teach.decision",
+        id: frame.id,
+        approved: true,
+        ...(share ? { share: true as const } : {}),
+      });
+  };
+  const propose = () =>
+    f.hub.teach(C, website, { x: 10, y: 15, role: "username", review: "owner" });
+
+  // When: the owner confirms the first correction privately and shares the second.
+  expect(await propose()).toEqual({ state: "retry_allowed" });
+  expect(samples).toEqual([]);
+  expect(f.last("teach.resolve").share).toBeUndefined();
+  share = true;
+  expect(await propose()).toEqual({ state: "retry_allowed" });
+
+  // Then: only one validated example is submitted. A storage outage cannot interfere with login.
+  expect(f.last("teach.resolve").share).toBe(true);
+  expect(samples).toEqual([pattern]);
+  expect(f.requestCount()).toBe(0);
+});

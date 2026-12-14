@@ -50,10 +50,12 @@ import {
   parseHostedReceiverResult,
   parseHostedSource,
   parseHostedTeachingPoint,
+  type UsernamePattern,
 } from "../../common/src/hosted-delivery.ts";
 import type { PairingRuntime, PairingSocket } from "./pairing-room.ts";
 
 export interface HostedDeliveryHooks {
+  collectPattern?(pattern: UsernamePattern): void;
   owner(socket: PairingSocket): {
     connection: string;
     accountRevision: number;
@@ -124,6 +126,14 @@ interface RecordState {
   discoveries: HostedDiscoveryCandidate[];
   operations: Operation[];
 }
+interface ReviewScope {
+  source: Source;
+  socket: PairingSocket;
+  socketId: string;
+  revision: number;
+  website: string;
+  deadline: number;
+}
 interface PendingReceiverQuery {
   connection: string;
   revision: number;
@@ -178,6 +188,37 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
   #index: Promise<string[] | null> | undefined;
   readonly #records = new Map<string, Promise<RecordState | null>>();
   readonly #receiverQueries = new Map<string, PendingReceiverQuery>();
+  // A review is tied to both live peers. Never persist it in the room snapshot.
+  readonly #reviews = new Map<
+    string,
+    ReviewScope & { record: RecordState; finish(decision: boolean | "share"): void }
+  >();
+  readonly #retries = new WeakMap<RecordState, ReviewScope & { id: string; prior: Set<string> }>();
+  #liveReview(record: RecordState, scope: ReviewScope) {
+    return (
+      this.now() < scope.deadline &&
+      record.source === scope.source &&
+      record.receiver?.socketId === scope.socketId &&
+      record.revision === scope.revision &&
+      this.#sourceSocket(record) === scope.socket &&
+      this.hooks.owner(scope.socket)?.sourceLive &&
+      !this.#allowance(record)
+    );
+  }
+  #retry(record: RecordState, website: string, operation?: Operation) {
+    const scope = this.#retries.get(record);
+    if (!scope || website !== scope.website || !this.#liveReview(record, scope)) return {};
+    if (operation) {
+      if (
+        operation.mode !== "login" ||
+        operation.allowanceRevision !== null ||
+        scope.prior.has(operation.id)
+      )
+        return {};
+      this.#retries.delete(record);
+    }
+    return { review_id: scope.id };
+  }
   readonly #accounts = new Map<
     string,
     {
@@ -849,6 +890,10 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       // Withdraw receiver authority before waiting for storage; retain the recipient pairing.
       this.#contexts(record);
     }
+    for (const pending of this.#reviews.values())
+      if (pending.record === record && !this.#liveReview(record, pending)) pending.finish(false);
+    const retry = this.#retries.get(record);
+    if (retry && !this.#liveReview(record, retry)) this.#retries.delete(record);
     for (const pending of [...this.#accounts.values()])
       if (
         pending.connection === record.connection &&
@@ -1159,11 +1204,23 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
   }
 
   /** Shared, ephemeral receiver requests. Only fields() may retain validated discovery results. */
-  async #queryReceiver(connection: string, website: string, point?: HostedTeachingPoint) {
+  async #queryReceiver(
+    connection: string,
+    website: string,
+    point?: HostedTeachingPoint,
+    decision?: { review_id: string; approved: boolean; share?: true },
+  ) {
     if (!validOrigin(website)) return null;
     const record = await this.#record(connection, false);
     if (!record || !this.#paired(record) || this.#receiverQueries.size >= 32) return null;
     const socket = this.#receiver(record)!;
+    const source = record.source,
+      owner = this.#sourceSocket(record);
+    if (
+      point?.review &&
+      (!source || !owner || !this.hooks.owner(owner)?.sourceLive || this.#allowance(record))
+    )
+      return null;
     const id = crypto.randomUUID();
     const revision = record.revision,
       socketId = record.receiver!.socketId,
@@ -1174,7 +1231,11 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       socket,
       {
         channel: HOSTED_CHANNEL,
-        ...(point ? { kind: "teach", point } : { kind: "discover" }),
+        ...(decision
+          ? { kind: "teach.resolve", ...decision }
+          : point
+            ? { kind: "teach", point }
+            : { kind: "discover", ...this.#retry(record, website) }),
         accountRevision: revision,
         id,
         website,
@@ -1192,7 +1253,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       this.#paired(record) &&
       record.revision === revision &&
       record.receiver?.socketId === socketId;
-    return { record, result, current };
+    return { id, record, result, current, source, owner, socketId, revision };
   }
   async teach(
     connection: string,
@@ -1200,10 +1261,66 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     point: HostedTeachingPoint,
   ): Promise<HostedTeachingResult> {
     try {
-      const query = await this.#queryReceiver(connection, website, parseHostedTeachingPoint(point));
-      return {
-        state: query?.current() && "highlighted" in query.result ? "highlighted" : "unavailable",
-      };
+      const proposal = parseHostedTeachingPoint(point);
+      const deadline = this.now() + 30_000;
+      const query = await this.#queryReceiver(connection, website, proposal);
+      if (!query?.current() || !("highlighted" in query.result)) return { state: "unavailable" };
+      if (!proposal.review) return { state: "highlighted" };
+      const { id, record, owner, source, socketId, revision } = query;
+      if (!owner || !source) return { state: "unavailable" };
+      const scope = { source, socket: owner, socketId, revision, website, deadline };
+      if (
+        !this.#liveReview(record, scope) ||
+        this.#reviews.size >= 32 ||
+        [...this.#reviews.values()].some((p) => p.record === record)
+      )
+        return { state: "unavailable" };
+      this.#retries.delete(record);
+      const decision = await this.#awaitQuery(
+        this.#reviews,
+        id,
+        owner,
+        {
+          channel: HOSTED_CHANNEL,
+          kind: "teach.review",
+          accountRevision: revision,
+          id,
+          website,
+          source_generation: source.value.generation,
+          expires_at_ms: deadline,
+        },
+        deadline - this.now(),
+        false as boolean | "share",
+        (finish) => ({ ...scope, record, finish }),
+      );
+      if (record.receiver?.socketId !== socketId) return { state: "unavailable" };
+      const approved = !!decision && !!this.#liveReview(record, scope);
+      const confirmed = await this.#queryReceiver(connection, website, undefined, {
+        review_id: id,
+        approved,
+        ...(approved && decision === "share" ? { share: true } : {}),
+      });
+      if (
+        !approved ||
+        !confirmed?.current() ||
+        !("reviewed" in confirmed.result) ||
+        !this.#liveReview(record, scope)
+      )
+        return { state: "unavailable" };
+      if (decision === "share" && confirmed.result.pattern) {
+        try {
+          this.hooks.collectPattern?.(confirmed.result.pattern);
+        } catch {
+          // Optional contributions must never interrupt a retry or produce a diagnostic with field data.
+        }
+      }
+      this.#retries.set(record, {
+        ...scope,
+        id,
+        deadline: this.now() + 30_000,
+        prior: new Set(record.operations.map((op) => op.id)),
+      });
+      return { state: "retry_allowed" };
     } catch {
       return { state: "unavailable" };
     }
@@ -1357,6 +1474,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         this.#send(this.#receiver(record), {
           channel: HOSTED_CHANNEL,
           kind: "prepare",
+          ...this.#retry(record, operation.website, operation),
           accountRevision: record.revision,
           id: operation.rpcId,
           binding: operation.binding,
@@ -1471,6 +1589,20 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
             source: null,
             requests: [],
           });
+        return;
+      }
+      if (command.kind === "teach.decision") {
+        const pending = this.#reviews.get(command.id);
+        if (
+          pending &&
+          pending.record === record &&
+          pending.socket === socket &&
+          pending.revision === command.accountRevision &&
+          current.bound &&
+          current.unlocked &&
+          this.#liveReview(record, pending)
+        )
+          pending.finish(command.approved && command.share === true ? "share" : command.approved);
         return;
       }
       if (command.kind === "accounts.result") {
@@ -1638,6 +1770,9 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
   }
   async closed(socket: PairingSocket): Promise<void> {
     const attachment = this.#attachment(socket);
+    for (const pending of this.#reviews.values())
+      if (pending.socket === socket || pending.socketId === attachment?.socketId)
+        pending.finish(false);
     for (const pending of [...this.#accounts.values()])
       if (pending.socket === socket) pending.finish({ state: "unavailable" });
     // Owner-page and unpaired sockets carry no receiver id, and receiver sockets carry no
@@ -1676,6 +1811,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       if (receiverSocket && pending.socketId === receiverSocket) pending.finish(null);
   }
   async invalidate(connection: string): Promise<void> {
+    for (const pending of this.#reviews.values())
+      if (pending.record.connection === connection) pending.finish(false);
     for (const pending of [...this.#accounts.values()])
       if (pending.connection === connection) pending.finish({ state: "unavailable" });
     const record = await this.#record(connection, false);

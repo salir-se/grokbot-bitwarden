@@ -4,9 +4,9 @@
 
 ## How many journeys are covered?
 
-This review proposes **24 user outcomes** for the hosted browser experience. It does not count test functions, sites or the repository's wider user stories. Each row has one evidence level. Twenty outcomes are exercised within one local MCP journey, two have narrower tests, and two lack the requested end result. This is a risk checklist without traffic weights. A successful discovery, input, accepted form post and authenticated session are four different results.
+This review proposes **25 user outcomes** for the hosted browser experience. It does not count test functions, sites or the repository's wider user stories. Each row has one evidence level. Twenty-one outcomes are exercised within one local MCP journey, two have narrower tests, and two lack the requested end result. This is a risk checklist without traffic weights. A successful discovery, input, accepted form post and authenticated session are four different results.
 
-### Twenty outcomes checked through the simulated Grok Bot client
+### Twenty-one outcomes checked through the simulated Grok Bot client
 
 Run `bun scripts/ci/provision-keycloak.ts` then `bun run test:docker-oidc` with the [pinned disposable images](../../scripts/docker-vault-journey.ts) available locally and no deployed-service override. The [hosted test](../../packages/browser-receiver/test/hosted-journey.outcome.test.ts) drives MCP, a local Worker and Durable Object, the owner page, an unpacked hosted receiver, two Chrome profiles and a disposable Vaultwarden account. The test adapts the vault upstream and scripts owner decisions. It needs no Grok Bot account. The separate `bun run test:docker-vault` verifies two direct actor examples and does not increase this count.
 
@@ -32,10 +32,17 @@ Run `bun scripts/ci/provision-keycloak.ts` then `bun run test:docker-oidc` with 
 | 20 | Choose an organization to start SSO | The lab routes one configured workspace to a separate provider site. The selector offers no credential fields. Missing, ambiguous and unknown organizations are refused in [application tests](../../packages/login-lab/test/oidc.test.ts) |
 | 21 | Distinguish the requested second factor after password entry | The local site accepts the password. SMS, email and recovery prompts receive no role or input even during an allowance. The authenticator prompt becomes eligible |
 | 22 | Fill a segmented authenticator challenge | Eight boxes share one handle. A retry leaves exactly one input event per box. The site accepts the submitted code. [Chrome tests](../../packages/browser-receiver/test/segmented.browser.test.ts) also cover leading zeros, six boxes, mixed purposes and uncertain partial input |
+| 25 | Recover a missing username and reach a protected invoice | Supported in the [local staging-profile journey](../../packages/browser-receiver/test/hosted-journey.outcome.test.ts). The simulated agent points to Member ID. The owner reviews the field and allows a fresh login fill separately on the access page. The agent clicks Sign in. A new request for the invoice changes from 401 to 200. No popup interaction during recovery. |
 
 Rows 1–6 had test logic at base revision `cb97baa`. Its hosted run failed because the owner added room generation metadata to the strictly parsed hosted source message. The [fixed sender](../../packages/common/src/owner-source/session.ts) preserves ordinary room generation checks and uses the separate hosted signing generation. Rows 7–8 add terminal and navigation assertions. The redirect fixture tests browser boundaries only. It issues no OAuth tokens and establishes no relying-party session.
 
-The ordinary `bun run test:docker-hosted` exercises 17 of these outcomes. Rows 13, 19 and 20 require the [OIDC extension to the test](../../packages/browser-receiver/test/fixtures/oidc-journey.ts) and run only locally. The default run targets Keycloak 26.8.2. Repeat with `bun scripts/ci/provision-keycloak.ts --previous` and `bun run test:docker-oidc-previous` for 26.8.1. Both use a pinned provider with a disposable realm. The TLS bridge sets a strict-origin referrer policy so Chrome includes the provider origin on same-site form POSTs. This checks one application, realm, theme and organization configuration. It does not qualify public tenants.
+The ordinary `bun run test:docker-hosted` exercises 18 of these outcomes. Rows 13, 19 and 20 require the [OIDC extension to the test](../../packages/browser-receiver/test/fixtures/oidc-journey.ts) and run only locally. The default run targets Keycloak 26.8.2. Repeat with `bun scripts/ci/provision-keycloak.ts --previous` and `bun run test:docker-oidc-previous` for 26.8.1. Both use a pinned provider with a disposable realm. The TLS bridge sets a strict-origin referrer policy so Chrome includes the provider origin on same-site form POSTs. This checks one application, realm, theme and organization configuration. It does not qualify public tenants.
+
+### What recovery covers
+
+Journey 25 starts with an already paired, unlocked source set to **Ask every time**. The first discovery finds a password but cannot assign the username. A decline or replaced field leaves the inputs untouched. The reviewed mapping works once on that document and is consumed before submission. The [staging receiver guide](../../packages/browser-receiver/README.md#teach-a-field-in-hosted-chrome) lists eligible labels and limits. This proves a local synthetic sign-in. It adds no public website to the compatibility directory.
+
+The same journey checks [optional pattern sharing](../../packages/browser-receiver/README.md#contribute-a-pattern-for-review). The owner can contribute a categorized username example for future review. Duplicate confirmations produce one backend row. Sharing leaves the one-attempt limit in place. A future visit still needs fresh recognition and the appropriate fill permission.
 
 ### Two outcomes with partial evidence
 

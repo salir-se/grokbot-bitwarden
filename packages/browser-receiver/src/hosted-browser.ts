@@ -45,10 +45,12 @@ export interface HostedBrowserPort extends TrustedFieldPort {
   discover(
     website: string,
     expiresAt: number,
+    reviewId?: string,
   ): Promise<{ readonly candidates: readonly HostedDiscoveryCandidate[] }>;
   prepare(
     binding: ExtensionFillBinding,
     selection: FieldSelection,
+    reviewId?: string,
   ): Promise<{ readonly prepared: true }>;
   reset(): void;
 }
@@ -141,6 +143,7 @@ export class HostedBrowser implements HostedBrowserPort {
   async discover(
     website: string,
     expiresAt: number,
+    reviewId?: string,
   ): Promise<{ readonly candidates: readonly HostedDiscoveryCandidate[] }> {
     const origin = normalizeHttpsOrigin(website);
     if (
@@ -175,7 +178,10 @@ export class HostedBrowser implements HostedBrowserPort {
           origin: website,
         });
         if (!(await this.#targetCurrent(target))) continue;
-        const response = await this.#send(target, { kind: "discover" });
+        const response = await this.#send(target, {
+          kind: "discover",
+          ...(reviewId ? { review_id: reviewId } : {}),
+        });
         if (response?.ok !== true || !(await this.#targetCurrent(target))) continue;
         const checked = parseHostedReceiverResult({
           candidates: [{ discovery: response.discovery, target }],
@@ -210,6 +216,7 @@ export class HostedBrowser implements HostedBrowserPort {
   async prepare(
     rawBinding: ExtensionFillBinding,
     rawSelection: FieldSelection,
+    reviewId?: string,
   ): Promise<{ readonly prepared: true }> {
     const binding = parseExtensionFillBinding(rawBinding);
     const selection = parseFieldSelection(rawSelection);
@@ -255,6 +262,7 @@ export class HostedBrowser implements HostedBrowserPort {
         refused();
       const response = await this.#send(binding.target, {
         kind: "prepare",
+        ...(reviewId ? { review_id: reviewId } : {}),
         selection,
         operation_id: binding.operation_id,
         expires_at_ms: binding.expires_at_ms,
