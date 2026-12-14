@@ -30,7 +30,7 @@ Workspace Packages:
 - @salir/gbb-mcp-plugin@0.1.0 (packages/mcp-plugin) | License: Apache-2.0
 - @salir/gbb-install-site@0.1.0 (sites/gbb) | License: Apache-2.0
 
-Locked npm Packages (89 entries from bun.lock):
+Locked npm Packages (90 entries from bun.lock):
 - @block65/webcrypto-web-push -> @block65/webcrypto-web-push@2.0.0 | License: MIT | Scope: runtime | Integrity: sha512-BMrw8hABq5krABWPy3zFJvBC73HeRkyT/GTZ2AD7wqzo9hd9vO56MstBqjGMIxIw3e4lbRUbYxgihCcfhoTI2g==
 - @cloudflare/workers-types -> @cloudflare/workers-types@5.20261207.1 | License: MIT OR Apache-2.0 | Scope: dev/tooling | Integrity: sha512-VTDKl/dJDuNCBNEu95D1CPEV+y69Ak3lFw2xdgVyv29zHjGPYJrPbVN0fKqtPx6rUUjOhWVcOOZhN9ieixLq3Q==
 - @drizzle-team/brocli -> @drizzle-team/brocli@0.10.2 | License: Apache-2.0 | Scope: dev/tooling | Integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==
@@ -81,6 +81,7 @@ Locked npm Packages (89 entries from bun.lock):
 - get-tsconfig -> get-tsconfig@4.14.3 | License: MIT | Scope: dev/tooling | Integrity: sha512-++QEw4DIY7WGoukz+/+A/8dGYPT9l9yIadnmSgZ8Rjr3YVSVDipQSO9CdnJo9ePqFqUUqh+wk9uIaoiAwsiPkA==
 - hash-wasm -> hash-wasm@4.13.0 | License: MIT | Scope: runtime | Integrity: sha512-GrWl7wsV46fKIXQZB5ebskLZLAmKL6d9RS0fspCxDeQyjoNu1AfTJTMLPOJyfzaQm0ldFiwFN21/w+sE/kgEFQ==
 - pele -> pele@1.13.0 | License: MIT | Scope: dev/tooling | Integrity: sha512-Ie8UKY9x00MsuR3jO6AzUwzK2Z6MIV3Tf4EDdITiuk8Uaz8K7g0R082WqsqNaSU8DdgkrRvZThzhit83mi/uiw==
+- pkg-pr-new -> pkg-pr-new@0.0.95 | License: MIT | Scope: dev/tooling | Integrity: sha512-rpuo5k4FIEHW7A84KBGE4iNTbBxX1+ehtKSKOeRXWuxdIEQCOhSg1X8Wop0Hpn+/YYH1AoKTkHg7RZqsdsZ2zQ==
 - react -> react@19.3.1 | License: MIT | Scope: runtime | Integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==
 - react-dom -> react-dom@19.3.1 | License: MIT | Scope: runtime | Integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==
 - resolve-pkg-maps -> resolve-pkg-maps@1.0.0 | License: MIT | Scope: dev/tooling | Integrity: sha512-seS2Tj26TBVOC2NIc2rOe2y2ZO7efxITtLZcGSOnHHNOQ7CkiUBfw0Iw2ck6xkIhPwLhKNLS8BO+hEpngQlqzw==

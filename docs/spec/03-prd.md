@@ -358,6 +358,8 @@ An authorized field fill tolerates cosmetic class/style changes caused by focus 
 
 Public extension packages use Chrome-compatible numeric versions and retain the complete release label in `version_name`. The public MCP package is `@salir/grokbot-bitwarden-mcp`. Receiver and companion release ZIPs carry `LICENSE`, `NOTICE` and third-party notices; npm tarballs preserve project attribution. Release provenance identifies each compiled architecture's upstream Bun digest. These packaging repairs do not qualify the synthetic receiver ZIP for protected production fill or close native activation gates.
 
+After CI passes on a same-repository pull request, reviewers can install the public MCP, extension and CLI packages from commit-specific pkg.pr.new links. These previews retain the repository version and leave npm staging and approval unchanged.
+
 ## Release-readiness documentation and evidence boundaries
 
 Public setup/status documentation SHALL identify the source release candidate and distinguish the default decision-only MCP companion, the explicitly enabled staging trusted-browser fill profile, and the protected native profile whose activation gates remain open. Staging input places selected fields in a trusted receiver/destination browser; neither a successful fill nor a local test establishes protection from that host or successful website authentication.

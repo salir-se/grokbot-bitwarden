@@ -328,3 +328,42 @@ test("the recurring compatibility checks exercise both provider releases without
   }
   expect(lane.some((step) => step.run?.includes("smoke:identity"))).toBe(false);
 });
+
+test("only a passing same-repository PR publishes the three smoke-tested previews together", () => {
+  // Given: a contributor opens or updates a pull request
+  const ci = workflows.find(({ file }) => file === "ci.yml")!.parsed;
+
+  // When: CI decides whether to offer install links
+  const preview = ci.jobs.preview;
+  const commands = steps(preview)
+    .map((step) => step.run)
+    .filter(Boolean);
+
+  // Then: forks, pushes and unsuccessful gates cannot trigger publication
+  expect(preview.needs).toBe("code-check");
+  expect(preview.if).toBe(
+    "!cancelled() && needs.code-check.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository",
+  );
+  expect(preview.permissions ?? ci.permissions).toEqual({ contents: "read" });
+
+  // And: reviewers install the checked PR head with one updated comment
+  expect(preview.steps[0].with).toEqual({
+    ref: "${{ github.event.pull_request.head.sha }}",
+    "persist-credentials": false,
+  });
+  expect(commands.slice(0, 2)).toEqual([
+    "bun run build:public-packages",
+    "bun run smoke:public-packages",
+  ]);
+  expect(commands).toHaveLength(3);
+  const publish = commands[2];
+  expect(publish).toContain(
+    "bun run pkg-pr-new publish --no-compact --no-template --comment=update --commentWithSha --packageManager=bun,npm",
+  );
+  expect(publish.match(/"[^"]+\.tgz"/g)).toEqual(
+    ["mcp", "extension", "cli"].map(
+      (kind) =>
+        `"./.output/public-npm/${kind}/package/salir-grokbot-bitwarden-${kind}-$version.tgz"`,
+    ),
+  );
+});
