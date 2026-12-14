@@ -1,4 +1,4 @@
-# Deploy from green main push CI (staging) or stable release assembly (production).
+# Deploy from green main push CI (automatic or manual staging) or stable release assembly (production).
 # The workflow and promotion policy always come from main. The source is the exact triggering SHA.
 # No artifacts or caches from the triggering run are consumed.
 #
@@ -20,6 +20,8 @@
 name: Deploy · Cloudflare Workers
 
 on:
+  # Redeploy current main to staging only. Route checks its original push CI.
+  workflow_dispatch:
   workflow_run:
     workflows: ["CI · Checks", "Release · 2a Assemble binaries"]
     types: [completed]
@@ -32,12 +34,13 @@ jobs:
     name: Route
     if: >-
       github.ref == 'refs/heads/main' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      ((github.event.workflow_run.path == '.github/workflows/ci.yml' &&
-        github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') ||
-       (github.event.workflow_run.path == '.github/workflows/release-assembly.yml' &&
-        startsWith(github.event.workflow_run.head_branch, 'v')))
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        ((github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+          github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') ||
+         (github.event.workflow_run.path == '.github/workflows/release-assembly.yml' &&
+          startsWith(github.event.workflow_run.head_branch, 'v')))))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -45,6 +48,7 @@ jobs:
       actions: read
     outputs:
       target: ${{ steps.route.outputs.target }}
+      source_sha: ${{ steps.route.outputs.source_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -66,7 +70,7 @@ jobs:
     if: needs.route.outputs.target != ''
     uses: ./.github/workflows/verify-source.yml
     with:
-      ref: ${{ github.event.workflow_run.head_sha }}
+      ref: ${{ needs.route.outputs.source_sha }}
 
   build:
     name: Build
@@ -76,12 +80,12 @@ jobs:
     outputs:
       target: ${{ needs.route.outputs.target }}
       artifact: workers-${{ github.run_id }}-${{ github.run_attempt }}
-      source_sha: ${{ github.event.workflow_run.head_sha }}
+      source_sha: ${{ needs.route.outputs.source_sha }}
       manifest_sha256: ${{ steps.bundle.outputs.manifest_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ needs.route.outputs.source_sha }}
           persist-credentials: false
       # Builds what gets deployed: no restored caches.
       - uses: ./.github/actions/setup-bun-workspace
@@ -93,7 +97,7 @@ jobs:
       - name: Bundle Workers and staging install site; bind immutable source
         id: bundle
         env:
-          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_SHA: ${{ needs.route.outputs.source_sha }}
           WRANGLER_SEND_METRICS: "false"
         run: bun run scripts/build-worker-artifacts.ts "$SOURCE_SHA" "$RUNNER_TEMP/worker-artifact"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -165,7 +169,7 @@ jobs:
           CONFIG_DIR: ${{ runner.temp }}/gbb-config
           SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
           EXPECTED_MANIFEST_SHA256: ${{ needs.build.outputs.manifest_sha256 }}
-          CALLER_SHA: ${{ github.event.workflow_run.head_sha }}
+          CALLER_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
           CALLER_MANIFEST_SHA256: ${{ env.DRY_DIGEST }}
           SOURCE_REF: ${{ github.ref }}
           DRY_RUN: ${{ env.DRY_RUN }}
