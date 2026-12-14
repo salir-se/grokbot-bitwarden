@@ -30,6 +30,13 @@ function exercise(scenario: string) {
     case "unavailable":
       form.removeAttribute("method");
       break;
+    case "alternate-action":
+    case "foreign-alternate":
+    case "hidden-alternate":
+      form.insertAdjacentHTML("beforeend", '<input type="submit" formaction="/alternative">');
+      if (scenario === "foreign-alternate") form.action = "https://other.example.test/";
+      if (scenario === "hidden-alternate") panel.hidden = true;
+      break;
     case "foreign":
       form.action = "https://other.example.test/";
       break;
@@ -69,6 +76,19 @@ function exercise(scenario: string) {
     case "empty-content":
       for (const input of [username, password])
         input.style.cssText = "width:0;height:0;padding:12px";
+      break;
+    case "account":
+    case "account-on-focus":
+      username.autocomplete = "off";
+      username.name = "account";
+      username.setAttribute("aria-label", "Username");
+      if (scenario === "account-on-focus")
+        username.addEventListener("focus", () =>
+          username.setAttribute("aria-label", "Account number"),
+        );
+      break;
+    case "purpose-on-focus":
+      username.addEventListener("focus", () => form.setAttribute("role", "search"));
       break;
     case "aria-on-focus":
       username.addEventListener("focus", () => panel.setAttribute("aria-hidden", "true"));

@@ -111,6 +111,9 @@ export function InstallPage({
           <a className="masthead-source" href={SOURCE_URL} aria-label="Source code on GitHub">
             <GitHubMark />
           </a>
+          <a href="/compatibility" className="compatibility-link">
+            Website compatibility
+          </a>
           <a href="#facts">
             A few things to know <span aria-hidden="true">↗</span>
           </a>

@@ -1,0 +1,70 @@
+# Additional public sign-in pages
+
+The [survey](../../scripts/website-smoke.ts) adds 20 entry points to the [original 32](public-release-journeys.md#public-identity-provider-survey). The additions cover central account services, developer tools, collaboration, commerce and games. Distinct entry hosts can redirect to a shared identity service. The 52 pages do not establish 52 distinct implementations or a market share.
+
+After provisioning [Docker Chrome](../../scripts/docker-chromium.ts), run `bun run smoke:identity --additional` for the 20 new entries, `bun run smoke:identity --baseline` for the original 32, or `bun run smoke:identity` for all 52. The two subsets are fixed. The command rejects other arguments.
+
+The probe observes the top document after redirects in a fresh profile. It blocks HTTP and requests other than GET and HEAD. It never clicks, enters data or submits a form. A selectable role means the receiver offered a field handle. An unavailable role contributes to recognition only. Neither result proves input or sign-in. Conditions describe a whole page and may apply to unrelated controls.
+
+## Initial observations on 14 December 2026
+
+The first run of the 20 additional entries observed **17 pages**. Three returned HTTP errors. The receiver recognized username on **6 of 9** pages with independent username markers and password on **5 of 7** with password markers. Two pages offered both roles for selection. No page presented an independent one-time-code or WebAuthn autocomplete marker.
+
+| Entry pages | Independent markers | Initial receiver result |
+|---|---|---|
+| PyPI, Stack Overflow | Username and password | Both selectable |
+| Figma | Username and password | Both unavailable |
+| Stripe | Username and password | Password unavailable. Username missed |
+| Ubuntu One | Username and password | Neither recognized. The page reported a submitter override |
+| DigitalOcean | Username and password | Neither recognized. The page reported a non-POST form, obstruction and a transform |
+| Asana, HubSpot, Vimeo | Username | Username unavailable |
+| Steam | Password | Password unavailable |
+| Red Hat, Zoom | None | Username unavailable outside the marker count |
+| Mozilla, JetBrains, Kakao, Nintendo, Fastmail | None | No roles reported |
+| npm, eBay, Etsy | Unmeasured | HTTP error |
+
+On [Ubuntu One](https://login.ubuntu.com/), the public sign-in form used an explicit same-origin POST. A submitter specified a different same-origin destination through `formaction`. This is a useful case for checking that recognition can report a role while withholding input. The survey alone cannot identify the cause of the DigitalOcean or Stripe mismatches.
+
+## Results after the recognition changes
+
+Two 52-page runs on 14 December 2026 produced the same per-page classifications. The first included the submitter override change. The second also included the [form and code exclusions](password-manager-signals.md). Both observed **43 of 52** entries. Nine returned HTTP errors and remain unmeasured.
+
+| Independent marker | Pages with marker | Recognized | Selectable | Recognized but unavailable | Missed |
+|---|---:|---:|---:|---:|---:|
+| Username | 27 | 25 | 9 | 16 | 2 |
+| Current password | 13 | 11 | 4 | 7 | 2 |
+| One-time code | 0 | No evidence | — | — | — |
+| WebAuthn autocomplete | 8 | 8 | — | — | 0 |
+
+- The 20 additions now show **7 of 9** username and **6 of 7** password markers recognized. Ubuntu One accounts for both improvements. The alternate action still prevents selection.
+- GitHub, LinkedIn, PyPI and Stack Overflow offered both username and password. Another seven pages offered a username only, including Yahoo and Zoho outside the independent marker count. Zoho also advertised WebAuthn through a nonstandard token list.
+- DigitalOcean missed both markers and Stripe missed the username. Both pages reported transforms and non-POST forms. Those are page-wide observations and do not establish which condition affected a particular field. The Zoho password marker corresponded to a helper without usable content area in the [original survey](public-release-journeys.md#public-identity-provider-survey). Keep hidden helpers excluded.
+- GitLab, WordPress.com, AWS, Cloudflare, PayPal, X, npm, eBay and Etsy returned HTTP errors. No live credentials, submissions or authenticated sessions were used.
+
+The largest gap is between recognition and selection. Before changing input eligibility, isolate each remaining layout on loopback and confirm the form destination, visibility and stability at discovery and focus. A receiver must still refuse any form that could put credentials in the URL. The [versioned input tests](auth-technology-fixtures.md) measure synthetic input independently.
+
+## Repeat after the account-label and input event changes
+
+A third 52-page run on 14 December 2026 reproduced the same 43 observations, nine HTTP errors and all recognition counts. Pinterest was the only page whose result changed. It presented both fields as selectable without the earlier non-POST condition. This brought selectable username markers to **10 of 27** and password markers to **5 of 13**. The [earlier survey](public-release-journeys.md#public-identity-provider-survey) also observed both Pinterest layouts, so this is not evidence that the new label rules improved public site coverage. The discovery-only survey cannot measure application handling of input events. The [controlled form test](password-manager-signals.md#additional-references-from-the-prepared-list) covers that behavior locally.
+
+## Investigating the 40 unresolved entries on 14 December 2026
+
+We compared the [directory snapshot](../../sites/gbb/compatibility.json) against the 12 selectable, 19 blocked, 12 missing and 9 failed results above. We repeated the fixed 52 entry points twice using isolated Docker Chrome profiles with the same discovery probe. Both reruns agreed on every row. Each run found **33 pages with recognized fields**, up from 31. Only 12 offered a selectable field. Four offered both username and password. None established sign-in.
+
+| Original group | Entry pages | Evidence and outcome |
+|---|---|---|
+| Blocked | Adobe, Asana, Atlassian, Box, Discord, Figma, HubSpot, Notion, Red Hat, Salesforce, Slack, Spotify, Steam, Stripe, Twitch, Vimeo, Zoom | All 17 had a recognized input belonging to a form without explicit POST. Even JavaScript applications can fall back to native GET submission. The extension withholds handles to keep credentials out of URLs. Steam and Stripe now also report the username. |
+| Blocked | Facebook | Its visible POST controls were covered and inside an accessibility-hidden region. The probe leaves dialogs untouched. |
+| Blocked | Ubuntu One | A button overrides the form destination. The fields remain unavailable. |
+| Missing | Amazon | A bare WebAuthn token had suppressed the username. The paired email identifiers now support username selection. This says nothing about a live passkey request. |
+| Missing | DigitalOcean | Two paired inputs used a nonstandard autocomplete token. Both are now recognized and blocked. The form lacks explicit POST and the controls were covered. |
+| Missing | Okta Developer, OneLogin, Mozilla | The visible text controls were search, tenant selection and a generic field with autocomplete off, respectively. There was insufficient evidence for an account role. |
+| Missing | Apple, Reddit | The top document had no visible login control. Both contained an isolated embedded panel. Its contents were outside this survey. |
+| Missing | Fastmail, JetBrains, Kakao, LINE, Nintendo | No visible top-level login input appeared. Fastmail presented a sign-in choice. No interactions were attempted. A later step, missing site context or a dependency on a blocked request remains possible. |
+| Failed | Cloudflare, eBay, Etsy, GitLab, npm, PayPal, WordPress.com, X | The top-level page returned HTTP 403. The response alone does not establish why access was denied. |
+| Failed | AWS | The fixed sign-in entry returned HTTP 400. The survey supplied no tenant or transaction parameters. |
+| Previously selectable | Pinterest | Both reruns encountered the previously observed non-POST variant. The change offsets the new selectable Amazon result. |
+
+Independent markers now show **27 of 27** username and **12 of 13** password roles recognized, including blocked controls. The remaining Zoho marker is the empty helper described above. All eight WebAuthn autocomplete markers were reported. No site presented a one-time-code marker, so the survey gives no public evidence for TOTP recognition. The remaining ten missing pages and nine HTTP failures are unknown for successful login. See [the update procedure](../../sites/gbb/README.md#refresh-website-compatibility) and [local teaching workflow](../../packages/browser-receiver/README.md#teach-a-field-in-hosted-chrome).
+
+The diagnostic comparison used only categories such as control type, login intent, form method, obstruction and frame presence. Page-wide observations in later directory imports may refer to a different control. Reproduce the exact pattern with matching and misleading local examples before changing receiver rules.

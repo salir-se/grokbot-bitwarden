@@ -16,7 +16,12 @@ import {
   formControls,
   hasDisallowedTransform,
 } from "./dom-controls.ts";
-import { advertisesPasskey, authenticatorSegments, loginRole } from "./login-role.ts";
+import {
+  advertisesPasskey,
+  authenticatorSegments,
+  blockedFormRole,
+  loginRole,
+} from "./login-role.ts";
 export type {
   FieldRole,
   FieldKind,
@@ -54,6 +59,7 @@ interface Operation {
   fields: Array<{ field: Field; role: FieldRole }>;
 }
 const ROLES = ["username", "password", "totp"] as const;
+const UNAVAILABLE = Symbol("unavailable form destination");
 
 // Only discovery may distinguish an in-viewport control behind an overlay.
 // Every operation still treats the failed hit test as a hard refusal.
@@ -92,7 +98,10 @@ function staticTranslation(element: Element, style: CSSStyleDeclaration): boolea
   return matrix.is2D && matrix.a === 1 && matrix.b === 0 && matrix.c === 0 && matrix.d === 1;
 }
 
-function visible(element: HTMLElement, bounds?: WeakMap<HTMLElement, DOMRect | null>): DOMRect {
+export function visible(
+  element: HTMLElement,
+  bounds?: WeakMap<HTMLElement, DOMRect | null>,
+): DOMRect {
   const view = element.ownerDocument.defaultView;
   if (
     !view ||
@@ -234,10 +243,11 @@ export class TrustedFields {
     return current;
   }
 
-  #action(form: HTMLFormElement | null, origin: string): string | null {
+  #action(form: HTMLFormElement | null, origin: string): string | null | typeof UNAVAILABLE {
     // Script-owned login inputs have no native submission destination.
     if (!form) return null;
     try {
+      if ((form.getAttribute("method") ?? "get").toLowerCase() !== "post") return UNAVAILABLE;
       const target = (
         form.getAttribute("target") ||
         this.page.querySelector("base[target]")?.getAttribute("target") ||
@@ -251,21 +261,23 @@ export class TrustedFields {
       if (
         !form.isConnected ||
         form.ownerDocument !== this.page ||
-        (form.getAttribute("method") ?? "get").toLowerCase() !== "post" ||
         action.origin !== origin ||
         action.username ||
         action.password ||
         (target !== "" &&
           target !== "_self" &&
           !(topLevel && (target === "_top" || target === "_parent"))) ||
-        ![null, "application/x-www-form-urlencoded"].includes(form.getAttribute("enctype")) ||
+        ![null, "application/x-www-form-urlencoded"].includes(form.getAttribute("enctype"))
+      )
+        refuse();
+      if (
         formControls(form).some((entry) =>
           ["formaction", "formmethod", "formtarget", "formenctype"].some((name) =>
             entry.hasAttribute(name),
           ),
         )
       )
-        refuse();
+        return UNAVAILABLE;
       return action.href;
     } catch {
       return refuse();
@@ -403,18 +415,26 @@ export class TrustedFields {
           invalid: false,
         };
         const conditional = advertisesPasskey(element);
+        let blockedRole: FieldRole | null = null;
         try {
           // Recognition does not grant input. Refused forms never receive a handle.
-          if (field.form && (field.form.getAttribute("method") ?? "get").toLowerCase() !== "post") {
-            const role = loginRole(element);
-            if ((role || conditional) && !element.matches(":disabled") && !element.readOnly) {
+          const action = this.#action(field.form, context.origin);
+          if (action === UNAVAILABLE) {
+            blockedRole = blockedFormRole(element, (partner) =>
+              visible(partner, context.frames.length ? undefined : this.#inputBounds),
+            );
+            if (
+              (blockedRole || conditional) &&
+              !element.matches(":disabled") &&
+              !element.readOnly
+            ) {
               this.#checkVisibility(element, context);
-              if (role) unavailable.add(role);
+              if (blockedRole) unavailable.add(blockedRole);
               webauthn ||= conditional;
             }
             continue;
           }
-          field.action = this.#action(field.form, context.origin);
+          field.action = action;
           const segments = authenticatorSegments(element);
           if (segments) {
             if (segments.some((box) => box.value !== "")) continue;
@@ -425,7 +445,7 @@ export class TrustedFields {
           webauthn ||= conditional;
         } catch (error) {
           if (error instanceof ObstructedInput && field.members.length === 1) {
-            const role = loginRole(element);
+            const role = blockedRole ?? loginRole(element);
             if (role) unavailable.add(role);
             webauthn ||= conditional;
           }
@@ -626,7 +646,9 @@ export class TrustedFields {
           setter.call(input, part);
           entered.set(input, part);
           check();
-          input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
+          // Controlled text fields may ignore generic Events. Keep the approved
+          // value solely in the control, never in the notification payload.
+          input.dispatchEvent(new view.InputEvent("input", { bubbles: true, composed: true }));
           // Some segmented widgets advance focus. Only the next bound sibling is eligible.
           const next = field.members[index + 1];
           if (next && active(this.page) === next) focused = next;

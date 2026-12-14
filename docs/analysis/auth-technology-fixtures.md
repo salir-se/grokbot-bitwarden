@@ -4,16 +4,16 @@ The [browser test](../../packages/browser-receiver/test/technology.browser.test.
 
 ## What the sample measures
 
-The 2026-12-14 sample covers 18 families and 37 tagged source snapshots. Equivalent controls share a case. Of 41 login or challenge cases, **31 fill all intended controls**, eight recognize the roles but refuse input, and two offer no matching role. Two additional cases check unrelated controls and registration. The test asserts known refusals as well as successes.
+The 2026-12-14 sample covers 24 families and 49 versioned source snapshots, including [six added technologies](more-auth-technologies.md). Equivalent controls share a case. Of 53 login or challenge cases, **40 fill all intended controls**, eleven recognize the roles but refuse input, and two offer no matching role. Four additional cases check unrelated controls, recovery and registration. The test asserts known refusals as well as successes.
 
 | Intended control | Recognized / presented | Correct input / presented |
 |---|---:|---:|
-| Username | 23 / 23 | 19 / 23 |
-| Current password | 27 / 27 | 24 / 27 |
-| Single authenticator code | 6 / 8 | 4 / 8 |
-| **Total** | **56 / 58** | **47 / 58** |
+| Username | 31 / 31 | 25 / 31 |
+| Current password | 34 / 34 | 30 / 34 |
+| Single authenticator code | 8 / 10 | 6 / 10 |
+| **Total** | **73 / 75** | **61 / 75** |
 
-Nine recognized controls belong to forms that default to GET. The receiver reports their roles as unavailable and returns zero field handles for those forms. The [explicit POST requirement](../spec/03-prd.md) prevents credentials from entering a URL if a script fails to intercept submission. Two more controls lack a reliable role. CAS masks a token like a password and ZITADEL's classic login uses a generic code field. Both stay empty. Across 13 registration, hidden, disabled, read-only or unrelated controls, the receiver offered zero credential roles and inserted zero values.
+Twelve recognized controls belong to forms that default to GET. The receiver reports their roles as unavailable and returns zero field handles for those forms. The [explicit POST requirement](../spec/03-prd.md) prevents credentials from entering a URL if a script fails to intercept submission. Two more controls lack a reliable role. CAS masks a token like a password and ZITADEL's classic login uses a generic code field. Both stay empty. Across 19 recovery, registration, hidden, disabled, read-only or unrelated controls, the receiver offered zero credential roles and inserted zero values.
 
 These are hand-selected examples. They provide no website success rate. Each case recreates relevant input attributes and form ownership from source. The tests omit application logic, site stylesheets, customized templates, live providers, direct WebAuthn requests and sign-in outcomes. A WebAuthn autocomplete marker only reports a field hint.
 

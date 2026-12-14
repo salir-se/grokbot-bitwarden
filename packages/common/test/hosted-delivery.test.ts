@@ -12,6 +12,7 @@ import {
   parseHostedReceiverCommand,
   parseHostedReceiverFrame,
   parseHostedReceiverResult,
+  parseHostedTeachingPoint,
 } from "../src/hosted-delivery.ts";
 
 const id = () => crypto.randomUUID();
@@ -93,6 +94,75 @@ test("owner commands cannot carry vault IDs or approval widening", () => {
     },
   ])
     expect(() => parseHostedOwnerCommand(raw)).toThrow("HOSTED_MESSAGE_REFUSED");
+});
+
+test("teaching carries one bounded viewport point and returns only a highlight acknowledgement", () => {
+  // Given: a short-lived request to highlight a suggested role on the paired website.
+  const point = { x: 0, y: 65535, role: "username" as const };
+  const frame = {
+    channel: HOSTED_CHANNEL,
+    kind: "teach" as const,
+    id: id(),
+    accountRevision: 1,
+    website: "https://example.com",
+    expires_at_ms: 5000,
+    point,
+  };
+  const reply = {
+    channel: HOSTED_CHANNEL,
+    kind: "receiver.reply" as const,
+    id: frame.id,
+    accountRevision: 1,
+    result: { highlighted: true as const },
+  };
+
+  // When: the point, request and acknowledgement cross the receiver channel.
+  for (const role of ["username", "password", "totp"] as const)
+    expect(parseHostedTeachingPoint({ ...point, role })).toEqual({ ...point, role });
+  expect(parseHostedReceiverFrame(frame)).toEqual(frame);
+  expect(parseHostedReceiverCommand(reply)).toEqual(reply);
+
+  // Then: no unbounded coordinate, extra data, origin path or fill authority can cross with it.
+  for (const bad of [
+    null,
+    { ...point, x: -1 },
+    { ...point, x: "0" },
+    { ...point, x: 0.1 },
+    { ...point, y: 65536 },
+    { ...point, y: NaN },
+    { ...point, role: "passkey" },
+    { ...point, role: ["username"] },
+    { ...point, selector: "unexpected" },
+  ]) {
+    expect(() => parseHostedTeachingPoint(bad)).toThrow("HOSTED_MESSAGE_REFUSED");
+    expect(() => parseHostedReceiverFrame({ ...frame, point: bad })).toThrow(
+      "HOSTED_MESSAGE_REFUSED",
+    );
+  }
+  for (const change of [
+    { website: frame.website + "/login" },
+    { expires_at_ms: 0 },
+    { id: "bad" },
+    { accountRevision: -1 },
+    { binding: {} },
+    { kind: "discover" },
+  ])
+    expect(() => parseHostedReceiverFrame({ ...frame, ...change })).toThrow(
+      "HOSTED_MESSAGE_REFUSED",
+    );
+
+  // And: no field handle, coordinates or ambiguous result can ride back on an acknowledgement.
+  for (const result of [
+    { highlighted: false },
+    { highlighted: 1 },
+    { highlighted: true, point },
+    { highlighted: true, candidates: [] },
+    { highlighted: true, prepared: true },
+    { highlighted: true, field_handle: id() },
+  ])
+    expect(() => parseHostedReceiverCommand({ ...reply, result })).toThrow(
+      "HOSTED_MESSAGE_REFUSED",
+    );
 });
 
 test("receiver messages and outcomes cannot reflect page content", () => {

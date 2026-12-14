@@ -71,6 +71,7 @@ jobs:
               - "secrets/**"
               - ".github/workflows/**"
               - ".github/actions/**"
+              - ".github/ISSUE_TEMPLATE/**"
               - "package.json"
               - "bun.lock"
               - ".bunfig.toml"

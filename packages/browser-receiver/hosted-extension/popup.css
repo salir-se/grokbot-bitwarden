@@ -220,3 +220,26 @@ input {
   background: #175ddc;
   color: #fff;
 }
+.teaching button {
+  margin-top: 10px;
+}
+#teach-save {
+  color: #fff;
+  background: #175ddc;
+}
+#teach-status {
+  overflow-wrap: anywhere;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #193e7b;
+}
+#teach-examples {
+  font-size: 12px;
+  padding-left: 18px;
+}
+#teach-examples li + li {
+  margin-top: 8px;
+}
+#teach-notice:empty {
+  display: none;
+}

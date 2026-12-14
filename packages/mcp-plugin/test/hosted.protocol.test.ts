@@ -148,3 +148,54 @@ test("staging initialize instructions describe single-code enrollment, account l
   expect(instructions).toContain("fill allowance");
   expect(instructions).not.toContain("compare the receiver fingerprint");
 });
+
+test("the hosted MCP client can suggest a field role only through a bounded point", async () => {
+  // Given: an owner-enabled receiver can highlight a field for review.
+  const calls: unknown[] = [];
+  const session: PairingSessionPort = {
+    ...port,
+    hosted: {
+      ...port.hosted!,
+      async teach(connection, website, point) {
+        calls.push({ connection, website, point });
+        return { state: "highlighted" };
+      },
+    },
+  };
+  const name = "bitwarden_browser_teach";
+  const args = {
+    connection: "c.abcdefghijklmnopqrstuv",
+    website: "https://example.com",
+    point: { x: 12, y: 32, role: "username" },
+  };
+  const propose = (input: unknown) => call("tools/call", { name, arguments: input }, session);
+
+  // When: a client requests a highlight, no credential release is involved.
+  const listed = await call("tools/list", {}, session);
+  const tool = listed.result.tools.find((t: any) => t.name === name);
+  expect(tool?.inputSchema.properties.point.additionalProperties).toBe(false);
+  expect(tool.description).toContain("owner");
+  expect((await propose(args)).result.structuredContent).toEqual({ state: "highlighted" });
+
+  // Then: selectors, free text, invalid origins and out-of-range points never reach the receiver.
+  for (const change of [
+    { selector: "input" },
+    { website: "https://example.com/private" },
+    { point: { ...args.point, x: -1 } },
+    { point: { ...args.point, y: 1.5 } },
+    { point: { ...args.point, role: "passkey" } },
+    { point: { ...args.point, text: "example" } },
+    { point: null },
+  ])
+    expect((await propose({ ...args, ...change })).result.structuredContent.error.code).toBe(
+      "INVALID_ARGUMENT",
+    );
+  expect(calls).toEqual([args]);
+  // And: clients without the capability get no authorization from the suggestion.
+  expect(
+    (await call("tools/call", { name, arguments: args }, port)).result.structuredContent,
+  ).toEqual({ state: "unavailable" });
+  expect(
+    (await call("tools/call", { name, arguments: args })).result.structuredContent.error.code,
+  ).toBe("HOSTED_UNAVAILABLE");
+});

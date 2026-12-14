@@ -16,6 +16,7 @@ test("segmented authenticator codes use one approved field and stop on expiry or
     for (const [scenario, size] of [
       ["six", 6],
       ["eight", 8],
+      ["reference", 6],
     ] as const) {
       // When: the receiver enters a current code with leading zeroes.
       const observed = await run(scenario);
@@ -34,9 +35,13 @@ test("segmented authenticator codes use one approved field and stop on expiry or
 
     // When: the group is ambiguous, unsupported, or unsafe for credential input.
     const unsafe = [
+      "search",
       "seven",
       "numeric-only",
       "generic",
+      "reference-duplicate",
+      "reference-missing",
+      "reference-conflict",
       "sms",
       "recovery",
       "alternate",
@@ -78,6 +83,7 @@ test("segmented authenticator codes use one approved field and stop on expiry or
       "expired",
       "replaced",
       "switched",
+      "reference-switched",
       "ownership",
       "reorder",
       "revoked",

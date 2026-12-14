@@ -16,8 +16,20 @@ test("translated login panels require visible, stationary fields in the top docu
       });
     }
 
+    // When: an account input has a matching explicit username label.
+    // Then: the paired fields receive their approved values exactly as on a conventional login.
+    expect(await run("account")).toEqual({ handles: 2, webauthn: false, matched: true });
+
     // And: a translated form with no explicit POST reports only unavailable roles.
     expect(await run("unavailable")).toEqual({
+      handles: 0,
+      unavailable: ["username", "password"],
+      webauthn: true,
+    });
+
+    // When: a second submitter changes the destination of a same-origin POST.
+    // Then: the visible roles remain discoverable but no handle can be selected.
+    expect(await run("alternate-action")).toEqual({
       handles: 0,
       unavailable: ["username", "password"],
       webauthn: true,
@@ -35,6 +47,8 @@ test("translated login panels require visible, stationary fields in the top docu
     // When: the target is unsafe or the panel is hidden or animated.
     for (const scenario of [
       "foreign",
+      "foreign-alternate",
+      "hidden-alternate",
       "rotate",
       "scale",
       "mirror",
@@ -62,8 +76,10 @@ test("translated login panels require visible, stationary fields in the top docu
       passwordInput: false,
     });
 
-    // When: the translated panel moves after discovery.
+    // When: the translated panel moves or changes purpose after discovery.
     for (const scenario of [
+      "account-on-focus",
+      "purpose-on-focus",
       "aria-on-focus",
       "move-before-prepare",
       "move-on-focus",

@@ -26,11 +26,20 @@ chrome.runtime.onMessage.addListener(
       // Independent, intentionally broad comparison. Never read a value, label or identifier.
       const markers = new Set<string>();
       const conditions = new Set<string>();
+      let textControl = false;
+      let embeddedPanel = false;
       const roots: (Document | ShadowRoot)[] = [document];
       for (const root of roots) {
         const elements = root.querySelectorAll("*");
         if (elements.length > 20000) return reply(null);
         for (const element of elements) {
+          if (
+            element instanceof HTMLIFrameElement &&
+            element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+          ) {
+            const rect = element.getBoundingClientRect();
+            if (rect.width >= 175 && rect.height >= 40) embeddedPanel = true;
+          }
           if (element.shadowRoot && roots.length < 32) roots.push(element.shadowRoot);
           if (
             !(element instanceof HTMLInputElement) ||
@@ -40,6 +49,7 @@ chrome.runtime.onMessage.addListener(
           const tokens = element.autocomplete.split(/\s+/);
           const rect = element.getBoundingClientRect();
           if (rect.width < 2 || rect.height < 2) continue;
+          if (["text", "tel", "email", "password"].includes(element.type)) textControl = true;
           if (
             !["text", "email", "password", "tel"].includes(element.type) &&
             tokens.length &&
@@ -98,6 +108,11 @@ chrome.runtime.onMessage.addListener(
           if (tokens.includes("one-time-code")) markers.add("totp");
           if (tokens.includes("webauthn")) markers.add("webauthn");
         }
+      }
+      // Explain empty comparisons without reading frame content or promoting text boxes to roles.
+      if (!markers.size) {
+        if (textControl) conditions.add("text_control");
+        if (embeddedPanel) conditions.add("embedded_panel");
       }
       reply({ markers: [...markers], conditions: [...conditions] });
     }

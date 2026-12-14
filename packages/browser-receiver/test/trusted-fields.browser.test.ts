@@ -247,3 +247,110 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
     }
   });
 }, 60_000);
+
+test("hosted login aliases and labelled authenticator challenges keep conflicting purposes out", async () => {
+  // Given: framework logins and labelled challenges alongside masked codes and unrelated controls.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: a caller attempts every credential role, including roles absent from discovery.
+    const observed = await run("additional-roles");
+
+    // Then: only complete login aliases and corroborated authenticator prompts qualify.
+    const roles = [
+      ...Array.from({ length: 6 }, () => ["username"]),
+      ...Array.from({ length: 3 }, () => ["totp"]),
+      ...Array.from({ length: 24 }, () => []),
+      ...Array.from({ length: 2 }, () => ["username"]), // Combined email and username identifiers.
+      ...Array.from({ length: 4 }, () => []), // Conflicting token lists, names or types.
+    ];
+    expect(observed).toEqual({ hints: roles, accepted: roles });
+
+    // When: other forms on the sign-in page also ask for emails or codes.
+    const mixed = await run("mixed-forms");
+
+    // Then: only the real login is eligible, even if a newsletter control sits outside its form.
+    const scoped = [...Array.from({ length: 8 }, () => []), ["username"], ["password"]];
+    expect(mixed).toEqual({ hints: scoped, accepted: scoped });
+
+    // And: losing the only evidence for an authenticator during focus prevents any input.
+    expect(await run("challenge-labelled")).toEqual({ fresh: true, matched: true });
+    expect(await run("challenge-labelled-lost")).toEqual({
+      code: "FIELD_REQUEST_REFUSED",
+      touched: false,
+    });
+  });
+}, 30_000);
+
+test("a controlled login receives one text edit per approved field without a second copy of the value", async () => {
+  // Given: an application updates its state only for text input events.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: the approved username, password and code are entered together.
+    const result = await run("controlled");
+
+    // Then: each control updates once, with no credential payload attached to the notification.
+    expect(result).toMatchObject({
+      ok: true,
+      matched: true,
+      replay_refused: true,
+      editCount: 3,
+      accepted: 3,
+      changes: 3,
+    });
+  });
+}, 30_000);
+
+test("paired login hints on non-POST forms remain recognizable without permitting input", async () => {
+  // Given: public login shapes with mixed autocomplete hints, an overlay or an unnamed account field.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: the receiver discovers the rendered login and similar unrelated or ambiguous controls.
+    const pairs = await run("blocked-pairs");
+
+    // Then: the paired hints can identify both roles without exposing a selectable field.
+    // And: isolated, contradictory or ambiguous evidence cannot supply the missing role.
+    // And: switching to POST cannot make weak evidence sufficient for input, even by handle.
+    const both = { handles: 0, unavailable: ["username", "password"] };
+    const password = { handles: 0, unavailable: ["password"] };
+    const neither = { handles: 0, unavailable: [] };
+    const explicitPassword = { hints: [[], ["password"]], accepted: [[], ["password"]] };
+    expect(pairs).toEqual({
+      stripe: both,
+      digitalOcean: both,
+      steam: both,
+      shortLabel: both,
+      loneEmail: neither,
+      lonePassword: neither,
+      loneCombined: neither,
+      loneAccount: neither,
+      hiddenPassword: neither,
+      hiddenEmail: neither,
+      transparentPassword: neither,
+      wrongName: neither,
+      wrongCombinedName: password,
+      unknownToken: password,
+      registration: neither,
+      recovery: neither,
+      conflicting: password,
+      ambiguous: password,
+      stripePost: explicitPassword,
+      digitalOceanPost: { hints: [[], []], accepted: [[], []] },
+      steamPost: explicitPassword,
+    });
+  });
+}, 30_000);
+
+test("account fields need an explicit username label without competing purposes", async () => {
+  // Given: native and ARIA-labelled account fields alongside ambiguous identity prompts.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: a client attempts every role.
+    const observed = await run("account-labels");
+
+    // Then: only corroborated account identifiers can receive a username.
+    // And: descriptions, placeholders and conflicting evidence cannot grant any credential role.
+    const roles = [
+      ["username"],
+      ["username"],
+      ["username"],
+      ...Array.from({ length: 12 }, () => []),
+    ];
+    expect(observed).toEqual({ hints: roles, accepted: roles });
+  });
+}, 30_000);

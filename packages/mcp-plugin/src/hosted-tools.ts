@@ -9,6 +9,7 @@ import {
   parseFieldSelection,
   parseHostedAccountsResult,
   parseHostedFillOutcome,
+  parseHostedTeachingPoint,
 } from "@salir/gbb-common";
 
 import type { McpToolCallResult, McpToolDefinition } from "./tools.ts";
@@ -45,7 +46,7 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     name: "bitwarden_browser_fields",
     title: "Discover browser field handles",
     description:
-      "Reads safe field metadata from the paired receiver's active HTTPS page. Returns opaque discovery/frame/field handles, kinds and hints only, never values, labels or selectors. webauthn_autocomplete means a rendered field advertises conditional passkey UI, even if covered. It proves no active request. Hand passkeys to the owner. unavailable_roles lists roles on non-POST forms or covered controls without selectable handles. Do not try to fill them. Discover again after the owner clears any overlay. A one-time-code field may be SMS or email. Confirm the site requests an authenticator before selecting TOTP. A supported group of six or eight digit boxes has one handle. Never select individual boxes or guess a method. Same-origin nested frames and open shadow roots are supported. Handles last 30 seconds. The owner trusts your browser runtime.",
+      "Reads safe field metadata from the paired receiver's active HTTPS page. Returns opaque discovery/frame/field handles, kinds and hints only, never values, labels or selectors. webauthn_autocomplete means a rendered field advertises conditional passkey UI, even if covered. It proves no active request. Hand passkeys to the owner. unavailable_roles lists roles on non-POST forms, forms with submitter overrides or covered controls without selectable handles. Do not try to fill them. Discover again after the owner clears any overlay. A one-time-code field may be SMS or email. Confirm the site requests an authenticator before selecting TOTP. A supported group of six or eight digit boxes has one handle. Never select individual boxes or guess a method. Same-origin nested frames and open shadow roots are supported. Handles last 30 seconds. The owner trusts your browser runtime.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -68,6 +69,41 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
           maxLength: 2048,
           description:
             "Exact HTTPS destination origin without path, credentials, query or fragment.",
+        },
+      },
+    },
+  },
+  {
+    name: "bitwarden_browser_teach",
+    title: "Suggest a field for local review",
+    description:
+      "Only when the owner enables teaching in the paired extension popup, point at one visible input in the active HTTPS page. Use top-level viewport CSS pixels measured from the top left. The owner reviews the highlight in the popup. This suggestion never types, approves a fill, or changes recognition. Send no page text, field values, or selectors. Unavailable means stop.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connection", "website", "point"],
+      properties: {
+        connection: { type: "string", pattern: "^c\\.[0-9a-z]{22}$", maxLength: 24 },
+        website: {
+          type: "string",
+          maxLength: 2048,
+          description: "Exact HTTPS origin without a path, query, credentials or fragment.",
+        },
+        point: {
+          type: "object",
+          additionalProperties: false,
+          required: ["x", "y", "role"],
+          properties: {
+            x: { type: "integer", minimum: 0, maximum: 65535 },
+            y: { type: "integer", minimum: 0, maximum: 65535 },
+            role: { type: "string", enum: ["username", "password", "totp"] },
+          },
         },
       },
     },
@@ -203,21 +239,32 @@ export async function executeHostedTool(
   port: HostedDeliveryPort | null | undefined,
 ): Promise<McpToolCallResult> {
   if (!isHostedTool(name)) return failure("HOSTED_UNAVAILABLE");
-  const fill = name === "bitwarden_browser_fill",
+  const teach = name === "bitwarden_browser_teach",
+    fill = name === "bitwarden_browser_fill",
     fields = name === "bitwarden_browser_fields",
     accounts = name === "bitwarden_browser_accounts";
   const needed = fill
     ? ["connection", "website", "mode", "idempotency_key"]
-    : fields || accounts
-      ? ["connection", "website"]
-      : ["connection"];
+    : teach
+      ? ["connection", "website", "point"]
+      : fields || accounts
+        ? ["connection", "website"]
+        : ["connection"];
   const site = typeof args.website === "string" ? normalizeHttpsOrigin(args.website) : null;
   if (
     !exact(args, needed, fill ? ["reason", "selection", "account_handle"] : []) ||
     !isConnectionHandle(args.connection) ||
-    ((fill || fields || accounts) && (!site?.ok || site.origin !== args.website))
+    ((teach || fill || fields || accounts) && (!site?.ok || site.origin !== args.website))
   )
     return failure("INVALID_ARGUMENT");
+  let point;
+  if (teach) {
+    try {
+      point = parseHostedTeachingPoint(args.point);
+    } catch {
+      return failure("INVALID_ARGUMENT");
+    }
+  }
   let command: HostedFillCommand | undefined;
   if (fill) {
     if (
@@ -247,6 +294,17 @@ export async function executeHostedTool(
   }
   if (!port) return failure("HOSTED_UNAVAILABLE");
   try {
+    if (point) {
+      if (!port.teach) return reply({ state: "unavailable" });
+      const result = await port.teach(args.connection, args.website as string, point);
+      if (
+        !result ||
+        !exact(result, ["state"]) ||
+        !["unavailable", "highlighted"].includes(result.state)
+      )
+        throw Error();
+      return reply({ state: result.state });
+    }
     if (command) return reply(parseHostedFillOutcome(await port.fill(command)));
     if (accounts)
       return reply(
@@ -308,8 +366,7 @@ export async function executeHostedTool(
       return reply({ state: raw.state, fingerprint: raw.fingerprint });
     throw Error();
   } catch {
-    // The hub's answer was missing or malformed. Every hosted tool is read-only or idempotent
-    // by its key, so the same call can be repeated without a second effect.
-    return failure("HOSTED_RESPONSE_REFUSED", true);
+    // A teaching suggestion consumes one owner-enabled attempt, so never replay it automatically.
+    return failure("HOSTED_RESPONSE_REFUSED", !teach);
   }
 }

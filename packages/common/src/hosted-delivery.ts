@@ -23,6 +23,13 @@ export const HOSTED_MAX_FRAME_BYTES = 96_000;
 export const HOSTED_FIELD_MASKS = { login: 3, username: 1, password: 2, totp: 4 } as const;
 export type HostedFillMode = keyof typeof HOSTED_FIELD_MASKS;
 export type FieldRole = "username" | "password" | "totp";
+/** A temporary suggestion in viewport CSS pixels. It conveys no fill authority. */
+export interface HostedTeachingPoint {
+  readonly x: number;
+  readonly y: number;
+  readonly role: FieldRole;
+}
+export type HostedTeachingResult = { readonly state: "highlighted" | "unavailable" };
 export type FieldKind = "text" | "email" | "password" | "tel" | "number";
 export interface DiscoveredField {
   readonly field_handle: string;
@@ -191,6 +198,7 @@ export interface HostedDiscoveryCandidate {
 }
 export type HostedReceiverResult =
   | { readonly candidates: readonly HostedDiscoveryCandidate[] }
+  | { readonly highlighted: true }
   | { readonly prepared: true }
   | {
       readonly state: "filled" | "refused" | "input_unknown" | "unavailable";
@@ -237,6 +245,15 @@ export type HostedReceiverFrame =
       readonly id: string;
       readonly website: string;
       readonly expires_at_ms: number;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "teach";
+      readonly accountRevision: number;
+      readonly id: string;
+      readonly website: string;
+      readonly expires_at_ms: number;
+      readonly point: HostedTeachingPoint;
     }
   | {
       readonly channel: typeof HOSTED_CHANNEL;
@@ -287,6 +304,11 @@ export type HostedFieldsResult =
   | { readonly state: "ready"; readonly candidates: readonly FieldDiscovery[] }
   | { readonly state: "unavailable" };
 export interface HostedDeliveryPort {
+  teach?(
+    connection: string,
+    website: string,
+    point: HostedTeachingPoint,
+  ): Promise<HostedTeachingResult>;
   accounts?(connection: string, website: string): Promise<HostedAccountsResult>;
   pair(connection: string): Promise<HostedPairResult>;
   fields(connection: string, website: string): Promise<HostedFieldsResult>;
@@ -420,6 +442,17 @@ function guarded<T>(parse: () => T): T {
   } catch {
     return refused();
   }
+}
+
+export function parseHostedTeachingPoint(raw: unknown): HostedTeachingPoint {
+  return guarded(() => {
+    const point = object(raw, ["x", "y", "role"]);
+    return {
+      x: count(point.x, 0, 65535),
+      y: count(point.y, 0, 65535),
+      role: role(point.role),
+    };
+  });
 }
 
 export function parseFieldSelection(raw: unknown): FieldSelection {
@@ -685,6 +718,10 @@ function intent(raw: unknown): HostedFillIntent {
 }
 export function parseHostedReceiverResult(raw: unknown): HostedReceiverResult {
   return guarded(() => {
+    if (raw && typeof raw === "object" && Object.hasOwn(raw, "highlighted")) {
+      if (object(raw, ["highlighted"]).highlighted !== true) refused();
+      return { highlighted: true };
+    }
     if (raw && typeof raw === "object" && Object.hasOwn(raw, "candidates")) {
       const value = object(raw, ["candidates"]);
       if (!Array.isArray(value.candidates) || value.candidates.length > 32) refused();
@@ -888,7 +925,11 @@ export function parseHostedReceiverFrame(raw: unknown): HostedReceiverFrame {
         if (value.source !== null) parseHostedSource(value.source);
         break;
       case "discover":
-        base(value, ["id", "website", "expires_at_ms"]);
+      case "teach":
+        if (value.kind === "teach") {
+          base(value, ["id", "website", "expires_at_ms", "point"]);
+          parseHostedTeachingPoint(value.point);
+        } else base(value, ["id", "website", "expires_at_ms"]);
         uuid(value.id);
         origin(value.website);
         count(value.expires_at_ms, 1);

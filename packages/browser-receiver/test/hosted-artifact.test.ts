@@ -107,6 +107,18 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     expect(popup).not.toContain('id="confirm"');
     expect(popup).toContain("six-digit confirmation");
     expect(popup).toContain("browser and the website");
+    // And: the popup alone offers local review, save, discard and removal.
+    for (const id of [
+      "teach-enable",
+      "teach-save",
+      "teach-discard",
+      "teach-examples",
+      "teach-clear",
+    ])
+      expect(popup).toContain(`id="${id}"`);
+    const popupScript = await Bun.file(join(directory, "popup.js")).text();
+    expect(popupScript).toContain("gbb-teaching-v1");
+    expect(popupScript).not.toContain("teaching-example.ts");
     const worker = await Bun.file(join(directory, "background.js")).text();
     expect(worker).not.toContain("__gbbReceiverProof");
     expect(worker).not.toMatch(/localStorage|sessionStorage|indexedDB|chrome\.storage/);

@@ -1,6 +1,7 @@
 import { SecretBytes } from "@salir/gbb-common/browser";
 
 import { type FieldRole, TrustedFields } from "../../src/trusted-fields.ts";
+import { moreTechnologies } from "./more-technologies.ts";
 
 declare const chrome: any;
 
@@ -18,6 +19,7 @@ const namedPassword =
 const authgearHelper = 'style="position:absolute;width:0;height:0" aria-hidden="true" name=""';
 const post = (body: string) => `<form method="post">${body}</form>`;
 const cases = {
+  ...moreTechnologies,
   wordpress: post(
     '<input name="log" id="user_login" autocomplete="username"><input type="password" name="pwd" id="user_pass" autocomplete="current-password">',
   ),
@@ -106,8 +108,22 @@ const cases = {
 };
 export type TechnologyScenario = keyof typeof cases;
 
-function exercise(scenario: TechnologyScenario) {
-  document.body.innerHTML = cases[scenario];
+// Public page regressions are separate from the versioned technology matrix.
+const conditionalEmail = '<input name="email" id="ap_email_login" autocomplete="webauthn">';
+const scenarios = {
+  ...cases,
+  conditionalEmail: post(`<label>Email or mobile number${conditionalEmail}</label>`),
+  conditionalGet: `<form>${conditionalEmail}</form>`,
+  conditionalConflicts:
+    post('<input name="email" autocomplete="webauthn">') +
+    post('<input name="otp" id="ap_email_login" autocomplete="webauthn">') +
+    post(`<label>Recovery code${conditionalEmail}</label>`) +
+    post('<input name="email" id="ap_email_login" autocomplete="webauthn webauthn">') +
+    post('<input name="email" id="ap_email_login" autocomplete="cc-number webauthn">'),
+};
+
+function exercise(scenario: keyof typeof scenarios) {
+  document.body.innerHTML = scenarios[scenario];
   const receiver = new TrustedFields(document);
   const discovery = receiver.discover();
   const frame = discovery.frames[0]!;
@@ -158,7 +174,7 @@ chrome.runtime.onMessage.addListener(
     )
       return;
     if (message.kind === "ready") return reply({ ready: true });
-    if (message.kind !== "run" || !Object.hasOwn(cases, message.scenario)) return;
+    if (message.kind !== "run" || !Object.hasOwn(scenarios, message.scenario)) return;
     reply(exercise(message.scenario));
   },
 );

@@ -8,6 +8,20 @@ import { withTrustedFieldsBrowser } from "./trusted-fields-browser.ts";
 const login = ["username", "password"] as const;
 type Controls = readonly (FieldRole | null)[];
 const intended = {
+  giteaLogin: login,
+  giteaTotp: ["totp"],
+  giteaScratch: [null],
+  kanidmLogin: ["username", null, null],
+  kanidmPassword: ["password"],
+  kanidmTotp: [null, "totp"],
+  kanidmBackup: [null],
+  nextcloudLogin: login,
+  nextcloudOff: login,
+  logtoIdentifier: ["username"],
+  logtoConditional: ["username"],
+  logtoPassword: [null, "password"],
+  shibbolethLogin: login,
+  tomcatLogin: login,
   wordpress: login,
   drupal: login,
   joomla: login,
@@ -54,6 +68,9 @@ const intended = {
 } satisfies Record<TechnologyScenario, Controls>;
 
 const defaultGet = new Set<TechnologyScenario>([
+  "logtoIdentifier",
+  "logtoConditional",
+  "logtoPassword",
   "autheliaDefaultGet",
   "authentikIdentifier",
   "authentikEmail",
@@ -65,6 +82,7 @@ const defaultGet = new Set<TechnologyScenario>([
 ]);
 const unrecognized = new Set<TechnologyScenario>(["casToken", "zitadelTotp"]);
 const conditional = new Set<TechnologyScenario>([
+  "logtoConditional",
   "keycloak",
   "springConditional",
   "authentikIdentifier",
@@ -117,10 +135,27 @@ test("hosted discovery and input respect versioned login shapes and refusal boun
     }
     // And: distinguish a recognized but unavailable role from a successful input.
     expect(stats).toEqual({
-      username: [23, 19, 23],
-      password: [27, 24, 27],
-      totp: [6, 4, 8],
-      unrelated: [0, 0, 13],
+      username: [31, 25, 31],
+      password: [34, 30, 34],
+      totp: [8, 6, 10],
+      unrelated: [0, 0, 19],
     });
   });
 }, 60_000);
+
+test("a passkey hint needs independent login evidence before a username can be filled", async () => {
+  // Given: Chrome pages with conditional passkey controls and no username autocomplete token.
+  await withTrustedFieldsBrowser("technology-content.ts", async (run) => {
+    // When: the client requests only the roles advertised by the receiver.
+    const login = await run("conditionalEmail");
+    const get = await run("conditionalGet");
+    const conflicts = await run("conditionalConflicts");
+
+    // Then: the paired email and login identifiers allow input on a safe sign-in form.
+    expect(login).toMatchObject({ hints: ["username"], received: ["username"], webauthn: true });
+
+    // And: default GET, ambiguous identifiers, code labels and conflicting purposes get no input.
+    expect(get).toMatchObject({ handleCount: 0, unavailable: ["username"], received: [null] });
+    expect(conflicts).toMatchObject({ hints: [], received: [null, null, null, null, null] });
+  });
+}, 30_000);
