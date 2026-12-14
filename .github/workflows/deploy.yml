@@ -287,6 +287,8 @@ jobs:
           bun-cache: "false"
       - name: Provision the pinned browser
         run: bun scripts/ci/provision-docker-chromium.ts
+      - name: Provision the pinned disposable vault for the hosted journey
+        run: docker compose -f infra/compose.local.yaml pull vaultwarden
       - name: Wait for the deployed receiver
         run: |
           for _ in {1..12}; do
