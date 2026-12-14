@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, type ExecFileException, spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
@@ -21,6 +21,17 @@ interface DockerChromiumConfig {
 }
 type DockerCommand = (args: readonly string[]) => Promise<string>;
 
+// Never retain the execFile error. It includes argv and both output streams.
+class DockerCommandFailure extends Error {
+  constructor(readonly diagnostic: string) {
+    super("Docker Chrome unavailable");
+  }
+}
+
+export function dockerCommandDiagnostic(error: unknown): string | undefined {
+  return error instanceof DockerCommandFailure ? error.diagnostic : undefined;
+}
+
 /** Control commands never capture browser pipes and never expose daemon diagnostics. */
 export async function runDockerCommand(
   binary: string,
@@ -35,8 +46,13 @@ export async function runDockerCommand(
       maxBuffer: 16384,
     });
     return result.stdout.trim();
-  } catch {
-    throw unavailable();
+  } catch (error) {
+    const { killed, signal, code } = error as ExecFileException;
+    if (killed && signal === "SIGKILL")
+      throw new DockerCommandFailure(`docker-timeout limit_ms=${timeoutMs}`);
+    if (typeof code === "number" && Number.isInteger(code) && code > 0 && code <= 255)
+      throw new DockerCommandFailure(`docker-exit exit_code=${code}`);
+    throw new DockerCommandFailure("docker-error");
   }
 }
 
@@ -201,10 +217,11 @@ export async function createDockerChromiumRunner(
     );
     await chmod(wrapper, 0o700);
     return { root, env: { CHROMIUM_BIN: wrapper, TMPDIR: root }, stop };
-  } catch {
+  } catch (error) {
     // Preparation has not launched any container; remove only its newly created scratch.
     if (options.workspace) await rm(wrapper, { force: true });
     else await rm(root, { recursive: true, force: true });
+    if (error instanceof DockerCommandFailure) throw error;
     throw unavailable();
   }
 }

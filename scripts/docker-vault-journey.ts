@@ -2,7 +2,11 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 
 import { providerLabel } from "../packages/login-lab/src/keycloak.ts";
-import { createDockerChromiumRunner, runDockerCommand } from "./docker-chromium.ts";
+import {
+  createDockerChromiumRunner,
+  dockerCommandDiagnostic,
+  runDockerCommand,
+} from "./docker-chromium.ts";
 import { parseTestResults, testEnvironment } from "./run-tests.ts";
 
 export const DOCKER_VAULTWARDEN_IMAGE =
@@ -14,7 +18,7 @@ const LABEL = "dev.salir.gbb.docker-vault-journey";
 const ROOT = resolve(import.meta.dir, "..");
 
 export interface DockerVaultJourneyRuntime {
-  command(args: readonly string[]): Promise<string>;
+  command(args: readonly string[], timeoutMs?: number): Promise<string>;
   chrome(): Promise<{
     env: { CHROMIUM_BIN: string; TMPDIR: string };
     stop(): Promise<void>;
@@ -50,10 +54,10 @@ export function verifyOidcReport(xml: string, previous = false): boolean {
 
 function defaultRuntime(): DockerVaultJourneyRuntime {
   return {
-    command: async (args) => {
+    command: async (args, timeoutMs) => {
       const docker = Bun.which("docker");
-      if (!docker) throw new Error("Unavailable");
-      return runDockerCommand(docker, args);
+      if (!docker) throw new MissingDocker();
+      return runDockerCommand(docker, args, timeoutMs);
     },
     chrome: createDockerChromiumRunner,
     test: (file, environment) => {
@@ -125,6 +129,19 @@ function defaultRuntime(): DockerVaultJourneyRuntime {
   };
 }
 
+const coldStartTimeoutMs = 30_000;
+type SetupStage = "image" | "start" | "port" | "readiness" | "browser" | "test";
+
+class MissingDocker extends Error {}
+class InvalidDockerResponse extends Error {}
+class JourneyFailure extends Error {}
+
+function failureReason(error: unknown): string {
+  if (error instanceof MissingDocker) return "docker-missing";
+  if (error instanceof InvalidDockerResponse) return "invalid-response";
+  return dockerCommandDiagnostic(error) ?? "unexpected";
+}
+
 /** Dedicated local qualification only; never reads vault logs, mounts host vault state or pulls images. */
 export async function runDockerVaultJourney(
   runtime: DockerVaultJourneyRuntime = defaultRuntime(),
@@ -133,7 +150,7 @@ export async function runDockerVaultJourney(
 ): Promise<number> {
   const oidc = hosted === "oidc" || hosted === "oidc-previous";
   if (oidc && environment.GBB_HOSTED_SERVICE_URL !== undefined)
-    throw new Error("OIDC journey requires local services");
+    throw new JourneyFailure("OIDC journey requires local services");
   const owner = crypto.randomUUID().replaceAll("-", "");
   const name = "gbb-vault-journey-" + owner;
   const controller = new AbortController();
@@ -142,16 +159,28 @@ export async function runDockerVaultJourney(
   let vaultStarted = false;
   let chrome: Awaited<ReturnType<DockerVaultJourneyRuntime["chrome"]>> | undefined;
   let child: ReturnType<DockerVaultJourneyRuntime["test"]> | undefined;
+  let stage: SetupStage = "image";
+  let started = performance.now();
+  let probes = 0;
+  const begin = (next: SetupStage) => {
+    stage = next;
+    started = performance.now();
+  };
+  // Only local labels and counters reach CI. Measure the failing stage before cleanup runs.
+  const context = () =>
+    `(${stage}) elapsed_ms=${Math.round(performance.now() - started)}` +
+    (stage === "readiness" ? ` probes=${probes}` : "");
   let result = 1;
-  let failure: Error | undefined;
-  const stopped = () =>
-    new Error(
+  let failure: JourneyFailure | undefined;
+  const stopped = () => {
+    const reason =
       controller.signal.reason === "readiness"
-        ? "Docker vault journey readiness deadline"
+        ? "readiness deadline"
         : controller.signal.reason === "deadline"
-          ? "Docker vault journey deadline"
-          : "Docker vault journey interrupted",
-    );
+          ? "deadline"
+          : "interrupted";
+    return new JourneyFailure(`Docker vault journey ${reason} ${context()}`);
+  };
   const ensureCurrent = () => {
     if (controller.signal.aborted) throw stopped();
   };
@@ -195,52 +224,57 @@ export async function runDockerVaultJourney(
     }
   };
   try {
-    const image = await runtime.command([
-      "image",
-      "inspect",
-      DOCKER_VAULTWARDEN_IMAGE,
-      "--format",
-      "{{.Id}}",
-    ]);
-    if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw new Error("Unavailable");
+    const image = await runtime.command(
+      ["image", "inspect", DOCKER_VAULTWARDEN_IMAGE, "--format", "{{.Id}}"],
+      coldStartTimeoutMs,
+    );
+    if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw new InvalidDockerResponse();
     ensureCurrent();
     // Reserve cleanup before a Docker response: a daemon can create the container before CLI failure.
+    begin("start");
     vaultStarted = true;
-    const container = await runtime.command([
-      "run",
-      "--detach",
-      "--rm",
-      "--pull=never",
-      "--name",
-      name,
-      "--label",
-      `${LABEL}=${owner}`,
-      "--publish",
-      "127.0.0.1::80",
-      "--tmpfs",
-      "/data:rw,nosuid,nodev",
-      "--log-driver=none",
-      "--env",
-      "I_REALLY_WANT_VOLATILE_STORAGE=true",
-      "--env",
-      "SIGNUPS_ALLOWED=true",
-      "--env",
-      "INVITATIONS_ALLOWED=false",
-      "--env",
-      "LOG_LEVEL=error",
-      DOCKER_VAULTWARDEN_IMAGE,
-    ]);
-    if (!/^[a-f0-9]{12,64}$/.test(container)) throw new Error("Unavailable");
+    const container = await runtime.command(
+      [
+        "run",
+        "--detach",
+        "--rm",
+        "--pull=never",
+        "--name",
+        name,
+        "--label",
+        `${LABEL}=${owner}`,
+        "--publish",
+        "127.0.0.1::80",
+        "--tmpfs",
+        "/data:rw,nosuid,nodev",
+        "--log-driver=none",
+        "--env",
+        "I_REALLY_WANT_VOLATILE_STORAGE=true",
+        "--env",
+        "SIGNUPS_ALLOWED=true",
+        "--env",
+        "INVITATIONS_ALLOWED=false",
+        "--env",
+        "LOG_LEVEL=error",
+        DOCKER_VAULTWARDEN_IMAGE,
+      ],
+      coldStartTimeoutMs,
+    );
+    if (!/^[a-f0-9]{12,64}$/.test(container)) throw new InvalidDockerResponse();
     ensureCurrent();
+    begin("port");
     const mapping = await runtime.command(["port", name, "80/tcp"]);
     const match = /^127\.0\.0\.1:(\d{1,5})$/.exec(mapping);
-    if (!match || Number(match[1]) < 1 || Number(match[1]) > 65535) throw new Error("Unavailable");
+    if (!match || Number(match[1]) < 1 || Number(match[1]) > 65535)
+      throw new InvalidDockerResponse();
     const origin = "http://127.0.0.1:" + match[1];
+    begin("readiness");
     const cancelReadiness = runtime.deadline(30000, () => controller.abort("readiness"));
     try {
       while (true) {
         ensureCurrent();
         try {
+          probes++;
           const response = await waiting(
             runtime.fetch(origin + "/alive", {
               redirect: "error",
@@ -259,8 +293,10 @@ export async function runDockerVaultJourney(
       cancelReadiness();
     }
     ensureCurrent();
+    begin("browser");
     chrome = await runtime.chrome();
     ensureCurrent();
+    begin("test");
     child = runtime.test(
       hosted === "cli"
         ? "packages/cli/test/cli-journey.browser.test.ts"
@@ -278,8 +314,12 @@ export async function runDockerVaultJourney(
       },
     );
     result = await waiting(child.exited);
-  } catch {
-    failure = controller.signal.aborted ? stopped() : new Error("Docker vault journey unavailable");
+  } catch (error) {
+    failure = controller.signal.aborted
+      ? stopped()
+      : new JourneyFailure(
+          `Docker vault journey unavailable ${context()} reason=${failureReason(error)}`,
+        );
   } finally {
     cancelDeadline();
     const outcomes: PromiseSettledResult<unknown>[] = [];
@@ -289,7 +329,9 @@ export async function runDockerVaultJourney(
     );
     detachSignals();
     if (outcomes.some((outcome) => outcome.status === "rejected"))
-      failure = new Error("Docker vault journey cleanup failed");
+      failure = new JourneyFailure(
+        failure ? failure.message + " cleanup=failed" : "Docker vault journey cleanup failed",
+      );
   }
   if (failure) throw failure;
   if (controller.signal.aborted) throw stopped();
@@ -312,18 +354,8 @@ if (import.meta.main) {
       throw new Error("Docker vault journey unavailable");
     process.exitCode = await runDockerVaultJourney(undefined, mode === "hosted" ? true : mode);
   } catch (error) {
-    const messages = new Set([
-      "OIDC journey requires local services",
-      "Docker vault journey unavailable",
-      "Docker vault journey interrupted",
-      "Docker vault journey deadline",
-      "Docker vault journey readiness deadline",
-      "Docker vault journey cleanup failed",
-    ]);
     console.error(
-      error instanceof Error && messages.has(error.message)
-        ? error.message
-        : "Docker vault journey unavailable",
+      error instanceof JourneyFailure ? error.message : "Docker vault journey unavailable",
     );
     process.exitCode = 1;
   }
