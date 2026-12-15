@@ -69,6 +69,9 @@ beforeAll(async () => {
               path === "/brand-256.webp" ||
               path === "/favicon.ico" ||
               path === "/install.js" ||
+              path === "/carousel.js" ||
+              path === "/four-characters-preview.webp" ||
+              path === "/invoice-preview.webp" ||
               /^\/fonts\/[a-z0-9.-]+\.woff2$/.test(path)
             )
               return new Response(Bun.file(join(directory, path.slice(1))));
@@ -406,6 +409,55 @@ for (const scenario of cases.filter((scenario) => !deployed || scenario.staging)
       expect(
         await evaluate(sessionId, "document.querySelector('#grok-bot pre').scrollTop > 0"),
       ).toBe(true);
+
+      // Given: a visitor with reduced motion follows the demo link without loading YouTube.
+      await browser!.call("Network.enable", {}, sessionId);
+      await browser!.call("Network.setBlockedURLs", { urls: ["*youtube*"] }, sessionId);
+      await evaluate(
+        sessionId,
+        "document.querySelector('.demo-link').click(); document.querySelector('#demo').scrollIntoView({behavior: 'instant'})",
+      );
+      const demoDeadline = Date.now() + 4000;
+      while (
+        Date.now() < demoDeadline &&
+        !(await evaluate(
+          sessionId,
+          "document.querySelector('#demo .demo-count').textContent === '1 / 2'",
+        ))
+      )
+        await Bun.sleep(50);
+      expect(
+        await evaluate(
+          sessionId,
+          `!!document.querySelector('#demo [aria-label="Start slideshow"]') && !document.querySelector('iframe')`,
+        ),
+      ).toBe(true);
+
+      // When: they navigate between the slides and play each preview, with external requests blocked.
+      for (const id of ["_19ALsM28sg", "sGkMVsOgnBw"]) {
+        const result = await evaluate(
+          sessionId,
+          `(async () => {
+          const preview = document.querySelector('#demo article:not([inert]) a.demo-player');
+          await preview.querySelector('img').decode();
+          preview.click();
+          const frame = document.querySelector('iframe.demo-player');
+          return [frame.src, frame.referrerPolicy];
+        })()`,
+        );
+
+        // Then: each poster opens its own player, and switching removes the previous player.
+        expect(result).toEqual([
+          `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1`,
+          "origin",
+        ]);
+        expect(
+          await evaluate(
+            sessionId,
+            `document.querySelector('#demo [data-slot="carousel-next"]').click(); !document.querySelector('iframe')`,
+          ),
+        ).toBe(true);
+      }
     } finally {
       await browser!.call("Target.closeTarget", { targetId });
     }

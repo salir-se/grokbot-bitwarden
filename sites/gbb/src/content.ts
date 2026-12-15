@@ -16,6 +16,27 @@ export const SOCIAL_IMAGE_ALT =
 export const STAGING_PAGE_DESCRIPTION =
   "Install the staging Chrome receiver, bind it with one six-digit confirmation, and approve encrypted login, password or TOTP input from your own Bitwarden access page. The agent browser runtime is trusted; website passkeys and persistent CLI access remain unavailable.";
 
+export const SIGN_IN_DEMOS = [
+  {
+    id: "_19ALsM28sg",
+    poster: "four-characters-preview.webp",
+    title: "Four Characters",
+    topic: "Two-factor sign-in",
+    duration: "1:31",
+    description:
+      "Is the final build on Docker Hub? Watch Grok Bot check a private repository while you approve the login and then the one-time code.",
+  },
+  {
+    id: "sGkMVsOgnBw",
+    poster: "invoice-preview.webp",
+    title: "Did I pay that invoice?",
+    topic: "Field recognition",
+    duration: "1:52",
+    description:
+      "The supplier calls your username “Member ID.” Watch Grok Bot point out the field, then see why the extension still waits for your approval before filling it.",
+  },
+] as const;
+
 export const GROK_CONNECTOR = `Set up Grok Bot Bitwarden for me.
 
 1. Configure the connector yourself using your available app-settings or browser controls. Use Connect apps → Add a custom connector with these settings:

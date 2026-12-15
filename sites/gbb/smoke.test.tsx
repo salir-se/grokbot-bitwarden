@@ -531,22 +531,50 @@ test("only separate, current session evidence can qualify a website for a named 
     expect(lookup([{ ...proof, ...change }]).state).toBe("selectable");
 });
 
-test("visitors can choose to watch the sign-in preview without loading a third-party player on entry", async () => {
-  // Given: either version of the install page, including a browser without JavaScript.
+test("visitors can choose either sign-in demo without contacting YouTube on entry", async () => {
+  // Given: both the public and staging install pages.
   for (const staging of [false, true]) {
-    const { html, script } = await buildSite("e".repeat(40), { staging });
+    const site = await buildSite("e".repeat(40), { staging });
+    const { html } = site;
+    const directory = await mkdtemp(join(tmpdir(), "gbb-demos-"));
+    try {
+      await writeSite(site, directory);
 
-    // When: a visitor finds the demo from the main setup area.
-    expect(html).toContain('href="#demo"');
-    const demo = html.split('<section id="demo"')[1]?.split("</section>")[0] ?? "";
+      // When: a visitor follows the hero link to the sign-in stories.
+      expect(html).toContain('href="#demo"');
+      const demo = html.split('<section id="demo"')[1]?.split("</section>")[0] ?? "";
+      expect(demo).toContain("simulated Grok Bot");
+      expect(demo).toContain('aria-roledescription="carousel"');
+      expect(demo).toContain('aria-label="Pause slideshow"');
+      expect(demo).toContain('aria-label="Previous video"');
+      expect(demo).toContain('aria-label="Next video"');
+      const stories = demo.split("<article").slice(1);
+      expect(stories).toHaveLength(2);
 
-    // Then: a local preview explains the simulation and has a direct YouTube fallback.
-    expect(demo).toContain("simulated Grok Bot");
-    expect(demo).toContain('src="/invoice-preview.webp"');
-    expect(demo).toMatch(/href="https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}"/);
-    expect(html).not.toContain("<iframe");
-    // And: playback uses the privacy-enhanced host only after activation.
-    expect(script).toContain("www.youtube-nocookie.com/embed/");
-    expect(script).toContain("referrerPolicy");
+      // Then: each story has its own local poster and direct links even without JavaScript.
+      const expected = [
+        ["Four Characters", "_19ALsM28sg", "four-characters-preview.webp"],
+        ["Did I pay that invoice?", "sGkMVsOgnBw", "invoice-preview.webp"],
+      ] as const;
+      for (const [index, [title, video, poster]] of expected.entries()) {
+        const story = stories[index]!;
+        expect(story).toContain(title);
+        expect(story).toContain(`data-video="${video}"`);
+        expect(story).toContain(`src="/${poster}"`);
+        expect(story.split(`href="https://www.youtube.com/watch?v=${video}"`)).toHaveLength(3);
+        const bytes = await Bun.file(join(directory, poster)).arrayBuffer();
+        expect(Buffer.from(bytes).subarray(8, 12).toString()).toBe("WEBP");
+      }
+
+      // And: playback is opt-in and sends only the site origin.
+      expect(html).not.toContain("<iframe");
+      expect(html).not.toMatch(/src="https:\/\/[^"]*youtube/);
+      expect(site.script).toContain("carousel.js");
+      const script = await Bun.file(join(directory, "carousel.js")).text();
+      expect(script).toContain("www.youtube-nocookie.com/embed/");
+      expect(script).toContain("referrerPolicy");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   }
 });

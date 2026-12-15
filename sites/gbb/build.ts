@@ -25,6 +25,7 @@ import {
   PAGE_TITLE,
   RECEIVER_RECEIPT_PATH,
   RECEIVER_ZIP_PATH,
+  SIGN_IN_DEMOS,
   SITE_ORIGIN,
   SOCIAL_DESCRIPTION,
   SOCIAL_IMAGE_ALT,
@@ -174,13 +175,24 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
   const setupPrompt = options.staging ? stagingGrokConnector(revision) : GROK_CONNECTOR;
   const rendered = renderPage(buildLabel(revision), options.staging, revision);
   const built = await Bun.build({
-    entrypoints: [join(rootDir, "src/main.tsx"), join(rootDir, "src/filter-compatibility.ts")],
+    entrypoints: [
+      join(rootDir, "src/main.tsx"),
+      join(rootDir, "src/carousel.ts"),
+      join(rootDir, "src/filter-compatibility.ts"),
+    ],
     target: "browser",
     minify: true,
     format: "esm",
   });
   if (!built.success) throw new Error("install site bundle failed");
   const script = await built.outputs.find((output) => output.path.endsWith("/main.js"))!.text();
+  const carousel = await built.outputs
+    .find((output) => output.path.endsWith("/carousel.js"))!
+    .text();
+  const notice = await Bun.file(join(rootDir, "assets/carousel-license.txt")).text();
+  const carouselScript = `/*!
+${notice}*/
+${carousel}`;
   const compatibilityScript = await built.outputs
     .find((output) => output.path.endsWith("/filter-compatibility.js"))!
     .text();
@@ -247,6 +259,7 @@ ${COFFEE_BUTTON_STYLE}</style>
   return {
     html,
     script,
+    carouselScript,
     compatibilityHtml,
     compatibilityScript,
     llms: llmsText(options.staging, setupPrompt),
@@ -288,10 +301,9 @@ export async function writeSite(
     join(outDir, "brand-256.webp"),
     new Uint8Array(await Bun.file(join(rootDir, "assets/brand-256.webp")).arrayBuffer()),
   );
-  await writeFile(
-    join(outDir, "invoice-preview.webp"),
-    new Uint8Array(await Bun.file(join(rootDir, "assets/invoice-preview.webp")).arrayBuffer()),
-  );
+  for (const { poster } of SIGN_IN_DEMOS) {
+    await Bun.write(join(outDir, poster), Bun.file(join(rootDir, "assets", poster)));
+  }
   // ICO wraps our existing project PNG so implicit browser requests also receive a real icon.
   const icon = Buffer.from(ACCESS_ICON_192_BASE64, "base64");
   const favicon = Buffer.alloc(22 + icon.length);
@@ -307,6 +319,7 @@ export async function writeSite(
   await writeFile(join(outDir, "index.html"), pages.html);
   await writeFile(join(outDir, "404.html"), pages.html);
   await writeFile(join(outDir, "install.js"), pages.script);
+  await writeFile(join(outDir, "carousel.js"), pages.carouselScript);
   await writeFile(join(outDir, "compatibility.html"), pages.compatibilityHtml);
   await writeFile(join(outDir, "compatibility.js"), pages.compatibilityScript);
   await writeFile(join(outDir, "llms.txt"), pages.llms);
