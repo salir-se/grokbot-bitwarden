@@ -3,7 +3,7 @@
 #
 #   changes ──┬─> docs ───────────────────────────┐
 #             ├─> static (format, types, audits…) ─┼─> result (all selected lanes green,
-#             └─> tests × 9 layers ────────────────┘            combined coverage, summary)
+#             └─> nightly × 9 layers ────────────────┘            combined coverage, summary)
 #
 # On pull requests, docs/static/tests only run when their paths changed (see `changes`).
 # Map of every workflow: docs/architecture/ci-cd.md
@@ -11,6 +11,8 @@ name: CI · Checks
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * *"
   pull_request:
     branches: [main, "train/*", "hotfix/*"]
   push:
@@ -23,7 +25,7 @@ env:
   MISE_ENV: ci
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -107,6 +109,8 @@ jobs:
         run: bun run format:check
       - name: TypeScript typecheck (native bun check)
         run: bun run typecheck
+      - name: Run quick checks with line and function coverage
+        run: bun run test:quick
       - name: Validate candidate policy and qualify the locked upstream CLI offline
         run: |
           bun run check:release-policy
@@ -135,7 +139,7 @@ jobs:
   pyramid-tests:
     name: ${{ matrix.layer }}
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -213,12 +217,13 @@ jobs:
           if [ -n "${CHROMIUM_FIXTURE_DIR:-}" ]; then rm -rf -- "$CHROMIUM_FIXTURE_DIR"; fi
           if [ -n "${AAC_FIXTURE_DIR:-}" ]; then rm -rf -- "$AAC_FIXTURE_DIR"; fi
 
-  # Every selected lane must pass. Only explicit pull request path exclusions permit skips.
+  # Every selected lane must pass. The full matrix is required for scheduled and manual qualification.
   code-check:
     name: Gate
     needs: [changes, docs-check, quality-check, pyramid-tests]
     if: always()
     env:
+      FULL_EXPECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'success' || 'skipped' }}
       DOCS_EXPECTED: ${{ github.event_name == 'pull_request' && needs.changes.outputs.docs == 'false' && 'skipped' || 'success' }}
       CODE_EXPECTED: ${{ github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && 'skipped' || 'success' }}
     runs-on: ubuntu-latest
@@ -228,12 +233,12 @@ jobs:
         with:
           install: "false"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: env.CODE_EXPECTED == 'success'
+        if: env.FULL_EXPECTED == 'success'
         with:
           pattern: test-evidence-*
           path: .output/test-evidence
       - name: Restore layer directories and enforce combined coverage floors
-        if: env.CODE_EXPECTED == 'success'
+        if: env.FULL_EXPECTED == 'success'
         run: |
           mkdir -p .output/test-performance
           for layer in unit contract protocol integration browser security chaos load tooling; do
@@ -248,7 +253,7 @@ jobs:
           TEST_RESULT: ${{ needs.pyramid-tests.result }}
         run: |
           bun scripts/ci/job-summary.ts "CI · Checks" "Docs=$DOCS_RESULT" \
-            "Static checks=$QUALITY_RESULT" "Tests (all layers)=$TEST_RESULT"
+            "Static and quick checks=$QUALITY_RESULT" "Tests (all layers)=$TEST_RESULT"
           if [ -f .output/test-performance/summary.md ]; then
             cat .output/test-performance/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -262,9 +267,9 @@ jobs:
           test "$PATHS_RESULT" = success
           test "$DOCS_RESULT" = "$DOCS_EXPECTED"
           test "$QUALITY_RESULT" = "$CODE_EXPECTED"
-          test "$TEST_RESULT" = "$CODE_EXPECTED"
+          test "$TEST_RESULT" = "$FULL_EXPECTED"
       - name: Retain combined slow-test inventory and coverage acceptance
-        if: always() && env.CODE_EXPECTED == 'success'
+        if: always() && env.FULL_EXPECTED == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: combined-test-evidence

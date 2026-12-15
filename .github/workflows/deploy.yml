@@ -2,8 +2,8 @@
 # The workflow and promotion policy always come from main. The source is the exact triggering SHA.
 # No artifacts or caches from the triggering run are consumed.
 #
-# verify calls verify-source.yml, the same gate the release workflows use, so the fixtures that
-# `bun run verify` needs (pinned Chrome, Docker Chrome, Vaultwarden, the Agent Access peer) live in one place.
+# Staging requests quick verification. Production uses the full release gate, so the fixtures that
+# `bun run verify:full` needs (pinned Chrome, Docker Chrome, Vaultwarden, the Agent Access peer) live in one place.
 #
 # The artifact holds ap-relay, mcp-plugin and the staging install site (sites/gbb: Worker plus a
 # hashed static-asset inventory). Deploy order is ap-relay, mcp-plugin, then the site, whose MCP
@@ -71,6 +71,7 @@ jobs:
     uses: ./.github/workflows/verify-source.yml
     with:
       ref: ${{ needs.route.outputs.source_sha }}
+      staging: ${{ needs.route.outputs.target == 'staging' }}
 
   build:
     name: Build

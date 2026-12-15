@@ -174,7 +174,8 @@ cd grokbot-bitwarden
 mise trust .mise.toml && mise install
 bun install --frozen-lockfile
 mise run hooks:install
-bun run verify   # format, types, tests with coverage, docs, licenses, secrets
+bun run verify       # format, types, quick tests with coverage, docs, licenses, secrets
+bun run verify:full  # same static checks and the complete nine-layer test suite
 ```
 
 Where to go next:
