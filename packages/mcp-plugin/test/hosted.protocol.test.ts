@@ -101,6 +101,7 @@ test("the staging pairing guide explains the available receiver path without cla
 test("hosted tools reject leaked tokens in arguments before invoking the hosted port", async () => {
   // Given: a hosted deployment whose fill handler records whether it was invoked.
   let invoked = false;
+  const sessionCanary = "A".repeat(86) + "==";
   const guardedPort: PairingSessionPort = {
     ...port,
     hosted: {
@@ -122,7 +123,7 @@ test("hosted tools reject leaked tokens in arguments before invoking the hosted 
         website: "https://example.com",
         mode: "password",
         idempotency_key: crypto.randomUUID(),
-        reason: `BW_SESSION=${"A".repeat(86)}==`,
+        reason: `BW_SESSION=${sessionCanary}`,
       },
     },
     guardedPort,
@@ -133,6 +134,8 @@ test("hosted tools reject leaked tokens in arguments before invoking the hosted 
   expect(result.error.code).toBe(-32602);
   expect(result.error.data.code).toBe("LEAKED_TOKEN_REJECTED");
   expect(result.error.data.matchedKinds).toContain("bw_session");
+  // And: diagnostics can name the kind of secret without returning its value to the agent.
+  expect(JSON.stringify(result)).not.toContain(sessionCanary);
 });
 
 test("staging initialize instructions describe single-code enrollment, account listing, and optional fill allowances", async () => {

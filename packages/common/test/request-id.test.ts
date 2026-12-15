@@ -28,6 +28,9 @@ test("binds wire UUIDs to receiver epoch and full request context rather than ca
   expect(first[14]).toBe("8");
   expect(deriveReceiverRequestId(scope, intent)).toBe(first);
   expect(changed.every((value) => value !== first)).toBe(true);
+
+  // And: two separate requests in the same browser cannot receive each other's response.
+  expect(deriveReceiverRequestId(scope, crypto.randomUUID())).not.toBe(first);
   expect(isCanonicalUuid("-".repeat(36))).toBe(false);
   expect(() => deriveReceiverRequestId(scope, "-".repeat(36))).toThrow("BOOTSTRAP_INVALID");
 });

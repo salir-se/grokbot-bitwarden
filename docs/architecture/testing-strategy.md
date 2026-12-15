@@ -172,6 +172,47 @@ cache entry, a fake clock, or a DB row is a record of one execution order, not a
 
 ---
 
+## Selecting unit tests
+
+Start with a user journey or a contract that another component depends on. Name the plausible
+mistake and its consequence. A fresh confirmation code accepted at the deadline would bind a
+connection after consent expired. Replaying a code that already succeeded exercises a different
+rule. Give each deadline case an unused code so that replay protection cannot mask the defect.
+
+Use the following questions to compare candidates. Rate each dimension from 0 (absent) to
+5 (strong evidence). Multiply the rating by the weight and divide by five, then add the results.
+The [December audit](unit-test-audit-2026-12.md) shows examples and the limits of these judgments.
+
+| Criterion | Weight | Evidence to look for |
+|---|---:|---|
+| Business value | 25 | A named owner, agent or operator can complete a task or receives an actionable refusal. |
+| Risk reduction | 25 | The test protects a consequential boundary such as recipient, consent, expiry or revocation. |
+| Regression detection | 20 | A plausible defect fails the specific assertion. Identify the extra protection over adjacent cases. |
+| Behavioural independence | 15 | The expectation comes from a rule, known answer or external observation and survives internal refactoring. |
+| Readability | 10 | The title and Given, When, Then and And comments explain the decision. A failure identifies the case. |
+| Execution efficiency | 5 | The case runs deterministically in isolation with a controlled clock, bounded inputs and minimal setup. |
+
+Use 90–100 as examples, retain 75–89, improve 50–74 and rewrite or consolidate 25–49.
+Below 25, first demonstrate equivalent protection elsewhere before considering removal.
+Keep critical security and protocol checks at every score. A low score may signal a poorly
+expressed test of an essential guarantee. Line and function coverage retain their independent floors.
+
+### Demonstrating additional protection
+
+1. Choose the cheapest layer that can observe the real decision. Check both a valid action and
+   a refusal, including the absence of unwanted release, storage, retry or disclosure.
+2. Select distinct input classes. Use tables for boundaries and state transitions. Give each case
+   independent state and check published values or reference vectors instead of production helpers.
+3. For a critical change, run the focused file against the correct code and a single realistic
+   mistake in a disposable copy. Reproduce a relevant historical defect when feasible. Confirm
+   the intended assertion fails. A build error, missing fixture or timeout provides no such evidence.
+4. Compare the same fault against the prior tests. Record which behaviour now fails, which cases
+   overlap, and any untested risks. Treat equivalent changes and inconclusive runs separately.
+   A small, selected sample cannot establish a suite-wide detection rate.
+5. Run the file alone and with randomized peers. Preserve the existing hook budget by keeping
+   experiments outside routine quick tests. Exercise real browser, transport and vault interactions
+   in the relevant higher layers.
+
 ## Human Readability First
 
 Every unit test divides itself with `Given / When / Then / And` comments that describe each step at a

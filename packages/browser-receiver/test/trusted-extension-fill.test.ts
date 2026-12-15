@@ -181,3 +181,35 @@ test("the TOTP counter deadline crosses the asynchronous browser IPC boundary", 
   expect(inputDeadline).toBe(60_000);
   expect(effects).toBe(0);
 });
+
+test("a receipt for a different field cannot confirm a one-time code or permit a retry", async () => {
+  // Given: the owner approved a code but the browser reports a password instead.
+  const f = await fixture();
+  let attempts = 0;
+  const receiver = new TrustedExtensionFillReceiver(
+    f.recipient,
+    f.key,
+    f.binding,
+    {
+      async current() {
+        return true;
+      },
+      async fill() {
+        attempts++;
+        return ["password"];
+      },
+    },
+    () => 59_000,
+  );
+
+  // When: the same request is delivered again after the mismatched receipt.
+  const first = await receiver.fill(f.delivery, f.binding);
+  const retry = await receiver.fill(f.delivery, f.binding);
+
+  // Then: input remains uncertain and no field is claimed as filled.
+  expect(first).toEqual({ state: "input_unknown", fields_filled: [] });
+
+  // And: retrying cannot enter a second code.
+  expect(retry).toEqual({ state: "refused", fields_filled: [] });
+  expect(attempts).toBe(1);
+});

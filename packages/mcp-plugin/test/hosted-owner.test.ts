@@ -149,7 +149,7 @@ async function fixture(count = 1, browser?: Window) {
   const flow = browser
     ? wireHostedOwner(flowOptions.page, vault, browser)
     : createHostedOwner(flowOptions);
-  const frame = (value = context) => {
+  const frame = (value: HostedOwnerFrame = context) => {
     for (const fn of messages) fn(value);
   };
   const settle = async () => {
@@ -1002,7 +1002,7 @@ test("the access page reviews one current username without consenting to a fill"
     source_generation: source.generation,
     expires_at_ms: f.now() + 30_000,
   } as const;
-  const send = (review: typeof prompt) => f.frame(review as any);
+  const send = (review: typeof prompt) => f.frame(review);
   send({ ...prompt, source_generation: crypto.randomUUID() });
   expect(f.view().review).toBeUndefined();
   send(prompt);
@@ -1022,5 +1022,35 @@ test("the access page reviews one current username without consenting to a fill"
   const decisions = f.commands.filter((c) => c.kind === "teach.decision");
   expect(decisions).toEqual([{ kind: "teach.decision", id: prompt.id, approved: true }]);
   expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+  expect(f.releases()).toBe(0);
+  f.flow.stop();
+});
+
+test("declining a username suggestion overrides a checked sharing option", async () => {
+  // Given: the owner sees a suggestion for the currently paired browser.
+  const f = await fixture();
+  const source = await f.enrolled();
+  const id = crypto.randomUUID();
+  f.frame({
+    channel: "gbb-hosted-v1",
+    kind: "teach.review",
+    accountRevision: 0,
+    id,
+    website: f.intent.website,
+    source_generation: source.generation,
+    expires_at_ms: f.now() + 30_000,
+  });
+  expect(f.view().review?.website).toBe(f.intent.website);
+
+  // When: the owner checks the sharing option but declines the suggestion.
+  f.flow.decideUsername(id, false, true);
+
+  // Then: the only decision is a refusal, with no permission to share or fill.
+  expect(f.commands.filter((command) => command.kind === "teach.decision")).toEqual([
+    { kind: "teach.decision", id, approved: false },
+  ]);
+  expect(f.view().review).toBeUndefined();
+  expect(f.commands.some((command) => command.kind === "fill.ready")).toBe(false);
+  expect(f.releases()).toBe(0);
   f.flow.stop();
 });

@@ -72,9 +72,11 @@ describe("runtime config & feature flag validation (@salir/gbb-common/config)", 
     }
   });
 
-  test("allows sample-flag testing in local/ci profiles without leaking secret Axiom tokens", () => {
-    // Given: a local/ci sample configuration with the flag enabled and an Axiom API token present
+  test("a local operator can enable the sample provider without exposing the Axiom token", () => {
+    // Given: a local sample configuration with the flag enabled and an Axiom API token present
     const secretToken = "xaat-local-sample-secret-token";
+
+    // When: the operator loads the runtime configuration for inspection.
     const result = parseRuntimeConfig({
       APP_ENV: "local",
       CONFIG_PROFILE: "local",
@@ -84,12 +86,12 @@ describe("runtime config & feature flag validation (@salir/gbb-common/config)", 
     });
 
     // Then: sample activation is permitted locally and the token value is never returned
+    expect(JSON.stringify(result)).not.toContain(secretToken);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(isBitwardenProviderEnabled(result.value)).toBe(true);
       expect(result.value.hasAxiomToken).toBe(true);
       expect(result.value.axiomDataset).toBe("grokbot-bitwarden-dev");
-      expect(JSON.stringify(result.value)).not.toContain(secretToken);
     }
   });
 

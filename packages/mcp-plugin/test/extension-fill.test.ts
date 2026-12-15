@@ -141,6 +141,29 @@ test("fill requests use the authenticated browser context and return no provider
   expect(JSON.stringify(objectState)).not.toContain("synthetic-canary");
 });
 
+test("a partial or overbroad receipt cannot tell the agent a login was filled", async () => {
+  // Given: the owner authorized username and password input for a login.
+  const requested = { name: "bitwarden_fill_request", arguments: args() };
+
+  // When: the provider claims success for too few, different or extra fields.
+  for (const fields of [["password"], ["username", "totp"], ["username", "password", "totp"]]) {
+    const reply = await call("tools/call", requested, auth(), {
+      extensionFillPort: {
+        async request() {
+          return { state: "filled", fields_filled: fields };
+        },
+      },
+    });
+
+    // Then: the agent receives no success claim or permission to replay the input.
+    expect(reply.result.isError).toBe(true);
+    expect(reply.result.structuredContent).toEqual({
+      ok: false,
+      error: { code: "FILL_RESPONSE_REFUSED", isSafeToRetry: false },
+    });
+  }
+});
+
 test("untrusted context, missing scope and value-carrying arguments cannot dispatch input", async () => {
   // Given: an input provider which counts all possible effects.
   let calls = 0;

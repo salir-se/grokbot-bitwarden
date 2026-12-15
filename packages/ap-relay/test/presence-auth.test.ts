@@ -191,13 +191,13 @@ describe("private controller presence authority", () => {
     expect(response.status).toBe(204);
     expect(received).toEqual([c]);
 
-    // And: a tampered body or unsupported certificate fails before a second dispatch
+    // And: neither a bad signature nor a stale command reaches the owner's binding again.
     const altered = await signedRequest(identity.keys, c);
     altered.headers.set("x-relay-signature", Buffer.alloc(64).toString("base64"));
     expect((await worker.fetch(altered, env)).status).toBe(403);
     const expired = await signedRequest(identity.keys, { ...c, issued_at: Date.now() - 31_000 });
     expect((await worker.fetch(expired, env)).status).toBe(403);
-    expect(received).toHaveLength(1);
+    expect(received).toEqual([c]);
   });
   test.each(["controller_id", "connection_id", "epoch", "nonce"])(
     "rejects signed array-valued %s before private dispatch",
@@ -268,8 +268,9 @@ describe("private controller presence authority", () => {
   test("rejects another tenant even when its certificate and signature are valid", async () => {
     // Given: a controller authorized only for tenant A's owner
     const identity = await controller();
+    const fixture = relayFixture();
     const env = {
-      ...relayFixture().env,
+      ...fixture.env,
       PRESENCE_CONTROLLERS: identity.config,
       PRESENCE_AUDIENCE: origin,
     };
@@ -283,6 +284,7 @@ describe("private controller presence authority", () => {
     // Then: ownership is refused before any private binding is called
     expect(response.status).toBe(403);
     expect(await response.text()).toBe("");
+    expect(fixture.bindingContexts.size).toBe(0);
   });
 
   test.each([

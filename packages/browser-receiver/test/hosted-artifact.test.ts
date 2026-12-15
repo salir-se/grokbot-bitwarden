@@ -1,14 +1,16 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
 
 import { GBB_ICONS } from "../../mcp-plugin/src/gbb-brand.ts";
 import { PAGE_BRAND } from "../../mcp-plugin/src/page-brand.ts";
 import { buildHostedReceiver } from "../build-hosted.ts";
 import receiverManifest from "../package.json";
+
+// Check the public receipt as a downloader would, independently of the extension build helpers.
+const sha256 = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");
 
 test("the trusted hosted artifact exposes only its scoped browser and private transport capabilities", async () => {
   // Given: a clean destination for the hosted receiver's extension files.
@@ -39,9 +41,9 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
       128: "icon-128.png",
     });
     expect(manifest.action.default_icon).toEqual(manifest.icons);
-    expect(
-      hashBytes(new Uint8Array(await Bun.file(join(directory, "icon.png")).arrayBuffer())),
-    ).not.toBe(PAGE_BRAND.sourceSha256);
+    expect(sha256(await Bun.file(join(directory, "icon.png")).bytes())).not.toBe(
+      PAGE_BRAND.sourceSha256,
+    );
     expect(await Bun.file(join(directory, "icon.png")).bytes()).toEqual(
       Buffer.from(GBB_ICONS["128"], "base64"),
     );
@@ -92,11 +94,10 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     expect(notices).toContain("tldts@7.6.6 (MIT)");
     expect(notices).toContain("tldts-core@7.6.6 (MIT)");
     for (const [name, digest] of Object.entries(receipt.resources)) {
-      expect(hashBytes(new Uint8Array(await Bun.file(join(directory, name)).arrayBuffer()))).toBe(
-        digest as string,
-      );
+      expect(sha256(await Bun.file(join(directory, name)).bytes())).toBe(digest as string);
     }
-    expect(receipt.artifact_sha256).toBe(hashBytes(metadataBytes(receipt.resources)));
+    const manifestJson = JSON.stringify(receipt.resources, Object.keys(receipt.resources).sort());
+    expect(receipt.artifact_sha256).toBe(sha256(manifestJson));
     const popup = await Bun.file(join(directory, "popup.html")).text();
     expect(popup).toContain('src="icon.png"');
     expect(popup).toContain('id="enrollment-offer"');

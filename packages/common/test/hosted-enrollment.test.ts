@@ -4,7 +4,6 @@ import { createRecipientKey } from "../src/bootstrap.ts";
 import { extensionReceiverFingerprint } from "../src/extension-delivery.ts";
 import {
   codeAuthorizedReceiver,
-  HOSTED_INVITATION_MS,
   parseHostedEnrollmentGrant,
   parseHostedOwnerFrame,
 } from "../src/hosted-delivery.ts";
@@ -22,7 +21,7 @@ async function fixture() {
     connection: "c.abcdefghijklmnopqrstuv",
     account_revision: 3,
     issued_at_ms: 1_800_000_000_000,
-    expires_at_ms: 1_800_000_000_000 + HOSTED_INVITATION_MS,
+    expires_at_ms: 1_800_000_000_000 + 120_000,
   };
   const fingerprint = extensionReceiverFingerprint(offer);
   const receiver = {
@@ -70,7 +69,7 @@ test("a consumed code's receipt authorizes only its exact connection, revision a
 });
 
 test("an unconfirmed browser and an unrelated or late receipt cannot establish identity", async () => {
-  // Given: a genuine receipt plus possible changes to its authority or accepted key.
+  // Given: the owner's confirmation permits enrollment for at most 120 seconds.
   const { grant, receiver } = await fixture();
   const changes = [
     { receiver_fingerprint: "f".repeat(64) },

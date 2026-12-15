@@ -65,6 +65,11 @@ test.each([
   { kind: "fill", operation_id: "invalid", values: ["private-canary"] },
   { kind: "fill", operation_id: "invalid", values: [-1, 256, 1.5] },
   { kind: "evaluate", script: "private-canary" },
+  {
+    kind: "cancel",
+    operation_id: "11111111-1111-4111-8111-111111111111",
+    review_id: "22222222-2222-4222-8222-222222222222",
+  },
   { kind: "discover" },
 ])("malformed or unsupported private requests return only fixed feedback: %j", (command) => {
   // Given: no valid document discovery and a malformed or unsupported command.

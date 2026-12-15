@@ -243,3 +243,20 @@ test("access-page review is separate from the popup and bound to the exact live 
     await expect(controller.resolve(fresh, true, page.now + 5000)).rejects.toThrow();
   }
 });
+
+test("declining a field suggestion clears the highlight and prevents a later approval", async () => {
+  // Given: Grok Bot points to a username and the owner is reviewing it on the access page.
+  const { controller, sent } = fixture();
+  const id = crypto.randomUUID();
+  await controller.teach(origin, { ...suggestion, review: "owner" }, 5500, id);
+
+  // When: the owner declines, even if a stale share preference is still set.
+  const result = await controller.resolve(id, false, 5500, true);
+
+  // Then: no pattern returns and the same proposal cannot be approved later.
+  expect(result).toEqual({ reviewed: true });
+  await expect(controller.resolve(id, true, 5500)).rejects.toThrow("TEACHING_UNAVAILABLE");
+
+  // And: the page sees only the highlight and its removal.
+  expect(sent.map(({ message }) => message.kind)).toEqual(["highlight", "clear"]);
+});

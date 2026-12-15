@@ -88,7 +88,8 @@ describe("the access page session view", () => {
   );
 
   test("an active page reports the live access, a suspended one asks to unlock again", () => {
-    // Given: the two bound states
+    // Given: the owner has already paired this page.
+    // When: the owner checks it with live access and again after suspension.
     const active = sessionView({
       state: "active",
       account: "oleksandr@example.com",
@@ -103,8 +104,10 @@ describe("the access page session view", () => {
     // Then: each names its situation and neither offers a new code
     expect(active.message).toBe("Access active while this page is connected");
     expect(active.showRenew).toBe(false);
+    expect(active.code).toBeNull();
     expect(suspended.message).toBe("Reconnect: unlock Bitwarden again to continue");
     expect(suspended.showRenew).toBe(false);
+    expect(suspended.code).toBeNull();
   });
 
   test("a revoked page tells the owner to ask for a new link and offers no disconnect", () => {

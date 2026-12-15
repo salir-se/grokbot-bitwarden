@@ -296,6 +296,8 @@ describe("user-side unlock boundary", () => {
   test("rejects the three reserved unlock kinds without calling a provider", () => {
     // Given: each reserved kind claims a live vendor verification
     const calls: UnlockKind[] = [];
+
+    // When: a caller requests release based on one of those unimplemented proofs.
     for (const kind of RESERVED_UNLOCK_KINDS) {
       const decision = decideBitwardenRelease(
         request({

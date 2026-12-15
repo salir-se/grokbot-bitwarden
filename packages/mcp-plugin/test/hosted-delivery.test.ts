@@ -1840,6 +1840,31 @@ test("a review needs a current source, manual consent and a live receiver acknow
   expect(f.last("discover").review_id).toBeUndefined();
 });
 
+test("the browser cannot override the owner's refusal to correct a username field", async () => {
+  // Given: the owner declines a live review but the browser still reports it as reviewed.
+  const f = await fixture();
+  await f.paired();
+  await f.ownerCommand({ kind: "source.open", source: f.source });
+  f.owner.onSend = (frame) => {
+    if (frame.kind === "teach.review")
+      void f.ownerCommand({ kind: "teach.decision", id: frame.id, approved: false });
+  };
+  f.receiver.onSend = (frame) => {
+    if (frame.kind === "teach") void f.reply(frame.id, { highlighted: true });
+    if (frame.kind === "teach.resolve") void f.reply(frame.id, { reviewed: true });
+  };
+
+  // When: the agent proposes a username field and then looks for usable fields again.
+  const result = await f.hub.teach(C, website, { x: 10, y: 15, role: "username", review: "owner" });
+  await f.discover();
+
+  // Then: the receiver got the refusal and the agent gets no retry or credential request.
+  expect(f.last("teach.resolve").approved).toBe(false);
+  expect(result).toEqual({ state: "unavailable" });
+  expect(f.last("discover").review_id).toBeUndefined();
+  expect(f.requestCount()).toBe(0);
+});
+
 test("losing the owner during a suggestion prevents a late approval", async () => {
   // Given: a live review that requires the current paired owner.
   const f = await fixture();

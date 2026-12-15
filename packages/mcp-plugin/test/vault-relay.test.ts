@@ -8,27 +8,10 @@ import {
   type PairingRuntime,
   type PairingSocket,
 } from "../src/pairing-room.ts";
-import { MCP_INITIALIZE_INSTRUCTIONS } from "../src/protocol.ts";
 import { MCP_TOOLS, PUBLIC_MCP_TOOLS } from "../src/tools.ts";
 import {
-  CONNECT_TOKEN_MAX_PER_MINUTE,
   createVaultRelay,
   MAX_VAULT_RATE_WINDOWS,
-  PRELOGIN_PASSWORD_MAX_PER_MINUTE,
-  SYNC_MAX_PER_MINUTE,
-  VAULT_API_ORIGIN_EU,
-  VAULT_API_ORIGIN_US,
-  VAULT_CLIENT_NAME,
-  VAULT_CLIENT_NAME_HEADER,
-  VAULT_CLIENT_VERSION,
-  VAULT_CLIENT_VERSION_HEADER,
-  VAULT_IDENTITY_ORIGIN_EU,
-  VAULT_IDENTITY_ORIGIN_US,
-  VAULT_RATE_LIMITS_PER_MINUTE,
-  VAULT_RATE_WINDOW_MS,
-  VAULT_REGION_HEADER,
-  VAULT_RELAY_BODY_CAP_BYTES,
-  VAULT_RELAY_CLIENT_HEADER,
   VAULT_RELAY_ERROR_CODES,
   type VaultRelay,
 } from "../src/vault-relay.ts";
@@ -114,7 +97,7 @@ interface RequestOptions {
 function vaultRequest(path: string, options: RequestOptions = {}): Request {
   const { region = "us", headers = {}, body, method } = options;
   const finalHeaders = new Headers(headers);
-  if (region !== null) finalHeaders.set(VAULT_REGION_HEADER, region);
+  if (region !== null) finalHeaders.set("x-vault-region", region);
   return new Request(`${RELAY_ORIGIN}${path}`, {
     ...(method !== undefined ? { method } : {}),
     ...(body !== undefined ? { body } : {}),
@@ -161,34 +144,6 @@ const RESPONSE_ALLOWED_HEADERS = new Set([
   "x-content-type-options",
 ]);
 
-describe("vault relay constants", () => {
-  test("pins the contract numbers and header names in one place", () => {
-    // Given: the relay's single source of shared constants
-
-    // Then: the body cap, the per-minute limits and the header names match the contract
-    expect(VAULT_RELAY_BODY_CAP_BYTES).toBe(65_536);
-    expect(VAULT_RATE_WINDOW_MS).toBe(60_000);
-    expect(VAULT_RATE_LIMITS_PER_MINUTE).toEqual({
-      preloginPassword: 30,
-      connectToken: 10,
-      sync: 120,
-    });
-    expect(PRELOGIN_PASSWORD_MAX_PER_MINUTE).toBe(30);
-    expect(CONNECT_TOKEN_MAX_PER_MINUTE).toBe(10);
-    expect(SYNC_MAX_PER_MINUTE).toBe(120);
-    expect(VAULT_REGION_HEADER).toBe("x-vault-region");
-    expect(VAULT_RELAY_CLIENT_HEADER).toBe("x-vault-relay-client");
-    expect(VAULT_CLIENT_NAME_HEADER).toBe("bitwarden-client-name");
-    expect(VAULT_CLIENT_VERSION_HEADER).toBe("bitwarden-client-version");
-    expect(VAULT_CLIENT_NAME).toBe("grokbot-bitwarden");
-    expect(VAULT_CLIENT_VERSION).toBe("0.1.0");
-    expect(VAULT_IDENTITY_ORIGIN_US).toBe("https://identity.bitwarden.com");
-    expect(VAULT_IDENTITY_ORIGIN_EU).toBe("https://identity.bitwarden.eu");
-    expect(VAULT_API_ORIGIN_US).toBe("https://api.bitwarden.com");
-    expect(VAULT_API_ORIGIN_EU).toBe("https://api.bitwarden.eu");
-  });
-});
-
 describe("vault relay route and method allow-list", () => {
   test("forwards only the three allow-listed calls to their region hosts", async () => {
     // Given: the three calls the access page may make, in both regions
@@ -202,31 +157,37 @@ describe("vault relay route and method allow-list", () => {
         path: "/vault/identity/accounts/prelogin/password",
         method: "POST",
         region: "us",
-        expectedUrl: `${VAULT_IDENTITY_ORIGIN_US}/accounts/prelogin/password`,
+        expectedUrl: `https://identity.bitwarden.com/accounts/prelogin/password`,
       },
       {
         path: "/vault/identity/connect/token",
         method: "POST",
         region: "us",
-        expectedUrl: `${VAULT_IDENTITY_ORIGIN_US}/connect/token`,
+        expectedUrl: `https://identity.bitwarden.com/connect/token`,
       },
       {
         path: "/vault/api/sync",
         method: "GET",
         region: "us",
-        expectedUrl: `${VAULT_API_ORIGIN_US}/sync`,
+        expectedUrl: `https://api.bitwarden.com/sync`,
+      },
+      {
+        path: "/vault/identity/accounts/prelogin/password",
+        method: "POST",
+        region: "eu",
+        expectedUrl: "https://identity.bitwarden.eu/accounts/prelogin/password",
       },
       {
         path: "/vault/identity/connect/token",
         method: "POST",
         region: "eu",
-        expectedUrl: `${VAULT_IDENTITY_ORIGIN_EU}/connect/token`,
+        expectedUrl: `https://identity.bitwarden.eu/connect/token`,
       },
       {
         path: "/vault/api/sync",
         method: "GET",
         region: "eu",
-        expectedUrl: `${VAULT_API_ORIGIN_EU}/sync`,
+        expectedUrl: `https://api.bitwarden.eu/sync`,
       },
     ];
 
@@ -323,7 +284,7 @@ describe("vault relay route and method allow-list", () => {
 
     // Then: the upstream receives the bare allow-listed path only
     expect(response.status).toBe(200);
-    expect(upstream.calls[0]!.url).toBe(`${VAULT_API_ORIGIN_US}/sync`);
+    expect(upstream.calls[0]!.url).toBe(`https://api.bitwarden.com/sync`);
   });
 });
 
@@ -407,8 +368,8 @@ describe("vault relay request header and body policy", () => {
     );
     expect(upstream.calls[0]!.headers["device-type"]).toBe("9");
     expect(upstream.calls[0]!.headers["accept"]).toBe("application/json");
-    expect(upstream.calls[0]!.headers["bitwarden-client-name"]).toBe(VAULT_CLIENT_NAME);
-    expect(upstream.calls[0]!.headers["bitwarden-client-version"]).toBe(VAULT_CLIENT_VERSION);
+    expect(upstream.calls[0]!.headers["bitwarden-client-name"]).toBe("grokbot-bitwarden");
+    expect(upstream.calls[0]!.headers["bitwarden-client-version"]).toBe("0.1.0");
 
     // And: no dropped header name appears, including authorization on an identity route
     for (const forbidden of [
@@ -475,7 +436,7 @@ describe("vault relay request header and body policy", () => {
   test("caps the request body at 64 KiB with 413 before any upstream call", async () => {
     // Given: a body one byte over the 64 KiB cap
     const { relay, upstream } = harness();
-    const tooBig = "x".repeat(VAULT_RELAY_BODY_CAP_BYTES + 1);
+    const tooBig = "x".repeat(65_536 + 1);
 
     // When: the body is streamed to the token route
     const response = await relay.handle(
@@ -495,7 +456,7 @@ describe("vault relay request header and body policy", () => {
   test("accepts a body of exactly 64 KiB", async () => {
     // Given: a body exactly at the cap
     const { relay, upstream } = harness();
-    const exact = "x".repeat(VAULT_RELAY_BODY_CAP_BYTES);
+    const exact = "x".repeat(65_536);
 
     // When: the body is streamed to the token route
     const response = await relay.handle(
@@ -663,7 +624,7 @@ describe("vault relay best-effort per-address rate limits", () => {
       );
 
     // When: the eleventh call inside the same minute arrives
-    for (let index = 0; index < CONNECT_TOKEN_MAX_PER_MINUTE; index += 1) {
+    for (let index = 0; index < 10; index += 1) {
       expect((await send()).status).toBe(400);
     }
     const limited = await send();
@@ -675,7 +636,7 @@ describe("vault relay best-effort per-address rate limits", () => {
     expect((await errorPayload(limited)).error.code).toBe("VAULT_RATE_LIMITED");
 
     // And: exactly the allowed number of calls was forwarded, nothing more
-    expect(upstream.calls.length).toBe(CONNECT_TOKEN_MAX_PER_MINUTE);
+    expect(upstream.calls.length).toBe(10);
   });
 
   test("allows 30 prelogin calls per address per minute and then answers 429", async () => {
@@ -690,7 +651,7 @@ describe("vault relay best-effort per-address rate limits", () => {
       );
 
     // When: the thirty-first call inside the same minute arrives
-    for (let index = 0; index < PRELOGIN_PASSWORD_MAX_PER_MINUTE; index += 1) {
+    for (let index = 0; index < 30; index += 1) {
       expect((await send()).status).toBe(200);
     }
     const limited = await send();
@@ -698,7 +659,7 @@ describe("vault relay best-effort per-address rate limits", () => {
     // Then: the relay holds the caller back
     expect(limited.status).toBe(429);
     expect((await errorPayload(limited)).error.code).toBe("VAULT_RATE_LIMITED");
-    expect(upstream.calls.length).toBe(PRELOGIN_PASSWORD_MAX_PER_MINUTE);
+    expect(upstream.calls.length).toBe(30);
   });
 
   test("allows 120 sync calls per address per minute and then answers 429", async () => {
@@ -707,7 +668,7 @@ describe("vault relay best-effort per-address rate limits", () => {
     const send = () => relay.handle(vaultRequest("/vault/api/sync", { method: "GET" }));
 
     // When: the one hundred twenty-first call inside the same minute arrives
-    for (let index = 0; index < SYNC_MAX_PER_MINUTE; index += 1) {
+    for (let index = 0; index < 120; index += 1) {
       expect((await send()).status).toBe(200);
     }
     const limited = await send();
@@ -715,7 +676,7 @@ describe("vault relay best-effort per-address rate limits", () => {
     // Then: the relay holds the caller back
     expect(limited.status).toBe(429);
     expect((await errorPayload(limited)).error.code).toBe("VAULT_RATE_LIMITED");
-    expect(upstream.calls.length).toBe(SYNC_MAX_PER_MINUTE);
+    expect(upstream.calls.length).toBe(120);
   });
 
   test("opens a fresh window once the minute has passed", async () => {
@@ -728,15 +689,24 @@ describe("vault relay best-effort per-address rate limits", () => {
           body: "grant_type=password",
         }),
       );
-    for (let index = 0; index < CONNECT_TOKEN_MAX_PER_MINUTE; index += 1) await send();
+    for (let index = 0; index < 10; index += 1) await send();
     expect((await send()).status).toBe(429);
 
-    // When: the rate window has fully passed
-    advance(VAULT_RATE_WINDOW_MS);
+    // When: slightly more than one second remains in the original minute.
+    advance(58_999);
+    const limited = await send();
 
-    // Then: the address may use the route again
+    // Then: rounding up prevents an early retry and the refusal never reaches Bitwarden.
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("2");
+    advance(1_000);
+    expect((await send()).headers.get("retry-after")).toBe("1");
+    expect(upstream.calls).toHaveLength(10);
+
+    // And: refused attempts do not extend the window by even a millisecond.
+    advance(1);
     expect((await send()).status).toBe(400);
-    expect(upstream.calls.length).toBe(CONNECT_TOKEN_MAX_PER_MINUTE + 1);
+    expect(upstream.calls.length).toBe(11);
   });
 
   test("keeps different caller addresses independent", async () => {
@@ -747,10 +717,10 @@ describe("vault relay best-effort per-address rate limits", () => {
         vaultRequest("/vault/identity/connect/token", {
           method: "POST",
           body: "grant_type=password",
-          headers: { [VAULT_RELAY_CLIENT_HEADER]: address },
+          headers: { "x-vault-relay-client": address },
         }),
       );
-    for (let index = 0; index < CONNECT_TOKEN_MAX_PER_MINUTE; index += 1) {
+    for (let index = 0; index < 10; index += 1) {
       await sendAs("203.0.113.10");
     }
     expect((await sendAs("203.0.113.10")).status).toBe(429);
@@ -760,7 +730,7 @@ describe("vault relay best-effort per-address rate limits", () => {
 
     // Then: the second address is judged on its own record
     expect(other.status).toBe(400);
-    expect(upstream.calls.length).toBe(CONNECT_TOKEN_MAX_PER_MINUTE + 1);
+    expect(upstream.calls.length).toBe(11);
   });
 
   test("limits requests without a caller address under one shared unknown key", async () => {
@@ -771,12 +741,12 @@ describe("vault relay best-effort per-address rate limits", () => {
         new Request(`${RELAY_ORIGIN}/vault/identity/connect/token`, {
           method: "POST",
           body: "grant_type=password",
-          headers: { [VAULT_REGION_HEADER]: "us" },
+          headers: { "x-vault-region": "us" },
         }),
       );
 
     // When: the limit is exhausted without any address
-    for (let index = 0; index < CONNECT_TOKEN_MAX_PER_MINUTE; index += 1) await send();
+    for (let index = 0; index < 10; index += 1) await send();
     const limited = await send();
 
     // Then: the relay still holds the flood back instead of forwarding it
@@ -812,10 +782,10 @@ describe("vault relay silence", () => {
       await working.relay.handle(
         vaultRequest("/vault/identity/connect/token", {
           method: "POST",
-          body: "x".repeat(VAULT_RELAY_BODY_CAP_BYTES + 1),
+          body: "x".repeat(65_536 + 1),
         }),
       );
-      for (let index = 0; index <= CONNECT_TOKEN_MAX_PER_MINUTE; index += 1) {
+      for (let index = 0; index <= 10; index += 1) {
         await working.relay.handle(
           vaultRequest("/vault/identity/connect/token", { method: "POST", body: "g=1" }),
         );
@@ -857,8 +827,8 @@ describe("worker routing for the vault relay", () => {
       expect(identity.status).toBe(200);
       expect(api.status).toBe(200);
       expect(upstream.calls.map((call) => call.url)).toEqual([
-        `${VAULT_IDENTITY_ORIGIN_US}/connect/token`,
-        `${VAULT_API_ORIGIN_US}/sync`,
+        `https://identity.bitwarden.com/connect/token`,
+        `https://api.bitwarden.com/sync`,
       ]);
     } finally {
       globalFetch.restore();
@@ -877,13 +847,13 @@ describe("worker routing for the vault relay", () => {
             body: "grant_type=password",
             headers: {
               "cf-connecting-ip": "203.0.113.30",
-              [VAULT_RELAY_CLIENT_HEADER]: forged,
+              "x-vault-relay-client": forged,
             },
           }),
         );
 
       // When: the real address exhausts its own minute
-      for (let index = 0; index < CONNECT_TOKEN_MAX_PER_MINUTE; index += 1) {
+      for (let index = 0; index < 10; index += 1) {
         await send(`198.51.100.${index}`);
       }
       const limited = await send("198.51.100.250");
@@ -898,7 +868,7 @@ describe("worker routing for the vault relay", () => {
       // Then: the forged headers bought nothing, and a different real address is unaffected
       expect(limited.status).toBe(429);
       expect(other.status).toBe(400);
-      expect(upstream.calls.length).toBe(CONNECT_TOKEN_MAX_PER_MINUTE + 1);
+      expect(upstream.calls.length).toBe(11);
     } finally {
       globalFetch.restore();
     }
@@ -1003,11 +973,20 @@ describe("vault relay and the MCP tool surface", () => {
     }
   });
 
-  test("never names the relay routes in the server instructions", () => {
-    // Given: the instructions the MCP server sends during initialize
-    const instructions = MCP_INITIALIZE_INSTRUCTIONS;
+  test("agents receive initialization guidance without private vault relay routes", async () => {
+    // Given: an MCP client connecting without a vault session.
+    const request = new Request(`${RELAY_ORIGIN}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    });
 
-    // Then: they contain no relay route or header
+    // When: the client requests the server's instructions.
+    const response = await mcpWorker.fetch(request);
+    const { instructions } = (await response.json()).result;
+
+    // Then: the agent receives Bitwarden guidance without private routes or headers.
+    expect(instructions).toContain("Bitwarden");
     for (const marker of RELAY_ROUTE_MARKERS) {
       expect(instructions).not.toContain(marker);
     }
@@ -1158,15 +1137,15 @@ describe("vault relay admission, origin checks, and upstream hardening", () => {
       await relay.handle(
         vaultRequest("/vault/api/sync", {
           method: "GET",
-          headers: { [VAULT_RELAY_CLIENT_HEADER]: `203.0.113.${i}` },
+          headers: { "x-vault-relay-client": `203.0.113.${i}` },
         }),
       );
     }
-    now += VAULT_RATE_WINDOW_MS + 1;
+    now += 60_000 + 1;
     const afterWindow = await relay.handle(
       vaultRequest("/vault/api/sync", {
         method: "GET",
-        headers: { [VAULT_RELAY_CLIENT_HEADER]: "203.0.113.0" },
+        headers: { "x-vault-relay-client": "203.0.113.0" },
       }),
     );
 

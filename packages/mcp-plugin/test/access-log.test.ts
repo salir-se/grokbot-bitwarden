@@ -101,15 +101,15 @@ test("the owner can export request and fill observations after refresh and disco
     dropped_events: 0,
   });
   expect(
-    exported.some(
-      (entry) =>
-        entry.event === "fill" && entry.state === "filled" && entry.fields_filled.length === 2,
-    ),
-  ).toBe(true);
+    exported
+      .filter((entry) => entry.event === "fill" && entry.state === "filled")
+      .map((entry) => entry.fields_filled),
+  ).toEqual([["username", "password"]]);
   expect(
     exported.some((entry) => entry.event === "disconnect" && entry.state === "requested"),
   ).toBe(true);
   const ref = exported.find((entry) => entry.event === "request").request_ref;
+  expect(ref).toBeGreaterThan(0);
   expect(
     exported.filter((entry) => entry.event === "fill").every((entry) => entry.request_ref === ref),
   ).toBe(true);

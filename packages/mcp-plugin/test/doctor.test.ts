@@ -138,20 +138,35 @@ describe("mcp:doctor preflight diagnostics", () => {
     ]);
   });
 
-  test("parses CLI flags cleanly and rejects malformed or unknown flags", () => {
-    // Given: valid CLI options and invalid CLI invocations
+  test("operators can specify the same diagnostic target with either CLI syntax", () => {
+    // Given: an operator wants to check a particular endpoint and plugin directory
+    const endpoint = "https://mcp.example.com/mcp";
+    const pluginDir = "plugins/grok-bitwarden";
+
+    // When: they mix space-separated and equals-sign options
     const valid = parseDoctorCliArgs([
       "--endpoint",
-      "https://mcp.example.com/mcp",
-      "--plugin-dir=plugins/grok-bitwarden",
+      endpoint,
+      `--plugin-dir=${pluginDir}`,
       "--local-adapter",
       "--json",
     ]);
-    const validEquals = parseDoctorCliArgs([
-      "--endpoint=https://mcp.example.com/mcp",
-      "--plugin-dir",
-      "plugins/grok-bitwarden",
-    ]);
+    const validEquals = parseDoctorCliArgs([`--endpoint=${endpoint}`, "--plugin-dir", pluginDir]);
+
+    // Then: both checks use the exact target and only the first opts into JSON and local mode
+    expect(valid).toEqual({
+      ok: true,
+      options: { endpoint, pluginDir, localAdapter: true, json: true },
+    });
+    expect(validEquals).toEqual({
+      ok: true,
+      options: { endpoint, pluginDir, localAdapter: false, json: false },
+    });
+  });
+
+  test("the doctor distinguishes a help request from incorrect usage", () => {
+    // Given: a diagnostic invocation with a missing value, an unknown option or a help request
+    // When: the doctor checks the invocation before contacting an endpoint
     const emptyEquals = parseDoctorCliArgs(["--endpoint="]);
     const emptyPluginEquals = parseDoctorCliArgs(["--plugin-dir="]);
     const missingEndpoint = parseDoctorCliArgs(["--endpoint"]);
@@ -159,19 +174,9 @@ describe("mcp:doctor preflight diagnostics", () => {
     const unknownFlag = parseDoctorCliArgs(["--bogus"]);
     const helpFlag = parseDoctorCliArgs(["--help"]);
 
-    // Then: valid flags parse into structured options and invalid flags fail cleanly
-    expect(valid).toEqual({
-      ok: true,
-      options: {
-        endpoint: "https://mcp.example.com/mcp",
-        pluginDir: "plugins/grok-bitwarden",
-        localAdapter: true,
-        json: true,
-      },
-    });
-    expect(validEquals.ok).toBe(true);
-    expect(emptyEquals.ok).toBe(false);
-    expect(emptyPluginEquals.ok).toBe(false);
+    // Then: all malformed invocations signal a usage error
+    expect(emptyEquals).toMatchObject({ ok: false, exitCode: 2 });
+    expect(emptyPluginEquals).toMatchObject({ ok: false, exitCode: 2 });
     expect(missingEndpoint).toEqual({
       ok: false,
       message: "--endpoint requires a URL argument.",
@@ -187,10 +192,8 @@ describe("mcp:doctor preflight diagnostics", () => {
       message: "Unknown argument: --bogus",
       exitCode: 2,
     });
-    expect(helpFlag.ok).toBe(false);
-    if (!helpFlag.ok) {
-      expect(helpFlag.exitCode).toBe(0);
-    }
+    // And: requesting help exits successfully without running diagnostics
+    expect(helpFlag).toMatchObject({ ok: false, exitCode: 0 });
   });
 
   test("validates OAuth and local-adapter config without ever leaking secret values (SEC-1)", async () => {
@@ -695,5 +698,6 @@ test("doctor diagnostics redact the dedicated operator admin credential", async 
   );
 
   // Then: the printable diagnostic report cannot expose the operator capability.
+  expect(report.checks.find((check) => check.name === "endpoint_probe")?.status).toBe("fail");
   expect(JSON.stringify(report)).not.toContain(token);
 });

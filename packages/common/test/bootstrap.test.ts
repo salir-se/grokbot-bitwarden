@@ -17,7 +17,10 @@ test("seals fresh randomized pairing material to a receiver-owned nonexportable 
       // Then: only the enrolled key/context opens it and private key export remains prohibited.
       expect(
         opened.expose((bytes) =>
-          material.expose((expected) => bytes.every((b, i) => b === expected[i])),
+          material.expose(
+            (expected) =>
+              bytes.length === expected.length && bytes.every((b, i) => b === expected[i]),
+          ),
         ),
       ).toBe(true);
       expect(receiver.privateKey.extractable).toBe(false);

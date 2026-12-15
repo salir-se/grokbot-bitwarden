@@ -181,18 +181,27 @@ test.each([29999, 30000])("handoff has an exclusive thirty-second deadline: %i m
   expect(response.status).toBe(age < 30000 ? 200 : 403);
 });
 
-test("five wrong handoff attempts exhaust the code and only hashes are persisted", async () => {
-  // Given: a live owner handoff with an unpredictable private suffix.
-  const f = await fixture();
-  const code = await f.issue();
-  expect(typeof code === "string").toBe(true);
-  const wrong = code.slice(0, code.lastIndexOf(".") + 1) + "z".repeat(22);
-  // When: five wrong attempts name the same handoff.
-  for (let attempt = 0; attempt < 5; attempt++) expect((await f.claim(wrong)).status).toBe(403);
-  // Then: the correct code also refuses and storage never contains its plaintext.
-  expect((await f.claim(code)).status).toBe(403);
-  expect(JSON.stringify([...f.records]).includes(code)).toBe(false);
-});
+test.each([4, 5])(
+  "the CLI handoff enforces the five-attempt limit after %i mistakes",
+  async (mistakes) => {
+    // Given: a live owner handoff with an unpredictable private suffix.
+    const f = await fixture();
+    const code = await f.issue();
+    expect(typeof code === "string").toBe(true);
+    const wrong = code.slice(0, code.lastIndexOf(".") + 1) + "z".repeat(22);
+
+    // When: the owner corrects the code after several failed attempts.
+    for (let attempt = 0; attempt < mistakes; attempt++)
+      expect((await f.claim(wrong)).status).toBe(403);
+    expect(JSON.stringify([...f.records]).includes(code)).toBe(false);
+    const response = await f.claim(code);
+
+    // Then: the last allowed attempt can succeed, but a sixth attempt never can.
+    expect(response.status).toBe(mistakes === 4 ? 200 : 403);
+    // And: the room retains no plaintext handoff code.
+    expect(JSON.stringify([...f.records]).includes(code)).toBe(false);
+  },
+);
 
 test("handoff fences page authority before CLI unlock and decision-only approvals reuse the binding", async () => {
   // Given: a bound owner page with an allowance and an undecided login request.

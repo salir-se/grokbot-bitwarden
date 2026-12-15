@@ -772,18 +772,37 @@ describe("commands", () => {
 
     // Then: only the deny of the waiting request went out
     expect([approveLocked, denyUnknown, deny]).toEqual([false, false, true]);
-    expect(h.socket().sent.at(-1)).toEqual({
-      type: "request.decide",
-      id: REQUEST,
-      decision: "denied",
-      accountRevision: 0,
-    });
+    const decisions = () => h.socket().sent.filter(({ type }) => type === "request.decide");
+    expect(decisions()).toEqual([
+      {
+        type: "request.decide",
+        id: REQUEST,
+        decision: "denied",
+        accountRevision: 0,
+      },
+    ]);
 
-    // When: the owner unlocks and approves
+    // When: the room closes the denied request and the owner unlocks for a different request
+    h.socket().state("active", {
+      boundAt: "2026-12-07T00:00:00.000Z",
+      requests: [
+        { ...pending, state: "denied" },
+        { ...pending, id: OTHER_REQUEST },
+      ],
+    });
     h.session.markUnlocked("owner@example.test");
 
-    // Then: the approval is accepted
-    expect(h.session.decide(REQUEST, "approve")).toBe(true);
+    // Then: trying the old approval sends nothing and only the new request can be approved
+    expect(h.session.decide(REQUEST, "approve")).toBe(false);
+    expect(decisions()).toHaveLength(1);
+    expect(h.session.decide(OTHER_REQUEST, "approve")).toBe(true);
+    expect(decisions()).toHaveLength(2);
+    expect(decisions()[1]).toEqual({
+      type: "request.decide",
+      id: OTHER_REQUEST,
+      decision: "approve",
+      accountRevision: 0,
+    });
   });
 
   test("hosted frames of the current revision reach listeners; others never do", () => {
@@ -880,13 +899,23 @@ describe("stopping", () => {
 });
 
 describe("no page dependency", () => {
-  test("the module runs in plain Bun, where no page globals exist", () => {
-    // Given: a runtime without the browser's page globals
+  test("a CLI owner can connect, read a room update and stop without a browser", () => {
+    // Given: a local CLI session without a page or browser storage
     const globals = globalThis as Record<string, unknown>;
-
-    // Then: none of them exist, yet every test above drove a complete session
     for (const name of ["document", "window", "localStorage", "sessionStorage", "indexedDB"])
       expect(globals[name]).toBeUndefined();
+    const h = harness({ cli: true });
+
+    // When: the room reports a connected CLI and the owner then stops the session
+    h.session.connect();
+    h.socket().open();
+    h.socket().state("active", { sourceMode: "cli", sourceGeneration: 1 });
+    h.session.stop();
+
+    // Then: the CLI observed the update and left no heartbeat or connection running
+    expect(h.rendered.map(({ state }) => state)).toEqual(["active"]);
+    expect(h.socket().readyState).toBe(3);
+    expect(h.timers.size).toBe(0);
   });
 
   test("the bundled module and everything it imports name no page or storage API", async () => {

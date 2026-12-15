@@ -82,9 +82,15 @@ test("search publishes only opted-in metadata and resolves the raw ID only insid
   );
 
   // Then: public output contains only permitted metadata and the temporary private copy is wiped.
-  expect(result).toMatchObject({
+  expect(result).toEqual({
     ok: true,
-    items: [{ name: "Work Login", hosts: ["example.test"] }],
+    items: [
+      {
+        item_ref: expect.stringMatching(/^bwi_[0-9A-HJKMNP-TV-Z]{26}$/),
+        name: "Work Login",
+        hosts: ["example.test"],
+      },
+    ],
     truncated: false,
   });
   expect(JSON.stringify(result).includes(f.rawId)).toBe(false);

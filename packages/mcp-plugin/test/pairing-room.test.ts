@@ -974,6 +974,7 @@ describe("access page routes in the Worker", () => {
 
   test("the Worker refuses access page routes when no pairing namespace is bound", async () => {
     // Given: a deployment without the pairing Durable Object binding
+    // When: the owner opens the access page and Grok Bot also requests a pairing guide
     const response = await mcpWorker.fetch(bootstrapPost());
     const guide = await mcpWorker.fetch(
       new Request("https://mcp.example.com/mcp", {

@@ -72,7 +72,7 @@ async function fixture() {
   };
 }
 
-test("expired unused approvals free the bounded owner decision slots", async () => {
+test("the owner can approve a fourth request only after the previous slots expire", async () => {
   // Given: three locally approved items that are never released.
   const f = await fixture();
   for (let index = 0; index < 3; index += 1)
@@ -83,18 +83,43 @@ test("expired unused approvals free the bounded owner decision slots", async () 
       expiresAt: NOW + 100,
     });
 
-  // When: their original deadlines expire before another owner decision.
-  f.advance(100);
+  const next = {
+    website: "https://example.com",
+    itemId: "source-only-id",
+    fields: 2,
+    expiresAt: NOW + 1_000,
+  };
 
-  // Then: expired entries do not permanently prevent the owner from approving new work.
-  expect(() =>
-    f.source.approve(REQUEST, {
-      website: "https://example.com",
-      itemId: "source-only-id",
-      fields: 2,
-      expiresAt: NOW + 1_000,
-    }),
-  ).not.toThrow();
+  // When: another approval arrives just before those deadlines.
+  f.advance(99);
+
+  // Then: the active choices are protected from being silently evicted.
+  expect(() => f.source.approve(REQUEST, next)).toThrow("RELEASE_REFUSED");
+
+  // And: the owner can approve new work as soon as the earlier decisions expire.
+  f.advance(1);
+  expect(() => f.source.approve(REQUEST, next)).not.toThrow();
+  expect(f.effects()).toBe(0);
+  f.source.revoke();
+});
+
+test("an expired approval cannot release a password even if browser delivery is still live", async () => {
+  // Given: the owner's consent expires before the five-second delivery window.
+  const f = await fixture();
+  f.source.approve(REQUEST, {
+    website: "https://example.com",
+    itemId: "source-only-id",
+    fields: 2,
+    expiresAt: NOW + 100,
+  });
+
+  // When: the receiver requests the password exactly at the consent deadline.
+  f.advance(100);
+  const release = f.source.release(f.binding);
+
+  // Then: the vault never handles the item and the receiver gets no delivery.
+  await expect(release).rejects.toThrow("RELEASE_REFUSED");
+  expect(f.effects()).toBe(0);
   f.source.revoke();
 });
 
@@ -178,7 +203,7 @@ test("approval is scoped to its exact connection, destination and field roles", 
   }
 });
 
-test("concurrent requests, lost responses and source lock cannot reuse an approval", async () => {
+test("concurrent requests and lost responses cannot reuse an approval", async () => {
   // Given: one owner-approved operation.
   const f = await fixture();
   f.source.approve(REQUEST, {
@@ -200,17 +225,33 @@ test("concurrent requests, lost responses and source lock cannot reuse an approv
   await expect(
     f.source.release({ ...f.binding, operation_id: crypto.randomUUID() }),
   ).rejects.toThrow("RELEASE_REFUSED");
+  expect(f.effects()).toBe(1);
   f.source.revoke();
-  const locked = await fixture();
-  locked.source.approve(REQUEST, {
-    website: "https://example.com",
-    itemId: "source-only-id",
-    fields: 2,
-    expiresAt: NOW + 60_000,
-  });
-  locked.before(() => locked.source.revoke());
-  await expect(locked.source.release(locked.binding)).rejects.toThrow("RELEASE_REFUSED");
 });
+
+test.each(["vault lock", "source revocation"])(
+  "a %s during encryption prevents delivery",
+  async (event) => {
+    // Given: an unlocked owner has approved delivery to a paired receiver.
+    const locked = await fixture();
+    locked.source.approve(REQUEST, {
+      website: "https://example.com",
+      itemId: "source-only-id",
+      fields: 2,
+      expiresAt: NOW + 60_000,
+    });
+
+    // When: the vault locks or the owner revokes the source before encryption finishes.
+    locked.before(event === "vault lock" ? locked.lock : () => locked.source.revoke());
+    const delivery = locked.source.release(locked.binding);
+
+    // Then: encryption started but the receiver gets no delivery, even on a retry.
+    await expect(delivery).rejects.toThrow("RELEASE_REFUSED");
+    await expect(locked.source.release(locked.binding)).rejects.toThrow("RELEASE_REFUSED");
+    expect(locked.effects()).toBe(1);
+    locked.source.revoke();
+  },
+);
 
 test("cancelled consent releases its slot while permanently refusing the same request", async () => {
   // Given: one locally approved selected item.

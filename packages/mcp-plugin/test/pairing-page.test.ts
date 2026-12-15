@@ -145,7 +145,7 @@ describe("anonymous access page", () => {
     expect(body).toContain('id="vault-custody"');
   });
 
-  test("names its control mode and loads code from this origin only", async () => {
+  test("shows pairing options and keeps access controls hidden until connected", async () => {
     // Given: an owner who opened the pairing link
     // When: the access page is shown
     const page = accessPage();
@@ -175,8 +175,7 @@ describe("anonymous access page", () => {
     expect(body).not.toContain("indexedDB");
     expect(body).toContain('class="coffee-button"');
 
-    // And: the binding ceremony has its own section with an Approve button that starts
-    // hidden, a Show a new code button for the waiting state, and a Disconnect button
+    // And: no legacy approval button is offered, and renewal and disconnect start hidden.
     expect(body).toContain('id="binding"');
     expect(body).not.toContain('id="approve"');
     expect(body).toContain('<button id="renew" type="button" hidden>Show a new code</button>');
@@ -210,28 +209,67 @@ describe("anonymous access page", () => {
     expect(body).toContain('<select id="unlock-region" autocomplete="off">');
     expect(body).toContain('<option value="us">Bitwarden US (bitwarden.com)</option>');
     expect(body).toContain('<option value="eu">Bitwarden EU (bitwarden.eu)</option>');
-    expect(body).toContain(
-      '<input id="unlock-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore>',
-    );
-    expect(body).toContain(
-      '<input id="unlock-password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore>',
-    );
-    expect(body).not.toContain('<input id="unlock-password" type="password"');
     expect(body).toContain('<button id="unlock-button" type="submit">Unlock Bitwarden</button>');
     expect(body).not.toContain('id="lock"');
     expect(body).toContain('<section id="approvals" hidden>');
     expect(body).toContain('<div id="session" hidden>');
     expect(body).toContain('id="unlock-code-row" hidden');
     expect(body).not.toContain("unlock is not available");
+  });
 
-    // And: the page cannot be framed, cached, or referred elsewhere, and runs
-    // same-origin code plus its own worker only
+  test("the access page asks browsers and password managers to leave local unlock fields alone", async () => {
+    // Given: the owner is about to unlock Bitwarden on their own device.
+    const fields: string[] = [];
+    const form = new HTMLRewriter().on("#unlock-form input", {
+      element(input) {
+        const id = input.getAttribute("id")!;
+        fields.push(id);
+        expect(input.getAttribute("type")).toBe(id === "unlock-email" ? "email" : "text");
+        expect(input.getAttribute("autocomplete")).toBe("off");
+        expect(input.getAttribute("autocapitalize")).toBe("off");
+        expect(input.getAttribute("spellcheck")).toBe("false");
+        for (const hint of [
+          "data-1p-ignore",
+          "data-lpignore",
+          "data-bwignore",
+          "data-protonpass-ignore",
+        ])
+          expect(input.hasAttribute(hint)).toBe(true);
+      },
+    });
+
+    // When: the browser parses the unlock form.
+    await form.transform(accessPage()).text();
+
+    // Then: both fields carry the privacy hints regardless of attribute order.
+    expect(fields.sort()).toEqual(["unlock-email", "unlock-password"]);
+  });
+
+  test("the access page permits only local scripts, workers and connections and forbids form submission", () => {
+    // Given: a browser about to display the owner's vault controls.
+    const page = accessPage();
+
+    // When: the browser receives the security policy.
     const policy = page.headers.get("content-security-policy") ?? "";
-    expect(policy).toContain("default-src 'none'");
-    expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval'");
-    expect(policy).toContain("worker-src 'self'");
-    expect(policy).toContain("connect-src 'self'");
-    expect(policy).toContain("frame-ancestors 'none'");
+    const directives = policy.split(";").map((rule) => rule.trim().split(/\s+/));
+
+    // Then: adding a second destination to an allowed directive would break the policy.
+    for (const rule of [
+      "default-src 'none'",
+      "script-src 'self' 'wasm-unsafe-eval'",
+      "worker-src 'self'",
+      "connect-src 'self'",
+      "frame-ancestors 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+    ]) {
+      const [name, ...sources] = rule.split(" ");
+      const matches = directives.filter(([directive]) => directive === name);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]!.slice(1).sort()).toEqual(sources.sort());
+    }
+
+    // And: other pages cannot frame the page or receive its private address.
     expect(policy).not.toContain("'unsafe-inline'");
     expect(policy).not.toContain("'unsafe-eval'");
     expect(page.headers.get("x-frame-options")).toBe("DENY");

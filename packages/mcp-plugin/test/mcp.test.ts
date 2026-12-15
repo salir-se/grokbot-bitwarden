@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
 import mcpWorker, {
-  buildMcpHealthResponse,
   executeToolCall,
   isValidJsonRpcId,
   MCP_PROTOCOL_VERSION,
@@ -59,7 +58,12 @@ describe("@salir/gbb-mcp-plugin", () => {
 
       // Then: the service reports healthy and declares its strictly non-secret Track 2 boundary
       expect(res.status).toBe(200);
-      expect(payload).toEqual(buildMcpHealthResponse());
+      expect(payload).toEqual({
+        ok: true,
+        service: "mcp-plugin",
+        track: "track2_public_mcp_companion",
+        secretHandling: "none",
+      });
     });
 
     test("returns 405 Method Not Allowed on non-POST /mcp requests", async () => {

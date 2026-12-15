@@ -256,27 +256,32 @@ describe("public MCP request byte budget", () => {
     });
   });
 
-  test("returns 405 on non-GET /health and /.well-known and 401 on invalid auth on unknown routes", async () => {
-    // Given: non-GET requests to /health and /.well-known plus an unknown route with invalid auth
-    const postHealth = await worker.fetch(
-      new Request("https://mcp.example.com/health", { method: "POST" }),
-    );
-    const postWellKnown = await worker.fetch(
-      new Request("https://mcp.example.com/.well-known/oauth-protected-resource", {
-        method: "POST",
-      }),
-    );
-    const badAuthUnknown = await worker.fetch(
-      new Request("https://mcp.example.com/unknown", {
-        headers: { authorization: "Bearer invalid" },
-      }),
-    );
+  test.each(["/health", "/.well-known/oauth-protected-resource"])(
+    "a POST to %s explains the supported method",
+    async (path) => {
+      // Given: a client treats a read-only discovery endpoint as an MCP command endpoint
+      const request = new Request("https://mcp.example.com" + path, { method: "POST" });
 
-    // Then: method errors return 405 with Allow: GET and invalid auth returns 401
-    expect(postHealth.status).toBe(405);
-    expect(postHealth.headers.get("allow")).toBe("GET");
-    expect(postWellKnown.status).toBe(405);
-    expect(postWellKnown.headers.get("allow")).toBe("GET");
-    expect(badAuthUnknown.status).toBe(401);
+      // When: it tries to send a command
+      const response = await worker.fetch(request);
+
+      // Then: the endpoint refuses the command and tells the client how to read it
+      expect(response.status).toBe(405);
+      expect(response.headers.get("allow")).toBe("GET");
+    },
+  );
+
+  test("invalid credentials are refused before reporting an unknown route", async () => {
+    // Given: a client supplies an invalid bearer credential for an unknown route
+    const request = new Request("https://mcp.example.com/unknown", {
+      headers: { authorization: "Bearer invalid-canary" },
+    });
+
+    // When: the companion handles the request
+    const response = await worker.fetch(request);
+
+    // Then: authentication fails without reflecting the credential in diagnostics
+    expect(response.status).toBe(401);
+    expect(await response.text()).not.toContain("invalid-canary");
   });
 });

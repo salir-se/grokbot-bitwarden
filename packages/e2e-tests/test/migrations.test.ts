@@ -12,63 +12,97 @@ import {
 const MIGRATION_0001 = resolve(import.meta.dir, "../../../migrations/0001_initial_schema.sql");
 
 describe("D1 / SQLite migrations (migrations/0001_initial_schema.sql)", () => {
-  test("applies cleanly in-memory, is idempotent, and enforces connection/key/revocation tables", async () => {
+  test("reapplying the schema preserves revocations and deleting a connection removes its keys", async () => {
+    // Given: a connected owner has wrapped keys, a pending request and an audit record.
     const sql = await Bun.file(MIGRATION_0001).text();
     const db = new Database(":memory:");
-    db.exec("PRAGMA foreign_keys = ON;");
+    try {
+      db.exec("PRAGMA foreign_keys = ON;");
 
-    // Apply twice to verify IF NOT EXISTS idempotency
-    db.exec(sql);
-    db.exec(sql);
+      db.exec(sql);
 
-    const now = new Date().toISOString();
-    const connId = createConnectionId();
-    const reqId = createRequestId();
-    const grantId = createGrantId();
-    const auditRef = createAuditEventRef();
+      const now = "2026-01-01T00:00:00.000Z";
+      const connId = createConnectionId();
+      const reqId = createRequestId();
+      const grantId = createGrantId();
+      const auditRef = createAuditEventRef();
 
-    db.query(
-      `INSERT INTO provider_connection
+      db.query(
+        `INSERT INTO provider_connection
         (connection_id, user_id, label, state, relay_url, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(connId, "usr_test_1", "Personal", "connected", "wss://relay.example.com", now, now);
+      ).run(connId, "usr_test_1", "Personal", "connected", "wss://relay.example.com", now, now);
 
-    db.query(
-      `INSERT INTO credential_grant
+      db.query(
+        `INSERT INTO connection_key_material
+        (connection_id, kms_key_id, dek_enc, remote_identity_enc, updated_at)
+       VALUES (?, 'fixture', X'01', X'02', ?)`,
+      ).run(connId, now);
+
+      db.query(
+        `INSERT INTO credential_grant
         (entry_id, request_id, connection_id, user_id, conversation_id, agent_id, browser_id,
          website_origin, reason, query_kind, state, proto_request_id, requested_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      grantId,
-      reqId,
-      connId,
-      "usr_test_1",
-      "conv_1",
-      "agent_1",
-      "browser_1",
-      "https://example.com",
-      "Sign in to Example",
-      "item_ref",
-      "pending",
-      "proto-uuid-1",
-      now,
-    );
+      ).run(
+        grantId,
+        reqId,
+        connId,
+        "usr_test_1",
+        "conv_1",
+        "agent_1",
+        "browser_1",
+        "https://example.com",
+        "Sign in to Example",
+        "item_ref",
+        "pending",
+        "proto-uuid-1",
+        now,
+      );
 
-    db.query(
-      `INSERT INTO credential_audit (event_ref, at, user_id, connection_id, entry_id, type, outcome)
+      db.query(
+        `INSERT INTO credential_audit (event_ref, at, user_id, connection_id, entry_id, type, outcome)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(auditRef, now, "usr_test_1", connId, grantId, "request_created", "ok");
+      ).run(auditRef, now, "usr_test_1", connId, grantId, "request_created", "ok");
 
-    db.query(
-      `INSERT INTO revoked_connection_ids (connection_id, user_id, revoked_at, reason)
+      // When: the owner disconnects and deployment retries the migration before cleanup.
+      db.query(
+        `INSERT INTO revoked_connection_ids (connection_id, user_id, revoked_at, reason)
        VALUES (?, ?, ?, ?)`,
-    ).run(connId, "usr_test_1", now, "user_disconnect");
+      ).run(connId, "usr_test_1", now, "user_disconnect");
 
-    const revoked = db
-      .query("SELECT connection_id FROM revoked_connection_ids WHERE connection_id = ?")
-      .get(connId) as { connection_id: string } | null;
-    expect(revoked?.connection_id).toBe(connId);
+      db.exec(sql);
 
-    db.close();
+      // Then: the migration leaves the existing connection and its keys available for cleanup.
+      const keys = db.query(
+        "SELECT connection_id FROM connection_key_material WHERE connection_id = ?",
+      );
+      expect(keys.get(connId)).toEqual({ connection_id: connId });
+      expect(
+        db.query("DELETE FROM provider_connection WHERE connection_id = ?").run(connId).changes,
+      ).toBe(1);
+
+      // And: deletion erases the wrapped keys and detaches the pending Grant.
+      expect(db.query("SELECT COUNT(*) AS remaining FROM connection_key_material").get()).toEqual({
+        remaining: 0,
+      });
+      expect(
+        db.query("SELECT connection_id FROM credential_grant WHERE entry_id = ?").get(grantId),
+      ).toEqual({
+        connection_id: null,
+      });
+
+      // And: the owner's revocation and original audit trail survive that deletion.
+      expect(
+        db
+          .query("SELECT user_id, reason FROM revoked_connection_ids WHERE connection_id = ?")
+          .get(connId),
+      ).toEqual({ user_id: "usr_test_1", reason: "user_disconnect" });
+      expect(
+        db.query("SELECT entry_id, type FROM credential_audit WHERE event_ref = ?").get(auditRef),
+      ).toEqual({ entry_id: grantId, type: "request_created" });
+    } finally {
+      db.close();
+    }
   });
 });

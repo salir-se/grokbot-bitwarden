@@ -160,36 +160,48 @@ test("field widening, unknown payload keys and malformed TOTP never reach an inp
   expect(effects).toBe(0);
 });
 
-test("navigation and revocation during broker admission refuse before input", async () => {
-  // Given: an admission that yields control while the source disconnects.
-  const f = await fixture('{"password":"sample-password"}', 2);
-  let receiver: ExtensionFillReceiver;
-  let effects = 0;
-  const broker: ProtectedFillBroker = {
-    async enter(binding) {
-      receiver.revoke();
-      return {
-        target: binding.target,
-        async recheck() {
-          return true;
-        },
-        async fill() {
-          effects += 1;
-          return { effect: "input", fields: 2, cleanup: "document_destroyed" };
-        },
-        async quarantine() {},
-      };
-    },
-  };
-  receiver = new ExtensionFillReceiver(f.recipient, f.sourcePublicKey, broker, () => NOW);
+test.each(["navigation", "disconnect"])(
+  "%s during browser preparation prevents password input",
+  async (change) => {
+    // Given: the owner approved a password for one exact document.
+    const f = await fixture('{"password":"sample-password"}', 2);
+    let receiver: ExtensionFillReceiver;
+    let effects = 0;
+    let quarantined = false;
+    const broker: ProtectedFillBroker = {
+      async enter(binding) {
+        if (change === "disconnect") receiver.revoke();
+        return {
+          target:
+            change === "navigation"
+              ? { ...binding.target, document_id: "replacement" }
+              : binding.target,
+          async recheck() {
+            return true;
+          },
+          async fill() {
+            effects += 1;
+            return { effect: "input", fields: 2, cleanup: "document_destroyed" };
+          },
+          async quarantine() {
+            quarantined = true;
+          },
+        };
+      },
+    };
+    receiver = new ExtensionFillReceiver(f.recipient, f.sourcePublicKey, broker, () => NOW);
 
-  // When: the old operation resumes after disconnect.
-  const result = await receiver.fill(f.delivery, f.binding);
+    // When: the page changes or the source disconnects before browser preparation finishes.
+    const result = await receiver.fill(f.delivery, f.binding);
 
-  // Then: no late asynchronous continuation can insert a credential.
-  expect(result).toEqual({ state: "refused", fields_filled: [] });
-  expect(effects).toBe(0);
-});
+    // Then: no late asynchronous continuation can insert a credential.
+    expect(result).toEqual({ state: "refused", fields_filled: [] });
+    expect(effects).toBe(0);
+
+    // And: the abandoned browser context remains isolated.
+    expect(quarantined).toBe(true);
+  },
+);
 
 test("TOTP delivery is confined to its original recipient, origin and single consumption", async () => {
   // Given: an owner-signed TOTP seed and one protected destination.
