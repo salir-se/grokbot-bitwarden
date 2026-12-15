@@ -213,3 +213,34 @@ test("a receipt for a different field cannot confirm a one-time code or permit a
   expect(retry).toEqual({ state: "refused", fields_filled: [] });
   expect(attempts).toBe(1);
 });
+
+test("a cleanup deadline or withdrawal during target checks blocks the credential effect", async () => {
+  // Given: a valid fill whose browser authority ends sooner than its delivery lease.
+  for (const reason of ["deadline", "withdrawal"]) {
+    const f = await fixture();
+    let clock = 59000,
+      active = true,
+      effects = 0;
+    const receiver = new TrustedExtensionFillReceiver(
+      f.recipient,
+      f.key,
+      f.binding,
+      {
+        async current() {
+          return true;
+        },
+        async fill(_binding, _values, authorize, expiresAt) {
+          // When: cleanup is due or ordered between field validation and input.
+          if (reason === "deadline") clock = 59_010;
+          else active = false;
+          if (authorize() || expiresAt > 59010) effects++;
+          return ["totp"];
+        },
+      },
+      () => clock,
+    );
+    await receiver.fill(f.delivery, f.binding, { expiresAt: 59010, current: () => active });
+    // Then: the existing signed delivery cannot outlive the website session.
+    expect(effects).toBe(0);
+  }
+});

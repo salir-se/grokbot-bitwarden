@@ -54,6 +54,18 @@ function localRelay() {
         server.upgrade(request, { data: {} })
       )
         return;
+      if (new URL(request.url).pathname === "/downloads/gbb-trusted-receiver.receipt.json") {
+        return Response.json({
+          service_origin: new URL(request.url).origin,
+          profile: "trusted-hosted-distribution-v1",
+          channel: "staging",
+          minimum_version: "0.2.0",
+          version: manifest.version,
+          source_sha: "b".repeat(40),
+          zip_sha256: "d".repeat(64),
+          zip_filename: `gbb-trusted-receiver-v${manifest.version}-bbbbbbbb.zip`,
+        });
+      }
       return new Response(null, { status: 404 });
     },
     websocket: {
@@ -154,6 +166,43 @@ async function openPopup(browser: Browser, state: ReceiverDevState, stamp: strin
   const status = () => message("offer");
   return {
     status,
+    async existingDeadline(expiresAt: number) {
+      // An existing profile from the prior release. Keep its opaque ticket inside the browser.
+      await evaluate(
+        sessionId,
+        `new Promise((resolve,reject)=>{
+        const request=indexedDB.open("gbb-website-cleanup",1);
+        request.onerror=reject;
+        request.onsuccess=()=>{
+          const db=request.result;
+          const tx=db.transaction("journal","readwrite");
+          tx.objectStore("journal").put([{website:"https://shop.example.test",token:crypto.randomUUID(),
+            expiresAt:${expiresAt},state:"scheduled"}],"sites");
+          tx.onabort=reject;
+          tx.oncomplete=()=>{db.close();resolve(true)};
+        };
+      })`,
+      );
+    },
+    managedSites: () =>
+      evaluate(sessionId, `chrome.runtime.sendMessage({channel:"gbb-cleanup-v1",kind:"list"})`),
+    async checkUpdates() {
+      await until(
+        async () =>
+          (await evaluate(sessionId, `!document.getElementById('check-updates').disabled`)) ||
+          undefined,
+        "UPDATE_CHECK_UNAVAILABLE",
+      );
+      await evaluate(sessionId, `document.getElementById('check-updates').click()`);
+      return until(
+        async () =>
+          (await evaluate(
+            sessionId,
+            `document.getElementById('check-updates').disabled ? null : document.getElementById('update-status').textContent`,
+          )) || undefined,
+        "UPDATE_CHECK_INCOMPLETE",
+      );
+    },
     async connect(invitation: string, expected: HostedPopupStatus["state"]) {
       const result = await message("connect", { invitation });
       expect(result.state).toBe("connecting");
@@ -189,9 +238,12 @@ test("updating an enrolled unpacked receiver requires a fresh confirmation", asy
     );
     const installed = session.state();
     const first = await openPopup(browser!, installed, "aaaaaaaa");
+    expect(await first.checkUpdates()).toContain("staging build differs");
     const invitation = await relay.invitation();
     const paired = await first.connect(invitation, "source_locked");
     expect(await relay.state()).toBe("paired");
+    const expiresAt = Date.now() + 60_000;
+    await first.existingDeadline(expiresAt);
     await first.close();
 
     // When: the same Chrome profile reloads the same extension directory with a different build.
@@ -202,6 +254,7 @@ test("updating an enrolled unpacked receiver requires a fresh confirmation", asy
     const second = await openPopup(browser!, updated, "bbbbbbbb");
 
     // Then: the updated popup asks to pair again and the previous recipient has no authority.
+    expect(await second.checkUpdates()).toBe("Up to date.");
     const fresh = await second.status();
     expect(fresh.state).toBe("disconnected");
     expect(fresh.fill).toEqual({ state: "unavailable", reason: "BROWSER_NOT_PAIRED" });
@@ -209,6 +262,16 @@ test("updating an enrolled unpacked receiver requires a fresh confirmation", asy
     expect(fresh.offer.receiver_epoch !== paired.offer.receiver_epoch).toBe(true);
     expect(fresh.offer.recipient_public_key !== paired.offer.recipient_public_key).toBe(true);
     expect(await relay.state()).toBe("confirmation_required");
+
+    // And: the deadline still applies while unpaired, without the ticket reaching the popup.
+    expect(await second.managedSites()).toEqual([
+      {
+        website: "https://shop.example.test",
+        domain: "example.test",
+        expiresAt,
+        state: "scheduled",
+      },
+    ]);
 
     // And: replaying the old invitation cannot restore the spent confirmation.
     expect(relay.refusals()).toBe(0);

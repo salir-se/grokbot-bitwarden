@@ -25,6 +25,7 @@ import {
 import { parseStrictBooleanFlag } from "@salir/gbb-common/config";
 import { renderSVG } from "uqr";
 
+import type { BrowserAction } from "./browser-sessions.ts";
 import { FieldLearningStore } from "./field-learning.ts";
 import { HostedDeliveryHub } from "./hosted-delivery.ts";
 import { notificationAsset, resumePage } from "./notification-assets.ts";
@@ -200,6 +201,7 @@ function confirmationCode(random: (size: number) => Uint8Array): string {
 }
 
 type PageMessage =
+  | ({ type: "browser.sessions" } & BrowserAction)
   | { readonly type: "poll" }
   | { readonly type: "cli.handoff" }
   | { readonly type: "source.page"; readonly label: string }
@@ -226,6 +228,28 @@ type PageMessage =
 function parsePageMessage(value: unknown): PageMessage | null {
   if (!isRecord(value) || typeof value.type !== "string") return null;
 
+  if (value.type === "browser.sessions") {
+    const action = value.action;
+    if (
+      action === "manage" &&
+      exactFields(value, ["type", "action", "website"]) &&
+      typeof value.website === "string" &&
+      parseWebsite(value.website) === value.website
+    )
+      return { type: value.type, action, website: value.website };
+    if (
+      action === "clear" &&
+      exactFields(value, ["type", "action", "id"]) &&
+      isCanonicalUuid(value.id)
+    )
+      return { type: value.type, action, id: value.id };
+    if (
+      (action === "enable" || action === "refresh" || action === "emergency" || action === "all") &&
+      exactFields(value, ["type", "action"])
+    )
+      return { type: value.type, action };
+    return null;
+  }
   if (value.type === "poll") {
     return Object.keys(value).length === 1 ? { type: "poll" } : null;
   }
@@ -369,6 +393,7 @@ export class PairingRoom {
                 accountRevision: session.accountRevision ?? 0,
                 bound: this.#bound(session),
                 unlocked: this.#socketUnlocked(socket, session),
+                sourceGeneration: session.sourceGeneration ?? 0,
                 sourceLive: this.#sourceLive(id!, session, socket),
               };
             },
@@ -495,6 +520,30 @@ export class PairingRoom {
       return pairingAsset(path) ?? this.#notValid();
     }
 
+    if (path === "/pair/receiver-cleanup") {
+      if (
+        !this.#hosted ||
+        request.method !== "POST" ||
+        !/^chrome-extension:\/\/[a-p]{32}$/.test(request.headers.get("origin") ?? "") ||
+        request.headers.get("content-type") !== "application/json" ||
+        Number(request.headers.get("content-length")) > 256
+      )
+        return this.#notValid();
+      const body = await notificationBody(request, 256);
+      if (
+        !exactFields(body, ["action", "token"]) ||
+        !isCanonicalUuid(body.token) ||
+        (body.action !== "register" &&
+          body.action !== "poll" &&
+          body.action !== "cleared" &&
+          body.action !== "request" &&
+          body.action !== "failed")
+      )
+        return privateJson({ state: "unavailable" });
+      await this.#load();
+      const state = await this.#hosted.cleanupReceipt(body.token, body.action);
+      return privateJson({ state });
+    }
     if (path === HOSTED_RECEIVER_PATH) {
       if (
         !this.#hosted ||
@@ -527,6 +576,16 @@ export class PairingRoom {
       )
         return privateJson({ state: "unavailable" });
       await this.#load();
+      if (
+        body.action === "cleanup" &&
+        exactFields(body, ["action", "connection", "website", "idempotencyKey"]) &&
+        typeof body.website === "string" &&
+        parseWebsite(body.website) === body.website &&
+        isCanonicalUuid(body.idempotencyKey)
+      )
+        return privateJson(
+          await this.#hosted.cleanup(body.connection, body.website, body.idempotencyKey),
+        );
       if (body.action === "pair" && exactFields(body, ["action", "connection"])) {
         const result = await this.#hosted.pair(body.connection);
         await this.#armAlarm();
@@ -850,6 +909,33 @@ export class PairingRoom {
       return;
     session.lastSeenAt = now;
     switch (parsed.type) {
+      case "browser.sessions": {
+        if (!this.#hosted || cliSocket || session.sourceMode === "cli" || !this.#bound(session))
+          return;
+        if (parsed.action === "emergency") {
+          // No suspension point between authorizing the order and marking the session revoked.
+          try {
+            this.#hosted.emergency(socket);
+          } finally {
+            await this.#revoke(sessionId, now);
+          }
+          return;
+        }
+        if (parsed.action === "all") {
+          session.policy = stopAllowance(session.policy);
+          session.fillPolicyRevision = null;
+        }
+        try {
+          await this.#hosted.browserAction(socket, parsed);
+        } finally {
+          if (parsed.action === "all") {
+            await this.#save();
+            await this.#hosted.policyChanged(session.connectionHandle);
+            this.#broadcast(sessionId, now);
+          }
+        }
+        return;
+      }
       case "cli.handoff": {
         if (
           !this.#localCli ||

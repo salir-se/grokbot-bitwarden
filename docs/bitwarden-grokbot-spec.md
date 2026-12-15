@@ -716,6 +716,14 @@ The connection guide SHALL describe implemented per-room Secure, HttpOnly, SameS
 
 Release-readiness reports and operator checklists SHALL separate inspected source, local tests/dry-runs, owner-reported outcomes and verified deployed/account evidence. A scoped follow-up SHALL disclose its reviewed source, coverage limits and unverified gates without presenting itself as a comprehensive independent audit. Missing original redistribution grants for bundled skills or artwork SHALL remain publication blockers for affected content until permission is recorded or that content is excluded/replaced; passing the application dependency-license gate does not settle those rights. See the [scoped baseline](reviews/security-audit/release-readiness-2026-12-09.md) and [attribution inventory](architecture/licensing-and-attribution.md).
 
+## Hosted receiver updates and website sessions
+
+The staging trusted-browser profile lets the Vault Owner see the connected receiver version, opt a dedicated agent browser into 24-hour cleanup and withdraw website access from the access page. A managed fill schedules cleanup before input. Further activity cannot extend the deadline. The owner can separately register a single sign-on application open in the active tab. The owner can clean one site, clean all managed sites and stop allowances, or order cleanup and disconnect immediately. Grok Bot may request early cleanup only within the managed scope.
+
+The receiver closes affected tabs and deletes local site data. Chrome also removes cookies across the registrable domain, which can sign other accounts out. Copies of session tokens outside this profile may remain valid. A powered-off browser cannot delete data until it runs again. The owner sees pending or failed status until the receiver confirms local deletion. An emergency disconnect may leave the final result unconfirmed.
+
+Chrome handles signed updates for store installations. The development ZIP displays the installed version and compares the build against the staging receipt. It requires verified manual replacement. A reload ends pairing and retains local cleanup obligations. [Distribution and upgrade qualification](../sites/gbb/README.md) remain separate from staging and production activation.
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -1150,6 +1158,16 @@ The source lease is measured on the server's clock from the last heartbeat it ac
 | CLI-11 | When the still-running, still-unlocked CLI reconnects less than 60,000 ms after its last accepted heartbeat and presents its in-memory resume proof, the Access Service SHALL resume the same generation without a new unlock; allowances SHALL keep their original expiry, undecided requests from before the loss SHALL NOT be replayed, and requests made while suspended SHALL have been refused. | AC-27.12 / T-CLI-11 |
 | CLI-12 | When 60,000 ms or more have passed since the CLI's last accepted heartbeat, the Access Service SHALL invalidate its generation and refuse resumption; the CLI SHALL require a fresh unlock with the master password before a new generation can become authoritative, and after the process exits it SHALL require a new handoff code. | AC-27.12 / T-CLI-12 |
 | CLI-13 | When the `@salir/grokbot-bitwarden-cli` package runs bare or with `--version`, it SHALL print the existing version line unchanged; it SHALL ship as one bundled ESM file with the subcommands `connect`, `status`, `lock` and `disconnect`, and `status` SHALL show active, suspended or disconnected without secrets. | AC-27.13 / T-CLI-13 |
+
+## Hosted receiver lifecycle
+
+The following requirements cover only the staging trusted Chrome receiver.
+
+- When Chrome announces a downloaded newer release, the receiver SHALL stop new operations, allow current input to settle, disconnect and reload without carrying over pairing authority. An incompatible receiver SHALL be unable to receive new credential fills.
+- When the unlocked owner enables website cleanup, the receiver SHALL persist an absolute deadline before managed input. The first authorized delivery sets a limit of 24 hours. Subsequent fills SHALL retain the earlier deadline. Adding a separately confirmed active application SHALL inherit the earliest scheduled deadline.
+- On expiry or forced cleanup the hub SHALL fence affected releases. The receiver SHALL close matching tabs and remove site storage and domain cookies using a validated exact HTTPS origin. It SHALL preserve unrelated origins and avoid reading cookie values. After cleanup the next fill at that origin SHALL require fresh manual approval.
+- While the browser is offline or the operation has failed, the service SHALL distinguish requested cleanup from confirmed deletion. On startup, update, wake and retry alarms the receiver SHALL reconcile outstanding work independently of vault unlock. Previously confirmed deletions SHALL never be reissued against a later session.
+- Emergency stop SHALL persist withdrawal for managed sites and revoke the connection immediately. A retained browser receipt capability SHALL convey no pairing or credential authority. Neither the agent nor a web page may enable the policy or add deletion targets on the owner's behalf.
 
 <!-- ===== docs/spec/05-user-stories-acceptance.md ===== -->
 
@@ -1957,6 +1975,24 @@ As a maintainer or Vault Owner, I want setup instructions and release evidence t
 - AC-60.6 Given release inputs, when checks run, then a failed required documentation or browser job prevents tagging. A draft requires the existing matching tag and commit. Extracted tarballs match the intended package, and instructions distinguish example configuration, extension descriptor, local test ZIP and staging receiver.
 - AC-60.7 Given a provider comparison, when results are reported, then observed roles, unavailable roles, inaccessible pages and unobserved challenges are separate. A fixture score or public-page hint cannot establish authenticated use or a population coverage percentage.
 
+## US-61 — Keep the trusted Chrome receiver up to date
+
+As a Vault Owner, I want to see which version is running in Grok Bot’s browser and receive compatible updates without interrupting credential input.
+
+- AC-61.1 Given a development installation, when the receipt describes another build at the same numeric version, then the popup identifies the difference. A failed or invalid check never reports success.
+- AC-61.2 Given a store installation with an active input, when Chrome downloads a newer release, then the receiver drains current work before reloading. The new worker needs fresh pairing and reconciles the original cleanup deadlines.
+- AC-61.3 Given an incompatible or unidentified receiver, when the agent requests a fill, then the hub refuses new input and the owner can see that an update is needed.
+
+## US-62 — Withdraw website access from the owner’s phone
+
+As a Vault Owner, I want a time limit and an immediate way to remove Grok Bot’s website sessions, even if the agent stops cooperating.
+
+- AC-62.1 Given an unlocked owner and dedicated browser, when the owner enables cleanup and authorizes a fill, then the site appears with its original 24-hour deadline after durable registration. Further login steps cannot renew it.
+- AC-62.2 Given a managed login and a protected invoice, when the owner forces cleanup, then the tab closes, a fresh invoice request is unauthorized, local site data is gone and an unrelated session remains usable.
+- AC-62.3 Given a provider and a distinct active application, when the owner confirms the application origin, then it inherits the earliest deadline. Grok Bot can request early cleanup with one stable request key. Replaying a request cannot affect a later login.
+- AC-62.4 Given a disconnected browser, when the owner orders emergency cleanup, then credential access ends immediately. The extension can retrieve the order after restart without restoring pairing. The UI never claims successful erasure from a disconnect alone.
+- AC-62.5 Given a failed removal, when Chrome wakes, then the receiver retries. A lost acknowledgement after successful removal retries only the receipt. The owner must approve a new fill after cleanup even if a wider allowance still exists.
+
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 
 # 6. Tool contracts
@@ -2561,6 +2597,7 @@ These tools are exposed only under `APP_ENV=staging` and remain separate from th
 | `bitwarden_browser_pair` | Exactly `connection`. Returns `waiting_browser` with one invitation and `expires_at_ms`; `waiting_confirmation`/`paired` with public `fingerprint`; or `unavailable`/`confirmation_required` containing **only `state`**. | Successful six-digit acceptance creates one grant lasting 120 seconds from acceptance. Give its invitation to our extension; automatic receipt/pin validation and own-key acknowledgement finish binding. Retries reuse the invitation/deadline. Public fingerprints are identity metadata, not instructions for a second human comparison. Missing/spent/expired authority or receiver replacement requires a fresh code, currently by Disconnect and reconnecting Bitwarden. |
 | `bitwarden_browser_fields` | Exactly `connection`, exact HTTPS `website` origin. Returns `ready` with bounded discovery candidates, or `unavailable`. Candidates contain opaque frame/field handles and kind/role hints, never values, selectors or labels. | Discover current fields before requesting a fill. Handles last thirty seconds and are bound to actual browser target metadata; changed or unsupported targets refuse. |
 | `bitwarden_browser_teach` | Exactly `connection`, exact HTTPS `website` origin and `point` containing integer `x` and `y` in 0–65535 and `role` from `username`, `password`, `totp`. Only `username` accepts optional `review: "owner"`. | Use top-level viewport CSS pixels. With owner review, wait up to 30 seconds for an access-page decision. On `retry_allowed`, rediscover immediately and request a new manually approved `login` fill. Without review, require popup opt-in and return only `highlighted` for local review. Either mode may return `unavailable`. Stop on refusal. Never replay automatically. Sharing is a private owner decision. Reject any MCP sharing parameter. Neither the decision nor a pattern appears in the tool result. |
+| `bitwarden_browser_cleanup` | Exactly `connection`, canonical HTTPS origin `website` and UUID `idempotency_key`. Returns only `pending`, `cleared`, `cleanup_failed`, `not_managed` or `unavailable`. | Requests early removal of an already managed site. Retry the same key. No enumeration, wildcard, policy controls or extension of access. Only `cleared` confirms local browser cleanup. |
 | `bitwarden_browser_fill` | `connection`, exact HTTPS `website`, `mode` (`login`, `username`, `password`, `totp`), UUID `idempotency_key`, optional bounded `reason`, optional UUID `account_handle`, optional opaque `selection` (`discovery_id`, `frame_handle`, requested role/field handles). Returns only operation/request handles, fixed state and `fields_filled`. | First call without selection requests local item choice/Allow fill unless an explicit current hosted fill allowance applies. Ambiguity returns `needs_account`; discover accounts and retry with a selected handle and a fresh key. Poll the same key; after readiness, refresh fields and commit exact handles. Human intent lasts at most 180 seconds; final delivery binding at most five seconds. `input_unknown` forbids automatic replay with a new key. `filled` is input, never successful authentication. |
 
 The raw receiver invitation is a one-use enrollment capability intentionally delivered through the trusted agent, not a vault/session key or release approval. The control plane retains it only for retry until use, expiry or reset. Strict grant/receipt validators and contract tests in [the canonical internal hosted module](../packages/common/src/hosted-delivery.ts) bind confirmation identity, connection, account revision, exact receiver key/epoch and original expiry; they are not a new public JSON-schema lane. Source/recipient private keys and raw vault item IDs are never protocol fields.
@@ -2572,6 +2609,10 @@ The source selects locally under [supported saved URI policies](adr/0044-saved-u
 `bitwarden_browser_accounts` accepts exactly `{connection, website}` with an exact HTTPS origin. It returns `{state:"ready", count, accounts:[{account_handle,label,fields_available}], expires_at_ms}` or `{state:"unavailable"}`. Count equals the bounded list length (at most twenty); handles are UUIDs with at most three minutes of source-local lifetime. Labels default to Account 1, Account 2, etc.; only owner-entered non-secret aliases may replace them. The protocol never derives these labels from credential fields or item titles. This method neither releases nor approves credentials.
 
 A fill's optional account_handle is part of its immutable idempotency fingerprint and must refer to the current source, exact website and eligible requested fields. Changing it under the same key refuses. Automatic operations bind the current allowance revision; Stop/expiry invalidates unused authority. Read-only automatic activity and informational push do not introduce approval endpoints. The existing notification resolver remains `{path, requestId}` and only focuses a current request. See the [owner-approved staging consent refinement](adr/0045-hosted-fill-allowances-and-account-discovery.md).
+
+### Website cleanup control
+
+The admitted owner page uses private `browser.sessions` commands bound to the current account revision and source generation. Only an unlocked owner can enable cleanup or register an additional active HTTPS application after single sign-on. Each site has a separate opaque public ID for selecting it for cleanup. The browser receives a separate random ticket in the private control channel. The fixed `POST /pair/receiver-cleanup` route accepts only an extension-origin request with that ticket and a registration, poll, early cleanup request, failure or completion action. It returns only a fixed state. This deletion-only capability survives pairing loss without granting access to the vault or other sessions.
 
 <!-- ===== docs/spec/07-architecture.md ===== -->
 

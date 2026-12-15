@@ -24,6 +24,7 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
 
     // Then: Chrome can load it with only self-hosted code and its own popup.
     expect(manifest.manifest_version).toBe(3);
+    expect(manifest.incognito).toBe("not_allowed");
     expect(manifest.version).toBe(receiverManifest.version);
     expect(manifest.version_name).toBe(`${receiverManifest.version} (aaaaaaaa)`);
     expect(receipt.source_sha).toBe(sourceSha);
@@ -55,7 +56,7 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
       expect(bytes.readUInt32BE(16)).toBe(size);
       expect(bytes.readUInt32BE(20)).toBe(size);
     }
-    expect(manifest.permissions).toEqual(["tabs", "webNavigation"]);
+    expect(manifest.permissions).toEqual(["tabs", "webNavigation", "alarms", "browsingData"]);
     expect(manifest.host_permissions).toEqual(["https://*/*"]);
     expect(manifest.minimum_chrome_version).toBe("116");
     expect(manifest.content_scripts).toEqual([
@@ -103,6 +104,8 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     expect(popup).toContain('id="enrollment-offer"');
     expect(popup).toContain('id="installed-build"');
     expect(popup).toContain("Installed build");
+    expect(popup).toContain('id="check-updates"');
+    expect(popup).toContain('id="website-sessions"');
     expect(popup).toContain('aria-live="polite"');
     expect(popup).toContain('id="invitation"');
     expect(popup).not.toContain('id="confirm"');
@@ -122,7 +125,10 @@ test("the trusted hosted artifact exposes only its scoped browser and private tr
     expect(popupScript).not.toContain("teaching-example.ts");
     const worker = await Bun.file(join(directory, "background.js")).text();
     expect(worker).not.toContain("__gbbReceiverProof");
-    expect(worker).not.toMatch(/localStorage|sessionStorage|indexedDB|chrome\.storage/);
+    // And: the worker keeps managed cleanup deadlines in its dedicated IndexedDB database.
+    expect(worker).toContain("gbb-website-cleanup");
+    // The deletion API uses localStorage as a boolean data-type key, never a storage API.
+    expect(worker).not.toMatch(/localStorage(?!:!0)|sessionStorage|chrome\.storage/);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -142,6 +148,28 @@ test("the receiver popup opens the configured companion origin", async () => {
     // Then: setup stays on that deployment
     expect(popup).toContain('href="https://companion.example.test:8443"');
     expect(popup).not.toContain("https://gbb.salir.one");
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("loopback receiver checks use only the selected dev host and port", async () => {
+  // Given: an isolated local hosted test journey.
+  const scratch = await mkdtemp(join(tmpdir(), "gbb-loopback-receiver-"));
+  try {
+    // When: building against a local test service.
+    await buildHostedReceiver(scratch, {
+      sourceSha: "a".repeat(40),
+      serviceOrigin: "http://127.0.0.1:8787",
+    });
+    const manifest = await Bun.file(join(scratch, "manifest.json")).json();
+
+    // Then: Chrome can contact that host and the CSP confines the receiver to its selected port.
+    expect(manifest.host_permissions).toEqual(["https://*/*", "http://127.0.0.1/*"]);
+    expect(manifest.content_security_policy.extension_pages).toContain(
+      "connect-src http://127.0.0.1:8787 ws://127.0.0.1:8787;",
+    );
+    expect(manifest.content_scripts[0].matches).toEqual(["https://*/*"]);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

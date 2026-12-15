@@ -40,6 +40,8 @@ test("the staging unpacked ZIP is deterministic and binds every included resourc
   expect(first.zipPath).toBe(`/downloads/${archive}.zip`);
   expect(first.receiptPath).toBe(`/downloads/${archive}.receipt.json`);
   expect(receipt.version).toBe(receiverManifest.version);
+  expect(receipt.channel).toBe("staging");
+  expect(receipt.minimum_version).toBe("0.2.0");
   expect(receipt.zip_filename).toBe(`${archive}.zip`);
   expect(receipt.receipt_filename).toBe(`${archive}.receipt.json`);
   expect(embedded.version).toBe(receiverManifest.version);

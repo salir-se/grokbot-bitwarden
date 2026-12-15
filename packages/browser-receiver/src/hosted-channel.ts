@@ -28,6 +28,13 @@ export interface HostedSocket {
   close(): void;
 }
 export interface HostedChannelOptions {
+  readonly version?: string;
+  readonly activeWebsite?: (website: string) => Promise<boolean>;
+  readonly allowed?: () => boolean;
+  readonly cleanup?: Pick<
+    ReturnType<typeof import("./hosted-cleanup.ts").installHostedCleanup>,
+    "guard" | "guardUnmanaged" | "wake"
+  >;
   readonly browser: HostedBrowserPort | null;
   readonly serviceOrigin: string;
   readonly teach?: (
@@ -89,6 +96,11 @@ export class HostedChannel {
   #sourceKey = "";
   #heartbeat: unknown;
   #pending = 0;
+  #preparedUntil = 0;
+  #withdrawal = 0;
+  busy() {
+    return this.#pending > 0 || this.#preparedUntil > this.#now();
+  }
   #lastHeard = 0;
   readonly #seen = new Set<string>();
   readonly #now: () => number;
@@ -249,6 +261,7 @@ export class HostedChannel {
         channel: HOSTED_CHANNEL,
         kind: "receiver.hello",
         invitation: token,
+        ...(this.options.version ? { version: this.options.version } : {}),
         offer: this.#offer(),
       });
       token = "";
@@ -364,6 +377,27 @@ export class HostedChannel {
       if (frame.kind === "pong" && !this.#context) return;
       if (!this.#context || frame.accountRevision !== this.#context.accountRevision) refused();
       if (frame.kind === "pong") return;
+      if (frame.kind === "cleanup.manage") {
+        const ticket = frame.cleanup,
+          deadline = frame.expires_at_ms;
+        if (
+          !this.#localConfirmed ||
+          !this.#context.receiver.receiver_confirmed ||
+          this.#now() >= deadline ||
+          !this.options.cleanup ||
+          !(await this.options.activeWebsite?.(ticket.website)) ||
+          !live() ||
+          this.#now() >= deadline
+        )
+          return;
+        await this.options.cleanup.guard(ticket, async () => {}).catch(() => {});
+        return;
+      }
+      if (frame.kind === "cleanup.wake") {
+        this.#withdrawal++;
+        this.options.cleanup?.wake();
+        return;
+      }
     } catch {
       if (live()) this.#renew();
       return;
@@ -380,6 +414,11 @@ export class HostedChannel {
     if (receiver && browser && this.#pending < 8) {
       this.#pending++;
       try {
+        if (
+          this.options.allowed?.() === false &&
+          (frame.kind !== "deliver" || this.#preparedUntil <= this.#now())
+        )
+          refused();
         if (frame.kind === "teach") {
           if (
             !this.options.teach ||
@@ -416,14 +455,33 @@ export class HostedChannel {
             binding.source_generation !== this.#context!.source?.generation
           )
             refused();
-          result =
-            frame.kind === "prepare"
-              ? await browser.prepare(
-                  binding,
-                  frame.selection,
-                  ...(frame.review_id ? [frame.review_id] : []),
-                )
-              : await receiver.fill(frame.delivery, binding);
+          if (frame.kind === "prepare") {
+            result = await browser.prepare(
+              binding,
+              frame.selection,
+              ...(frame.review_id ? [frame.review_id] : []),
+            );
+            if ("prepared" in result && result.prepared)
+              this.#preparedUntil = Math.max(this.#preparedUntil, binding.expires_at_ms);
+          } else {
+            const cleanup = this.options.cleanup;
+            const ticket = frame.cleanup,
+              withdrawal = this.#withdrawal;
+            if (ticket) {
+              if (!cleanup) refused();
+              result = await receiver.fill(frame.delivery, binding, {
+                expiresAt: ticket.expiresAt,
+                current: () =>
+                  live() && receiver === this.#receiver && withdrawal === this.#withdrawal,
+                guard: (effect) => cleanup.guard(ticket, effect),
+              });
+            } else {
+              const deliver = () => receiver.fill(frame.delivery, binding);
+              result = await (cleanup
+                ? cleanup.guardUnmanaged(binding.target.origin, deliver)
+                : deliver());
+            }
+          }
         }
         result = parseHostedReceiverResult(result);
       } catch {

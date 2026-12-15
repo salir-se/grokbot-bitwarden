@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
-import { hashBytes, metadataBytes } from "@salir/gbb-common/browser";
+import { hashBytes, metadataBytes, receiverSupported } from "@salir/gbb-common/browser";
 
 import { GBB_ICONS } from "../mcp-plugin/src/gbb-brand.ts";
 import packageManifest from "./package.json";
@@ -70,11 +70,8 @@ export async function buildHostedReceiver(
       .stdout.toString()
       .trim();
   if (!/^[a-f0-9]{40}$/.test(sourceSha)) throw new Error("INVALID_RECEIVER_SOURCE");
-  const version = packageManifest.version.split(/[+-]/)[0]!;
-  if (
-    !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version) ||
-    version.split(".").some((part) => Number(part) > 65535)
-  )
+  const version = packageManifest.version;
+  if (!receiverSupported(version) || version.split(".").length !== 3)
     throw new Error("INVALID_RECEIVER_VERSION");
   const versionName = `${packageManifest.version} (${sourceSha.slice(0, 8)})`;
   const serviceOrigin = options.serviceOrigin ?? "https://gbb.salir.one";
@@ -100,7 +97,10 @@ export async function buildHostedReceiver(
     outdir,
     naming: "background.js",
     minify: true,
-    define: { GBB_HOSTED_SERVICE_ORIGIN: JSON.stringify(serviceOrigin) },
+    define: {
+      GBB_HOSTED_SERVICE_ORIGIN: JSON.stringify(serviceOrigin),
+      GBB_HOSTED_SOURCE_SHA: JSON.stringify(sourceSha),
+    },
   });
   if (!built.success) throw new Error("Hosted receiver build failed");
   const content = await Bun.build({
@@ -135,6 +135,7 @@ export async function buildHostedReceiver(
     await writeFile(join(outdir, `icon-${size}.png`), Buffer.from(GBB_ICONS[size], "base64"));
   const manifest = {
     manifest_version: 3,
+    incognito: "not_allowed",
     name: "Grok Bot Bitwarden Receiver",
     icons: { 16: "icon-16.png", 32: "icon-32.png", 48: "icon-48.png", 128: "icon-128.png" },
     version,
@@ -142,8 +143,11 @@ export async function buildHostedReceiver(
     description:
       "Fill authorized Bitwarden fields in a trusted agent browser. Your access page controls access.",
     minimum_chrome_version: "116",
-    permissions: ["tabs", "webNavigation"],
-    host_permissions: ["https://*/*"],
+    permissions: ["tabs", "webNavigation", "alarms", "browsingData"],
+    host_permissions:
+      origin.protocol === "http:"
+        ? ["https://*/*", `http://${origin.hostname}/*`]
+        : ["https://*/*"],
     content_scripts: [
       { matches: ["https://*/*"], js: ["content.js"], all_frames: true, run_at: "document_idle" },
     ],

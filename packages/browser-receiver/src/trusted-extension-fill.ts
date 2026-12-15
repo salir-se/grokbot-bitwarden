@@ -76,34 +76,76 @@ export class TrustedExtensionFillReceiver {
     );
   }
 
-  async fill(delivery: unknown, expected: ExtensionFillBinding): Promise<ExtensionFillResult> {
+  async fill(
+    delivery: unknown,
+    expected: ExtensionFillBinding,
+    session?: {
+      expiresAt: number;
+      current: () => boolean;
+      guard?: (
+        effect: (expiresAt: number, active: () => boolean) => Promise<ExtensionFillResult>,
+      ) => Promise<ExtensionFillResult>;
+    },
+  ): Promise<ExtensionFillResult> {
     try {
       const binding = parseExtensionFillBinding(expected);
-      if (!this.#current(binding) || !(await this.port.current(binding)) || !this.#current(binding))
-        return refused;
+      const current = () =>
+        this.#current(binding) &&
+        (!session || (this.now() < session.expiresAt && session.current()));
+      if (!current() || !(await this.port.current(binding)) || !current()) return refused;
       return await runSealedFill({
         inbox: this.#inbox,
         delivery,
         binding,
         now: this.now,
-        isCurrent: (current) => this.#current(current),
+        isCurrent: current,
         recheck: () => this.port.current(binding),
         refused,
         uncertain,
         dispatch: async (values, authorize, validUntil) => {
-          const fields = await this.port.fill(
-            binding,
-            values,
-            authorize,
-            Math.min(binding.expires_at_ms, validUntil),
-          );
-          const requested = requestedExtensionRoles(binding.fields);
-          if (
-            fields.length !== requested.length ||
-            [...fields].sort().join() !== [...requested].sort().join()
-          )
-            throw new Error("FILL_REFUSED");
-          return { state: "filled", fields_filled: requested };
+          let sent = false;
+          const input = async (
+            deadline: number,
+            active: () => boolean,
+          ): Promise<ExtensionFillResult> => {
+            const end = Math.min(
+              binding.expires_at_ms,
+              validUntil,
+              session?.expiresAt ?? Infinity,
+              deadline,
+            );
+            const allowed = () => active() && authorize() && this.now() < end;
+            if (!allowed()) return refused;
+            sent = true;
+            // Do not let a lost Chrome response hold the cleanup queue indefinitely.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              const fields = await Promise.race([
+                this.port.fill(binding, values, allowed, end),
+                new Promise<never>((_, reject) => {
+                  timer = setTimeout(
+                    () => reject(new Error("INPUT_UNKNOWN")),
+                    Math.max(1, end - this.now()),
+                  );
+                }),
+              ]);
+              if (!allowed()) return uncertain;
+              const requested = requestedExtensionRoles(binding.fields);
+              if (
+                fields.length !== requested.length ||
+                [...fields].sort().join() !== [...requested].sort().join()
+              )
+                throw new Error("FILL_REFUSED");
+              return { state: "filled", fields_filled: requested };
+            } finally {
+              clearTimeout(timer);
+            }
+          };
+          try {
+            return await (session?.guard ? session.guard(input) : input(Infinity, () => true));
+          } catch {
+            return sent ? uncertain : refused;
+          }
         },
       });
     } catch {

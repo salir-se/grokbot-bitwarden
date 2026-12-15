@@ -4,7 +4,11 @@ import { join } from "node:path";
 
 import { buildHostedReceiver } from "../../packages/browser-receiver/build-hosted.ts";
 import receiverManifest from "../../packages/browser-receiver/package.json";
-import { hashBytes, metadataBytes } from "../../packages/common/src/browser.ts";
+import {
+  hashBytes,
+  metadataBytes,
+  MIN_HOSTED_RECEIVER_VERSION,
+} from "../../packages/common/src/browser.ts";
 import { createDeterministicZip, type ZipEntryInput } from "../../scripts/deterministic-zip.ts";
 import { receiverDownloadPaths } from "./src/content.ts";
 
@@ -56,6 +60,8 @@ export async function packageReceiver(
       JSON.stringify(
         {
           profile: "trusted-hosted-distribution-v1",
+          channel: "staging",
+          minimum_version: MIN_HOSTED_RECEIVER_VERSION,
           source_sha: sourceSha,
           service_origin: serviceOrigin,
           version: built.version,

@@ -111,6 +111,12 @@ jobs:
         run: bun run typecheck
       - name: Run quick checks with line and function coverage
         run: bun run test:quick
+      - name: Check that a receiver version change advances Chrome's numeric version
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bun sites/gbb/store-receiver.ts --check-merge "$BASE_SHA" "$HEAD_SHA"
       - name: Validate candidate policy and qualify the locked upstream CLI offline
         run: |
           bun run check:release-policy

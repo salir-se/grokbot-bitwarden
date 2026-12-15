@@ -39,7 +39,10 @@ async function settle() {
   for (let index = 0; index < 12; index++) await Promise.resolve();
 }
 
-function harness(now?: () => number) {
+function harness(
+  now?: () => number,
+  options: Partial<import("../src/hosted-channel.ts").HostedChannelOptions> = {},
+) {
   const sockets: Socket[] = [];
   const urls: string[] = [];
   const timers: Array<{ callback: () => void; milliseconds: number }> = [];
@@ -89,6 +92,7 @@ function harness(now?: () => number) {
     },
     cancelEvery: () => {},
     ...(now ? { now } : {}),
+    ...options,
   });
   return {
     channel,
@@ -561,6 +565,49 @@ test("only a live paired receiver can display a teaching suggestion once", async
     await settle();
     expect(h.highlights).toHaveLength(1);
     expect(socket.sent.at(-1)?.result.state).toBe("unavailable");
+  } finally {
+    await h.channel.reset();
+  }
+});
+
+test("managed delivery checks the cleanup journal before input and a wake cannot clear an arbitrary site", async () => {
+  // Given: a connected browser unable to persist a new cleanup deadline.
+  let guards = 0,
+    wakes = 0;
+  const h = harness(undefined, {
+    version: "0.2.0",
+    cleanup: {
+      wake: () => {
+        wakes++;
+      },
+      guard: async () => {
+        guards++;
+        throw Error("STORAGE_FAILED");
+      },
+      guardUnmanaged: (_site, fn) => fn(),
+    },
+  });
+  try {
+    const { socket, status, context } = await connected(h, true);
+    expect(socket.sent[0].version).toBe("0.2.0");
+    epochKey.set(status.offer.receiver_epoch, status.offer.recipient_public_key);
+    const frame = await sealedDelivery(context, status.offer.receiver_epoch, Date.now());
+    // When: a managed delivery arrives, followed by a notification to check for urgent cleanup.
+    socket.receive({
+      ...frame,
+      cleanup: {
+        token: crypto.randomUUID(),
+        website: frame.binding.target.origin,
+        expiresAt: Date.now() + 86_400_000,
+      },
+    });
+    for (let i = 0; i < 100 && !guards; i++) await Bun.sleep(1);
+    socket.receive({ channel: HOSTED_CHANNEL, kind: "cleanup.wake", accountRevision: 0 });
+    await settle();
+    // Then: the receiver refused input, stayed connected and checked its own journal.
+    expect([guards, wakes, h.fills()]).toEqual([1, 1, 0]);
+    expect(socket.sent.at(-1)?.result.state).toBe("refused");
+    expect((await h.channel.status()).state).toBe("ready");
   } finally {
     await h.channel.reset();
   }

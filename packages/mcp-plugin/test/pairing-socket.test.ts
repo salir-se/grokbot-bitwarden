@@ -45,7 +45,10 @@ function harness(
   let wallClockOffset = 0;
   Date.now = () => now + wallClockOffset;
   const copied: string[] = [];
+  const confirmations: string[] = [];
+  let accept = true;
   class FakeElement {
+    value = "";
     textContent = "";
     hidden = false;
     disabled = false;
@@ -108,6 +111,18 @@ function harness(
       "request-focus-status",
       "request-list",
       "activity-list",
+      "browser-sessions",
+      "receiver-version",
+      "cleanup-policy",
+      "cleanup-sites",
+      "cleanup-add",
+      "cleanup-origin",
+      "cleanup-extra",
+      "cleanup-enable",
+      "cleanup-all",
+      "cleanup-emergency",
+      "cleanup-feedback",
+      "cleanup-refresh",
     ].map((id) => [id, new FakeElement()]),
   );
   let nextTimer = 0;
@@ -117,7 +132,15 @@ function harness(
     onclose: (() => void) | null = null;
     onerror: (() => void) | null = null;
     onmessage: ((event: { data: string }) => void) | null = null;
-    readonly sent: Array<{ type: string; accountRevision: number; decision?: string }> = [];
+    readonly sent: Array<{
+      type: string;
+      accountRevision: number;
+      sourceGeneration?: number;
+      decision?: string;
+      action?: string;
+      website?: string;
+      id?: string;
+    }> = [];
     constructor(_url: string) {
       sockets.push(this);
     }
@@ -185,7 +208,10 @@ function harness(
     },
     matchMedia: () => ({ matches: narrow }),
     addEventListener: (type: string, handler: () => void) => lifecycle.set(type, handler),
-    confirm: () => true,
+    confirm: (message: string) => {
+      confirmations.push(message);
+      return accept;
+    },
     setTimeout: (callback: () => void, ms: number) => {
       timers.set(++nextTimer, { callback, at: now + ms });
       return nextTimer;
@@ -209,6 +235,10 @@ function harness(
     page,
     socket,
     copied,
+    confirmations,
+    confirm(value: boolean) {
+      accept = value;
+    },
     storage,
     sockets,
     resume: () => lifecycle.get("pageshow")?.(),
@@ -247,6 +277,150 @@ function harness(
     },
   };
 }
+
+function managedBrowser() {
+  const h = harness();
+  const revision = { accountRevision: 7, sourceGeneration: 3 };
+  const site = {
+    id: crypto.randomUUID(),
+    website: "https://app.example.com",
+    expiresAt: Date.now() + 86_400_000,
+    state: "scheduled",
+  };
+  const update = (values: Record<string, unknown> = {}) =>
+    h.socket().onmessage?.({
+      data: JSON.stringify({
+        type: "browser.sessions",
+        ...revision,
+        enabled: true,
+        online: true,
+        version: "0.2.0",
+        sites: [site],
+        ...values,
+      }),
+    });
+  const actions = () => h.socket().sent.filter(({ type }) => type === "browser.sessions");
+  const bound = { boundAt: new Date().toISOString(), sourceGeneration: 3 };
+  h.socket().open();
+  h.socket().receive("active", 7, bound);
+  return { ...h, site, update, revision, actions, bound };
+}
+
+test("the owner must confirm cleanup for a dedicated browser with a compatible receiver", () => {
+  // Given: an admitted copy has no local unlock and the receiver has no reported version.
+  const h = managedBrowser();
+  h.update({ enabled: false, sites: [], version: null });
+  expect(h.element("receiver-version").textContent).toContain("Update required");
+  expect(h.element("cleanup-enable").disabled).toBe(true);
+
+  // When: the owner unlocks, updates the receiver and declines automatic cleanup.
+  h.page.notifyBitwardenUnlocked("Owner");
+  h.socket().receive("active", 7, h.bound);
+  h.update({ enabled: false, sites: [], version: "0.1.9" });
+  expect(h.element("cleanup-enable").disabled).toBe(true);
+  h.update({ enabled: false, sites: [] });
+  expect(h.element("cleanup-enable").disabled).toBe(false);
+  h.confirm(false);
+  h.element("cleanup-enable").listeners.get("click")?.();
+
+  // Then: consent describes the deletion scope, and only refresh requests have been sent.
+  expect(h.confirmations.at(-1)).toContain("24 hours");
+  expect(h.confirmations.at(-1)).toContain("subdomains");
+  expect(h.actions()).toEqual(
+    Array(2).fill({ type: "browser.sessions", action: "refresh", ...h.revision }),
+  );
+
+  // And: accepting sends the command without claiming that the server changed the policy.
+  h.confirm(true);
+  h.element("cleanup-enable").listeners.get("click")?.();
+  expect(h.actions().at(-1)).toEqual({ type: "browser.sessions", action: "enable", ...h.revision });
+  expect(h.element("cleanup-policy").textContent).toContain("off");
+  h.page.stop();
+});
+
+test("forced cleanup sends only the selected site handle and waits for receiver acknowledgement", () => {
+  // Given: a bound owner sees the deadline for a site in an offline agent browser.
+  const h = managedBrowser();
+  h.socket().receive("suspended", 7, h.bound);
+  h.update({ online: false });
+  const row = () => h.element("cleanup-sites").children[0]!;
+  expect(h.element("receiver-version").textContent).toContain("Offline");
+  expect(row().children[0]!.textContent).toBe(h.site.website);
+  expect(row().children[1]!.textContent).toContain(new Date(h.site.expiresAt).toLocaleString());
+  const clear = row().children[2]!.listeners.get("click")!;
+
+  // When: the owner forces that website to sign out.
+  clear();
+
+  // Then: the confirmation names the full cookie scope and the command omits the origin.
+  expect(h.confirmations.at(-1)).toContain("example.com and its subdomains");
+  expect(h.actions().at(-1)).toEqual({
+    type: "browser.sessions",
+    action: "clear",
+    id: h.site.id,
+    ...h.revision,
+  });
+  expect(h.element("cleanup-feedback").textContent).toContain("Waiting");
+
+  // And: neither a queued request nor a failed attempt is shown as completed.
+  for (const [state, expected] of [
+    ["pending", "pending"],
+    ["failed", "failed"],
+    ["cleared", "Website data cleared"],
+  ] as const) {
+    h.update({ sites: [{ ...h.site, state }] });
+    expect(row().children[1]!.textContent).toContain(expected);
+  }
+  const count = h.actions().length;
+  clear();
+  expect(h.actions()).toHaveLength(count);
+  h.page.stop();
+});
+
+test("emergency disconnect never implies that an offline browser has already erased site data", () => {
+  // Given: the admitted owner requests an emergency stop during an outage.
+  const h = managedBrowser();
+  h.update({ online: false });
+  h.element("cleanup-emergency").listeners.get("click")?.();
+
+  // When: the control channel is revoked before a cleanup receipt arrives.
+  h.socket().receive("revoked", 7, h.bound);
+
+  // Then: the owner sees the distinction between ending access and erasing a remote session.
+  expect(h.element("page-ended").textContent).toContain("Website cleanup remains unconfirmed");
+  expect(h.element("browser-sessions").hidden).toBe(true);
+  expect(h.element("cleanup-sites").children).toHaveLength(0);
+});
+
+test.each(["all", "emergency"])(
+  "owner confirms %s once and stale controls cannot act on a different account",
+  (action) => {
+    // Given: only the current account and current source may supply cleanup targets.
+    const h = managedBrowser();
+    h.update({ accountRevision: 6 });
+    h.update({ sourceGeneration: 2 });
+    h.update({ sites: [{ ...h.site, website: h.site.website + "/private" }] });
+    expect(h.element("cleanup-sites").children).toHaveLength(0);
+    h.update();
+    const click = h.element("cleanup-" + action).listeners.get("click")!;
+    const count = h.actions().length;
+
+    // When: the owner cancels, then confirms, and the connection is replaced.
+    h.confirm(false);
+    click();
+    expect(h.actions()).toHaveLength(count);
+    h.confirm(true);
+    click();
+    h.socket().receive("opened", 8, { sourceGeneration: 3 });
+    click();
+
+    // Then: the previous websites disappear and nothing is sent to the replacement account.
+    expect(h.element("browser-sessions").hidden).toBe(true);
+    expect(h.element("cleanup-sites").children).toHaveLength(0);
+    expect(h.actions().slice(count)).toEqual([{ type: "browser.sessions", action, ...h.revision }]);
+    h.page.stop();
+  },
+);
 
 const challenge = (overrides: Record<string, unknown> = {}) => ({
   id: "abcdefghijklmnopqrstuv",
@@ -1122,4 +1296,32 @@ test("stored approval policies are isolated per room path in IndexedDB and delet
   } finally {
     globalThis.indexedDB = originalIndexedDB;
   }
+});
+
+test("an owner must approve a separate exact website after a federated sign-in", () => {
+  // Given: the owner has a managed identity provider.
+  const h = managedBrowser();
+  h.page.notifyBitwardenUnlocked("Owner");
+  h.socket().receive("active", 7, h.bound);
+  h.update();
+  const add = h.element("cleanup-add").listeners.get("click")!;
+  const origin = h.element("cleanup-origin");
+  // When: a URL containing a path or a declined confirmation is offered.
+  const count = h.actions().length;
+  origin.value = "https://app.other.test/path";
+  add();
+  origin.value = "https://app.other.test";
+  h.confirm(false);
+  add();
+  expect(h.actions()).toHaveLength(count);
+  // Then: only explicit approval of the origin can register the application.
+  h.confirm(true);
+  add();
+  expect(h.actions().at(-1)).toEqual({
+    type: "browser.sessions",
+    action: "manage",
+    website: origin.value,
+    ...h.revision,
+  });
+  h.page.stop();
 });

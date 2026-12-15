@@ -17,6 +17,8 @@
         </div>
         <h1>Your browser receiver</h1>
         <p class="hint">Installed build <output id="installed-build"></output></p>
+        <p class="hint" id="update-status" role="status">Checking for updates…</p>
+        <button id="check-updates" type="button" disabled>Check for updates</button>
         <p class="intro">
           A public identity for this browser. Your vault stays on your own device.
         </p>
@@ -30,6 +32,12 @@
           </p>
         </div>
       </section>
+      <section
+        class="identity"
+        id="website-sessions"
+        aria-label="Website sessions"
+        hidden
+      ></section>
       <section class="identity teaching" aria-labelledby="teach-heading">
         <h2 id="teach-heading">Teach a field</h2>
         <p>

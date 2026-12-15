@@ -342,6 +342,7 @@ test("staging publishes versioned receiver files and copies their exact build UR
       expect(text).toContain("installed build");
       expect(text).toContain("Reload");
       expect(text).toContain("Unpacked extensions do not update automatically");
+      expect(text).toContain("Chrome Web Store");
       expect(text).toContain("bitwarden_browser_accounts");
       expect(text).toContain("account_handle");
       expect(text).toContain("active owner-granted allowance");

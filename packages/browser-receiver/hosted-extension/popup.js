@@ -1,3 +1,4 @@
+import "./cleanup.js";
 import { readExamples, withExample } from "../src/teaching-example.ts";
 
 const installedManifest = chrome.runtime.getManifest();
@@ -216,3 +217,29 @@ void load("offer");
 setInterval(() => {
   void load("offer");
 }, 1000);
+
+const updateStatus = document.getElementById("update-status");
+const checkUpdates = document.getElementById("check-updates");
+async function showUpdate(manual) {
+  checkUpdates.disabled = true;
+  updateStatus.textContent = "Checking for updates…";
+  const result = await chrome.runtime
+    .sendMessage(manual ? "gbb-update-check" : "gbb-update-status")
+    .catch(() => null);
+  const messages = {
+    automatic: "Chrome manages automatic updates.",
+    current: "Up to date.",
+    manual: `Version ${result?.version} available. Verify the setup page ZIP, replace the unpacked folder, reload and pair again.`,
+    different:
+      "The staging build differs. Verify the release on the setup page before replacing this unpacked build.",
+    required: `Update required. Install the verified ${result?.version} ZIP from the setup page, reload and pair again.`,
+    available: `Version ${result?.version} available. Chrome will install it automatically.`,
+    updating: `Chrome will apply ${result?.version} after current operations finish. Pair again after the update.`,
+    throttled: "Chrome limited update checks. Try again later.",
+  };
+  updateStatus.textContent =
+    messages[result?.state] ?? "Update check unavailable. Try again later.";
+  checkUpdates.disabled = result?.state === "updating";
+}
+checkUpdates.addEventListener("click", () => void showUpdate(true));
+void showUpdate(false);

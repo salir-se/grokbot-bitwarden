@@ -341,6 +341,97 @@ afterAll(async () => {
   await rm(scratch, { recursive: true, force: true }).catch(() => {});
 });
 
+test.skipIf(!CHROMIUM)(
+  "phone owner can request forced sign-out without opening the agent browser",
+  async () => {
+    // Given: the owner's admitted access page is connected and the agent browser is offline.
+    const active = await ensureBrowser();
+    const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
+    const evaluate = async (expression: string) =>
+      (await active.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result
+        .value;
+    const revision = relay.accountRevision;
+    const id = crypto.randomUUID();
+    const first = relay.messages.length;
+    const hasAction = (action: string) =>
+      relay.messages.slice(first).some((raw) => {
+        const command = JSON.parse(raw);
+        return (
+          command.type === "browser.sessions" &&
+          command.action === action &&
+          command.accountRevision === revision &&
+          (action !== "clear" || command.id === id)
+        );
+      });
+    try {
+      relay.state = "suspended";
+      await active.call(
+        "Emulation.setDeviceMetricsOverride",
+        { width: 360, height: 800, deviceScaleFactor: 1, mobile: true },
+        sessionId,
+      );
+      await active.call(
+        "Page.navigate",
+        { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
+        sessionId,
+      );
+      await waitFor("the bound owner's session refresh", () => hasAction("refresh"), 5000);
+      const frame = {
+        type: "browser.sessions",
+        accountRevision: revision,
+        sourceGeneration: 0,
+        enabled: true,
+        online: false,
+        version: "0.2.0",
+        sites: [
+          {
+            id,
+            website: "https://app.example.com",
+            expiresAt: Date.now() + 100000,
+            state: "scheduled",
+          },
+        ],
+      };
+      for (const socket of relay.sockets) socket.send(JSON.stringify(frame));
+      await waitFor(
+        "force sign out",
+        () => evaluate("!!document.querySelector('#cleanup-sites button')?.offsetWidth"),
+        5000,
+      );
+
+      // When: the owner confirms the selected website and its cookie scope.
+      expect(
+        await evaluate(`(() => {
+        window.confirm = text => text.includes("example.com and its subdomains");
+        document.querySelector("#cleanup-sites button").click();
+        return document.documentElement.scrollWidth <= window.innerWidth;
+      })()`),
+      ).toBe(true);
+
+      // Then: the browser sends the command without making a false success claim.
+      await waitFor("one-site command", () => hasAction("clear"), 5000);
+      expect(await evaluate("document.getElementById('cleanup-feedback').textContent")).toContain(
+        "Waiting",
+      );
+      frame.sites[0]!.state = "pending";
+      for (const socket of relay.sockets) socket.send(JSON.stringify(frame));
+      await waitFor(
+        "queued cleanup",
+        () => evaluate("document.getElementById('cleanup-sites').textContent.includes('pending')"),
+        5000,
+      );
+      expect(
+        await evaluate("document.getElementById('browser-sessions').textContent"),
+      ).not.toContain("Website data cleared");
+    } finally {
+      await active.call("Target.closeTarget", { targetId });
+      relay.state = "opened";
+    }
+  },
+  20000,
+);
+
 for (const viewport of [
   { name: "desktop", width: 1440, height: 1000 },
   { name: "mobile", width: 390, height: 844 },

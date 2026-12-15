@@ -43,6 +43,28 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     },
   },
   {
+    name: "bitwarden_browser_cleanup",
+    title: "Clear a managed website session",
+    description:
+      "After finishing a task, request early cleanup of a website already managed by this connection. Closes affected tabs, clears origin storage and removes cookies across its registrable domain. Reuse the same key to check progress. Only cleared confirms local cleanup. Does not revoke server sessions.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connection", "website", "idempotency_key"],
+      properties: {
+        connection: { type: "string", pattern: "^c\\.[0-9a-z]{22}$", maxLength: 24 },
+        website: { type: "string", description: "Exact managed HTTPS origin, without any path." },
+        idempotency_key: { type: "string", format: "uuid", maxLength: 36 },
+      },
+    },
+  },
+  {
     name: "bitwarden_browser_fields",
     title: "Discover browser field handles",
     description:
@@ -240,22 +262,27 @@ export async function executeHostedTool(
   port: HostedDeliveryPort | null | undefined,
 ): Promise<McpToolCallResult> {
   if (!isHostedTool(name)) return failure("HOSTED_UNAVAILABLE");
-  const teach = name === "bitwarden_browser_teach",
+  const cleanup = name === "bitwarden_browser_cleanup",
+    teach = name === "bitwarden_browser_teach",
     fill = name === "bitwarden_browser_fill",
     fields = name === "bitwarden_browser_fields",
     accounts = name === "bitwarden_browser_accounts";
-  const needed = fill
-    ? ["connection", "website", "mode", "idempotency_key"]
-    : teach
-      ? ["connection", "website", "point"]
-      : fields || accounts
-        ? ["connection", "website"]
-        : ["connection"];
+  const needed = cleanup
+    ? ["connection", "website", "idempotency_key"]
+    : fill
+      ? ["connection", "website", "mode", "idempotency_key"]
+      : teach
+        ? ["connection", "website", "point"]
+        : fields || accounts
+          ? ["connection", "website"]
+          : ["connection"];
   const site = typeof args.website === "string" ? normalizeHttpsOrigin(args.website) : null;
   if (
     !exact(args, needed, fill ? ["reason", "selection", "account_handle"] : []) ||
     !isConnectionHandle(args.connection) ||
-    ((teach || fill || fields || accounts) && (!site?.ok || site.origin !== args.website))
+    (cleanup && !isCanonicalUuid(args.idempotency_key)) ||
+    ((cleanup || teach || fill || fields || accounts) &&
+      (!site?.ok || site.origin !== args.website))
   )
     return failure("INVALID_ARGUMENT");
   let point;
@@ -295,6 +322,23 @@ export async function executeHostedTool(
   }
   if (!port) return failure("HOSTED_UNAVAILABLE");
   try {
+    if (cleanup) {
+      if (!port.cleanup) return reply({ state: "unavailable" });
+      const result = await port.cleanup(
+        args.connection,
+        args.website as string,
+        args.idempotency_key as string,
+      );
+      if (
+        !result ||
+        !exact(result, ["state"]) ||
+        !["cleared", "pending", "cleanup_failed", "unavailable", "not_managed"].includes(
+          result.state,
+        )
+      )
+        throw Error();
+      return reply({ state: result.state });
+    }
     if (point) {
       if (!port.teach) return reply({ state: "unavailable" });
       const result = await port.teach(args.connection, args.website as string, point);

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 
 import {
@@ -76,6 +77,10 @@ class Runtime implements PairingRuntime {
 function harness(hosted = true) {
   let now = 1_800_000_000_000;
   const runtime = new Runtime();
+  const db = new Database(":memory:");
+  Object.assign(runtime.storage, {
+    sql: { exec: (query: string, ...args: (string | number)[]) => db.query(query).all(...args) },
+  });
   let opened: Socket | null = null;
   let randomState = 0x9e3779b9;
   const room = new PairingRoom(runtime, {
@@ -161,6 +166,7 @@ function harness(hosted = true) {
     await send(socket, {
       channel: HOSTED_CHANNEL,
       kind: "receiver.hello",
+      version: "0.2.0",
       invitation: invite.invitation,
       offer,
     });
@@ -1156,4 +1162,52 @@ test("PairingRoom recovers cleanly on the next request after a transient storage
 
   // Then: the cached loading promise was cleared and the retry succeeds.
   expect(recovered.status).toBe(200);
+});
+
+test("emergency stop leaves only the original browser's deletion receipt reachable", async () => {
+  // Given: a connected owner and an independent enrolled receiver.
+  const h = harness(),
+    o = await h.owner();
+  const r = await h.receiver(o.connection, o.socket);
+  await h.send(o.socket, { type: "browser.sessions", action: "enable" });
+  expect(o.socket.last("browser.sessions")?.enabled).toBe(true);
+  const { BrowserSessions } = await import("../src/browser-sessions.ts");
+  const sessions = new BrowserSessions((h.runtime as PairingRuntime).storage.sql!, h.now);
+  const t = sessions.issue(
+    { connection: o.connection, revision: 0 },
+    WEBSITE,
+    r.offer.receiver_epoch,
+  )!;
+  const poll = async (token: string, action: string, origin = EXTENSION_ORIGIN) =>
+    await (
+      await h.request("/pair/receiver-cleanup", {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ token, action }),
+      })
+    ).json();
+  // When: an outdated action is ignored and then the active owner stops the browser.
+  await h.send(o.socket, { type: "browser.sessions", accountRevision: 1, action: "emergency" });
+  expect(o.socket.readyState).toBe(1);
+  await h.send(o.socket, { type: "browser.sessions", action: "emergency" });
+  // Then: the connection is gone while the offline command is retained until acknowledgement.
+  expect(o.socket.readyState).toBe(3);
+  expect(r.socket.readyState).toBe(3);
+  expect(await poll(crypto.randomUUID(), "cleared")).toEqual({ state: "unavailable" });
+  // And: neither a website nor an oversized request without a declared length can acknowledge it.
+  for (const [origin, extra] of [
+    ["https://example.test", ""],
+    [EXTENSION_ORIGIN, " ".repeat(256)],
+  ] as const) {
+    await h.request("/pair/receiver-cleanup", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ token: t.token, action: "cleared" }) + extra,
+    });
+    expect(await poll(t.token, "poll")).toEqual({ state: "pending" });
+  }
+  expect(await poll(t.token, "cleared")).toEqual({ state: "cleared" });
+  expect(await (await h.internal("pair", { connection: o.connection })).json()).toEqual({
+    state: "unavailable",
+  });
 });

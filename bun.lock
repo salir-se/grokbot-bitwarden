@@ -22,7 +22,7 @@
     },
     "packages/browser-receiver": {
       "name": "@salir/gbb-browser-receiver",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@salir/gbb-common": "workspace:*",
       },

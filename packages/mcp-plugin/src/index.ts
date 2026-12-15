@@ -352,6 +352,17 @@ function pairingSessionPort(env?: McpPluginEnv): PairingSessionPort | null {
   const hosted: HostedDeliveryPort | undefined =
     env?.APP_ENV === "staging"
       ? {
+          async cleanup(connection, website, idempotencyKey) {
+            const result = await command("/pair/internal/hosted", {
+              action: "cleanup",
+              connection,
+              website,
+              idempotencyKey,
+            });
+            return result as unknown as Awaited<
+              ReturnType<NonNullable<HostedDeliveryPort["cleanup"]>>
+            >;
+          },
           async accounts(connection, website) {
             return (await command("/pair/internal/hosted", {
               action: "accounts",
