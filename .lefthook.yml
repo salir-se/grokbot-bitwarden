@@ -20,7 +20,7 @@ pre-commit:
     test:
       priority: 4
       glob: "*.{ts,tsx}"
-      run: bun run scripts/run-private-hook-check.ts test
+      run: bun run scripts/run-private-hook-check.ts quick
     docs-links:
       priority: 5
       glob: "*.md"
@@ -51,7 +51,7 @@ pre-push:
       run: bun run scripts/run-private-hook-check.ts typecheck
     test:
       priority: 4
-      run: bun run scripts/run-private-hook-check.ts test
+      run: bun run scripts/run-private-hook-check.ts quick
     docs-links:
       priority: 5
       run: bun run scripts/run-private-hook-check.ts docs-links

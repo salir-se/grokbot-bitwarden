@@ -1,7 +1,7 @@
 const checks = {
   "fmt-check": [process.execPath, "run", "format:check"],
   typecheck: [process.execPath, "run", "typecheck"],
-  test: [process.execPath, "run", "test"],
+  quick: [process.execPath, "run", "test:quick"],
   "docs-links": [process.execPath, "run", "check:docs"],
   licenses: [process.execPath, "run", "check:licenses"],
   "sops-guard": [process.execPath, "run", "check:secrets"],

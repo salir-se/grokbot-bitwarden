@@ -3,13 +3,14 @@ import { expect, test } from "bun:test";
 import { parseRuntimeConfig } from "../../packages/common/src/config.ts";
 import {
   collectTestOutput,
+  meetsCoverageFloor,
   parseTestResults,
   ramTemporaryDirectory,
   runAllLayers,
   testEnvironment,
 } from "../run-tests.ts";
 import { coverageFloors, isRepositoryCoveragePath, mergeCoverage } from "../test-coverage.ts";
-import { discoverTests, TEST_LAYERS, testLayer } from "../test-layers.ts";
+import { discoverTests, isQuickTest, TEST_LAYERS, testLayer } from "../test-layers.ts";
 
 test("operator deployment profiles cannot redirect local test qualification", () => {
   // Given: an operator selected production while an isolated fixture uses a local endpoint.
@@ -289,4 +290,40 @@ test("a failed fast layer still runs every security layer and the final evidence
   );
   expect(executed).toEqual([...TEST_LAYERS, "join"]);
   expect(thrown).toBe(1);
+});
+
+test("quick checks retain contract and migration coverage without running external fixtures", () => {
+  // Given: the repository's complete test inventory.
+  const inventory = discoverTests();
+
+  // When: a developer commits or pushes a change.
+  const quick = inventory.filter(isQuickTest);
+
+  // Then: the fast layers and representative integration tests are always included.
+  for (const file of inventory) {
+    if (["unit", "contract", "protocol"].includes(testLayer(file))) expect(quick).toContain(file);
+    if (["browser", "security", "chaos"].includes(testLayer(file)))
+      expect(quick).not.toContain(file);
+  }
+  expect(quick).toContain("packages/common/test/repository/migrations.test.ts");
+  expect(quick).toContain("sites/gbb/smoke.test.tsx");
+  expect(quick).toContain("scripts/test/ci-workflows.test.ts");
+  expect(quick).not.toContain("scripts/test/release-assembly.test.ts");
+  expect(quick).not.toContain("packages/common/test/repository/d1.integration.test.ts");
+  expect(quick).not.toContain("packages/browser-receiver/test/hosted-journey.outcome.test.ts");
+  expect(quick).not.toContain("packages/common/test/bitwarden/unlock.outcome.test.ts");
+  expect(quick).not.toContain("packages/mcp-plugin/test/pairing-unlock.outcome.test.ts");
+});
+
+test("quick coverage fails independently for missing evidence or either metric below policy", () => {
+  // Given: the same configured floors used for full qualification.
+  const floor = coverageFloors({ lines: 0.85, functions: 0.87 });
+  const result = { line: 0.85, function: 0.87 };
+
+  // When: a quick run is missing evidence or falls short in one metric.
+  // Then: neither a strong other metric nor a previous full report can rescue the run.
+  expect(meetsCoverageFloor(undefined, floor)).toBe(false);
+  expect(meetsCoverageFloor({ ...result, line: 0.8499 }, floor)).toBe(false);
+  expect(meetsCoverageFloor({ ...result, function: 0.86 }, floor)).toBe(false);
+  expect(meetsCoverageFloor(result, floor)).toBe(true);
 });

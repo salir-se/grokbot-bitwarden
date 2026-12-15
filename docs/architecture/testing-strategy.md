@@ -13,16 +13,15 @@ All TypeScript/Bun unit, contract, protocol, integration, and security suites ru
 
 ## Execution lanes and timing evidence
 
-CI expands one independent job for each of the eight pyramid layers below, plus build/release-tool
-qualification. The existing E2E workflow retains nightly, manual and explicitly labeled runs; main pushes
-use the required pyramid jobs rather than repeating the same browser/security/chaos suites. Every discovered `packages/**/*.test.ts` and `scripts/**/*.test.ts` suite has exactly
-one execution home in [`scripts/test-layers.ts`](../../scripts/test-layers.ts); security assertions remain
-at lower levels too. Matrix jobs do not cancel peers after a failure. The existing required code-check
-joins static checks and every lane, validates complete revision-bound inventories, and applies the
-configured coverage floors to their combined evidence.
+Both Git hooks run the quick tests. They include all unit, contract and protocol suites, fast integration tests including SQLite migrations, and selected site and delivery checks. The real offline scans still run on staged files and outgoing history. Scanner fixture tests and browser journeys run during full qualification. See [suite selection](../../scripts/test-layers.ts) for the exact files.
+
+Quick runs collect fresh coverage in `.output/test-performance/quick`. They fail on missing evidence, missing suites, skipped tests or coverage below either configured floor (85% lines and 85% functions). These percentages describe code instrumented by the selected tests. Full coverage is measured independently across all nine layers. Quick evidence never enters the full coverage join.
+
+PRs with code changes and pushes run the quick checks in the static job. Scheduled CI at 02:17 UTC and manual CI also expand all nine layers. Each suite has one full execution home. A matrix failure leaves peer jobs running. The gate checks complete revision-bound inventories and merged coverage. Release builds and production delivery require full source verification. Staging uses the quick gate followed by deployment smoke tests.
 
 | Command | Execution home |
 | --- | --- |
+| `bun run test:quick` | Fast checks and their own aggregate line and function coverage |
 | `bun run test:unit` | Pure validation, routing, state machines and mocked internal ports |
 | `bun run test:contract` | Wire/schema/golden compatibility without real storage |
 | `bun run test:protocol` | Pinned protocol codec, encrypted fake peer and FUC behavior |
@@ -274,8 +273,9 @@ queries (`bun:sqlite` / Cloudflare D1) — is both a correctness and a latency/c
 - **Runner & browser harness:** All JS/TS tests use **`bun test`**. Browser E2E tests in
   `packages/e2e-tests` use **Flashwright** against the local `login-lab` HTTPS server.
 - **Workspace quality gate (`bun run verify`):** Runs native Bun formatting and typechecking,
-  every test layer and the aggregate coverage join, documentation/Mermaid validation, permissive
-  license enforcement and SOPS checks. Run `bun run audit` for the separate dependency audit.
+  quick tests with coverage, documentation/Mermaid validation, permissive license enforcement
+  and SOPS checks. Use `bun run verify:full` for all nine layers and combined coverage.
+  Run `bun run audit` for the separate dependency audit.
 - **Artifacts directory (`.output/`):** All generated test artifacts — coverage reports, Flashwright
   traces/screenshots, canary leak capture dumps, and k6 load/soak summaries — are written strictly to
   the gitignored `.output/` directory so the repository stays clean.

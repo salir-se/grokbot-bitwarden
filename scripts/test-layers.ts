@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 
 export const TEST_LAYERS = [
   "unit",
@@ -45,6 +45,42 @@ export function testLayer(file: string): TestLayer {
   if (/\.contract\.|\/(?:schemas|tool-contracts|plugin-package)\.test/.test(file))
     return "contract";
   return "unit";
+}
+
+// These integration suites start external services, need extra fixtures or dominate local timing.
+const extendedIntegration = new Set([
+  "browser-host.test.ts",
+  "d1.integration.test.ts",
+  "e2e-smoke.test.ts",
+  "hosted-journey.outcome.test.ts",
+  "pairing-room.outcome.test.ts",
+  "pairing-unlock.outcome.test.ts",
+  "protocol.aac.integration.test.ts",
+  "push.outcome.test.ts",
+  "source-behavior.integration.test.ts",
+  "unlock.outcome.test.ts",
+  "vault-relay.outcome.test.ts",
+]);
+
+// Keep the full layer assignment intact. Quick checks reuse the same files and evidence format.
+export function isQuickTest(file: string): boolean {
+  switch (testLayer(file)) {
+    case "unit":
+    case "contract":
+    case "protocol":
+      return true;
+    case "integration":
+      return !file.startsWith("packages/ap-relay/") && !extendedIntegration.has(basename(file));
+    case "tooling":
+      return (
+        /^sites\/gbb\/(smoke|worker)\.test\./.test(file) ||
+        /^scripts\/test\/(ci-workflows|delivery|function-coverage|npm-release-workflow|provision-docker-chromium|release-tag-workflow|setup-cft|website-smoke)\.test\./.test(
+          file,
+        )
+      );
+    default:
+      return false;
+  }
 }
 
 export function discoverTests(root = resolve(import.meta.dir, "..")) {

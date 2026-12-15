@@ -1,4 +1,4 @@
-# Shared · Verify source — the full local gate (`bun run verify`) at an exact ref.
+# Shared · Verify source — quick checks for staging, full qualification for release refs.
 #
 # Called by the tag-driven release workflows and the Worker deploy so they verify source the same way:
 #   release-assembly.yml (Release · 2a), npm-release.yml (Release · 2b) and deploy.yml.
@@ -9,6 +9,10 @@ name: Shared · Verify source
 on:
   workflow_call:
     inputs:
+      staging:
+        description: Use the quick gate for a staging deployment after successful main CI.
+        type: boolean
+        default: false
       ref:
         description: Exact commit SHA or fully qualified ref (refs/tags/vX.Y.Z) to verify.
         required: true
@@ -18,7 +22,21 @@ permissions:
   contents: read
 
 jobs:
+  quick:
+    name: Quick
+    if: inputs.staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun-workspace
+      - run: bun run verify
+
   verify:
+    if: "!inputs.staging"
     name: Verify
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -30,7 +48,7 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup-bun-workspace
-      # The same fixtures ci.yml provisions per layer. `bun run verify` runs every layer in one
+      # The same fixtures ci.yml provisions per layer. `bun run verify:full` runs every layer in one
       # job, so without them the browser, security, chaos and integration layers cannot pass.
       - name: Provision pinned Chrome for the browser, security and chaos layers
         uses: ./.github/actions/setup-cft
@@ -50,8 +68,8 @@ jobs:
           tar -xzf "$fixture_dir/aac.tar.gz" -C "$fixture_dir" -- aac
           echo "AAC_BIN=$fixture_dir/aac" >> "$GITHUB_ENV"
           echo "AAC_FIXTURE_DIR=$fixture_dir" >> "$GITHUB_ENV"
-      - name: Format, types, all test layers, docs, licenses and SOPS (bun run verify)
-        run: bun run verify
+      - name: Format, types, all test layers, docs, licenses and SOPS (bun run verify:full)
+        run: bun run verify:full
       - name: Provision pinned Keycloak for the local identity provider
         run: bun scripts/ci/provision-keycloak.ts
       - name: Qualify the hosted MCP and receiver journey with local OIDC

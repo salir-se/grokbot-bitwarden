@@ -96,8 +96,8 @@ test("the npm job stages the smoke-tested tarballs with OIDC for human approval"
   const shared = Bun.YAML.parse(
     readFileSync(join(root, ".github/workflows/verify-source.yml"), "utf8"),
   ) as Workflow;
-  expect(shared.jobs.verify?.steps?.some((step) => step.run === "bun run verify")).toBe(true);
-  // And: the shared gate provisions every fixture ci.yml gives the layers `bun run verify` runs.
+  expect(shared.jobs.verify?.steps?.some((step) => step.run === "bun run verify:full")).toBe(true);
+  // And: the shared gate provisions every fixture ci.yml gives the layers `bun run verify:full` runs.
   const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
   const sharedYaml = readFileSync(join(root, ".github/workflows/verify-source.yml"), "utf8");
   for (const fixture of [

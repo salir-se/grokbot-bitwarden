@@ -178,6 +178,7 @@ test("the release gate accepts only successful required lanes or intentional pat
         CODE_EXPECTED: "success",
         DOCS_RESULT: "success",
         QUALITY_RESULT: "success",
+        FULL_EXPECTED: "success",
         TEST_RESULT: "success",
         ...overrides,
       },
@@ -193,7 +194,11 @@ test("the release gate accepts only successful required lanes or intentional pat
 
   // And: code-only and docs-only reviews can finish without collecting unrelated coverage.
   expect(accepts({ DOCS_EXPECTED: "skipped", DOCS_RESULT: "skipped" })).toBe(true);
-  const docsOnly = { CODE_EXPECTED: "skipped", QUALITY_RESULT: "skipped", TEST_RESULT: "skipped" };
+  const routine = { FULL_EXPECTED: "skipped", TEST_RESULT: "skipped" };
+  expect(accepts(routine)).toBe(true);
+  expect(accepts({ ...routine, QUALITY_RESULT: "failure" })).toBe(false);
+  expect(accepts({ ...routine, TEST_RESULT: "cancelled" })).toBe(false);
+  const docsOnly = { ...routine, CODE_EXPECTED: "skipped", QUALITY_RESULT: "skipped" };
   expect(accepts(docsOnly)).toBe(true);
   expect(accepts({ ...docsOnly, DOCS_RESULT: "failure" })).toBe(false);
   for (const step of steps(gate).filter(
@@ -201,7 +206,7 @@ test("the release gate accepts only successful required lanes or intentional pat
       entry.uses?.startsWith("actions/download-artifact@") ||
       entry.run?.includes("bun scripts/test-coverage.ts"),
   ))
-    expect(step.if).toBe("env.CODE_EXPECTED == 'success'");
+    expect(step.if).toBe("env.FULL_EXPECTED == 'success'");
 });
 
 test("CI and release verification require both disposable vault journeys on fresh runners", () => {
@@ -389,4 +394,33 @@ test("only a passing same-repository PR publishes the three smoke-tested preview
         `"./.output/public-npm/${kind}/package/salir-grokbot-bitwarden-${kind}-$version.tgz"`,
     ),
   );
+});
+
+test("fast delivery keeps the full matrix nightly and full qualification on releases", () => {
+  // Given: routine changes run the quick tests and the normal offline scanners.
+  const ci = workflows.find(({ file }) => file === "ci.yml")!.parsed;
+  const shared = workflows.find(({ file }) => file === "verify-source.yml")!.parsed;
+  const deploy = workflows.find(({ file }) => file === "deploy.yml")!.parsed;
+  const hooks = Bun.YAML.parse(readFileSync(join(root, ".lefthook.yml"), "utf8")) as any;
+
+  // When: CI selects checks by event and delivery target.
+  expect(ci.on.schedule).toEqual([{ cron: "17 2 * * *" }]);
+  expect(ci.jobs["pyramid-tests"].if).toBe(
+    "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+  );
+  expect(steps(ci.jobs["quality-check"]).some((step) => step.run === "bun run test:quick")).toBe(
+    true,
+  );
+  for (const hook of ["pre-commit", "pre-push"]) {
+    expect(hooks[hook].commands.test.run).toBe("bun run scripts/run-private-hook-check.ts quick");
+    expect(hooks[hook].commands["secret-scanners"].run).toContain("scan-secrets.ts " + hook);
+  }
+
+  // Then: only staging requests the quick path. Releases still default to full source verification.
+  expect(deploy.jobs.verify.with.staging).toBe("${{ needs.route.outputs.target == 'staging' }}");
+  expect(shared.on.workflow_call.inputs.staging.default).toBe(false);
+  expect(shared.jobs.verify.if).toBe("!inputs.staging");
+  expect(shared.jobs.quick.if).toBe("inputs.staging");
+  expect(steps(shared.jobs.quick).some((step) => step.run === "bun run verify")).toBe(true);
+  expect(steps(shared.jobs.verify).some((step) => step.run === "bun run verify:full")).toBe(true);
 });

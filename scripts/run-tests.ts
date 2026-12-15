@@ -3,9 +3,15 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { checkTestCoverage, mergeCoverage, readCoverageEvidence } from "./test-coverage.ts";
+import {
+  checkTestCoverage,
+  configuredFloors,
+  mergeCoverage,
+  readCoverageEvidence,
+} from "./test-coverage.ts";
 import {
   discoverTests,
+  isQuickTest,
   sourceRevision,
   TEST_LAYERS,
   type TestLayer,
@@ -145,7 +151,16 @@ export async function runAllLayers(
   }
 }
 
-export async function runTests(layer: TestLayer | "all", flags: string[] = []) {
+type TestSelection = TestLayer | "quick" | "all";
+
+export function meetsCoverageFloor(
+  result: { line: number; function: number } | undefined,
+  floor: { line: number; function: number },
+): boolean {
+  return !!result && result.line >= floor.line && result.function >= floor.function;
+}
+
+export async function runTests(layer: TestSelection, flags: string[] = []) {
   if (flags.some((flag) => flag !== "--randomize" && !/^--seed=\d+$/.test(flag)))
     throw new Error("UNSUPPORTED_TEST_ARGUMENT");
   const root = resolve(import.meta.dir, "..");
@@ -207,7 +222,9 @@ export async function runTests(layer: TestLayer | "all", flags: string[] = []) {
     );
     return exitCode;
   }
-  const files = discoverTests(root).filter((file) => testLayer(file) === layer);
+  const files = discoverTests(root).filter(
+    layer === "quick" ? isQuickTest : (file) => testLayer(file) === layer,
+  );
   const output = join(root, ".output/test-performance", layer);
   await mkdir(output, { recursive: true });
   const coverage = join(output, "coverage");
@@ -305,6 +322,18 @@ export async function runTests(layer: TestLayer | "all", flags: string[] = []) {
       exitCode ||= 1;
     }
   }
+  if (layer === "quick") {
+    if (tests.some((result) => result.status !== "pass")) exitCode ||= 1;
+    const floor = await configuredFloors();
+    if (!meetsCoverageFloor(coverageResult, floor)) {
+      coverageError ??= "QUICK_COVERAGE_BELOW_FLOOR";
+      exitCode ||= 1;
+    }
+    if (coverageResult)
+      console.log(
+        `Quick coverage: ${(coverageResult.line * 100).toFixed(2)}% lines, ${(coverageResult.function * 100).toFixed(2)}% functions`,
+      );
+  }
   const collected = {
     ...collect.result(),
     tests,
@@ -368,7 +397,7 @@ export async function runTests(layer: TestLayer | "all", flags: string[] = []) {
 
 if (import.meta.main) {
   const [layer = "all", ...flags] = process.argv.slice(2);
-  if (layer !== "all" && !TEST_LAYERS.includes(layer as TestLayer))
+  if (layer !== "all" && layer !== "quick" && !TEST_LAYERS.includes(layer as TestLayer))
     throw new Error("UNKNOWN_TEST_LAYER");
-  process.exitCode = await runTests(layer as TestLayer | "all", flags);
+  process.exitCode = await runTests(layer as TestSelection, flags);
 }
