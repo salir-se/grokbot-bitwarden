@@ -312,7 +312,92 @@ button {
   font-size: 0.75rem;
 }
 .demo {
+  padding: 2rem 0;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 1rem;
+}
+.demo-header,
+.demo-controls {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.demo-header {
+  margin-bottom: 1.25rem;
+}
+.demo-header .eyebrow {
+  margin: 0;
+}
+.demo-controls {
+  visibility: hidden;
+  gap: 0.5rem;
+}
+.demo[data-enhanced] .demo-controls {
+  visibility: visible;
+}
+.demo-controls button {
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border-color: var(--line);
+  background: var(--paper);
+  color: var(--accent);
+  font-size: 1.3rem;
+  width: 2.75rem;
+  min-height: 2.75rem;
+}
+.demo-controls button:first-child {
+  font-size: 0.9rem;
+}
+.demo-controls button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.demo-controls button:enabled:is(:hover, :focus-visible) {
+  background: var(--accent);
+  color: var(--paper);
+}
+.demo-count {
+  min-width: 2.6rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+[data-slot="carousel-content"] {
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+}
+.demo[data-enhanced] [data-slot="carousel-content"] {
+  overflow: hidden;
+  scroll-snap-type: none;
+}
+.demo-track {
+  display: flex;
+}
+.demo[data-enhanced] .demo-track {
+  touch-action: pan-y pinch-zoom;
+}
+.demo .setup-section {
+  align-items: center;
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: 0.5rem;
+  border: 0;
+  scroll-snap-align: start;
+}
+.demo-note {
+  margin: 1rem 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+@media (scripting: none) {
+  .demo-track {
+    display: grid;
+    gap: 2rem;
+  }
+  .demo-controls {
+    display: none;
+  }
 }
 .demo .section-intro a {
   color: var(--accent);
@@ -335,9 +420,12 @@ button {
 }
 .demo-player span {
   position: absolute;
-  bottom: 13%;
+  bottom: 4%;
   left: 6.6%;
-  padding: 0.45em 1em;
+  display: flex;
+  align-items: center;
+  height: min(16%, 2.5rem);
+  padding: 0 1em;
   font-size: clamp(0.8rem, 1.3vw, 1rem);
   font-weight: 700;
   border-radius: 2rem;

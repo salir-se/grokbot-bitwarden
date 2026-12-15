@@ -12,45 +12,58 @@ import {
   RECEIVER_RECEIPT_PATH,
   RECEIVER_ZIP_PATH,
   receiverDownloadPaths,
+  SIGN_IN_DEMOS,
   SITE_ORIGIN,
   SOURCE_URL,
   STAGING_FAQ,
   STAGING_GROK_CONNECTOR,
   stagingGrokConnector,
 } from "./content.ts";
+import { Carousel, CarouselItem } from "./DemoCarousel.tsx";
 
-const DEMO_ID = "sGkMVsOgnBw";
-const DEMO_URL = `https://www.youtube.com/watch?v=${DEMO_ID}`;
-
-function SignInDemo() {
+function SignInDemos() {
   return (
-    <section id="demo" className="setup-section demo" aria-labelledby="demo-heading">
-      <div className="section-intro">
-        <p className="eyebrow">Feature preview · 1 min 52 sec</p>
-        <h2 id="demo-heading">Did I pay that invoice?</h2>
-        <p>
-          The supplier calls your username “Member ID.” Watch Grok Bot point out the field, then see
-          why the extension still waits for your approval before filling it.
-        </p>
-        <p className="small-note">
-          This demo uses a test website and a simulated Grok Bot. The sign-in and optional sharing
-          features shown here are experimental.
-        </p>
-        <a href={DEMO_URL} target="_blank" rel="noopener noreferrer">
-          Watch on YouTube ↗
-        </a>
-      </div>
-      <a
-        className="demo-player"
-        data-video={DEMO_ID}
-        href={DEMO_URL}
-        rel="noreferrer"
-        aria-label="Play the sign-in demo on YouTube, 1 minute 52 seconds"
-      >
-        <img src="/invoice-preview.webp" width="1152" height="648" alt="" loading="lazy" />
-        <span aria-hidden="true">▶ Play demo</span>
-      </a>
-    </section>
+    <Carousel>
+      {SIGN_IN_DEMOS.map(({ id, poster, title, topic, duration, description }) => {
+        const url = `https://www.youtube.com/watch?v=${id}`;
+        return (
+          <CarouselItem key={id} title={title}>
+            <div className="section-intro">
+              <p className="eyebrow">
+                {topic} · {duration}
+              </p>
+              <h2>{title}</h2>
+              <p>{description}</p>
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Watch on YouTube — ${title}`}
+              >
+                Watch on YouTube ↗
+              </a>
+            </div>
+            <a
+              className="demo-player"
+              data-video={id}
+              href={url}
+              rel="noreferrer"
+              aria-label={`Play demo — ${title}, ${duration}`}
+            >
+              <img
+                src={`/${poster}`}
+                width="1152"
+                height="648"
+                alt=""
+                loading="lazy"
+                draggable={false}
+              />
+              <span aria-hidden="true">▶ Play demo</span>
+            </a>
+          </CarouselItem>
+        );
+      })}
+    </Carousel>
   );
 }
 
@@ -190,7 +203,7 @@ export function InstallPage({
               Get the setup prompt <span aria-hidden="true">↓</span>
             </a>
             <a className="demo-link" href="#demo">
-              <span aria-hidden="true">▶</span> Watch the demo (1:52)
+              <span aria-hidden="true">▶</span> Watch sign-in demos
             </a>
           </div>
         </header>
@@ -225,7 +238,7 @@ export function InstallPage({
         </p>
       </aside>
       <main>
-        <SignInDemo />
+        <SignInDemos />
         <section id="grok-bot" className="setup-section" tabIndex={-1}>
           <div className="section-intro">
             <p className="eyebrow">01 / The hosted companion</p>
