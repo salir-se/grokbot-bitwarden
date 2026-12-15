@@ -661,26 +661,32 @@ describe("Grok Bot confirms the code", () => {
     expect(soleSession(h).wrongAttempts).toBe(MAX_CONFIRMATION_ATTEMPTS);
   });
 
-  test("an expired code is refused at its one-hundred-twentieth second but not before", async () => {
-    // Given: an awaiting_confirmation page
-    const h = harness();
-    const { pair, code, connection } = await codeCeremony(h);
+  test.each([
+    { elapsed: 119_999, bound: true },
+    { elapsed: 120_000, bound: false },
+    { elapsed: 120_001, bound: false },
+  ])(
+    "first use of a confirmation code after $elapsed ms respects the two-minute deadline",
+    async ({ elapsed, bound }) => {
+      // Given: the owner has a fresh code that Grok Bot has never submitted.
+      const h = harness();
+      const { pair, code, connection } = await codeCeremony(h);
 
-    // When: Grok Bot confirms one millisecond before the code expires, then at expiry
-    h.advance(CONFIRMATION_TTL_MS - 1);
-    const justInTime = await h.room.handle(
-      internalRequest("/pair/internal/confirm", { connection, code }),
-    );
-    h.advance(1);
-    const atExpiry = await h.room.handle(
-      internalRequest("/pair/internal/confirm", { connection, code }),
-    );
+      // When: Grok Bot submits the correct code for the first time around the deadline.
+      h.advance(elapsed);
+      const response = await h.room.handle(
+        internalRequest("/pair/internal/confirm", { connection, code }),
+      );
 
-    // Then: the code works up to its last millisecond and never past it
-    expect(await justInTime.json()).toEqual({ bound: true });
-    expect(await atExpiry.json()).toEqual({ bound: false });
-    expect(h.lastState(pair.server).state).toBe("active");
-  });
+      // Then: only a code younger than two minutes binds the connection.
+      expect(await response.json()).toEqual({ bound });
+
+      // And: the owner's page cannot gain a binding from an expired code.
+      const state = h.lastState(pair.server);
+      expect(state.state).toBe(bound ? "active" : "awaiting_confirmation");
+      expect(state.boundAt).toBe(bound ? new Date(START + elapsed).toISOString() : null);
+    },
+  );
 
   test("an unknown connection or a connection in another state is refused identically", async () => {
     // Given: an awaiting_confirmation page and a second, still unlocked page

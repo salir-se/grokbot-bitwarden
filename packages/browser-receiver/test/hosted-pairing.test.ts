@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test";
 
-import {
-  extensionReceiverFingerprint,
-  publicSigningKey,
-  SecretBytes,
-} from "@salir/gbb-common/browser";
+import { publicSigningKey, SecretBytes } from "@salir/gbb-common/browser";
 
 import { HostedPairing } from "../src/hosted-pairing.ts";
 import { type HostedRuntime, installHostedWorker } from "../src/hosted-worker.ts";
@@ -23,12 +19,20 @@ test("enrollment offers expose public identity only and a new session has no fil
   expect(Object.keys(offer).sort()).toEqual(["receiver_epoch", "recipient_public_key", "version"]);
   expect(offer.version).toBe(1);
   expect(bytes.length).toBe(65);
-  expect(pairing.fingerprint).toBe(extensionReceiverFingerprint(offer));
+  const publicIdentity = JSON.stringify(offer, [
+    "receiver_epoch",
+    "recipient_public_key",
+    "version",
+  ]);
+  expect(pairing.fingerprint).toBe(
+    new Bun.CryptoHasher("sha256").update(publicIdentity).digest("hex"),
+  );
   expect(Object.keys(pairing)).toEqual([]);
   expect(await pairing.fill({}, {})).toEqual({ state: "unavailable", fields_filled: [] });
 
   // And: another receiver and a revoked session cannot reuse the same authority.
   const other = await HostedPairing.create();
+  expect(other.fingerprint).not.toBe(pairing.fingerprint);
   expect(other.offer.receiver_epoch).not.toBe(offer.receiver_epoch);
   expect(other.offer.recipient_public_key).not.toBe(offer.recipient_public_key);
   pairing.revoke();
@@ -136,7 +140,13 @@ test("only this extension's own popup can read or reset its public enrollment of
     error: "INVALID_REQUEST",
   });
 
-  // And: resetting generates a fresh key and epoch without persisting the old session.
+  // And: a website cannot revoke or replace the pairing behind the owner's back.
+  expect(
+    await send({ ...message, kind: "reset" }, { ...sender, url: "https://example.test" }),
+  ).toBeNull();
+  expect(await send(message)).toEqual(first);
+
+  // And: the owner's own reset generates a fresh key and epoch.
   const reset = await send({ ...message, kind: "reset" });
   expect(reset.offer.receiver_epoch).not.toBe(first.offer.receiver_epoch);
   expect(reset.offer.recipient_public_key).not.toBe(first.offer.recipient_public_key);

@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
 
-import { deriveMasterKey } from "@salir/gbb-common/bitwarden";
-import { argon2id } from "hash-wasm";
-
 import {
   deriveMasterKeyWithHashWasm,
   handleKdfRequest,
@@ -64,7 +61,7 @@ describe("the page key-derivation worker module", () => {
     expect(password.every((byte) => byte === 0)).toBe(true);
   });
 
-  test("derives the PBKDF2 master key exactly as the primitives do", async () => {
+  test("a PBKDF2 account receives the expected Bitwarden master key", async () => {
     // Given: a PBKDF2 account configuration from a valid prelogin reply
     const config = { kdf: 0, iterations: 5000, memoryMiB: null, parallelism: null };
 
@@ -75,7 +72,7 @@ describe("the page key-derivation worker module", () => {
     expect(hex(derived)).toBe(PBKDF2_KNOWN_ANSWER);
   });
 
-  test("derives the Argon2id master key through the approved hash-wasm function", async () => {
+  test("an Argon2id account receives the expected Bitwarden master key", async () => {
     // Given: an Argon2id account configuration inside the supported ranges
     const config = { kdf: 1, iterations: 3, memoryMiB: 16, parallelism: 2 };
 
@@ -86,7 +83,7 @@ describe("the page key-derivation worker module", () => {
     expect(hex(derived)).toBe(ARGON2ID_KNOWN_ANSWER);
   });
 
-  test("answers a well-formed request with the same key the primitives produce", async () => {
+  test("the access page receives only its request number and the expected key on success", async () => {
     // Given: a request shaped like the page's message
     const request = {
       id: 7,
@@ -94,24 +91,23 @@ describe("the page key-derivation worker module", () => {
       salt: EMAIL_SALT,
       config: { kdf: 0, iterations: 5000, memoryMiB: null, parallelism: null },
     };
-    const expected = await deriveMasterKey(PASSWORD, EMAIL_SALT, {
-      kdf: 0,
-      iterations: 5000,
-      memoryMiB: null,
-      parallelism: null,
-    });
 
     // When: the worker's message handler answers it
     const reply = await handleKdfRequest(request);
 
     // Then: the reply carries the request id, succeeds, and holds exactly that key
-    expect(reply).toEqual({ id: 7, ok: true, masterKey: expected });
+    expect(reply).toEqual({
+      id: 7,
+      ok: true,
+      masterKey: new Uint8Array(Buffer.from(PBKDF2_KNOWN_ANSWER, "hex")),
+    });
   });
 
   test("answers a bad request with a fixed code and no input values", async () => {
     // Given: requests with an unsupported type, a downgrade, and a malformed shape
-    const requests: ReadonlyArray<{ request: unknown; code: string }> = [
+    const requests = [
       {
+        id: 1,
         request: {
           id: 1,
           password: PASSWORD,
@@ -121,6 +117,7 @@ describe("the page key-derivation worker module", () => {
         code: "KDF_TYPE_UNSUPPORTED",
       },
       {
+        id: 2,
         request: {
           id: 2,
           password: PASSWORD,
@@ -129,21 +126,16 @@ describe("the page key-derivation worker module", () => {
         },
         code: "KDF_PRELOGIN_DOWNGRADE",
       },
-      { request: { id: 3 }, code: "KDF_PRELOGIN_INVALID" },
-      { request: "not an object at all", code: "KDF_PRELOGIN_INVALID" },
+      { id: 3, request: { id: 3 }, code: "KDF_PRELOGIN_INVALID" },
+      { id: 0, request: "not an object at all", code: "KDF_PRELOGIN_INVALID" },
     ];
 
-    for (const { request, code } of requests) {
+    for (const { request, id, code } of requests) {
       // When: the handler answers each bad request
       const reply = await handleKdfRequest(request);
 
       // Then: the refusal carries only the request id and the fixed code
-      expect(reply.ok).toBe(false);
-      if (!reply.ok) {
-        expect(reply.code).toBe(code);
-        expect(JSON.stringify(reply)).not.toContain(PASSWORD_TEXT);
-        expect(JSON.stringify(reply)).not.toContain(EMAIL);
-      }
+      expect(reply).toEqual({ id, ok: false, code });
     }
   });
 });

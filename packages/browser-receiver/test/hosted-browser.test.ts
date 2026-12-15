@@ -124,7 +124,9 @@ test.each(["inactive", "unfocused", "navigation", "foreign-ancestor"])(
     await expect(h.browser.prepare(h.binding, h.selection)).rejects.toThrow(
       "HOSTED_BROWSER_REFUSED",
     );
-    expect(h.messages.filter(({ message }) => message.kind === "fill")).toHaveLength(0);
+    expect(h.messages.some(({ message }) => ["prepare", "fill"].includes(message.kind))).toBe(
+      false,
+    );
   },
 );
 
@@ -140,8 +142,15 @@ test("input dispatch forwards the shorter TOTP deadline, wipes bytes and consume
     // Then: the content deadline cannot outlive TOTP validity and the transport array is wiped.
     const sent = h.messages.find(({ message }) => message.kind === "fill")!.message;
     expect(sent.expires_at_ms).toBe(NOW + 1000);
+    expect(sent.values).toHaveLength(values.byteLength);
     expect(sent.values.every((byte: number) => byte === 0)).toBe(true);
     expect(await h.browser.current(h.binding)).toBe(false);
+
+    // And: the same approval cannot prepare another fill while the page is still live.
+    await expect(h.browser.prepare(h.binding, h.selection)).rejects.toThrow(
+      "HOSTED_BROWSER_REFUSED",
+    );
+    expect(h.messages.filter(({ message }) => message.kind === "prepare")).toHaveLength(1);
   } finally {
     values.zeroize();
   }

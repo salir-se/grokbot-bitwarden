@@ -257,11 +257,13 @@ describe("request guard: canonical fingerprint & retry classification", () => {
       "SOURCE_UNAVAILABLE",
     ] as const;
 
-    // When / Then: each code maps to the explicit isSafeToRetry policy
+    // When: Grok Bot receives a refusal and must decide whether to try again.
+    // Then: a denial, uncertain submission or policy violation never recommends a retry.
     for (const code of nonRetryable) {
       expect(isSafeToRetryForError(code)).toBe(false);
       expect(buildGuardErrorEnvelope({ code, message: "denied" }).isSafeToRetry).toBe(false);
     }
+    // And: temporary unavailability and rate limits allow another attempt.
     for (const code of retrySafe) {
       expect(isSafeToRetryForError(code)).toBe(true);
       const envelope = buildGuardErrorEnvelope({
@@ -532,59 +534,48 @@ describe("request guard: loop guard, post-denial backoff, quiet hours, and kill 
     expect(diag.body.activeBackoff["https://cap.example.test"]).toBeUndefined();
   });
 
-  test("enforces quietHours across normal and midnight wrap-around windows and fails closed when corrupt", async () => {
-    // Given: a DO configured with a midnight wrap-around quiet hours window (22:00-06:00 UTC)
-    const f = relayFixture();
-    await guardPolicy(f, {
-      user_id: "tenantA:owner",
-      quietHours: { enabled: true, startMinutesUtc: 1320, endMinutesUtc: 360 },
-    });
-    const intent = makeIntent();
+  test.each([
+    { window: "overnight", start: 1320, end: 360, startHour: 22, endHour: 6, endDay: 2 },
+    { window: "daytime", start: 540, end: 600, startHour: 9, endHour: 10, endDay: 1 },
+  ])(
+    "the owner's $window quiet hours protect the exact interval they choose",
+    async ({ start, end, startHour, endHour, endDay }) => {
+      // Given: the owner has set a daily period without prompts.
+      const f = relayFixture();
+      const quietHours = { enabled: true, startMinutesUtc: start, endMinutesUtc: end };
+      await guardPolicy(f, { user_id: "tenantA:owner", quietHours });
+      const checkAt = async (time: number) => {
+        f.advance(time - f.now());
+        return (await guardCheck(f, { request_id: "qh-" + time, intent: makeIntent() })).body;
+      };
 
-    // Advance fixture clock to 2026-01-01T23:30:00Z (minute 1410, inside 1320..360)
-    const lateNight = Date.UTC(2026, 0, 1, 23, 30, 0);
-    f.advance(lateNight - f.now());
-    const blockedNight = await guardCheck(f, { request_id: "qh-night", intent });
-    expect(blockedNight.body.allowed).toBe(false);
-    expect(blockedNight.body.code).toBe("QUIET_HOURS_ACTIVE");
-    expect(blockedNight.body.isSafeToRetry).toBe(false);
+      // When: the owner submits an invalid replacement for that schedule.
+      const badPolicy = await guardPolicy(f, {
+        user_id: "tenantA:owner",
+        quietHours: { ...quietHours, startMinutesUtc: end },
+      });
 
-    // Advance to 2026-01-02T02:15:00Z (minute 135, still inside wrap-around 1320..360)
-    f.advance(Date.UTC(2026, 0, 2, 2, 15, 0) - f.now());
-    const blockedEarly = await guardCheck(f, { request_id: "qh-early", intent });
-    expect(blockedEarly.body.code).toBe("QUIET_HOURS_ACTIVE");
+      // Then: the invalid update is rejected and the original boundaries still apply.
+      expect(badPolicy.status).toBe(400);
+      expect((await guardDiagnostics(f)).body.quietHours).toEqual(quietHours);
+      const from = Date.UTC(2026, 0, 1, startHour);
+      const until = Date.UTC(2026, 0, endDay, endHour);
+      expect((await checkAt(from - 1)).allowed).toBe(true);
+      for (const time of [from, (from + until) / 2, until - 1]) {
+        expect(await checkAt(time)).toMatchObject({
+          allowed: false,
+          code: "QUIET_HOURS_ACTIVE",
+          isSafeToRetry: false,
+        });
+      }
 
-    // Advance to 2026-01-02T06:00:00Z (minute 360, exclusive end -> allowed)
-    f.advance(Date.UTC(2026, 0, 2, 6, 0, 0) - f.now());
-    const allowedMorning = await guardCheck(f, { request_id: "qh-morning", intent });
-    expect(allowedMorning.body.allowed).toBe(true);
+      // And: the first request at the end of quiet hours may proceed.
+      expect((await checkAt(until)).allowed).toBe(true);
+    },
+  );
 
-    // Normal window (09:00-10:00 UTC = 540..600): reject at 09:30, allow at 10:00
-    await guardPolicy(f, {
-      user_id: "tenantA:owner",
-      quietHours: { enabled: true, startMinutesUtc: 540, endMinutesUtc: 600 },
-    });
-    f.advance(Date.UTC(2026, 0, 2, 9, 30, 0) - f.now());
-    expect((await guardCheck(f, { request_id: "qh-normal-in", intent })).body.code).toBe(
-      "QUIET_HOURS_ACTIVE",
-    );
-    f.advance(Date.UTC(2026, 0, 2, 10, 0, 0) - f.now());
-    expect((await guardCheck(f, { request_id: "qh-normal-out", intent })).body.allowed).toBe(true);
-
-    // Invalid policy update fails with 400 without overwriting valid state
-    const badPolicy = await guardPolicy(f, {
-      user_id: "tenantA:owner",
-      quietHours: { enabled: true, startMinutesUtc: 600, endMinutesUtc: 600 },
-    });
-    expect(badPolicy.status).toBe(400);
-
-    // Corrupt stored quietHours fails closed as QUIET_HOURS_ACTIVE
-    await f.env.PRESENCE_BINDING_DO!.get(f.env.PRESENCE_BINDING_DO!.idFromName(connectionId));
-    // Trigger storage corruption via a direct DO storage injection on a fresh fixture
-    const fCorrupt = relayFixture();
-    // Pre-populate storage by calling diagnostics first, then overwrite quietHours via internal helper check:
-    // Use evaluateGuardCheck directly with corrupt storage key to verify fail-closed behavior.
-    const { evaluateGuardCheck } = await import("../src/core/request-guard.ts");
+  test("a damaged quiet hours schedule never silently permits a prompt", async () => {
+    // Given: the owner's stored schedule has an ambiguous start and end.
     const rawValues = new Map<string, unknown>([
       ["quietHours", { enabled: true, startMinutesUtc: 100, endMinutesUtc: 100 }],
     ]);
@@ -594,16 +585,19 @@ describe("request guard: loop guard, post-denial backoff, quiet hours, and kill 
         rawValues.set(k, v);
       },
     };
+
+    // When: a new login request arrives at noon.
     const corruptResult = await evaluateGuardCheck(
       corruptStorage,
-      { request_id: "qh-corrupt", intent },
+      { request_id: "qh-corrupt", intent: makeIntent() },
       Date.UTC(2026, 0, 2, 12, 0, 0),
     );
+
+    // Then: the request is blocked without inviting a retry and the refusal is counted.
     expect(corruptResult.allowed).toBe(false);
     expect(corruptResult.code).toBe("QUIET_HOURS_ACTIVE");
     expect(corruptResult.isSafeToRetry).toBe(false);
     expect(corruptResult.dropCounters.quiet_hours).toBe(1);
-    expect(fCorrupt).toBeDefined();
   });
 
   test("killSwitch blocks immediately and persists across 90s lease expiry, renewal, and revocation", async () => {
@@ -953,7 +947,7 @@ describe("signed guard ownership and replay protection", () => {
 });
 
 describe("presence-control -> PresenceBindingDurableObject guard integration", () => {
-  test("authenticates and dispatches guard_policy, guard_check, guard_outcome, and guard_diagnostics over POST /control/presence", async () => {
+  test("the owner can stop and resume requests and see denials through the authenticated control endpoint", async () => {
     // Given: a configured Ed25519 controller identity and runtime mTLS Worker environment
     const id = await controllerIdentity();
     const fixture = relayFixture();
@@ -975,7 +969,7 @@ describe("presence-control -> PresenceBindingDurableObject guard integration", (
     });
     const intent = makeIntent();
 
-    // When: the signed controller enables killSwitch, checks a request, clears killSwitch, checks again, records denial, and reads diagnostics
+    // When: the owner stops requests through their trusted controller.
     const policyOn = await worker.fetch(
       await signedControlRequest(id.keys, {
         ...baseEnvelope(),
@@ -987,6 +981,7 @@ describe("presence-control -> PresenceBindingDurableObject guard integration", (
     expect(policyOn.status).toBe(200);
     expect(((await policyOn.json()) as GuardPolicyResult).killSwitch.active).toBe(true);
 
+    // Then: a new login request is refused until the owner resumes access.
     const blocked = await worker.fetch(
       await signedControlRequest(id.keys, {
         ...baseEnvelope(),
@@ -1024,6 +1019,7 @@ describe("presence-control -> PresenceBindingDurableObject guard integration", (
     expect(allowed.status).toBe(200);
     expect(((await allowed.json()) as GuardCheckResult).allowed).toBe(true);
 
+    // And: a subsequent denial appears alongside the earlier stop in diagnostics.
     const outcomeRes = await worker.fetch(
       await signedControlRequest(id.keys, {
         ...baseEnvelope(),

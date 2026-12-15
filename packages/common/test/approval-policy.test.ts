@@ -24,9 +24,9 @@ import { decideApproval as decideFromBrowser } from "../src/browser.ts";
 import { decideApproval as decideFromIndex } from "../src/index.ts";
 
 const NOW = 1_700_000_000_000;
-const MINUTES_10 = ALLOWANCE_DURATIONS_MS["10_minutes"];
-const HOUR_1 = ALLOWANCE_DURATIONS_MS["1_hour"];
-const DAY_1 = ALLOWANCE_DURATIONS_MS["1_day"];
+const MINUTES_10 = 10 * 60 * 1000;
+const HOUR_1 = 60 * 60 * 1000;
+const DAY_1 = 24 * HOUR_1;
 
 function timedAllowance(
   expiresAtMs: number,
@@ -76,17 +76,20 @@ function accessInput(overrides: Partial<Parameters<typeof decideBitwardenRelease
 }
 
 describe("approval modes and allowances", () => {
-  test("keeps the exact owner-selected duration constants", () => {
-    // Given: the owner approved exactly three time-boxed durations
-    // When: the module exposes its duration constants
-    // Then: they are exactly ten minutes, one hour, and one day, nothing else
-    expect(ALLOWANCE_DURATION_NAMES).toEqual(["10_minutes", "1_hour", "1_day"]);
-    expect(ALLOWANCE_DURATIONS_MS).toEqual({
-      "10_minutes": 600_000,
-      "1_hour": 3_600_000,
-      "1_day": 86_400_000,
-    });
+  test("the owner starts with prompts enabled and can choose only three time limits", () => {
+    // Given: the owner has never changed the approval mode.
+    // When: the access page shows the current mode and available durations.
+    const mode = approvalModeOf(DEFAULT_APPROVAL_POLICY, NOW);
+
+    // Then: requests need individual approval by default.
+    expect(mode).toBe("ask_every_time");
     expect(DEFAULT_APPROVAL_POLICY).toEqual({ revision: 0, allowance: null });
+
+    // And: no extra option grants a longer allowance than the owner can see.
+    expect(ALLOWANCE_DURATION_NAMES).toEqual(["10_minutes", "1_hour", "1_day"]);
+    expect(Object.keys(ALLOWANCE_DURATIONS_MS).sort()).toEqual(
+      [...ALLOWANCE_DURATION_NAMES].sort(),
+    );
   });
 
   test("asks the owner every time while no allowance is active", () => {
@@ -269,7 +272,15 @@ describe("approval modes and allowances", () => {
         allowance: { kind: "timed", grantedAtMs: NOW, expiresAtMs: item.expiry },
       });
       expect(decideApproval(granted, { nowMs: NOW }).promptOwner).toBe(false);
-      expect(decideApproval(granted, { nowMs: item.expiry }).promptOwner).toBe(true);
+
+      // And: a reload during the last millisecond cannot shorten or restart the owner's timer.
+      const reloaded = restoreApprovalPolicy(granted, item.expiry - 1);
+      expect(decideApproval(reloaded, { nowMs: item.expiry - 1 }).promptOwner).toBe(false);
+      expect(decideApproval(reloaded, { nowMs: item.expiry })).toEqual({
+        promptOwner: true,
+        reason: "allowance_expired",
+        allowance: null,
+      });
     }
   });
 

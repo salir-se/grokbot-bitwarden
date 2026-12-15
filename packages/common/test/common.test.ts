@@ -11,87 +11,129 @@ import {
   SecretBytes,
 } from "../src/index.ts";
 
-describe("prefixed ULID generators (§6.9)", () => {
-  test("generates valid prefixed ULIDs for all entity kinds", () => {
-    expect(isValidPrefixedId("connection", createConnectionId())).toBe(true);
-    expect(isValidPrefixedId("request", createRequestId())).toBe(true);
-    expect(isValidPrefixedId("grant", createGrantId())).toBe(true);
-    expect(isValidPrefixedId("itemRef", createItemRef())).toBe(true);
-    expect(isValidPrefixedId("audit", createAuditEventRef())).toBe(true);
+describe("opaque references for the agent", () => {
+  test("each kind of reference has its own public prefix and cannot stand in for another", () => {
+    // Given: one connection, request, Grant, Item Reference and audit event.
+    const references = [
+      ["connection", "bwc_", createConnectionId()],
+      ["request", "bwr_", createRequestId()],
+      ["grant", "bwg_", createGrantId()],
+      ["itemRef", "bwi_", createItemRef()],
+      ["audit", "bwa_", createAuditEventRef()],
+    ] as const;
+
+    // When: a tool receives a reference from any stage of the same journey.
+    for (const [kind, prefix, reference] of references) {
+      // Then: it follows the published format and is accepted only for its intended purpose.
+      expect(reference.slice(0, 4)).toBe(prefix);
+      expect(reference.slice(4)).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+      for (const [expectedKind] of references) {
+        expect(isValidPrefixedId(expectedKind, reference)).toBe(kind === expectedKind);
+      }
+    }
   });
 
-  test("rejects wrong prefixes and non-Crockford characters", () => {
-    expect(isValidPrefixedId("grant", createConnectionId())).toBe(false);
-    expect(isValidPrefixedId("itemRef", createGrantId())).toBe(false);
+  test("a mistyped Grant handle cannot identify a credential release", () => {
+    // Given: a well-formed handle and a lookalike with a letter outside the ULID alphabet.
+    const valid = "bwg_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+    // When: the caller substitutes I for 1 or drops a character.
+    // Then: only the intact handle passes validation.
+    expect(isValidPrefixedId("grant", valid)).toBe(true);
+    expect(isValidPrefixedId("grant", valid.replace("1", "I"))).toBe(false);
+    expect(isValidPrefixedId("grant", valid.slice(0, -1))).toBe(false);
     expect(isValidPrefixedId("grant", "bwg_not-a-valid-ulid")).toBe(false);
   });
 });
 
-describe("SecretBytes (ADR-010, INV-3, SEC-1)", () => {
-  test("never leaks value through JSON or string coercion and wipes on zeroize()", () => {
-    const canary = "CNRY-super-secret-password-99";
-    const secret = SecretBytes.fromUtf8(canary);
+describe("credential lifetime", () => {
+  test("diagnostics cannot reveal credentials while they are still usable", () => {
+    // Given: the receiver holds a credential for an approved operation.
+    const secret = SecretBytes.fromUtf8("CNRY-super-secret-password-99");
+    try {
+      // When: the value is rendered for text, JSON or interactive diagnostics.
+      // Then: every representation hides both the text and the underlying bytes.
+      expect(String(secret)).toBe("[REDACTED]");
+      expect(JSON.stringify({ secret })).toBe('{"secret":"[REDACTED]"}');
+      expect(Bun.inspect(secret)).toBe("[REDACTED]");
+    } finally {
+      secret.zeroize();
+    }
+  });
 
-    expect(secret.toString()).toBe("[REDACTED]");
-    expect(JSON.stringify({ secret })).toBe('{"secret":"[REDACTED]"}');
-    expect(Bun.inspect(secret)).toBe("[REDACTED]");
-    expect(Bun.inspect(secret)).not.toContain("67, 78");
+  test("cleanup wipes borrowed credential bytes and refuses further access", () => {
+    // Given: a fill operation still has a view of the credential.
+    const original = Uint8Array.of(7, 8, 9);
+    const secret = SecretBytes.fromBytes(original);
+    const borrowed = secret.expose((bytes) => bytes);
+    expect(borrowed).toEqual(original);
 
-    let capturedRef: Uint8Array | undefined;
-    secret.expose((bytes) => {
-      capturedRef = bytes;
-      expect(new TextDecoder().decode(bytes)).toBe(canary);
-    });
-
+    // When: cleanup runs and is retried after the operation has ended.
     secret.zeroize();
+    secret.zeroize();
+
+    // Then: no stale view or fresh request can recover the credential.
+    expect(borrowed).toEqual(Uint8Array.of(0, 0, 0));
     expect(secret.isZeroized).toBe(true);
     expect(secret.byteLength).toBe(0);
-    expect(capturedRef?.every((b) => b === 0)).toBe(true);
     expect(() => secret.expose(() => {})).toThrow("already been zeroized");
+
+    // And: cleanup only modifies the receiver's own copy.
+    expect(original).toEqual(Uint8Array.of(7, 8, 9));
   });
 });
 
-describe("redactLeakedTokens (SEC-5, G-07, T-SEC-03)", () => {
-  test("detects and redacts 129-char PSK tokens", () => {
-    const pskToken = `${"a".repeat(64)}_${"f".repeat(64)}`;
-    const result = redactLeakedTokens(`Here is my token: ${pskToken}`);
+describe("redaction before sharing a message", () => {
+  test("a repeated pairing token is hidden everywhere without losing the surrounding message", () => {
+    // Given: a message accidentally includes the same pairing token twice.
+    const token = `${"a".repeat(64)}_${"f".repeat(64)}`;
+
+    // When: the message is prepared for sharing.
+    const result = redactLeakedTokens(`first ${token}, retry ${token}`);
+
+    // Then: both copies disappear and the owner can still see what happened.
     expect(result.matched).toBe(true);
     expect(result.matchedKinds).toEqual(["psk_token"]);
-    expect(result.redacted).not.toContain(pskToken);
-    expect(result.redacted).toContain("[REDACTED_PSK_TOKEN]");
+    expect(result.redacted).toBe("first [REDACTED_PSK_TOKEN], retry [REDACTED_PSK_TOKEN]");
   });
 
-  test("redacts rendezvous code only when connect card is active", () => {
-    const msg = "Code ABC-123-XYZ";
-    expect(redactLeakedTokens(msg, { connectCardActive: false }).matched).toBe(false);
-    const active = redactLeakedTokens(msg, { connectCardActive: true });
-    expect(active.matched).toBe(true);
-    expect(active.matchedKinds).toEqual(["rendezvous_code"]);
-    expect(active.redacted).toBe("Code [REDACTED_RENDEZVOUS_CODE]");
+  test("codes are private during pairing and ordinary text outside it", () => {
+    // Given: either capitalization could be a rendezvous code or an ordinary reference.
+    for (const message of ["Code ABC-123-XYZ", "Code abc-123-xyz"]) {
+      // When: the same message appears with and without an active connection card.
+      const active = redactLeakedTokens(message, { connectCardActive: true });
+      const inactive = redactLeakedTokens(message, {
+        connectCardActive: false,
+      });
+
+      // Then: only the active pairing flow masks it.
+      expect(active.matched).toBe(true);
+      expect(active.matchedKinds).toEqual(["rendezvous_code"]);
+      expect(active.redacted).toBe("Code [REDACTED_RENDEZVOUS_CODE]");
+      expect(inactive).toEqual({
+        matched: false,
+        matchedKinds: [],
+        redacted: message,
+      });
+    }
   });
 
-  test("redacts 88-char BW_SESSION Base64 keys including + or / prefixes", () => {
-    const bwSession = `${"A".repeat(86)}==`;
-    const result = redactLeakedTokens(`BW_SESSION=${bwSession}`);
-    expect(result.matched).toBe(true);
-    expect(result.matchedKinds).toEqual(["bw_session"]);
-    expect(result.redacted).not.toContain(bwSession);
+  test("session keys remain private even when the first character is + or /", () => {
+    // Given: a Bitwarden session key pasted after a variable name or a space.
+    for (const [label, first] of [
+      ["BW_SESSION=", "A"],
+      ["BW_SESSION=", "+"],
+      ["key ", "/"],
+    ] as const) {
+      const session = `${first}${"A".repeat(85)}==`;
 
-    const plusPrefixed = `+${"B".repeat(85)}==`;
-    const plusResult = redactLeakedTokens(`BW_SESSION=${plusPrefixed}`);
-    expect(plusResult.matched).toBe(true);
-    expect(plusResult.redacted).toBe("BW_SESSION=[REDACTED_BW_SESSION]");
+      // When: the message is scanned outside pairing.
+      const result = redactLeakedTokens(label + session);
 
-    const slashPrefixed = `/${"C".repeat(85)}==`;
-    const slashResult = redactLeakedTokens(`key ${slashPrefixed}`);
-    expect(slashResult.matched).toBe(true);
-    expect(slashResult.redacted).toBe("key [REDACTED_BW_SESSION]");
-  });
-
-  test("redacts lowercase rendezvous codes when connect card is active", () => {
-    const result = redactLeakedTokens("code abc-123-xyz", { connectCardActive: true });
-    expect(result.matched).toBe(true);
-    expect(result.matchedKinds).toEqual(["rendezvous_code"]);
-    expect(result.redacted).toBe("code [REDACTED_RENDEZVOUS_CODE]");
+      // Then: the entire key is hidden, including a leading punctuation character.
+      expect(result.matched).toBe(true);
+      expect(result.matchedKinds).toEqual(["bw_session"]);
+      expect(result.redacted).toBe(label + "[REDACTED_BW_SESSION]");
+    }
   });
 });

@@ -8,8 +8,8 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import worker from "../src/worker.ts";
 import { relayFixture } from "./runtime-fixture.ts";
 
-test("the scheduled handler persists bounded purge counts without treating KV as peer authority", async () => {
-  // Given: more than three purge batches of expired audit rows in a SQLite-backed D1 port
+test("scheduled cleanup purges expired audit history while keeping recent owner activity", async () => {
+  // Given: more than three batches of expired audit rows and one recent owner action
   const db = new Database(":memory:");
   migrateSqlite(drizzle(db), resolve(import.meta.dir, "../../../migrations"));
   const data = new Map<string, string>();
@@ -50,7 +50,11 @@ test("the scheduled handler persists bounded purge counts without treating KV as
       "WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value+1 FROM n WHERE value<151) INSERT INTO credential_audit(event_ref,at,user_id,type,outcome) SELECT 'old-'||value,'2000-01-01T00:00:00.000Z','owner','request_created','ok' FROM n",
     ).run();
 
-    // When: the actual Cron handler processes its scheduled timestamp
+    db.query(
+      "INSERT INTO credential_audit(event_ref,at,user_id,type,outcome) VALUES ('recent','2026-12-02T11:59:00.000Z','owner','request_created','ok')",
+    ).run();
+
+    // When: scheduled cleanup processes every batch of expired history
     await worker.scheduled({ scheduledTime: Date.parse("2026-12-02T12:00:00.000Z") }, env);
 
     // Then: the job records only retention time/counts and emits the same bounded operational event
@@ -68,7 +72,10 @@ test("the scheduled handler persists bounded purge counts without treating KV as
         }),
       ],
     ]);
-    expect(db.query("SELECT count(*) AS count FROM credential_audit").get()).toEqual({ count: 0 });
+    // And: the owner can still review the recent action.
+    expect(db.query("SELECT event_ref FROM credential_audit").all()).toEqual([
+      { event_ref: "recent" },
+    ]);
   } finally {
     info.mockRestore();
     db.close();

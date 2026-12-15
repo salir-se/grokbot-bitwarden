@@ -113,7 +113,13 @@ test("account tool exposes only bounded choices and fill accepts an immutable op
     { connection, website: "https://example.com" },
     accounts,
   );
-  expect(result.structuredContent).toMatchObject({ state: "ready", count: 1 });
+  expect(result.structuredContent).toEqual({
+    state: "ready",
+    count: 1,
+    accounts: [{ account_handle: account, label: "Work", fields_available: ["password"] }],
+    expires_at_ms: 180_000,
+  });
+  expect(JSON.parse(result.content[0]!.text)).toEqual(result.structuredContent);
   await executeHostedTool(
     "bitwarden_browser_fill",
     {

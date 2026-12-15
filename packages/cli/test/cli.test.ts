@@ -4,10 +4,10 @@ import { parseArguments } from "../src/arguments.ts";
 import { createOwnerTerminal, terminalText } from "../src/terminal.ts";
 import { createVaultFetch } from "../src/vault.ts";
 
-test("the owner gets a foreground source with explicit help and version", () => {
+test("the CLI displays its version unless the owner explicitly requests a command", () => {
   // Given: the published command has no secret-bearing arguments.
   // When: the owner chooses the supported entrypoints.
-  // Then: ordinary launch starts the source and unsupported arguments fail closed.
+  // Then: ordinary launch reports a version and only connect starts the source.
   expect(parseArguments([])).toEqual({ command: "version" });
   expect(parseArguments(["connect"])).toEqual({ command: "connect" });
   expect(parseArguments(["--help"])).toEqual({ command: "help" });
@@ -59,6 +59,7 @@ test.each(["oversized", "control", "io-error"])(
     // Given: input exceeds its bound or cannot continue safely.
     let left = scenario === "oversized" ? 4100 : 1;
     let closed = false;
+    const output: string[] = [];
     const tty = createOwnerTerminal({
       read(target) {
         if (scenario === "io-error")
@@ -69,7 +70,9 @@ test.each(["oversized", "control", "io-error"])(
         left -= count;
         return count;
       },
-      write() {},
+      write(text) {
+        output.push(text);
+      },
       raw() {},
       close() {
         closed = true;
@@ -82,6 +85,8 @@ test.each(["oversized", "control", "io-error"])(
     } finally {
       tty.close();
     }
+    // And: the terminal emits only the prompt, never echoing input or diagnostics.
+    expect(output.join("").trim() === "Input:").toBe(true);
     expect(closed).toBe(true);
   },
 );
@@ -91,8 +96,11 @@ test("vault and upstream text cannot issue terminal controls", () => {
   const hostile = "Account\u001b[2J\r\n\u009b31m\u202e\u200f\u061c malicious\u0007";
   // When: the terminal renders this untrusted label.
   const text = terminalText(hostile);
-  // Then: one bounded line has no terminal or direction controls.
+  // Then: the owner sees the original label on one line without terminal or direction controls.
   expect(/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text)).toBe(false);
+  expect(text.trim()).toMatch(/^Account .* malicious$/);
+
+  // And: long consent text must still identify the complete destination.
   expect(terminalText("x".repeat(2000)).length).toBe(2000);
   const origin = "https://" + "a".repeat(60) + "." + "b".repeat(60) + ".example.test";
   expect(terminalText(`Allow password to ${origin}, Account 2, once?`)).toContain(origin);
@@ -100,15 +108,20 @@ test("vault and upstream text cannot issue terminal controls", () => {
 
 test("local vault access contacts only the selected fixed cloud region and three routes", async () => {
   // Given: an owner-local adapter records metadata without touching a real account.
-  const calls: Array<{ url: string; headers: Headers }> = [];
+  const calls: Array<{ url: string; headers: Headers; redirect: RequestRedirect | undefined }> = [];
   const fetcher = createVaultFetch(async (url, init) => {
-    calls.push({ url: String(url), headers: new Headers(init?.headers) });
+    calls.push({ url: String(url), headers: new Headers(init?.headers), redirect: init?.redirect });
     return Response.json({ ok: true });
   });
-  // When: the existing unlock controller asks for US prelogin and EU sync.
+  // When: the owner unlocks in the US and later syncs in the EU.
   await fetcher("/vault/identity/accounts/prelogin/password", {
     method: "POST",
     headers: { "x-vault-region": "us", cookie: "must-not-forward" },
+    body: "{}",
+  });
+  await fetcher("/vault/identity/connect/token", {
+    method: "POST",
+    headers: { "x-vault-region": "us", authorization: "Bearer fixture" },
     body: "{}",
   });
   await fetcher("/vault/api/sync", {
@@ -117,26 +130,31 @@ test("local vault access contacts only the selected fixed cloud region and three
   // Then: only fixed Bitwarden upstreams and the reviewed client headers are used.
   expect(calls.map((call) => call.url)).toEqual([
     "https://identity.bitwarden.com/accounts/prelogin/password",
+    "https://identity.bitwarden.com/connect/token",
     "https://api.bitwarden.eu/sync",
   ]);
   expect(
     calls.every(
       (call) =>
+        call.redirect === "error" &&
         !call.headers.has("cookie") &&
         !call.headers.has("x-vault-region") &&
         !call.headers.has("x-other"),
     ),
   ).toBe(true);
   expect(calls[0]!.headers.get("bitwarden-client-name")).toBe("grokbot-bitwarden");
-  expect(calls[1]!.headers.has("authorization")).toBe(true);
-  // And: arbitrary routes, origins, methods, redirects and regions never reach upstream.
+
+  // And: the sync credential is never forwarded to the identity service.
+  expect(calls.map(({ headers }) => headers.has("authorization"))).toEqual([false, false, true]);
+
+  // And: arbitrary routes, origins, methods and regions never reach upstream.
   for (const [url, init] of [
-    ["https://elsewhere.test/", {}],
-    ["/vault/api/sync?token=private", {}],
+    ["https://elsewhere.test/", { headers: { "x-vault-region": "us" } }],
+    ["/vault/api/sync?token=private", { headers: { "x-vault-region": "us" } }],
     ["/vault/api/sync", { method: "POST", headers: { "x-vault-region": "us" } }],
     ["/vault/api/sync", { headers: { "x-vault-region": "custom" } }],
   ] as const) {
     await expect(fetcher(url, init)).rejects.toThrow("CLI_VAULT_REFUSED");
   }
-  expect(calls.length).toBe(2);
+  expect(calls).toHaveLength(3);
 });

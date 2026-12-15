@@ -41,7 +41,8 @@ describe("Bitwarden client constants", () => {
 
 describe("token request body builder", () => {
   test("builds the complete form body with the fixed client identity and device fields", () => {
-    // Given: an e-mail, a login credential and a stable device identifier
+    // Given: the owner has supplied credentials and has not received a challenge.
+    // When: the access page prepares the first Bitwarden sign-in request.
     const fields = new URLSearchParams(buildTokenRequestBody(input()));
 
     // Then: every documented mandatory field is present with the constant values
@@ -53,6 +54,10 @@ describe("token request body builder", () => {
     expect(fields.get("deviceType")).toBe("14");
     expect(fields.get("deviceIdentifier")).toBe(DEVICE_ID);
     expect(fields.get("deviceName")).toBe("grokbot-bitwarden");
+
+    // And: the request never invents a second factor or opts the owner into remembering it.
+    for (const key of ["twoFactorToken", "twoFactorProvider", "twoFactorRemember", "newDeviceOtp"])
+      expect(fields.has(key)).toBe(false);
   });
 
   test("encodes special characters in the e-mail and credential for form transmission", () => {
@@ -68,7 +73,8 @@ describe("token request body builder", () => {
   });
 
   test("includes second-factor fields when the owner resubmits after a two-factor challenge", () => {
-    // Given: a resubmission with an authenticator code and the remember-me flag
+    // Given: the owner chooses to remember this device.
+    // When: they answer an authenticator challenge.
     const fields = new URLSearchParams(
       buildTokenRequestBody(
         input({ secondFactorToken: "123456", secondFactorProvider: 0, secondFactorRemember: true }),
@@ -79,10 +85,12 @@ describe("token request body builder", () => {
     expect(fields.get("twoFactorToken")).toBe("123456");
     expect(fields.get("twoFactorProvider")).toBe("0");
     expect(fields.get("twoFactorRemember")).toBe("1");
+    expect(fields.has("newDeviceOtp")).toBe(false);
   });
 
   test("emits twoFactorRemember as 0 when the owner does not want to be remembered", () => {
-    // Given: a resubmission without remember-me
+    // Given: the owner declines to remember this device.
+    // When: they answer an email challenge.
     const fields = new URLSearchParams(
       buildTokenRequestBody(
         input({
@@ -93,15 +101,20 @@ describe("token request body builder", () => {
       ),
     );
 
-    // Then: the remember flag is the explicit wire value 0
+    // Then: Bitwarden receives the email code with an explicit refusal to remember it.
+    expect(fields.get("twoFactorProvider")).toBe("1");
+    expect(fields.get("twoFactorToken")).toBe("654321");
     expect(fields.get("twoFactorRemember")).toBe("0");
   });
 
   test("includes the new-device OTP when the owner resubmits after new-device verification", () => {
-    // Given: a resubmission with a new-device code
+    // Given: Bitwarden asks only for new-device verification.
+    // When: the owner enters the emailed code.
     const fields = new URLSearchParams(buildTokenRequestBody(input({ newDeviceOtp: "987654" })));
 
-    // Then: the code is present under its wire name
+    // Then: the code is never reused as a second factor.
+    expect(fields.has("twoFactorToken")).toBe(false);
+    expect(fields.has("twoFactorProvider")).toBe(false);
     expect(fields.get("newDeviceOtp")).toBe("987654");
   });
 

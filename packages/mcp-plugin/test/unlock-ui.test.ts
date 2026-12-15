@@ -196,7 +196,7 @@ async function harness(options?: {
 }
 
 describe("the unlock form view", () => {
-  test("an opened page shows the form; a suspended one shows it with the reconnect line beside it", () => {
+  test("owners can unlock a new or suspended page without seeing a stale code prompt", () => {
     // Given: the idle controller and the two room states that admit the form
     const status = {
       phase: "idle" as const,
@@ -206,9 +206,13 @@ describe("the unlock form view", () => {
       account: null,
     };
 
-    // Then: both show the form and neither shows the lock button
+    // When: the owner opens a new connection or returns after suspension.
     for (const state of ["opened", "suspended"] as const) {
       const view = unlockFormView(state, status);
+
+      // Then: the password form is usable and no previous challenge remains.
+      expect(view.showCode).toBe(false);
+      expect(view.codeLabel).toBeNull();
       expect(view.showSection).toBe(true);
       expect(view.showForm).toBe(true);
       expect(view.showDisconnect).toBe(false);
@@ -261,33 +265,40 @@ describe("the unlock form view", () => {
     },
   );
 
-  test("a second-factor or new-device phase shows only the code row with its label", () => {
-    // Given: the two code-collecting phases in an opened room
-    const authenticator = unlockFormView("opened", {
-      phase: "second_factor",
-      message: "Enter the six-digit code from your authenticator app.",
-      errorCode: null,
-      secondFactor: "authenticator",
-      account: null,
-    });
-    const device = unlockFormView("opened", {
-      phase: "new_device",
-      message: "Enter the one-time code.",
-      errorCode: null,
-      secondFactor: null,
-      account: null,
-    });
+  test.each([
+    { phase: "second_factor", secondFactor: "authenticator", label: "Authenticator code" },
+    { phase: "second_factor", secondFactor: "email", label: "E-mail code" },
+    { phase: "new_device", secondFactor: null, label: "New-device code" },
+  ] as const)(
+    "Bitwarden asks for $label without requesting the password again",
+    ({ phase, secondFactor, label }) => {
+      // Given: Bitwarden has already accepted the password step and needs a code.
+      const message = "Enter the one-time code.";
 
-    // Then: each shows the code row with its own label and no password form
-    expect(authenticator.showCode).toBe(true);
-    expect(authenticator.codeLabel).toBe("Authenticator code");
-    expect(authenticator.showForm).toBe(false);
-    expect(device.codeLabel).toBe("New-device code");
-    expect(device.showDisconnect).toBe(false);
-  });
+      // When: the access page shows the challenge to the owner.
+      const view = unlockFormView("opened", {
+        phase,
+        secondFactor,
+        message,
+        errorCode: null,
+        account: null,
+      });
+
+      // Then: the owner can tell where to find the code and enter it immediately.
+      expect(view.showSection).toBe(true);
+      expect(view.showCode).toBe(true);
+      expect(view.codeLabel).toBe(label);
+      expect(view.busy).toBe(false);
+
+      // And: no password prompt or connected-session control is offered.
+      expect(view.showForm).toBe(false);
+      expect(view.showDisconnect).toBe(false);
+    },
+  );
 
   test("a revoked room hides the whole unlock section", () => {
     // Given: the room revoked the session
+    // When: the local page still reports an unlocked account
     const view = unlockFormView("revoked", {
       phase: "unlocked",
       message: null,
@@ -298,6 +309,9 @@ describe("the unlock form view", () => {
 
     // Then: nothing of the unlock area remains
     expect(view.showSection).toBe(false);
+    expect(view.message).toBeNull();
+    expect(view.showForm).toBe(false);
+    expect(view.showCode).toBe(false);
     expect(view.showDisconnect).toBe(false);
   });
 });

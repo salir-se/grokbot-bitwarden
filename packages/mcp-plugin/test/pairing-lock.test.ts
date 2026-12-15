@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  CONFIRMATION_TTL_MS,
-  PairingRoom,
-  type PairingRuntime,
-  type PairingSocket,
-} from "../src/pairing-room.ts";
+import { PairingRoom, type PairingRuntime, type PairingSocket } from "../src/pairing-room.ts";
 
 /**
  * The room's side of the page's lock message: when the page reports that Bitwarden is
@@ -221,7 +216,7 @@ describe("the room's lock message", () => {
   test("locks vault access while retaining the original pending confirmation", async () => {
     // Given: an unlocked page whose owner approved, so a fresh code is waiting
     const h = harness();
-    const { pair, connection } = await unlock(h);
+    const { pair } = await unlock(h);
     await h.send(pair, { type: "bind" });
     expect(h.lastState(pair).state).toBe("awaiting_confirmation");
     expect(h.lastState(pair).challenge).not.toBeNull();
@@ -235,7 +230,6 @@ describe("the room's lock message", () => {
     expect(state.state).toBe("opened");
     expect(state.challenge).toEqual(challenge);
     expect(state.account).toBeNull();
-    void connection;
   });
 
   test("suspends an active session until a fresh unlock report", async () => {
@@ -283,16 +277,22 @@ describe("the room's lock message", () => {
     const h = harness();
     const { pair } = await unlock(h);
 
-    // When: malformed variants arrive
-    await h.sendQuiet(pair, { type: "lock", extra: true });
-    expect(h.lastState(pair).state).toBe("unlocked");
-    await h.sendQuiet(pair, "not json at all");
-    expect(h.lastState(pair).state).toBe("unlocked");
-    await h.sendQuiet(pair, { type: "lock", account: { label: "x" } });
-    expect(h.lastState(pair).state).toBe("unlocked");
-  });
+    // When: a page sends incomplete or unexpected lock commands.
+    for (const message of [
+      { type: "lock", extra: true },
+      "not json at all",
+      { type: "lock", account: { label: "x" } },
+    ]) {
+      const received = pair[1].received.length;
+      await h.sendQuiet(pair, message);
 
-  test("the confirmation window lasts exactly the documented two minutes", () => {
-    expect(CONFIRMATION_TTL_MS).toBe(120_000);
+      // Then: other pages receive no false lock announcement.
+      expect(pair[1].received).toHaveLength(received);
+    }
+
+    // And: the owner can still pair using the original unlock.
+    await h.send(pair, { type: "bind" });
+    expect(h.lastState(pair).state).toBe("awaiting_confirmation");
+    expect(h.lastState(pair).challenge?.code).toMatch(/^\d{6}$/);
   });
 });

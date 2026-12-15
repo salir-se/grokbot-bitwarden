@@ -502,7 +502,7 @@ describe("the owner's approval mode on the session", () => {
     expect(h.lastState(pair.server).mode).toBe("ask_every_time");
   });
 
-  test("the mode can be set in any state, exactly ten minutes, one hour, or one day, and never changes the session state", async () => {
+  test("changing an allowance on a suspended page never restores vault access", async () => {
     // Given: an active session whose copy then closes, leaving it suspended
     const h = harness();
     const { path, pair } = await activePage(h);
@@ -512,13 +512,18 @@ describe("the owner's approval mode on the session", () => {
     // When: the reopened page sets each duration, then stops
     const reopened = await h.openSocket(path);
     expect(h.lastState(reopened.server).state).toBe("suspended");
+    let revision = h.lastState(reopened.server).policy.revision;
     for (const [duration, ms] of [
       ["10_minutes", 600_000],
       ["1_hour", HOUR_MS],
       ["1_day", 86_400_000],
     ] as const) {
       await h.send(reopened.server, { type: "policy.set", mode: "allow_all_timed", duration });
+      // Then: every change takes effect for the chosen duration without unlocking Bitwarden.
       const state = h.lastState(reopened.server);
+      expect(state.state).toBe("suspended");
+      expect(state.policy.revision).toBeGreaterThan(revision);
+      revision = state.policy.revision;
       const allowance = state.policy.allowance as { grantedAtMs: number; expiresAtMs: number };
       expect(allowance.expiresAtMs - allowance.grantedAtMs).toBe(ms);
       expect(state.mode).toBe("allow_all_timed");
@@ -527,6 +532,7 @@ describe("the owner's approval mode on the session", () => {
     // And: stopping returns to ask every time with a higher revision
     await h.send(reopened.server, { type: "policy.stop" });
     const stopped = h.lastState(reopened.server);
+    expect(stopped.policy.revision).toBeGreaterThan(revision);
     expect(stopped.mode).toBe("ask_every_time");
     expect(stopped.policy.allowance).toBeNull();
 
@@ -1268,6 +1274,7 @@ describe("the request tools through the public MCP endpoint", () => {
   test("the public tool catalog lists both request tools with strict schemas", async () => {
     // Given: the unauthenticated tool list of a deployment
     const env = envWithRoom(harness().room);
+    // When: the agent discovers how to request a decision and check its result.
     const list = await mcpWorker.fetch(
       new Request("https://mcp.example.com/mcp", {
         method: "POST",
@@ -1278,7 +1285,17 @@ describe("the request tools through the public MCP endpoint", () => {
     );
     const tools = (
       (await list.json()) as {
-        result: { tools: Array<{ name: string; annotations: { readOnlyHint: boolean } }> };
+        result: {
+          tools: Array<{
+            name: string;
+            annotations: { readOnlyHint: boolean };
+            inputSchema: {
+              properties: Record<string, unknown>;
+              required: string[];
+              additionalProperties: boolean;
+            };
+          }>;
+        };
       }
     ).result.tools;
 
@@ -1290,7 +1307,17 @@ describe("the request tools through the public MCP endpoint", () => {
     const result = tools.find((tool) => tool.name === "bitwarden_request_result")!;
     expect(login.annotations.readOnlyHint).toBe(false);
     expect(result.annotations.readOnlyHint).toBe(true);
-    expect(names).toHaveLength(7);
+    // And: neither tool lets the agent submit an approval or a credential.
+    expect(login.inputSchema.additionalProperties).toBe(false);
+    expect(login.inputSchema.required.toSorted()).toEqual(["connection", "website"]);
+    expect(Object.keys(login.inputSchema.properties).sort()).toEqual([
+      "connection",
+      "reason",
+      "website",
+    ]);
+    expect(result.inputSchema.additionalProperties).toBe(false);
+    expect(result.inputSchema.required.toSorted()).toEqual(["connection", "request"]);
+    expect(Object.keys(result.inputSchema.properties).sort()).toEqual(["connection", "request"]);
   });
 
   test("bitwarden_request_login creates the request and bitwarden_request_result reads its state, nothing more", async () => {

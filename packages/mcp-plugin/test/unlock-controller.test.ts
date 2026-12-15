@@ -886,6 +886,8 @@ describe("the page unlock controller", () => {
       }) as unknown as typeof fetch,
       deriveMasterKey: fakeDerivation(),
     });
+
+    // When: the owner tries to unlock Bitwarden during the outage.
     const thrown = await failing.start({ region: "us", email: EMAIL, password: PASSWORD });
 
     // Then: the fixed unreachable message hides the transport detail
@@ -909,6 +911,8 @@ describe("the page unlock controller", () => {
     // Then: the same fixed message covers the upstream failure
     expect(refusedStatus.phase).toBe("idle");
     expect(refusedStatus.errorCode).toBe("VAULT_UNREACHABLE");
+    expect(refusedStatus.message).toBe(thrown.message);
+    expect(refusedStatus.account).toBeNull();
   });
 
   test("lock wipes the session so no login material is reachable afterwards", async () => {
@@ -1057,19 +1061,18 @@ describe("the page unlock controller", () => {
     });
     const seen: UnlockStatus[] = [];
     h.controller.subscribe((status) => seen.push(status));
-    await h.controller.start({ region: "us", email: EMAIL, password: PASSWORD });
 
-    // Then: no status text carries the password or the plain e-mail
+    // When: the owner submits credentials that Bitwarden refuses.
+    const result = await h.controller.start({ region: "us", email: EMAIL, password: PASSWORD });
+
+    // Then: the page receives the refusal without the password or the plain e-mail.
+    expect(result.errorCode).toBe("INVALID_CREDENTIALS");
+    expect(seen.at(-1)).toEqual(result);
     for (const status of seen) {
       const text = JSON.stringify(status);
       expect(text).not.toContain(PASSWORD);
       expect(text).not.toContain(EMAIL);
     }
-
-    // And: the masked account is the only e-mail fragment ever exposed
-    expect(maskEmail(EMAIL)).toBe("jo***ph@example.com");
-    expect(maskEmail("j@single.invalid")).toBe("j***@single.invalid");
-    expect(maskEmail("broken-address")).toBe("Bitwarden account");
   });
 
   test("stays on the code prompt with a fixed message when a submitted code is wrong", async () => {
@@ -1105,6 +1108,7 @@ test("account labels reveal bounded nonoverlapping name fragments", () => {
     ["abc@example.com", "a***c@example.com"],
     ["ab@example.com", "a***@example.com"],
     ["a@example.com", "a***@example.com"],
+    ["broken-address", "Bitwarden account"],
   ];
   // When: each address becomes an owner-facing display label.
   // Then: longer names retain both ends without revealing the middle or a whole short name.

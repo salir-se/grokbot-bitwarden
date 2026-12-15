@@ -9,7 +9,6 @@ import {
   emitTelemetry,
   emitTelemetryBatch,
   formatOtlpLogRecord,
-  TELEMETRY_ALERT_EVENTS,
   TELEMETRY_ALLOWED_FIELDS,
   TELEMETRY_EXTENDED_ERROR_CODES,
 } from "../src/telemetry.ts";
@@ -215,37 +214,67 @@ describe("SEC-1 structured telemetry (@salir/gbb-common/telemetry)", () => {
     expect(localhostAllowed.otlpExported).toBe(true);
   });
 
-  test("uses default console routing silently when spied and rejects invalid inputs", async () => {
-    // Given: spied console.info and console.error handlers
+  test("operators can distinguish relay health from a failed login without logging the credential", async () => {
+    // Given: an operator relies on local logs without an external collector.
     const infoSpy = spyOn(console, "info").mockImplementation(() => {});
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     spies.push(infoSpy, errorSpy);
 
-    // When: emitting a normal event and an error event without custom logger
-    await emitTelemetry({ event: "relay_connection_checked", service: "ap-relay" });
+    // When: a healthy connection check is followed by a failed authentication event.
     await emitTelemetry({
+      event: "relay_connection_checked",
+      service: "ap-relay",
+    });
+    await emitTelemetry({
+      event: "relay_auth_failed",
+      service: "ap-relay",
+      error_code: "PROTOCOL_ERROR",
+      password: "CNRY-never-log-this",
+    });
+
+    // Then: each stream preserves the event identity and the error contains no credential.
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(infoSpy.mock.calls[0]?.[0]))).toMatchObject({
+      event: "relay_connection_checked",
+      service: "ap-relay",
+    });
+    const errorLine = String(errorSpy.mock.calls[0]?.[0]);
+    expect(errorLine).not.toContain("CNRY-never-log-this");
+    expect(JSON.parse(errorLine)).toMatchObject({
       event: "relay_auth_failed",
       service: "ap-relay",
       error_code: "PROTOCOL_ERROR",
     });
 
-    // Then: info and error streams receive serialized sanitized JSON, and invalid events throw
-    expect(infoSpy).toHaveBeenCalledTimes(1);
-    expect(errorSpy).toHaveBeenCalledTimes(1);
+    // And: incomplete events are rejected before they can mislead operators.
     expect(() => createTelemetryEvent({ event: "", service: "ap-relay" })).toThrow();
     expect(() => createTelemetryEvent({ event: "ok", service: "" })).toThrow();
   });
 
   test("never leaks browser-incompatible telemetry or config modules into browser.ts", () => {
-    // Given: the browser-safe barrel entrypoint
+    // Given: a browser client imports the shared library.
+    // When: its entry point is checked for dependencies reserved for the host.
     const browserEntry = readFileSync(resolve(import.meta.dir, "../src/browser.ts"), "utf8");
 
     // Then: neither telemetry.ts nor config.ts is exported or imported by browser.ts
     expect(browserEntry).not.toContain("./telemetry");
     expect(browserEntry).not.toContain("./config");
-    expect(
-      ERROR_CODES.every((c) => (TELEMETRY_EXTENDED_ERROR_CODES as readonly string[]).includes(c)),
-    ).toBe(true);
-    expect(TELEMETRY_ALERT_EVENTS.length).toBeGreaterThan(5);
+  });
+
+  test("operators can identify every canonical failure by its original error code", () => {
+    // Given: the published list of failures reported by Grok Bot Bitwarden.
+    for (const code of ERROR_CODES) {
+      // When: a service reports that failure.
+      const event = createTelemetryEvent({
+        event: "fill_credential_failed",
+        service: "fill-executor",
+        error_code: code,
+      });
+
+      // Then: operators see the same code in logs and in the alert vocabulary.
+      expect(event.error_code).toBe(code);
+      expect(TELEMETRY_EXTENDED_ERROR_CODES).toContain(code);
+    }
   });
 });

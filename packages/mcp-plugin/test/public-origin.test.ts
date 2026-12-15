@@ -205,7 +205,14 @@ describe("the public access-page origin", () => {
 
     // When: the page socket is opened from foreign origins and from the configured one
     const foreign = [];
-    for (const origin of [WORKERS_DEV, HOSTED_PUBLIC_ORIGIN, "https://attacker.example"]) {
+    for (const origin of [
+      WORKERS_DEV,
+      HOSTED_PUBLIC_ORIGIN,
+      "https://attacker.example",
+      `${CONFIGURED}.example.org`,
+      `${CONFIGURED}:8443`,
+      "http://vault.example.com",
+    ]) {
       foreign.push(
         (await d.fetch(`${CONFIGURED}${page}/ws`, { headers: { upgrade: "websocket", origin } }))
           .status,
@@ -216,7 +223,7 @@ describe("the public access-page origin", () => {
     });
 
     // Then: only the configured origin gets a live socket
-    expect(foreign.every((status) => status !== 101)).toBe(true);
+    for (const status of foreign) expect(status).toBe(409);
     expect(own.status).toBe(101);
   });
 

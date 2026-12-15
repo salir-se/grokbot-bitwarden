@@ -8,6 +8,7 @@ This file defines the non-negotiable engineering, testing, security, and communi
 
 1. **Strong TDD with BDD-Oriented Tests**
    - Write failing tests first, implement the smallest passing change, then refactor.
+   - Choose a concrete failure a user or operator would notice. State what the test adds over existing scenarios, use an independent expectation and check any forbidden side effects. Keep security boundaries mandatory. Use the [unit test selection criteria](docs/architecture/testing-strategy.md#selecting-unit-tests) to prioritize work. Coverage floors are safeguards and carry no selection points.
    - Structure every test around observable behavior using explicit Cucumber-style business-language comments: `// Given: {description}`, `// When: {description}`, `// Then: {description}`, and `// And: {description}` (describing the scenario at a high level in business language, not low-level implementation details).
    - Keep code and tests human-readable: use blank lines to separate logical steps (setup, action, assertion; validation, state transition, output) instead of dense walls of code.
 

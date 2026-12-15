@@ -45,6 +45,7 @@ function harness(now?: () => number) {
   const timers: Array<{ callback: () => void; milliseconds: number }> = [];
   let resets = 0;
   let discoveries = 0;
+  let fills = 0;
   let teachingResets = 0;
   const highlights: unknown[] = [];
   const browser: HostedBrowserPort = {
@@ -62,6 +63,7 @@ function harness(now?: () => number) {
       return true;
     },
     async fill() {
+      fills++;
       return ["password"];
     },
   };
@@ -96,6 +98,7 @@ function harness(now?: () => number) {
     browser,
     resets: () => resets,
     discoveries: () => discoveries,
+    fills: () => fills,
     highlights,
     teachingResets: () => teachingResets,
   };
@@ -547,6 +550,8 @@ test("only a live paired receiver can display a teaching suggestion once", async
     // Then: only one highlight was requested, with no discovery or fill.
     expect(h.highlights).toEqual([{ website: frame.website, point: frame.point }]);
     expect(h.discoveries()).toBe(0);
+    expect(h.fills()).toBe(0);
+
     // And: locking the source clears teaching and prevents further highlights.
     const before = h.teachingResets();
     socket.receive({ ...context, source: null });

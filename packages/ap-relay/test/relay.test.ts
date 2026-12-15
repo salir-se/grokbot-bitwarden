@@ -1,22 +1,34 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 
-import relayWorker, {
-  buildHealthResponse,
-  isValidFrameSize,
-  MAX_NOISE_MESSAGE_BYTES,
-} from "../src/index.ts";
+import relayWorker, { isValidFrameSize } from "../src/index.ts";
 
-describe("@salir/gbb-ap-relay", () => {
-  test("enforces MAX_NOISE_MESSAGE_BYTES (65,535 B)", () => {
-    expect(isValidFrameSize(0)).toBe(false);
-    expect(isValidFrameSize(1)).toBe(true);
-    expect(isValidFrameSize(MAX_NOISE_MESSAGE_BYTES)).toBe(true);
-    expect(isValidFrameSize(MAX_NOISE_MESSAGE_BYTES + 1)).toBe(false);
-  });
+test("the relay accepts complete Noise messages up to and including 65,535 bytes", () => {
+  // Given: a peer sends the smallest and largest legal messages.
+  // When: the relay checks each payload length.
+  const allowed = [1, 65_535].map(isValidFrameSize);
 
-  test("serves /health endpoint cleanly", async () => {
-    const res = await relayWorker.fetch(new Request("https://relay.example.com/health"));
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual(buildHealthResponse());
+  // Then: both boundary sizes are usable.
+  expect(allowed).toEqual([true, true]);
+
+  // And: an empty, fractional or oversized message cannot pass the same check.
+  for (const invalid of [-1, 0, 0.5, 65_536]) expect(isValidFrameSize(invalid)).toBe(false);
+});
+
+test("a peer can confirm the relay protocol and message limits before connecting", async () => {
+  // Given: a peer has no connection or credentials.
+  const request = new Request("https://relay.example.com/health");
+
+  // When: it checks compatibility before opening a socket.
+  const response = await relayWorker.fetch(request);
+
+  // Then: the public response identifies the service and its limits without connection data.
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toContain("application/json");
+  expect(await response.json()).toEqual({
+    ok: true,
+    service: "ap-relay",
+    protocol: "agent-access-v0",
+    maxFrameBytes: 263_164,
+    maxNoisePayloadBytes: 65_535,
   });
 });

@@ -194,16 +194,18 @@ describe("generateTotpCode (RFC 6238 Appendix B official test vectors)", () => {
     }
   });
 
-  test("defaults to 6-digit SHA-1 with 30-second period", async () => {
-    // Given: an active RFC 6238 SHA-1 test secret and timestamp 59 seconds
+  test("a retry in the next 30-second window gets the new six-digit code immediately", async () => {
+    // Given: a login uses default settings and the published RFC 4226 test seed.
     const secret = SecretBytes.fromUtf8("12345678901234567890");
 
     try {
-      // When: a TOTP code is generated without specifying algorithm, digits, or period
-      const code = await generateTotpCode(secret, { timestampMs: 59_000 });
+      // When: a retry crosses the exact boundary between counters 1 and 2.
+      const before = await generateTotpCode(secret, { timestampMs: 59_999 });
+      const after = await generateTotpCode(secret, { timestampMs: 60_000 });
 
-      // Then: it produces the expected 6-digit SHA-1 code
-      expect(code).toBe("287082");
+      // Then: the previous code works through the last millisecond and changes on the boundary.
+      expect(before).toBe("287082");
+      expect(after).toBe("359152");
     } finally {
       secret.zeroize();
     }

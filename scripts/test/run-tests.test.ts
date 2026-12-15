@@ -302,7 +302,7 @@ test("quick checks retain contract and migration coverage without running extern
   // Then: the fast layers and representative integration tests are always included.
   for (const file of inventory) {
     if (["unit", "contract", "protocol"].includes(testLayer(file))) expect(quick).toContain(file);
-    if (["browser", "security", "chaos"].includes(testLayer(file)))
+    if (["browser", "security", "chaos", "load"].includes(testLayer(file)))
       expect(quick).not.toContain(file);
   }
   expect(quick).toContain("packages/common/test/repository/migrations.test.ts");
