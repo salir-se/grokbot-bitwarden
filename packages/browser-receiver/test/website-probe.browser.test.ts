@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { reviewScreenshot } from "../../../scripts/review-compatibility.ts";
 import { buildProbe, validateObservation } from "../../../scripts/website-smoke.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
 import { launchChromium } from "./chromium.ts";
@@ -40,6 +41,41 @@ test("the public website probe can observe visible roles but cannot submit even 
       conditions: [],
       unavailable: [],
     });
+    // When: a reviewer requests evidence of a recognized but blocked form.
+    await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: `document.body.innerHTML='<form><input type="email" placeholder="private"></form>'`,
+      },
+      sessionId,
+    );
+    expect(await browser.dispatch(worker.sessionId, "review")).toEqual([
+      { role: "username", state: "non_post" },
+    ]);
+
+    // Then: the outline is visible with no page copy or field contents in the report.
+    const host = await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: '!!document.querySelector("[data-gbb-field-preview]")',
+      },
+      sessionId,
+    );
+    expect(host.result.value).toBe(true);
+    expect(await browser.dispatch(worker.sessionId, "confirm")).toBe(true);
+
+    const screenshot = await reviewScreenshot(browser, worker.sessionId, sessionId);
+    expect(screenshot.fields).toEqual([{ role: "username", state: "non_post" }]);
+    expect(screenshot.image.byteLength).toBeGreaterThan(1000);
+
+    // And: replacing the form invalidates the screenshot before it can be retained.
+    await browser.call(
+      "Runtime.evaluate",
+      { expression: "document.body.replaceChildren()" },
+      sessionId,
+    );
+    expect(await browser.dispatch(worker.sessionId, "confirm")).toBe(false);
+
     // When: an overlay masks a login and a password-manager helper has only padding.
     await browser.call(
       "Runtime.evaluate",
@@ -88,11 +124,29 @@ test("the public website probe can observe visible roles but cannot submit even 
     );
     expect(blocked.result.value).toBe(true);
     expect(lab.counters.posts).toBe(0);
+    // When: the destination displays an email box on an HTTP error page.
+    await browser.call("Page.navigate", { url: lab.origin + "/fixture/denied" }, sessionId);
+    const until = Date.now() + 3000;
+    while (
+      (await browser.dispatch(worker.sessionId, {})).status !== "http_error" &&
+      Date.now() < until
+    )
+      await Bun.sleep(50);
+    const failed = await reviewScreenshot(browser, worker.sessionId, sessionId, 403);
+
+    // Then: the evidence preserves the response without attributing fields to an error page.
+    expect(failed.code).toBe(403);
+    expect(failed.fields).toEqual([]);
+    expect(failed.image.byteLength).toBeGreaterThan(1000);
+
     // And: an unrelated foreground tab cannot replace the original observation.
     const other = await browser.call("Target.createTarget", { url: lab.origin + "/standard" });
     await browser.call("Target.activateTarget", { targetId: other.targetId });
     await Bun.sleep(200);
     expect(await browser.dispatch(worker.sessionId, {})).toEqual({ status: "navigation_error" });
+    expect(await browser.dispatch(worker.sessionId, "review")).toEqual({
+      status: "navigation_error",
+    });
   } finally {
     await browser?.stop();
     await lab.stop();

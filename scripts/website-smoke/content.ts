@@ -3,11 +3,14 @@ import {
   composedParent,
   hasDisallowedTransform,
 } from "../../packages/browser-receiver/src/dom-controls.ts";
+import { paintFieldPreview } from "../../packages/browser-receiver/src/field-preview.ts";
 import { TrustedFields } from "../../packages/browser-receiver/src/trusted-fields.ts";
 
 // Only discovery is reachable. No vault, pairing, preparation or input listener.
 declare const chrome: any;
 const fields = new TrustedFields(document);
+let confirmPreview: (() => boolean) | undefined;
+let clearPreview: (() => void) | undefined;
 chrome.runtime.onMessage.addListener(
   (message: any, sender: any, reply: (response: unknown) => void) => {
     if (
@@ -21,6 +24,43 @@ chrome.runtime.onMessage.addListener(
         reply({ ok: true, discovery: fields.discover() });
       } catch {
         reply({ ok: false });
+      }
+    } else if (message === "review" && window === top) {
+      clearPreview?.();
+      confirmPreview = undefined;
+      try {
+        const preview = TrustedFields.preview(document);
+        if (preview.length > 20 || document.hidden) return reply(null);
+        clearPreview = paintFieldPreview(document, preview, () => {
+          confirmPreview = undefined;
+          clearPreview = undefined;
+        });
+        const url = location.href;
+        confirmPreview = () => {
+          if (document.hidden || location.href !== url) return false;
+          const current = TrustedFields.preview(document);
+          return (
+            current.length === preview.length &&
+            current.every(({ role, state, members }, i) => {
+              const before = preview[i]!;
+              return (
+                role === before.role &&
+                state === before.state &&
+                members.length === before.members.length &&
+                members.every((node, j) => node === before.members[j])
+              );
+            })
+          );
+        };
+        reply(preview.map(({ role, state }) => ({ role, state })));
+      } catch {
+        reply(null);
+      }
+    } else if (message === "confirm" && window === top) {
+      try {
+        reply(confirmPreview?.() === true);
+      } catch {
+        reply(false);
       }
     } else if (message === "markers") {
       // Independent, intentionally broad comparison. Never read a value, label or identifier.

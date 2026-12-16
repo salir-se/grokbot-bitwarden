@@ -1,0 +1,49 @@
+import { expect, test } from "bun:test";
+
+import { directoryRows } from "../../sites/gbb/src/compatibility.ts";
+import { gallery, reviewFields, reviewSites } from "../review-compatibility.ts";
+
+test("the private review includes every unresolved directory row at its fixed public entry point", () => {
+  // Given: reviewed extra steps can resolve an initially empty entry page.
+  const rows = directoryRows();
+
+  // When: the reviewer starts a capture.
+  const sites = reviewSites(rows);
+
+  // Then: only unresolved pages run, including failed HTTP checks.
+  expect(sites.map((r) => r.site)).toEqual(
+    rows.filter((r) => !["selectable", "verified"].includes(r.state)).map((r) => r.site),
+  );
+  expect(sites.some((r) => r.state === "failed")).toBe(true);
+
+  // And: a changed link cannot redirect the probe to a custom destination.
+  expect(() => reviewSites([{ ...sites[0]!, url: "https://other.example/" }])).toThrow();
+});
+
+test("private screenshots have closed field reasons and no arbitrary diagnostic data", () => {
+  // Given: a recognized field with an unsafe form and a failed page.
+  const fields = reviewFields([{ role: "username", state: "non_post" }]);
+
+  // When: the reviewer opens the gallery offline.
+  const html = gallery([
+    { site: "Example", state: "blocked", fields, file: "01.jpg" },
+    { site: "Error", state: "failed", fields: [], file: "02.jpg", code: 403, detail: "Blank page" },
+    { site: "Missing", state: "missing", fields: [] },
+  ]);
+
+  // Then: field reasons and HTTP status are distinct from a missing screenshot.
+  expect(html).toContain("Form lacks POST");
+  expect(html).toContain("HTTP 403");
+  expect(html).toContain("Blank page");
+  expect(html).toContain("Capture unavailable");
+  expect(html.match(/<img /g)).toHaveLength(2);
+
+  // And: arbitrary page labels, extra data and oversized replies are rejected.
+  for (const entry of [
+    { role: "username", state: "foreign" },
+    { role: "foreign", state: "covered" },
+    { role: "password", state: "covered", value: "private" },
+  ])
+    expect(() => reviewFields([entry])).toThrow();
+  expect(() => reviewFields(Array(21).fill({ role: "username", state: "covered" }))).toThrow();
+});

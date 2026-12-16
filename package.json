@@ -33,6 +33,7 @@
     "build:site": "bun sites/gbb/build.ts",
     "build:hosted-extension": "bun packages/browser-receiver/build-hosted.ts",
     "smoke:site": "bun test sites/gbb/smoke.test.tsx sites/gbb/worker.test.ts",
+    "review:compatibility": "bun scripts/review-compatibility.ts",
     "smoke:identity": "bun scripts/website-smoke.ts",
     "smoke:widgets": "bun scripts/widget-smoke.ts",
     "test:docker-dex": "bun scripts/docker-dex.ts",

@@ -1,7 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { launchChromium } from "../packages/fill-executor/src/chromium-pipe.ts";
+import {
+  type ChromiumTransport,
+  launchChromium,
+} from "../packages/fill-executor/src/chromium-pipe.ts";
 import { createDockerChromiumRunner } from "./docker-chromium.ts";
 
 export function destinations(args: string[] = []) {
@@ -263,6 +266,12 @@ export async function observe(
   url: string,
   runner: Awaited<ReturnType<typeof createDockerChromiumRunner>>,
   localSpki?: string,
+  review?: (
+    browser: ChromiumTransport,
+    worker: string,
+    page: string,
+    observation: Observation,
+  ) => Promise<void>,
 ): Promise<Observation> {
   const browser = await launchChromium(
     join(runner.root, "extension"),
@@ -284,7 +293,9 @@ export async function observe(
     );
     await browser.call("Page.navigate", { url }, page.sessionId, 15000);
     await browser.call("Target.activateTarget", { targetId });
-    return await waitForObservation(() => browser.dispatch(sessionId, {}));
+    const observation = await waitForObservation(() => browser.dispatch(sessionId, {}));
+    await review?.(browser, sessionId, page.sessionId, observation);
+    return observation;
   } finally {
     await browser.stop();
   }

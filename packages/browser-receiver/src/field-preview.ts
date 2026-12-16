@@ -2,8 +2,8 @@
 import type { TrustedFieldRuntime } from "./trusted-field-content.ts";
 import { type FieldPreview, TrustedFields } from "./trusted-fields.ts";
 
-const roles = { username: "Username", password: "Password", totp: "One-time code" };
-const states = {
+export const previewRoles = { username: "Username", password: "Password", totp: "One-time code" };
+export const previewStates = {
   selectable: "Selectable",
   non_post: "Form lacks POST",
   override: "Submission override",
@@ -12,12 +12,12 @@ const states = {
 };
 
 function label({ role, state }: FieldPreview) {
-  return roles[role] + " · " + states[state];
+  return previewRoles[role] + " · " + previewStates[state];
 }
 
 // The page can see the temporary host. Keep its attributes constant and put
 // only fixed role and status labels inside the closed shadow root.
-function paint(page: Document, fields: FieldPreview[], onClear: () => void) {
+export function paintFieldPreview(page: Document, fields: FieldPreview[], onClear: () => void) {
   const view = page.defaultView!;
   const host = page.createElement("div");
   host.setAttribute("data-gbb-field-preview", "");
@@ -44,7 +44,7 @@ function paint(page: Document, fields: FieldPreview[], onClear: () => void) {
     outline.style.cssText = `position:absolute;left:${left - 2}px;top:${top - 2}px;width:${right - left + 4}px;height:${bottom - top + 4}px;box-sizing:border-box;border:2px solid ${color};border-radius:6px;box-shadow:0 0 0 2px white`;
     const tag = page.createElement("div");
     tag.textContent =
-      roles[field.role] + (field.state === "selectable" ? " · Selectable" : " · Blocked");
+      previewRoles[field.role] + (field.state === "selectable" ? " · Selectable" : " · Blocked");
     // Keep the site's own left-aligned field label readable. Stay within the viewport.
     const edge = Math.min(view.innerWidth, Math.max(right, 188));
     tag.style.cssText = `position:absolute;right:${view.innerWidth - edge}px;top:${top >= 26 ? top - 24 : bottom + 2}px;
@@ -127,7 +127,7 @@ export function installFieldPreview(runtime: TrustedFieldRuntime, page: Document
     try {
       const fields = TrustedFields.preview(page);
       if (fields.length > 20) throw Error("PREVIEW_LIMIT");
-      clear = paint(page, fields, () => {
+      clear = paintFieldPreview(page, fields, () => {
         clear = undefined;
       });
       reply(fields.map(label));

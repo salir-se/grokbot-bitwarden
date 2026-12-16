@@ -4,6 +4,7 @@ declare const chrome: any;
 const browser = new HostedBrowser(chrome);
 let expectedTab: number | undefined;
 let httpError: number | undefined;
+let review: { documentId: string; code: number | undefined } | undefined;
 chrome.webRequest.onCompleted.addListener(
   (event: { tabId: number; statusCode: number }) => {
     if (event.tabId === expectedTab)
@@ -41,6 +42,18 @@ Object.defineProperty(globalThis, "__gbbReceiverProof", {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab?.id !== expectedTab || !tab?.url?.startsWith("https://"))
         return { status: "navigation_error" };
+      if (command === "review" || command === "confirm") {
+        const frame = await chrome.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
+        if (!frame?.documentId || frame.url !== tab.url) return false;
+        const documentId = frame.documentId;
+        if (command === "review") review = { documentId, code: httpError };
+        if (review?.documentId !== documentId || review?.code !== httpError) return false;
+        // An HTTP error is evidence of the response only. Never scan its contents.
+        if (httpError) return command === "confirm" || { status: "http_error", code: httpError };
+        return chrome.tabs
+          .sendMessage(tab.id, command, { frameId: 0, documentId })
+          .catch(() => false);
+      }
       if (httpError)
         return httpError <= 599
           ? { status: "http_error", code: httpError }
