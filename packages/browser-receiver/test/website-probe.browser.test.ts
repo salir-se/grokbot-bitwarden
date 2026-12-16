@@ -76,6 +76,30 @@ test("the public website probe can observe visible roles but cannot submit even 
     );
     expect(await browser.dispatch(worker.sessionId, "confirm")).toBe(false);
 
+    // When: a native GET, a missing method with named controls and an override look alike.
+    await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: `document.body.innerHTML='<form method="get"><input type="email"></form><form id="other"><input type="email"></form><textarea form="other" name="extra"></textarea><form><input type="email"><button formmethod="post">Continue</button></form><form action="/support"><input type="email"></form>'`,
+      },
+      sessionId,
+    );
+
+    // Then: the reviewer sees why each form was withheld, without a control name or target URL.
+    expect(await browser.dispatch(worker.sessionId, "review")).toEqual([
+      { role: "username", state: "explicit_get" },
+      { role: "username", state: "named_control" },
+      { role: "username", state: "override" },
+      { role: "username", state: "destination" },
+    ]);
+
+    // And: diagnostics alone cannot make any of those fields selectable.
+    expect(validateObservation(await browser.dispatch(worker.sessionId, {}))).toMatchObject({
+      status: "observed",
+      hints: [],
+      unavailable: ["username"],
+    });
+
     // When: an overlay masks a login and a password-manager helper has only padding.
     await browser.call(
       "Runtime.evaluate",

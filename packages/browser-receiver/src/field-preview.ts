@@ -6,6 +6,9 @@ export const previewRoles = { username: "Username", password: "Password", totp: 
 export const previewStates = {
   selectable: "Selectable",
   non_post: "Form lacks POST",
+  explicit_get: "Explicit GET submission",
+  named_control: "Missing method with named controls",
+  destination: "Unverified submission destination",
   override: "Submission override",
   covered: "Covered by another element",
   inaccessible: "Hidden from accessibility tools",

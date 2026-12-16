@@ -71,9 +71,10 @@ test("only the owner's action popup highlights live fields and explains each blo
           !t.url.endsWith("/background.js")
         )
           continue;
+        // Chrome may list the worker before its extension APIs are initialized.
         const sessionId = await attach(t.targetId);
         if (
-          (await evaluate(sessionId, "chrome.runtime.getManifest().name")) ===
+          (await evaluate(sessionId, "globalThis.chrome?.runtime?.getManifest?.()?.name")) ===
           "Grok Bot Bitwarden Receiver"
         )
           return { sessionId, url: new URL("popup.html", t.url).href };

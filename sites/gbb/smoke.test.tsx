@@ -677,3 +677,19 @@ test("the receiver privacy policy is one click away without signing in or runnin
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("the directory distinguishes selectable account steps from blocked forms without claiming sign-in", async () => {
+  // Given: the reviewed entry checks include both eligible and blocked forms without a POST method.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+
+  // When: a visitor opens the detailed result for each kind of account step.
+  const entry = (site: string) =>
+    compatibilityHtml.split('<details data-site="' + site + " ")[1]!.split("</details>")[0]!;
+
+  // Then: a selectable field explains the limit of discovery and a blocked result explains the risk.
+  expect(entry("HubSpot")).toContain('data-state="selectable"');
+  expect(entry("HubSpot")).toContain("did not enter credentials");
+  expect(entry("Vimeo")).toContain('data-state="blocked"');
+  expect(entry("Vimeo")).toContain("named controls");
+  expect(entry("Vimeo")).not.toContain("Verified sign-in");
+});

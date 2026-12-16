@@ -23,6 +23,8 @@ import {
   emailPasswordPartner,
   loginRole,
   reviewPasswordPartner,
+  type UnnamedLogin,
+  unnamedLogin,
 } from "./login-role.ts";
 export type {
   FieldRole,
@@ -53,7 +55,7 @@ interface Field {
   members: HTMLInputElement[];
   form: HTMLFormElement | null;
   root: Document | ShadowRoot;
-  action: string | null;
+  action: string | null | UnnamedLogin;
   kind: string;
   invalid: boolean;
 }
@@ -75,7 +77,49 @@ class ObstructedInput extends Error {
 export interface FieldPreview {
   members: HTMLInputElement[];
   role: FieldRole;
-  state: "selectable" | "non_post" | "override" | "covered" | "inaccessible";
+  state:
+    | "selectable"
+    | "non_post"
+    | "explicit_get"
+    | "named_control"
+    | "destination"
+    | "override"
+    | "covered"
+    | "inaccessible";
+}
+
+function overridesSubmission(control: Element) {
+  return control.matches("[formaction],[formmethod],[formtarget],[formenctype]");
+}
+
+function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | UnnamedLogin {
+  const method = form.getAttribute("method")?.toLowerCase();
+  if (method === "get") return "explicit_get";
+  const controls = formControls(form);
+  if (controls.some(overridesSubmission)) return "override";
+  if (method !== undefined) return "non_post";
+  const doc = form.ownerDocument;
+  if (form.matches("[action],[target],[enctype]") || doc.querySelector("base[target],base[href]"))
+    return "destination";
+  if (controls.some((control) => control.hasAttribute("name"))) return "named_control";
+  if (
+    !form.isConnected ||
+    form.getRootNode() !== doc ||
+    doc.defaultView !== doc.defaultView?.top ||
+    controls.length > 16 ||
+    controls.some((control) => control.matches("[form],[dirname]") || !form.contains(control))
+  )
+    return "non_post";
+  // Image submitters are absent from HTMLFormElement.elements and can be external.
+  for (const image of doc.querySelectorAll<HTMLInputElement>('input[type="image" i]'))
+    if (image.form === form) return "non_post";
+  return unnamedLogin(controls) ?? "non_post";
+}
+
+function blockedFormState(form: HTMLFormElement): FieldPreview["state"] {
+  if (form.getAttribute("method")?.toLowerCase() === "post") return "override";
+  const result = inspectNonPost(form);
+  return typeof result === "string" ? result : "non_post";
 }
 
 function refuse(): never {
@@ -256,11 +300,14 @@ export class TrustedFields {
     return current;
   }
 
-  #action(form: HTMLFormElement | null, origin: string): string | null | typeof UNAVAILABLE {
+  #action(form: HTMLFormElement | null, origin: string): Field["action"] | typeof UNAVAILABLE {
     // Script-owned login inputs have no native submission destination.
     if (!form) return null;
     try {
-      if ((form.getAttribute("method") ?? "get").toLowerCase() !== "post") return UNAVAILABLE;
+      if (form.getAttribute("method")?.toLowerCase() !== "post") {
+        const login = inspectNonPost(form);
+        return typeof login === "string" ? UNAVAILABLE : login;
+      }
       const target = (
         form.getAttribute("target") ||
         this.page.querySelector("base[target]")?.getAttribute("target") ||
@@ -283,14 +330,7 @@ export class TrustedFields {
         ![null, "application/x-www-form-urlencoded"].includes(form.getAttribute("enctype"))
       )
         refuse();
-      if (
-        formControls(form).some((entry) =>
-          ["formaction", "formmethod", "formtarget", "formenctype"].some((name) =>
-            entry.hasAttribute(name),
-          ),
-        )
-      )
-        return UNAVAILABLE;
+      if (formControls(form).some(overridesSubmission)) return UNAVAILABLE;
       return action.href;
     } catch {
       return refuse();
@@ -321,7 +361,24 @@ export class TrustedFields {
         refuse();
       this.#checkVisibility(input, context);
     }
-    if (this.#action(field.form, context.origin) !== field.action) refuse();
+    const action = this.#action(field.form, context.origin);
+    const bound = field.action;
+    if (bound && typeof bound === "object") {
+      if (
+        !action ||
+        typeof action !== "object" ||
+        action.account !== bound.account ||
+        action.password !== bound.password ||
+        action.pairedLabel !== bound.pairedLabel ||
+        (field.input !== bound.account && field.input !== bound.password)
+      )
+        refuse();
+      // Weak identifiers need both labels and the rendered pair throughout input.
+      if (bound.pairedLabel || field.input === bound.password) {
+        this.#checkVisibility(bound.account, context);
+        this.#checkVisibility(bound.password!, context);
+      }
+    } else if (action !== bound) refuse();
   }
 
   #checkVisibility(input: HTMLInputElement, context: Context): void {
@@ -499,6 +556,8 @@ export class TrustedFields {
   }
 
   #liveRole(field: Field, context: Context): FieldRole | null {
+    if (field.action && typeof field.action === "object")
+      return field.input === field.action.account ? "username" : "password";
     if (!field.emailPartner) return loginRole(field.input);
     if (emailPasswordPartner(field.input) !== field.emailPartner) return null;
     try {
@@ -593,10 +652,7 @@ export class TrustedFields {
                 preview?.push({
                   members: field.members,
                   role: blockedRole,
-                  state:
-                    field.form?.getAttribute("method")?.toLowerCase() === "post"
-                      ? "override"
-                      : "non_post",
+                  state: blockedFormState(field.form!),
                 });
               }
               webauthn ||= conditional;

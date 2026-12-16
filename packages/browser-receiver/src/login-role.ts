@@ -324,6 +324,77 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
   return null;
 }
 
+// A missing method can fall back to GET. The caller must first rule out
+// all named controls, destination attributes and submitter overrides.
+export interface UnnamedLogin {
+  account: HTMLInputElement;
+  password?: HTMLInputElement;
+  pairedLabel: boolean;
+}
+
+export function unnamedLogin(controls: Element[]): UnnamedLogin | null {
+  const inputs = controls.filter((e) => !(e instanceof HTMLButtonElement));
+  const [account, password] = inputs;
+  if (
+    inputs.length > 2 ||
+    !(account instanceof HTMLInputElement) ||
+    !["email", "text"].includes(account.type) ||
+    nonLoginForm(account.form) ||
+    inputs.some((e) => e.matches(":disabled,[readonly],[multiple]")) ||
+    conflictingField(account, "username") ||
+    account.maxLength === 1 ||
+    account.labels?.length !== 1
+  )
+    return null;
+  if (
+    password &&
+    (!(password instanceof HTMLInputElement) ||
+      password.type !== "password" ||
+      loginRole(password) !== "password")
+  )
+    return null;
+
+  const label = account.labels[0]!.textContent.trim();
+  const accountLabel =
+    /^(?:e-?mail(?: address)?|username|username or e-?mail|e-?mail or username|e-?mail or phone number)$/i;
+  const usernameHint = /^username(?: webauthn)?$/i.test(account.autocomplete);
+  const pairedLabel =
+    account.type === "text" &&
+    !account.hasAttribute("autocomplete") &&
+    !CODE_ID.test(account.id) &&
+    /^sign in with account name$/i.test(label) &&
+    matchesLabel(account, label, /^sign in with account name$/i) &&
+    password instanceof HTMLInputElement &&
+    password.labels?.length === 1 &&
+    /^password$/i.test(password.labels[0]!.textContent.trim()) &&
+    matchesLabel(password, password.labels[0]!.textContent, /^password$/i) &&
+    controls.some(
+      (e) =>
+        e instanceof HTMLButtonElement &&
+        e.type === "submit" &&
+        /^sign in$/i.test(e.textContent.trim()),
+    );
+  if (!pairedLabel) {
+    if (
+      loginRole(account) !== "username" ||
+      !accountLabel.test(label) ||
+      !matchesLabel(account, label, accountLabel) ||
+      !(LOGIN_ID.test(account.id) || usernameHint || account.autocomplete === "email") ||
+      (password && password.autocomplete !== "current-password") ||
+      (!password &&
+        !usernameHint &&
+        !controls.some(
+          (e) =>
+            e instanceof HTMLButtonElement &&
+            e.type === "submit" &&
+            /^(?:continue|next|sign in|log in)$/i.test(e.textContent.trim()),
+        ))
+    )
+      return null;
+  }
+  return password ? { account, password, pairedLabel } : { account, pairedLabel };
+}
+
 // The short identifier alone could also mean a transaction. Require the exact
 // email/password pair and let the receiver check the partner's live visibility.
 export function emailPasswordPartner(input: HTMLInputElement): HTMLInputElement | null {

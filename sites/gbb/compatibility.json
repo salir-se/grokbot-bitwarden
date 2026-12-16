@@ -216,8 +216,8 @@
       "host": "www.notion.so",
       "url": "https://www.notion.so/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -225,8 +225,8 @@
       "host": "accounts.spotify.com",
       "url": "https://accounts.spotify.com/en/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -234,8 +234,8 @@
       "host": "www.twitch.tv",
       "url": "https://www.twitch.tv/login",
       "status": "observed",
-      "hints": ["webauthn"],
-      "unavailable": ["username"],
+      "hints": ["webauthn", "username"],
+      "unavailable": [],
       "conditions": ["non_post", "transformed"]
     },
     {
@@ -252,8 +252,8 @@
       "host": "www.pinterest.com",
       "url": "https://www.pinterest.com/login/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post", "transformed"]
     },
     {
@@ -408,8 +408,8 @@
       "host": "app.hubspot.com",
       "url": "https://app.hubspot.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -426,8 +426,8 @@
       "host": "store.steampowered.com",
       "url": "https://store.steampowered.com/login/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {

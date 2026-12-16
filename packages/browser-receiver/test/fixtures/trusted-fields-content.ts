@@ -246,6 +246,135 @@ function blockedPairs() {
   };
 }
 
+function unnamedReview() {
+  const account = '<label>Email<input type="email" id="email"></label>';
+  const password = '<label>Password<input type="password" autocomplete="current-password"></label>';
+  const submit = "<button>Continue</button>";
+  function inspect(body: string, attrs = "", extra = "") {
+    document.body.innerHTML = '<form id="login" ' + attrs + ">" + body + submit + "</form>" + extra;
+    const nativeEntries = Array.from(new FormData(document.forms[0]!).keys()).length;
+    const accepted = tryRoles().accepted.flat();
+    return {
+      states: TrustedFields.preview(document).map(({ state }) => state),
+      nativeEntries,
+      ...(accepted.length ? { accepted } : {}),
+    };
+  }
+  return {
+    email: inspect(account),
+    signedPair: inspect(
+      '<label>Sign in with account name<input></label><label>Password<input type="password"></label><button>Sign in</button>',
+    ),
+    username: inspect('<label>Username<input id="username"></label>'),
+    passkey: inspect(
+      '<label>Email or username<input id="login-username" autocomplete="username webauthn" aria-label="Email or username"></label>',
+    ),
+    contradictory: inspect(
+      '<label>Recovery code<input autocomplete="username webauthn" aria-label="Username"></label>',
+    ),
+    signup: inspect(account + '<input type="password" autocomplete="new-password">'),
+    otherLabel: inspect(
+      '<label>Postal address<input type="email" autocomplete="username" aria-label="Username"></label>',
+    ),
+    mixedPurpose: inspect(
+      '<label>Username<input id="username" autocomplete="email" placeholder="Invitation code"></label>',
+    ),
+    hiddenPaired: inspect(
+      '<label>Sign in with account name<input></label><label>Password<input hidden type="password"></label><button>Sign in</button>',
+    ),
+    pair: inspect(account + password),
+    ambiguous: inspect(account + account),
+    weak: inspect("<label>Account name<input></label>" + password),
+    unrelated: inspect('<label>Recovery code<input type="email" id="email"></label>'),
+    unsupported: inspect(account + '<input autocomplete="one-time-code">'),
+    other: inspect(account + '<input type="hidden" name="other">'),
+    external: inspect(account, "", '<input type="hidden" name="extra" form="login">'),
+    image: inspect(account, "", '<input type="image" form="login">'),
+    explicit: inspect(account, 'method="get"'),
+    action: inspect(account, 'action=""'),
+    invalid: inspect(account, 'method=""'),
+    fallback: inspect(account, "", '<base target="_blank">'),
+  };
+}
+
+function unnamedOperations() {
+  const cases = [
+    "stable",
+    "no-approval",
+    "before",
+    "focus",
+    "submitter",
+    "external",
+    "swap",
+    "rename",
+    "change",
+    "after",
+  ];
+  return Object.fromEntries(
+    cases.map((scenario) => {
+      document.body.innerHTML =
+        '<form id="login"><label>Email<input type="email" autocomplete="username"></label><label>Password<input type="password" autocomplete="current-password"></label><button>Sign in</button></form>';
+      const form = document.forms[0]!;
+      const account = document.querySelector("input")!;
+      const password = document.querySelector<HTMLInputElement>("input[type=password]")!;
+      const fields = new TrustedFields(document);
+      const discovery = fields.discover();
+      const frame = discovery.frames[0]!;
+      const operation = crypto.randomUUID();
+      let submitted = false;
+      form.onsubmit = (event) => {
+        submitted = true;
+        event.preventDefault();
+      };
+      if (scenario === "before") form.method = "get";
+      account.onfocus = () => {
+        if (scenario === "focus") account.name = "new";
+        if (scenario === "submitter") form.querySelector("button")!.formAction = "/other";
+        if (scenario === "external")
+          document.body.insertAdjacentHTML(
+            "beforeend",
+            '<input type="hidden" form="login" name="extra">',
+          );
+        if (scenario === "swap") password.replaceWith(password.cloneNode());
+      };
+      account.oninput = () => {
+        if (scenario === "rename") account.name = "other";
+        if (scenario === "change") form.action = "/other";
+      };
+      password.onchange = () => {
+        if (scenario === "after") form.method = "post";
+      };
+      let result = "ok";
+      try {
+        fields.prepare(
+          {
+            discovery_id: discovery.discovery_id,
+            frame_handle: frame.frame_handle,
+            fields: (["username", "password"] as const).map((role, i) => ({
+              role,
+              field_handle: frame.fields[i]!.field_handle,
+            })),
+          },
+          operation,
+          Date.now() + 5000,
+        );
+        fields.fill(
+          operation,
+          SecretBytes.fromUtf8('{"username":"fixture@example.test","password":"synthetic"}'),
+          () => scenario !== "no-approval",
+        );
+      } catch (error) {
+        result =
+          error instanceof Error && error.message === "FIELD_INPUT_UNKNOWN"
+            ? "uncertain"
+            : "refused";
+      }
+      const effects = [account, password].filter((e) => e.value !== "").length;
+      return [scenario, submitted ? "submitted" : result + "-" + effects];
+    }),
+  );
+}
+
 function pairedEmail() {
   const user = '<input name="tid" placeholder="Email address">';
   const password = '<input type="password" name="tpasswd" placeholder="Password">';
@@ -551,6 +680,8 @@ chrome.runtime.onMessage.addListener(
       reply({ results });
       return;
     }
+    if (message.scenario === "unnamed-operations") return reply(unnamedOperations());
+    if (message.scenario === "unnamed-review") return reply(unnamedReview());
     if (message.scenario === "paired-email") return reply(pairedEmail());
     if (message.scenario === "account-labels") return reply(accountLabels());
     if (message.scenario === "mixed-forms") return reply(mixedForms());

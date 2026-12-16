@@ -371,3 +371,73 @@ test("account fields need an explicit username label without competing purposes"
     expect(observed).toEqual({ hints: roles, accepted: roles });
   });
 }, 30_000);
+
+test("the owner can distinguish an unnamed login from similar forms with other submission paths", async () => {
+  // Given: Chrome renders identifier-only and paired account steps with no native method.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: the owner checks the preview and the browser builds its native form data.
+    const results = await run("unnamed-review");
+
+    // Then: only clear account fields on wholly unnamed forms qualify for selection.
+    const single = { states: ["selectable"], nativeEntries: 0, accepted: ["username"] };
+    const pair = {
+      states: ["selectable", "selectable"],
+      nativeEntries: 0,
+      accepted: ["username", "password"],
+    };
+    const blocked = { states: ["non_post"], nativeEntries: 0 };
+    const named = { states: ["named_control"], nativeEntries: 1 };
+    const destination = { states: ["destination"], nativeEntries: 0 };
+    expect(results).toEqual({
+      email: single,
+      username: single,
+      passkey: single,
+      contradictory: blocked,
+      signup: blocked,
+      otherLabel: blocked,
+      mixedPurpose: blocked,
+      hiddenPaired: { states: [], nativeEntries: 0 },
+      signedPair: pair,
+      pair,
+      ambiguous: { states: ["non_post", "non_post"], nativeEntries: 0 },
+      weak: { states: ["non_post", "non_post"], nativeEntries: 0 },
+      unrelated: blocked,
+      unsupported: { states: ["non_post", "non_post"], nativeEntries: 0 },
+      other: named,
+      external: named,
+      image: blocked,
+      explicit: { states: ["explicit_get"], nativeEntries: 0 },
+      action: destination,
+      invalid: blocked,
+      fallback: destination,
+    });
+
+    // And: identical controls inside a same-origin child cannot receive handles.
+    const child = await run("unnamed-review", "/same-frame");
+    expect(child.email).toEqual(blocked);
+    expect(child.pair).toEqual({ states: ["non_post", "non_post"], nativeEntries: 0 });
+  });
+}, 30000);
+
+test("unnamed fields require live approval and an unchanged form throughout input", async () => {
+  // Given: a recognized account and current password in a top-level login.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: approval is withheld or the page changes the destination or controls.
+    const results = await run("unnamed-operations");
+
+    // Then: the stable pair can receive both synthetic values without submitting.
+    // And: earlier changes prevent input and later changes halt the operation immediately.
+    expect(results).toEqual({
+      stable: "ok-2",
+      "no-approval": "refused-0",
+      before: "refused-0",
+      focus: "refused-0",
+      submitter: "refused-0",
+      external: "refused-0",
+      swap: "refused-0",
+      rename: "uncertain-1",
+      change: "uncertain-1",
+      after: "uncertain-2",
+    });
+  });
+}, 30000);

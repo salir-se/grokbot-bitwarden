@@ -97,4 +97,16 @@ The 52-site pass retained all 12 first-screen selections, including four pages w
 
 The [reviewed follow-ups](../../sites/gbb/src/compatibility.ts) are separate from the [first-screen survey](../../sites/gbb/compatibility.json). They bring the number of sites with a selectable field on a tested step to 14 and those with both fields to six. No session was verified. The receiver change accounts for the additional username on LINE. It does not automate cookie decisions or sign-in navigation.
 
-The original 22 blocked pages included 20 with non-POST forms, one with an overlay and one with a submitter override. The survey also saw non-POST search forms on pages with selectable logins. A page-wide condition alone cannot establish that the credential field belongs to that form. The receiver checks the individual field owner and requires explicit POST on native forms. Declining a dialog cannot resolve an unsafe form method.
+The original 22 blocked pages included 20 with non-POST forms, one with an overlay and one with a submitter override. The survey also saw non-POST search forms on pages with selectable logins. A page-wide condition alone cannot establish that the credential field belongs to that form. At that point the receiver required explicit POST on native forms. Declining a dialog cannot resolve an unsafe form method.
+
+## Unnamed controls on 16 December 2026
+
+We rechecked the [52 entry pages](../../sites/gbb/compatibility.json) in disposable signed-out browsers and took private screenshots of all 38 previously unresolved entries. The extension used the same field checks as the owner preview. No credentials were entered. The [synthetic browser tests](../../packages/browser-receiver/test/trusted-fields.browser.test.ts) exercise preparation, native form data and authorization during input separately.
+
+| Public entries | New selection result |
+|---|---|
+| HubSpot, Notion, Spotify, Twitch | The identifier was selectable. Twitch also advertised a passkey. |
+| Pinterest, Steam | The identifier and password were selectable. |
+| Vimeo | The email input was unnamed but two other controls on its form had names. Selection stayed blocked. |
+
+Amazon initially returned HTTP 503. A fresh check restored its previous selectable identifier. The reviewed snapshot therefore has 18 first-screen selections and two previously confirmed after a click. Eight sites offered both fields. The other 32 entries include 16 blocked, eight without detected fields and eight HTTP 403 responses. These observations establish no authenticated sessions. The hosted profile still trusts the destination scripts, which can read or alter inputs.
