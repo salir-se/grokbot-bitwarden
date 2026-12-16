@@ -650,7 +650,7 @@ if (!deployed)
         // Then: the matching page is readable, an empty view is recoverable and no request carried their search.
         expect(result).toEqual({
           comparison: ["Fastmail", "JetBrains"],
-          preparation: ["DigitalOcean", "Facebook", "Red Hat"],
+          preparation: ["DigitalOcean", "Facebook", "Red Hat", "Stripe", "Zoom"],
           count: 1,
           open: true,
           link: true,

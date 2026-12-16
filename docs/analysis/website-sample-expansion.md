@@ -186,12 +186,12 @@ Run `bun scripts/docker-chromium.ts packages/browser-receiver/test/named-form-po
 
 The [receiver](../../packages/browser-receiver/src/trusted-fields.ts) now separates permission to fill from native submission. It changes only an authorized, focused, eligible form outside a dialog. Chrome honors [the dialog method](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm) without generating a navigation URL. A script that handles the submit event can still read the named fields. The receiver neither submits nor rewrites the destination to POST. It cannot constrain the website's own JavaScript.
 
-The [Chrome qualification](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) retains the original 108 baseline and policy attempts. The test-only content script also exercises actual discovery, preparation and authorized input. The following 75 additional attempts produced no marker in network URLs, the server query, current URL, history, Chrome log entries or policy violation events.
+The [Chrome qualification](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) retains the original 108 baseline and policy attempts. The test-only content script also exercises actual discovery, preparation and authorized input. The following 96 additional attempts produced no marker in network URLs, the server query, current URL, history, Chrome log entries or policy violation events.
 
 | Local exercise | Attempts | Observation |
 |---|---:|---|
 | Twelve original layouts with the guard | 36 | No native navigation. Enter and requestSubmit delivered submit events. |
-| Five variants with the latest label and button patterns | 15 | The same three triggers passed. Scripts could read the expected entries. |
+| Twelve variants with reviewed label, visibility and button patterns | 36 | All three triggers kept markers out of URLs. Scripts could read the expected entries. Enter produced no submit event on the two variants without a submit button. |
 | Method removed after input | 12 | Direct submission could navigate with an empty entry list. |
 | A submit button switched to GET after input | 12 | The override could navigate without the entered values. |
 
@@ -205,9 +205,12 @@ On 16 December 2026 the discovery-only extension tested all twelve public entry 
 |---|---|
 | Asana, Box, Slack | Username selectable |
 | Discord, Figma | Username and password selectable |
-| Adobe, Atlassian, Zoom | Additional password controls without a qualifying visible pair |
-| AWS, Kakao | Account or password hints do not meet the named login requirements |
-| Red Hat | No qualifying autocomplete hint after cookie setup |
-| Stripe | Multiple labels and an unsupported account autocomplete combination |
+| Adobe, Atlassian, Zoom | Identifier selectable while the password stays hidden. The receiver never advances the page. |
+| AWS | IAM username and password selectable. Account ID remains manual. The root user choice was not rechecked. |
+| Kakao | Account and password selectable with matching login labels and a Log In button. |
+| Red Hat | Login selectable after keeping only required cookies. |
+| Stripe | Email and password selectable with corroborating labels. The remember-me checkbox stayed checked. |
 
-The [directory](../../sites/gbb/compatibility.json) now has **28 of 52** entries with selectable fields, including ten with both roles. Twenty-four qualify immediately, one with background requests, one after cookie preparation and two after a sign-in choice. Ten remain blocked, six lack recognized fields and eight returned HTTP 403. The other 40 entries retain their earlier observations. No public sign-in was verified.
+The follow-up compared all seven remaining layouts with the previous receiver, then repeated each check twice with the final receiver in fresh signed-out Chrome profiles. Both runs agreed on all ten visible fields. On Zoom and Stripe the same fields were selectable before and after declining optional cookies. Their badges document the setup. Red Hat required the extra step. Only the local synthetic tests exercised input and native submission.
+
+The [directory](../../sites/gbb/compatibility.json) now has **35 of 52** entries with selectable fields, including thirteen with both roles. Thirty qualify immediately, one with background requests, two after cookie preparation and two after a sign-in choice. Three remain blocked, six lack recognized fields and eight returned HTTP 403. The other 45 entries retain their earlier observations. No public sign-in was verified.

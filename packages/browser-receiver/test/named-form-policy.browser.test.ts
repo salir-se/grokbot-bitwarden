@@ -7,6 +7,7 @@ import { buildProbe } from "../../../scripts/website-smoke.ts";
 import type { ChromiumTransport } from "../../fill-executor/src/chromium-pipe.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
 import { launchChromium } from "./chromium.ts";
+import { nextButton, reviewedLogins } from "./fixtures/reviewed-logins.ts";
 
 // Only input types and counts from the reviewed public checks. No site code,
 // real control names, account data or provider endpoints enter the lab.
@@ -25,9 +26,10 @@ const examples = [
   ["Zoom", ["text"], 1],
 ] as const;
 
-// Observed variations on the five newly selectable steps. The original
+// Observed variations on the reviewed steps. The original
 // twelve controls above stay unchanged for the security comparison.
 const variants = {
+  ...reviewedLogins,
   Asana: '<label>Email<input type="email" name="user" autocomplete="username"></label>',
   Box: '<label>Email address<input name="user" autocomplete="username"></label><button>Next</button>',
   Slack:
@@ -179,10 +181,12 @@ test("approved input on twelve named login layouts prevents native navigation be
         ).catch(() => false),
       );
       if (variant) await read(`document.forms[0].innerHTML=${JSON.stringify(variant)};true`);
+      if (variant && site === "Zoom")
+        await read(`document.body.insertAdjacentHTML("beforeend",${JSON.stringify(nextButton)})`);
       // Given: the normal probe must recognize exactly the login roles and leave the DOM alone.
       const discovery = await browser.dispatch(worker, {});
       const hints = types.some((t) => t === "password") ? ["username", "password"] : ["username"];
-      if (variant && site === "Discord") hints.unshift("webauthn");
+      if (variant && ["Discord", "Adobe", "Kakao"].includes(site)) hints.unshift("webauthn");
       expect(discovery, site).toMatchObject({ status: "observed", hints, unavailable: [] });
       const seen = {
         network: markers.map(() => false),
@@ -221,14 +225,16 @@ test("approved input on twelve named login layouts prevents native navigation be
           await read(`(()=>{
           window.markers=${JSON.stringify(markers)};
           const form=document.forms[0];
-          const inputs=[...form.querySelectorAll("input:not([type=checkbox])")];
+          const all=[...form.querySelectorAll("input:not([type=checkbox])")];
+          const inputs=all.slice(0,${types.length});
+          if(all.slice(inputs.length).some(input=>input.value || input.type!=="password"))return false;
           for(const [i,input] of inputs.entries()){
             const value=markers[i]+(input.type==="email"?"@example.test":"");
             if(${approved}){
-              if(input.value!==(input.autocomplete==="off"?"":value))return false;
+              if(input.value!==(inputs.length===3&&i===0?"":value))return false;
             }else input.value=value;
           }
-          if(window.submits||window.serialized||document.querySelector(":checked"))return false;
+          if(window.submits||window.serialized||[...form.querySelectorAll("input[type=checkbox]")].some(c=>c.checked!==c.defaultChecked))return false;
           const data=new FormData(form);
           window.serialized=0;
           inputs[0].focus();
@@ -257,7 +263,12 @@ test("approved input on twelve named login layouts prevents native navigation be
             "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))",
           );
           expect(await read("window.serialized")).toBe(0);
-          expect(await read("window.submits")).toBe(trigger === "submit" ? 0 : 1);
+          expect(await read("window.submits")).toBe(
+            trigger === "submit" ||
+              (variant && trigger === "enter" && ["Stripe", "Zoom"].includes(site))
+              ? 0
+              : 1,
+          );
           expect(await read(`location.href===${JSON.stringify(entry)}`)).toBe(true);
         } else if (changed) {
           // A late reset or submitter override can navigate, but the native entry list must be empty.

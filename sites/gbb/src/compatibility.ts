@@ -17,7 +17,7 @@ const reviewedSessions: SessionEvidence[] = [];
 interface Review {
   site: string;
   url: string;
-  initial: "blocked" | "missing";
+  initial: "blocked" | "missing" | "selectable";
   badge:
     | "Cookie setup"
     | "Behind Extra Click"
@@ -58,7 +58,24 @@ const reviews: Review[] = [
     initial: "blocked",
     badge: "Cookie setup",
     actions: ["Proceed with required cookies only"],
-    note: "The cookie dialog closed. The named login field lacked the autocomplete hint required for this step.",
+    roles: ["username"],
+    note: "After the cookie dialog closed, the required Red Hat login field was selectable. Later steps were not tested.",
+  },
+  {
+    site: "Zoom",
+    url: "https://zoom.us/signin",
+    initial: "selectable",
+    badge: "Cookie setup",
+    actions: ["Decline Cookies"],
+    note: "The account field was selectable before and after the cookie choice. The password step was not tested.",
+  },
+  {
+    site: "Stripe",
+    url: "https://dashboard.stripe.com/login",
+    initial: "selectable",
+    badge: "Cookie setup",
+    actions: ["Reject all"],
+    note: "Both fields were selectable before and after the cookie choice. The remember-me setting was unchanged.",
   },
   {
     site: "LINE",
@@ -81,10 +98,9 @@ const reviews: Review[] = [
   {
     site: "AWS",
     url: "https://console.aws.amazon.com/",
-    initial: "blocked",
+    initial: "selectable",
     badge: "Behind Extra Click",
-    actions: ["Sign in using root user email"],
-    note: "Both sign-in options were blocked in the original check. The account and username fields on the first screen still lack the required role hints.",
+    note: "The IAM username and password were selectable on the first screen. Account ID or alias stays manual. The separate “Sign in using root user email” choice needs another click and was not rechecked.",
   },
   {
     site: "JetBrains",
@@ -191,17 +207,22 @@ export function directoryRows(
       const initialBlocked = page.unavailable ?? [];
       const firstRoles = hints.filter((role) => role !== "webauthn");
       const review =
-        observed && !firstRoles.length && surveyDate === reviewDate
+        observed && surveyDate === reviewDate
           ? reviews.find(
               (record) =>
                 record.site === page.site &&
                 record.url === page.url &&
                 new URL(record.url).hostname === page.host &&
-                record.initial === (initialBlocked.length ? "blocked" : "missing"),
+                record.initial ===
+                  (firstRoles.length
+                    ? "selectable"
+                    : initialBlocked.length
+                      ? "blocked"
+                      : "missing"),
             )
           : undefined;
       const unavailable = review?.blocked ?? initialBlocked;
-      const step = review?.roles?.length ? review : undefined;
+      const step = !firstRoles.length && review?.roles?.length ? review : undefined;
       const selectable = step?.roles ? [...step.roles] : firstRoles;
       const verified = proofs.filter(
         (record) =>

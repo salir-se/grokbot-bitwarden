@@ -2,6 +2,7 @@ import { SecretBytes } from "@salir/gbb-common/browser";
 
 import { installTrustedFieldContent } from "../../src/trusted-field-content.ts";
 import { TrustedFields } from "../../src/trusted-fields.ts";
+import { nextButton, reviewedLogins } from "./reviewed-logins.ts";
 
 declare const chrome: any;
 installTrustedFieldContent(chrome.runtime, document, "worker.js");
@@ -395,6 +396,60 @@ function emailStepOperations() {
 
 const namedPair =
   '<form id="login"><label>Email<input type="email" name="user" autocomplete="username"></label><label>Password<input type="password" name="pass" autocomplete="current-password"></label><button>Sign in</button></form>';
+function reviewedSteps() {
+  const inspect = (markup: string, extra = "") => {
+    document.body.innerHTML = "<form>" + markup + "</form>" + extra;
+    return new TrustedFields(document).discover().frames[0]!.fields.map((f) => f.role_hints[0]);
+  };
+  const { Adobe, Atlassian, AWS, Kakao, Stripe, Zoom } = reviewedLogins;
+  const redHat = reviewedLogins["Red Hat"];
+  const selected = Object.fromEntries(
+    Object.entries(reviewedLogins).map(([site, html]) => [
+      site,
+      inspect(html, site === "Zoom" ? nextButton : ""),
+    ]),
+  );
+  const rejected = [
+    Adobe.replace("visibility:hidden", "opacity:0"),
+    Adobe.replace("passwd", "otp"),
+    Adobe.replace("Email address", "Billing address"),
+    Atlassian.replace("Email*", "Card number*"),
+    Atlassian.replace("visibility:hidden", "visibility:visible"),
+    Atlassian.replace("current-password", "new-password"),
+    Atlassian.replace("current-password", 'current-password" value="occupied'),
+    AWS.replace("IAM username", "Account ID"),
+    AWS.replace("Account ID or alias", "Username"),
+    AWS.replace('name="account"', 'name="username"'),
+    AWS.replace('type="password"', 'type="text"'),
+    AWS.replace("Sign in", "Register"),
+    Kakao.replace("Enter Account Information", "Payment ID"),
+    Kakao.replace("KakaoMail ID, email, phone number", "Verification code"),
+    Kakao.replace('autocomplete="off"', 'autocomplete="new-password"'),
+    Kakao.replace("Log In", "Reset"),
+    redHat.replace("required", ""),
+    redHat.replace("Red Hat login", "Account ID"),
+    redHat.replace("Next", "Recover"),
+    redHat.replace("required", 'required placeholder="Billing address"'),
+    Stripe.replace("required", 'required aria-disabled="true"'),
+    Stripe.replace("required", 'required placeholder="Cardholder name"'),
+    Stripe.replace(">Email<", ">Billing email<"),
+    Stripe.replace("password input", "new password"),
+    Stripe.replace('type="button"', 'type="submit"'),
+    Stripe.replace("required", "disabled required"),
+    Stripe.replace("Sign in", "Sign up"),
+    Zoom,
+  ].flatMap((html) => inspect(html));
+  rejected.push(
+    ...inspect(Zoom, nextButton + nextButton),
+    ...inspect(Zoom.replace("display:none", "opacity:0"), nextButton),
+    ...inspect(
+      Zoom.replace("Enter email, Zoom Mail or phone number", "Enter phone number"),
+      nextButton,
+    ),
+  );
+  return { selected, rejected };
+}
+
 function namedReview() {
   const inspect = (markup: string) => {
     document.body.innerHTML = markup;
@@ -480,8 +535,16 @@ function namedOperations() {
       "after",
       "move",
       "guard-css",
+      "reveal-focus",
+      "reveal-restore",
+      "reveal-input",
+      "swap-next",
     ].map((scenario) => {
-      document.body.innerHTML = namedPair;
+      document.body.innerHTML = scenario.startsWith("reveal")
+        ? "<form>" + reviewedLogins.Adobe + "</form>"
+        : scenario === "swap-next"
+          ? "<form>" + reviewedLogins.Zoom + "</form>" + nextButton
+          : namedPair;
       if (scenario === "guard-css")
         document.body.insertAdjacentHTML("beforeend", "<style>form[method]{display:none}</style>");
       const form = document.forms[0]!;
@@ -501,11 +564,21 @@ function namedOperations() {
       };
       if (scenario === "before") button.formMethod = "get";
       account.onfocus = () => {
+        if (scenario === "reveal-restore") {
+          pass.style.visibility = "visible";
+          pass.style.visibility = "hidden";
+        }
+        if (scenario === "reveal-focus") pass.style.visibility = "visible";
+        if (scenario === "swap-next")
+          document.body.lastElementChild!.replaceWith(
+            document.body.lastElementChild!.cloneNode(true),
+          );
         if (scenario === "focus") button.formAction = "/other";
       };
       form.oninput = () => {
         events++;
         if (form.method !== "dialog") unsafe = true;
+        if (scenario === "reveal-input") pass.style.visibility = "visible";
         if (scenario === "rename") pass.name = "changed";
         if (scenario === "replace") button.replaceWith(button.cloneNode(true));
         if (scenario === "override") button.formMethod = "get";
@@ -538,7 +611,7 @@ function namedOperations() {
           SecretBytes.fromUtf8(
             JSON.stringify({
               username: crypto.randomUUID() + "@example.test",
-              password: crypto.randomUUID(),
+              ...(frame.fields.length === 2 ? { password: crypto.randomUUID() } : {}),
             }),
           ),
           () => scenario !== "denied",
@@ -1000,6 +1073,7 @@ chrome.runtime.onMessage.addListener(
     }
     if (message.scenario === "email-step-review") return reply(emailStepReview());
     if (message.scenario === "email-step-operations") return reply(emailStepOperations());
+    if (message.scenario === "reviewed-steps") return reply(reviewedSteps());
     if (message.scenario === "named-operations") return reply(namedOperations());
     if (message.scenario === "named-review") return reply(namedReview());
     if (message.scenario === "unnamed-operations") return reply(unnamedOperations());

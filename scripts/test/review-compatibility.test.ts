@@ -56,6 +56,14 @@ test("preparation selects only reviewed cookie dialogs and reports the extra ste
   const sites = reviewSites(rows, true);
   const html = gallery([
     {
+      site: "Zoom",
+      state: "selectable",
+      file: "zoom.jpg",
+      fields: [{ role: "username", state: "selectable" }],
+      preparation: ["Decline Cookies"],
+      before: "initial.jpg",
+    },
+    {
       site: "Facebook",
       state: "blocked",
       file: "after.jpg",
@@ -66,8 +74,15 @@ test("preparation selects only reviewed cookie dialogs and reports the extra ste
   ]);
 
   // Then: it includes successful and still-blocked cookie cases without visiting other pages.
-  expect(sites.map((r) => r.site).sort()).toEqual(["DigitalOcean", "Facebook", "Red Hat"]);
+  expect(sites.map((r) => r.site).sort()).toEqual([
+    "DigitalOcean",
+    "Facebook",
+    "Red Hat",
+    "Stripe",
+    "Zoom",
+  ]);
   expect(html).toContain("Decline optional cookies");
   expect(html).toContain("before.jpg");
+  expect(html).toContain("zoom.jpg");
   expect(html).not.toContain("No clicks");
 });

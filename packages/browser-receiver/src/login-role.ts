@@ -330,6 +330,8 @@ export interface ScriptLogin {
   account: HTMLInputElement;
   password?: HTMLInputElement;
   pairedLabel: boolean;
+  nextButton?: HTMLButtonElement;
+  deferredPassword?: HTMLInputElement;
   namedControls?: { element: Element; name: string | null }[];
   emailStep?: {
     submit: HTMLButtonElement;
@@ -475,6 +477,204 @@ export function labelledLogin(controls: Element[]): ScriptLogin | null {
   return password ? { account, password, pairedLabel } : { account, pairedLabel };
 }
 
+// Require all supplied names to agree. A description or placeholder alone
+// cannot establish a role, and a duplicate label must independently match.
+function consistentLabel(input: HTMLInputElement, expected: RegExp): boolean {
+  const labels = Array.from(input.labels ?? []);
+  return (
+    labels.length <= 2 &&
+    labels.every((label) => expected.test(label.textContent.trim())) &&
+    (!input.hasAttribute("aria-label") ||
+      expected.test(input.getAttribute("aria-label")!.trim())) &&
+    matchesLabel(input, labels[0]?.textContent ?? null, expected)
+  );
+}
+
+function loginButton(button: HTMLButtonElement | undefined, prompt: RegExp) {
+  return (
+    !!button &&
+    prompt.test(button.textContent.trim()) &&
+    matchesLabel(button, button.textContent, prompt) &&
+    button.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+  );
+}
+
+// A password kept in the DOM for another step is never a fill target.
+// Re-evaluate the actual hiding mechanism, not just an accessibility flag.
+function identifierStep(
+  account: HTMLInputElement,
+  password: HTMLInputElement,
+  buttons: HTMLButtonElement[],
+  submit: HTMLButtonElement | undefined,
+): ScriptLogin | null {
+  if (password.labels?.length || loginRole(account) !== "username" || password.value) return null;
+  if (
+    account.type === "email" &&
+    account.name === "username" &&
+    password.autocomplete === "current-password" &&
+    getComputedStyle(password).visibility === "hidden" &&
+    loginButton(submit, /^continue$/i)
+  ) {
+    const email =
+      account.autocomplete === "email webauthn" &&
+      !account.placeholder &&
+      consistentLabel(account, /^email address$/i) &&
+      password.name === "passwd" &&
+      password.matches('[aria-hidden="true"][tabindex="-1"]') &&
+      /^password$/i.test(password.placeholder);
+    const required =
+      account.autocomplete === "username" &&
+      (!account.placeholder || /^enter your email$/i.test(account.placeholder)) &&
+      account.required &&
+      consistentLabel(account, /^email\s*\*$/i) &&
+      password.name === "password" &&
+      matchesLabel(password, null, /^password$/i);
+    if (email || required) return { account, pairedLabel: false, deferredPassword: password };
+  }
+  if (
+    account.type !== "text" ||
+    account.name !== "account" ||
+    account.id !== "email" ||
+    account.placeholder ||
+    account.autocomplete !== "off" ||
+    !consistentLabel(account, /^enter email, zoom mail or phone number$/i) ||
+    password.name !== "password" ||
+    password.autocomplete !== "off" ||
+    password.tabIndex !== -1 ||
+    !password.closest('[aria-hidden="true"]') ||
+    password.getClientRects().length ||
+    buttons.length !== 1 ||
+    submit ||
+    buttons[0]!.getClientRects().length ||
+    !matchesLabel(buttons[0]!, null, /^show password$/i)
+  )
+    return null;
+
+  // This control is outside the form. It corroborates the step only.
+  const next = Array.from(
+    account.ownerDocument.querySelectorAll<HTMLButtonElement>('button[type="button"]:not([form])'),
+  ).filter(
+    (b) =>
+      !b.form &&
+      !b.matches(
+        ":disabled,[aria-disabled=true],[formaction],[formmethod],[formtarget],[formenctype],[popovertarget],[commandfor]",
+      ) &&
+      loginButton(b, /^next$/i),
+  );
+  return next.length === 1
+    ? { account, pairedLabel: false, deferredPassword: password, nextButton: next[0]! }
+    : null;
+}
+
+function corroboratedLogin(
+  fields: HTMLInputElement[],
+  checks: HTMLInputElement[],
+  buttons: HTMLButtonElement[],
+  submit: HTMLButtonElement | undefined,
+): ScriptLogin | null {
+  const tenant = fields.length === 3 ? fields[0] : undefined;
+  const account = fields[tenant ? 1 : 0];
+  const password = fields[tenant ? 2 : 1];
+  if (
+    !account ||
+    fields.length > 3 ||
+    fields.some((input) => input.matches('[aria-disabled="true" i]')) ||
+    account.maxLength === 1 ||
+    nonLoginForm(account.form) ||
+    conflictingField(account, "username") ||
+    CODE_ID.test(account.id) ||
+    (password && (password.type !== "password" || loginRole(password) !== "password"))
+  )
+    return null;
+
+  // Only an inert, non-submitting sign-in button may start aria-disabled.
+  if (
+    !tenant &&
+    password &&
+    account.type === "email" &&
+    account.name === "email" &&
+    account.id === "email" &&
+    account.required &&
+    !account.placeholder &&
+    !password.placeholder &&
+    account.getAttribute("autocomplete") === "username email" &&
+    password.name === "password" &&
+    password.autocomplete === "current-password" &&
+    buttons.length === 1 &&
+    !submit &&
+    loginButton(buttons[0], /^sign in$/i) &&
+    checks.length === 1 &&
+    !checks[0]!.name &&
+    consistentLabel(checks[0]!, /^remember me on this device$/i) &&
+    account.labels?.length === 2 &&
+    password.labels?.length === 2 &&
+    consistentLabel(account, /^email(?: input)?$/i) &&
+    consistentLabel(password, /^password(?: input|\s*forgot your password\?)?$/i) &&
+    matchesLabel(account, null, /^email input$/i) &&
+    matchesLabel(password, null, /^password input$/i)
+  )
+    return { account, password, pairedLabel: false };
+
+  if (buttons.some((b) => b.matches("[aria-disabled=true]"))) return null;
+  if (tenant) {
+    if (
+      tenant.type !== "text" ||
+      tenant.name !== "account" ||
+      tenant.id !== "account" ||
+      tenant.autocomplete !== "on" ||
+      !consistentLabel(tenant, /^account id or alias(?:\s*\(don['’]t have\?\))?$/i) ||
+      account.type !== "text" ||
+      account.name !== "username" ||
+      account.id !== "username" ||
+      account.autocomplete !== "on" ||
+      account.placeholder ||
+      password?.placeholder ||
+      !consistentLabel(account, /^iam username$/i) ||
+      password?.name !== "password" ||
+      password.id !== "password" ||
+      password.autocomplete !== "on" ||
+      !consistentLabel(password, /^password$/i) ||
+      checks.length !== 2 ||
+      checks.some((c) => c.name) ||
+      !consistentLabel(checks[0]!, /^remember this account$/i) ||
+      !consistentLabel(checks[1]!, /^show password$/i) ||
+      !loginButton(submit, /^sign in$/i)
+    )
+      return null;
+    return { account, password, pairedLabel: false };
+  }
+  if (checks.some((c) => !c.name)) return null;
+  if (!password) {
+    return account.type === "text" &&
+      account.name === "username" &&
+      account.required &&
+      !account.placeholder &&
+      !account.hasAttribute("autocomplete") &&
+      !checks.length &&
+      buttons.length === 1 &&
+      consistentLabel(account, /^red hat login$/i) &&
+      loginButton(submit, /^next$/i)
+      ? { account, pairedLabel: false }
+      : null;
+  }
+  if (
+    account.type === "text" &&
+    /^loginid$/i.test(account.name) &&
+    /^loginid[-_]*\d+$/i.test(account.id) &&
+    account.getAttribute("autocomplete") === "webauthn" &&
+    /^kakaomail id, email, phone number$/i.test(account.placeholder) &&
+    consistentLabel(account, /^enter account information$/i) &&
+    password.name === "password" &&
+    password.autocomplete === "off" &&
+    /^password$/i.test(password.placeholder) &&
+    consistentLabel(password, /^enter password$/i) &&
+    loginButton(submit, /^log in$/i)
+  )
+    return { account, password, pairedLabel: false };
+
+  return identifierStep(account, password, buttons, submit);
+}
+
 // Keep named forms narrower than ordinary login hints. Only an explicit
 // account step, optionally followed by the current password, receives handles.
 export function namedLogin(form: HTMLFormElement, controls: Element[]): ScriptLogin | null {
@@ -493,7 +693,7 @@ export function namedLogin(form: HTMLFormElement, controls: Element[]): ScriptLo
   if (
     buttons.some(
       (b) =>
-        b.matches("[name],[aria-disabled=true],[popovertarget],[commandfor]") ||
+        b.matches("[name],[popovertarget],[commandfor]") ||
         (b.type !== "button" && b.type !== "submit"),
     )
   )
@@ -501,15 +701,26 @@ export function namedLogin(form: HTMLFormElement, controls: Element[]): ScriptLo
   const submitters = buttons.filter((b) => b.type === "submit");
   const submit = submitters[0];
   if (submitters.length > 1) return null;
-  const inputs = controls.filter((c) => !(c instanceof HTMLButtonElement));
+  const inputs = controls.filter((c): c is HTMLInputElement => c instanceof HTMLInputElement);
+  const fields = inputs.filter((c) => c.type !== "checkbox");
+  const checks = inputs.filter((c) => c.type === "checkbox");
+  const names = inputs.filter((c) => c.hasAttribute("name")).map((c) => c.name);
   if (
-    inputs.some((c) => !(c instanceof HTMLInputElement) || !c.getAttribute("name")?.trim()) ||
-    new Set(inputs.map((c) => c.getAttribute("name"))).size !== inputs.length
+    inputs.length + buttons.length !== controls.length ||
+    checks.length > 2 ||
+    fields.some((c) => !c.name) ||
+    names.some((name) => !name.trim()) ||
+    new Set(names).size !== names.length
   )
     return null;
-
-  const fields = inputs.filter((c) => !c.matches('input[type="checkbox" i]'));
-  if (inputs.length - fields.length > 2) return null;
+  const namedControls = controls.map((element) => ({
+    element,
+    name: element.getAttribute("name"),
+  }));
+  const corroborated = corroboratedLogin(fields, checks, buttons, submit);
+  if (corroborated) return { ...corroborated, namedControls };
+  if (checks.some((c) => !c.name) || buttons.some((b) => b.matches("[aria-disabled=true]")))
+    return null;
   // Some sign-ins ask for a tenant first. Never choose that extra text box.
   if (fields.length === 3) {
     const first = fields.shift();
@@ -564,7 +775,7 @@ export function namedLogin(form: HTMLFormElement, controls: Element[]): ScriptLo
   }
   return {
     ...login,
-    namedControls: controls.map((element) => ({ element, name: element.getAttribute("name") })),
+    namedControls,
   };
 }
 

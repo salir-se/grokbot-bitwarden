@@ -484,6 +484,21 @@ test("only the unmodified email step receives input and native form data omits t
 test("named script logins require an unambiguous top-level form and a stable native submission guard", async () => {
   // Given: a labelled account, a current password and an ordinary login button.
   await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: staged sign-ins and multi-field forms have matching or conflicting labels.
+    const steps = await run("reviewed-steps");
+    // Then: hidden passwords and tenant identifiers never receive handles.
+    expect(steps).toEqual({
+      selected: {
+        Adobe: ["username"],
+        Atlassian: ["username"],
+        AWS: ["username", "password"],
+        Kakao: ["username", "password"],
+        "Red Hat": ["username"],
+        Stripe: ["username", "password"],
+        Zoom: ["username"],
+      },
+      rejected: [],
+    });
     // When: the same login is embedded or mixed with competing submission paths.
     const review = await run("named-review");
     const child = await run("named-review", "/same-frame");
@@ -511,6 +526,10 @@ test("named script logins require an unambiguous top-level form and a stable nat
       remove: "uncertain-1",
       move: "uncertain-1",
       "guard-css": "refused-0",
+      "reveal-focus": "refused-0",
+      "reveal-restore": "refused-0",
+      "reveal-input": "uncertain-1",
+      "swap-next": "refused-0",
       after: "uncertain-2",
     });
   });

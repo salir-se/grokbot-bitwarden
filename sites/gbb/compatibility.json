@@ -85,8 +85,8 @@
       "host": "id.atlassian.com",
       "url": "https://id.atlassian.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -164,8 +164,8 @@
       "host": "auth.services.adobe.com",
       "url": "https://auth.services.adobe.com/en_US/index.html",
       "status": "observed",
-      "hints": ["webauthn"],
-      "unavailable": ["username"],
+      "hints": ["webauthn", "username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -173,8 +173,8 @@
       "host": "console.aws.amazon.com",
       "url": "https://console.aws.amazon.com/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -320,8 +320,8 @@
       "host": "accounts.kakao.com",
       "url": "https://accounts.kakao.com/",
       "status": "observed",
-      "hints": ["webauthn"],
-      "unavailable": ["username", "password"],
+      "hints": ["webauthn", "username", "password"],
+      "unavailable": [],
       "conditions": ["other_webauthn", "non_post", "not_hit"]
     },
     {
@@ -381,8 +381,8 @@
       "host": "zoom.us",
       "url": "https://zoom.us/signin",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post", "text_control"]
     },
     {
@@ -417,8 +417,8 @@
       "host": "dashboard.stripe.com",
       "url": "https://dashboard.stripe.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post", "transformed"]
     },
     {

@@ -402,6 +402,8 @@ export class TrustedFields {
         typeof action !== "object" ||
         action.account !== bound.account ||
         action.password !== bound.password ||
+        action.nextButton !== bound.nextButton ||
+        action.deferredPassword !== bound.deferredPassword ||
         action.pairedLabel !== bound.pairedLabel ||
         action.namedControls?.length !== bound.namedControls?.length ||
         bound.namedControls?.some(
@@ -453,6 +455,17 @@ export class TrustedFields {
       if (
         records.some((record) => {
           // A hidden area may become visible and be restored in the same focus handler.
+          const deferred =
+            field.action && typeof field.action === "object" && field.action.deferredPassword;
+          if (
+            deferred &&
+            record.type === "attributes" &&
+            ["hidden", "aria-hidden", "style", "class", "tabindex"].includes(
+              record.attributeName ?? "",
+            ) &&
+            contains(record.target, deferred)
+          )
+            return true;
           const linked = field.action && typeof field.action === "object" && field.action.emailStep;
           if (
             linked &&

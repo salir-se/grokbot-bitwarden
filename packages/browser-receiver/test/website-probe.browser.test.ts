@@ -70,6 +70,30 @@ test("the public website probe can observe visible roles but cannot submit even 
       expect(await prepareCookies(browser, sessionId, lab.origin, ["Decline all"])).toBe(false);
       expect(await confirm()).toBe(0);
     }
+    // And: an explicit cookie refusal can prepare a signed-out page without accepting optional cookies.
+    for (const [choice, markup] of [
+      ["Decline Cookies", '<div id="cookie-banner"><button>Decline Cookies</button></div>'],
+      ["Reject all", '<div role="dialog">Cookies <a role="button">Reject all</a></div>'],
+    ] as const) {
+      await setup(markup + '<button type="button">Accept all</button>');
+      expect(await prepareCookies(browser, sessionId, lab.origin, [choice])).toBe(true);
+      expect(await confirm()).toBe(1);
+    }
+    // And: never click a generic rejection, a navigation or an associated submitter.
+    for (const html of [
+      '<a role="button">Reject all</a>',
+      '<div role="dialog">Cookies <a href="/" role="button">Reject all</a></div>',
+      '<div role="dialog">Invitations<a role="button">Reject all</a></div>',
+      '<form id="f"></form><div id="cookie-banner"><button form="f">Decline Cookies</button></div>',
+    ]) {
+      await setup(html);
+      expect(
+        await prepareCookies(browser, sessionId, lab.origin, [
+          html.includes("Decline") ? "Decline Cookies" : "Reject all",
+        ]),
+      ).toBe(false);
+      expect(await confirm()).toBe(0);
+    }
     // And: only a matching origin and a single explicit decline followed by a shadow dialog close qualify.
     await setup(decline + '<div id="modal"></div>');
     await browser.call(
@@ -211,13 +235,21 @@ test("the public website probe can observe visible roles but cannot submit even 
     expect(blocked.result.value).toBe(true);
     expect(lab.counters.posts).toBe(0);
     // When: the destination displays an email box on an HTTP error page.
+    // The response code can arrive before Chrome has committed the new page.
+    await browser.call("Page.enable", {}, sessionId);
+    let loaded = false;
+    const unsubscribe = browser.onEvent!((event) => {
+      if (event.sessionId === sessionId && event.method === "Page.loadEventFired") loaded = true;
+    });
     await browser.call("Page.navigate", { url: lab.origin + "/fixture/denied" }, sessionId);
     const until = Date.now() + 3000;
     while (
-      (await browser.dispatch(worker.sessionId, {})).status !== "http_error" &&
+      (!loaded || (await browser.dispatch(worker.sessionId, {})).status !== "http_error") &&
       Date.now() < until
     )
       await Bun.sleep(50);
+    unsubscribe();
+    expect(loaded).toBe(true);
     const failed = await reviewScreenshot(browser, worker.sessionId, sessionId, 403);
 
     // Then: the evidence preserves the response without attributing fields to an error page.

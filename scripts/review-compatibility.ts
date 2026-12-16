@@ -89,6 +89,7 @@ async function capture(
   url: string,
   path: string,
   preparation?: string[],
+  initiallySelectable = false,
 ) {
   let evidence: Pick<Review, "fields" | "code" | "detail"> | undefined;
   await observe(url, runner, undefined, async (browser, worker, page, observation) => {
@@ -98,7 +99,11 @@ async function capture(
       if (observation.status !== "observed") throw Error("SETUP_UNAVAILABLE");
       const before = await reviewScreenshot(browser, worker, page);
       if (
-        !before.fields.some((field) => field.state === "covered" || field.state === "inaccessible")
+        !before.fields.some((field) =>
+          initiallySelectable
+            ? field.state === "selectable"
+            : field.state === "covered" || field.state === "inaccessible",
+        )
       )
         throw Error("SETUP_UNAVAILABLE");
       await writeFile(path + ".before.jpg", before.image, { mode: 0o600, flag: "wx" });
@@ -149,7 +154,7 @@ function caption(row: Review) {
 }
 
 export function gallery(rows: Review[], date = new Date()) {
-  const groups = (["blocked", "missing", "failed"] as const)
+  const groups = (["selectable", "blocked", "missing", "failed"] as const)
     .map((state) => ({
       state,
       entries: rows.filter((r) => r.state === state),
@@ -237,7 +242,8 @@ if (import.meta.main) {
             "-" +
             site.toLowerCase().replace(/[^a-z0-9]+/g, "-") +
             ".jpg";
-          const run = () => capture(runner, url, join(folder, file), preparation);
+          const run = () =>
+            capture(runner, url, join(folder, file), preparation, state === "selectable");
           const shot = await run()
             .catch(() => (prepare ? undefined : run()))
             .catch(() => undefined);

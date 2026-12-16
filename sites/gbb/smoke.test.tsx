@@ -453,7 +453,7 @@ test("critical fonts are discovered before styles and the displayed logo stays s
 test("visitors can see which email sign-in options need another click before expanding a row", async () => {
   // Given: three reviewed sign-in choices and a separate first-page result for each site.
   const choices = [
-    ["AWS", "Sign in using root user email", "blocked"],
+    ["AWS", "Sign in using root user email", "selectable"],
     ["JetBrains", "Continue with email", "blocked"],
     ["Okta Developer", "Sign In With Email", "missing"],
   ] as const;
@@ -481,14 +481,22 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("28 of 52 sites");
-  expect(compatibilityHtml).toContain("24 immediately");
+  expect(compatibilityHtml).toContain("35 of 52 sites");
+  expect(compatibilityHtml).toContain("30 immediately");
   expect(compatibilityHtml.includes("2 after a sign-in choice")).toBe(true);
-  expect(compatibilityHtml.includes("1 after cookie setup")).toBe(true);
+  expect(compatibilityHtml.includes("2 after cookie setup")).toBe(true);
 
   // When: a visitor checks either website before expanding it.
   for (const [site, action, original, badge, label, count] of [
     ["Facebook", "Decline optional cookies", "Fields blocked", "Cookie setup", "After setup", 2],
+    [
+      "Red Hat",
+      "Proceed with required cookies only",
+      "Fields blocked",
+      "Cookie setup",
+      "After setup",
+      1,
+    ],
     ["LINE", "Log in", "No fields found", "Behind Extra Click", "After click", 2],
     [
       "Salesforce",
@@ -701,19 +709,36 @@ test("the directory distinguishes selectable account steps from blocked forms wi
   // Then: a selectable field explains the limit of discovery and a blocked result explains the risk.
   expect(entry("HubSpot")).toContain('data-state="selectable"');
   expect(entry("HubSpot")).toContain("did not enter credentials");
-  // And: two matching public checks support five named login steps without a sign-in claim.
-  for (const name of ["Asana", "Box", "Slack", "Discord", "Figma"]) {
+  // And: immediate results describe only the roles selectable on the first screen.
+  for (const name of [
+    "Asana",
+    "Box",
+    "Slack",
+    "Discord",
+    "Figma",
+    "Adobe",
+    "Atlassian",
+    "Zoom",
+    "AWS",
+    "Kakao",
+    "Stripe",
+  ]) {
     expect(entry(name)).toContain('data-state="selectable"');
     expect(entry(name)).toContain("Username </span>Selectable");
     expect(entry(name)).toContain(
-      ["Discord", "Figma"].includes(name)
+      ["Discord", "Figma", "AWS", "Kakao", "Stripe"].includes(name)
         ? "Password </span>Selectable"
         : "Password </span>Not detected",
     );
     expect(entry(name)).not.toContain("Verified sign-in");
   }
-  expect(entry("Atlassian")).toContain('data-state="blocked"');
-  expect(entry("Atlassian")).toContain("named controls");
+  expect(entry("AWS")).toContain("IAM username");
+  expect(entry("AWS")).toContain("Account ID");
+  for (const site of ["Stripe", "Zoom"]) {
+    expect(entry(site)).toContain("Cookie setup");
+    expect(entry(site)).toContain("First screen · Fields selectable");
+    expect(entry(site)).not.toContain("After setup");
+  }
   expect(entry("Vimeo")).toContain('data-state="selectable"');
   expect(entry("Vimeo")).toContain("Username </span>Selectable");
   expect(entry("Vimeo")).toContain("Password </span>Not detected");
@@ -727,7 +752,6 @@ test("preparation and human steps explain a failure without counting another sel
   // When: a visitor checks a site with extra requirements.
   for (const [site, badge, detail, state] of [
     ["DigitalOcean", "Cookie setup", "Decline all", "blocked"],
-    ["Red Hat", "Cookie setup", "Proceed with required cookies only", "blocked"],
     ["Mozilla", "Human check", "verification", "missing"],
     ["Reddit", "Human check", "verification", "missing"],
     ["Apple", "Embedded sign-in", "embedded", "missing"],

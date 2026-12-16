@@ -20,8 +20,18 @@ async function choose(origin: string, labels: string[]) {
       if (roots.length > 32 || elements.length > 20000) return false;
       for (const element of elements) {
         if (!consent && element.shadowRoot) roots.push(element.shadowRoot);
+        const candidate =
+          label === "Decline Cookies"
+            ? element.matches("button:not([type])") &&
+              element.closest("[id*=cookie i],[class*=cookie i],[id*=onetrust i]")
+            : label === "Reject all"
+              ? element.matches('a[role="button"]:not([href])') &&
+                /\bcookies?\b/i.test(element.closest('[role="dialog"]')?.textContent ?? "")
+              : element.matches(
+                  'button[type="button"],div[role="button"],a[role="button"][href="#"]',
+                );
         if (
-          !element.matches('button[type="button"],div[role="button"],a[role="button"][href="#"]') ||
+          !candidate ||
           element.closest(
             "form,[form],:disabled,[aria-disabled=true],[inert],[hidden],[aria-hidden=true],[formaction],[formmethod],[formtarget],[formenctype],[target],[download]",
           ) ||
@@ -75,6 +85,8 @@ export async function prepareCookies(
   if (
     ![
       ["Decline optional cookies"],
+      ["Decline Cookies"],
+      ["Reject all"],
       ["Proceed with required cookies only"],
       ["Decline all"],
       ["Decline all", "Close"],
