@@ -324,6 +324,7 @@ export function InstallPage({
           <br />
           {buildLabel}
         </p>
+        <a href="/privacy">Receiver privacy policy</a>
         <a className="coffee-button" href={COFFEE_URL} rel="noreferrer noopener">
           <svg
             aria-hidden="true"

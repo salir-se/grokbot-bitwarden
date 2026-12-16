@@ -724,6 +724,8 @@ The receiver closes affected tabs and deletes local site data. Chrome also remov
 
 Chrome handles signed updates for store installations. The development ZIP displays the installed version and compares the build against the staging receipt. It requires verified manual replacement. A reload ends pairing and retains local cleanup obligations. [Distribution and upgrade qualification](../sites/gbb/README.md) remain separate from staging and production activation.
 
+Before installation, a visitor can read the [receiver privacy policy](receiver-privacy.md) from the install page without pairing or running scripts. It explains credential handling, trusted browser access, optional data sharing, the limits of cleanup and how to request deletion.
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -1992,6 +1994,7 @@ As a Vault Owner, I want a time limit and an immediate way to remove Grok Bot’
 - AC-62.3 Given a provider and a distinct active application, when the owner confirms the application origin, then it inherits the earliest deadline. Grok Bot can request early cleanup with one stable request key. Replaying a request cannot affect a later login.
 - AC-62.4 Given a disconnected browser, when the owner orders emergency cleanup, then credential access ends immediately. The extension can retrieve the order after restart without restoring pairing. The UI never claims successful erasure from a disconnect alone.
 - AC-62.5 Given a failed removal, when Chrome wakes, then the receiver retries. A lost acknowledgement after successful removal retries only the receipt. The owner must approve a new fill after cleanup even if a wider allowance still exists.
+- AC-62.6 Given a visitor without a connection, when they select **Receiver privacy policy** in the footer, then the static page at `/privacy` explains what data leaves each device, who can see it and how to remove it. Both site variants publish the same policy without requiring JavaScript.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 

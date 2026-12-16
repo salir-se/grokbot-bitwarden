@@ -579,3 +579,35 @@ test("visitors can choose either sign-in demo without contacting YouTube on entr
     }
   }
 });
+
+test("the receiver privacy policy is one click away without signing in or running scripts", async () => {
+  // Given: someone reviewing the receiver before installation on either site variant.
+  const directory = await mkdtemp(join(tmpdir(), "gbb-privacy-"));
+  try {
+    const policy = await Bun.file(join(import.meta.dir, "../../docs/receiver-privacy.md")).text();
+    for (const staging of [false, true]) {
+      const site = await buildSite("e".repeat(40), { staging });
+      // When: they follow the public footer link to the static page.
+      expect(site.html).toContain('href="/privacy"');
+      expect(site.sitemap).toContain(SITE_ORIGIN + "/privacy");
+      await writeSite(site, directory);
+      const html = await Bun.file(join(directory, "privacy.html")).text();
+
+      // Then: the published policy matches the public source and explains sensitive data and cleanup.
+      expect(html).toContain(Bun.markdown.html(policy));
+      expect(html).toContain('rel="canonical" href="' + SITE_ORIGIN + '/privacy"');
+      for (const text of [
+        "Grok Bot Bitwarden Receiver",
+        "authentication",
+        "24 hours",
+        "Limited Use",
+        "legal@salir.se",
+      ])
+        expect(html).toContain(text);
+      // And: reading the policy never starts pairing, an embedded service or analytics.
+      expect(html).not.toMatch(/<(script|iframe|form|object|embed)\b|(?:src|href)="\/pair\//i);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
