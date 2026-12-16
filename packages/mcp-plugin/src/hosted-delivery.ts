@@ -1,4 +1,5 @@
 import {
+  type CleanupState,
   type ExtensionFillBinding,
   extensionReceiverFingerprint,
   hashBytes,
@@ -10,6 +11,7 @@ import {
   parseExtensionFillBinding,
   parseExtensionReceiverOffer,
   parseSignedExtensionDelivery,
+  receiverSupported,
   verifyMetadata,
 } from "@salir/gbb-common";
 
@@ -52,6 +54,7 @@ import {
   parseHostedTeachingPoint,
   type UsernamePattern,
 } from "../../common/src/hosted-delivery.ts";
+import { type BrowserAction, BrowserSessions } from "./browser-sessions.ts";
 import type { PairingRuntime, PairingSocket } from "./pairing-room.ts";
 
 export interface HostedDeliveryHooks {
@@ -63,6 +66,7 @@ export interface HostedDeliveryHooks {
     unlocked: boolean;
     /** The source lease is live: a proof from this source at most five seconds old (UL-03). */
     sourceLive: boolean;
+    sourceGeneration?: number;
   } | null;
   allowance?(connection: string): HostedFillAllowance | null;
   enrollment?(connection: string): HostedEnrollmentGrant | null;
@@ -240,9 +244,12 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     }
   }
   #allowed(record: RecordState, operation: Operation): boolean {
+    const access = this.#sessions?.access(record, operation.website);
     return (
-      operation.allowanceRevision === null ||
-      this.#allowance(record)?.revision === operation.allowanceRevision
+      access !== "blocked" &&
+      receiverSupported(this.#version(record)) &&
+      (operation.allowanceRevision === null ||
+        (access !== "manual" && this.#allowance(record)?.revision === operation.allowanceRevision))
     );
   }
   async policyChanged(connection: string): Promise<void> {
@@ -256,6 +263,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
             operation.state === "pending" &&
             !operation.creating &&
             operation.allowanceRevision === null &&
+            (!this.#sessions || this.#sessions.access(record, operation.website) === "allowed") &&
             this.now() < operation.expiresAt,
         );
         for (const operation of promoted) {
@@ -388,7 +396,175 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     private readonly now = Date.now,
     private readonly random: (size: number) => Uint8Array = (size) =>
       crypto.getRandomValues(new Uint8Array(size)),
-  ) {}
+  ) {
+    if (runtime.storage.sql) this.#sessions = new BrowserSessions(runtime.storage.sql, now);
+  }
+
+  readonly #sessions?: BrowserSessions;
+  #version(record: RecordState): string | null {
+    const socket = this.#receiver(record);
+    return socket ? (this.#attachment(socket)?.version ?? null) : null;
+  }
+
+  #showSessions(record: RecordState) {
+    if (!this.#sessions || !this.#valid(record)) return;
+    const online = this.#paired(record);
+    const view = this.#sessions.view(record);
+    for (const socket of this.hooks.owners(record.connection)) {
+      const owner = this.hooks.owner(socket);
+      if (
+        owner?.bound &&
+        owner.connection === record.connection &&
+        owner.accountRevision === record.revision
+      )
+        this.#send(socket, {
+          type: "browser.sessions",
+          accountRevision: record.revision,
+          sourceGeneration: owner.sourceGeneration ?? 0,
+          online,
+          version: online ? this.#version(record) : null,
+          ...view,
+        });
+    }
+  }
+
+  async #cancelFills(record: RecordState, website?: string) {
+    for (const op of record.operations)
+      if (!terminal(op.state) && (!website || op.website === website))
+        this.#finish(op, op.state === "delivering" ? "input_unknown" : "refused");
+    record.discoveries = record.discoveries.filter(
+      (d) => website && d.discovery.top_origin !== website,
+    );
+    this.#send(this.#receiver(record), {
+      channel: HOSTED_CHANNEL,
+      kind: "cleanup.wake",
+      accountRevision: record.revision,
+    });
+    this.#contexts(record);
+    await this.#save(record);
+  }
+
+  // Persist the order while the calling page still owns this exact revision.
+  // Revocation can retire the connection immediately after this synchronous write.
+  emergency(socket: PairingSocket) {
+    const owner = this.hooks.owner(socket);
+    if (!owner?.bound || !this.#sessions) return false;
+    this.#sessions.request({ connection: owner.connection, revision: owner.accountRevision });
+    for (const receiver of this.runtime.sockets()) {
+      const attachment = this.#attachment(receiver);
+      if (
+        attachment?.role === "hosted-receiver" &&
+        attachment.connection === owner.connection &&
+        attachment.accountRevision === owner.accountRevision
+      )
+        this.#send(receiver, {
+          channel: HOSTED_CHANNEL,
+          kind: "cleanup.wake",
+          accountRevision: owner.accountRevision,
+        });
+    }
+    return true;
+  }
+  async browserAction(socket: PairingSocket, command: BrowserAction): Promise<boolean> {
+    const owner = this.hooks.owner(socket);
+    if (!owner?.bound || !this.#sessions) return false;
+    const record = await this.#record(owner.connection, false);
+    const current = this.hooks.owner(socket);
+    if (
+      !record ||
+      !this.#valid(record) ||
+      !current?.bound ||
+      owner.accountRevision !== record.revision ||
+      current.connection !== owner.connection ||
+      current.accountRevision !== record.revision ||
+      current.sourceGeneration !== owner.sourceGeneration
+    )
+      return false;
+    if (command.action === "enable") {
+      if (!current.unlocked || !this.#paired(record) || !receiverSupported(this.#version(record)))
+        return false;
+      this.#sessions.enable(record);
+    } else if (command.action === "manage") {
+      const view = this.#sessions.view(record);
+      const deadline = Math.min(
+        ...view.sites.filter((site) => site.state === "scheduled").map((site) => site.expiresAt),
+      );
+      if (
+        !current.unlocked ||
+        !this.#paired(record) ||
+        !receiverSupported(this.#version(record)) ||
+        !view.enabled ||
+        !Number.isFinite(deadline) ||
+        deadline <= this.now() ||
+        !validOrigin(command.website) ||
+        view.sites.some((site) => site.website === command.website && site.state !== "cleared")
+      )
+        return false;
+      const expires_at_ms = Math.min(this.now() + HOSTED_DISCOVERY_MS, deadline);
+      let cleanup;
+      try {
+        cleanup = this.#sessions.issue(
+          record,
+          command.website,
+          record.receiver!.offer.receiver_epoch,
+          expires_at_ms,
+          deadline,
+        );
+      } catch {
+        // The receiver may still be claiming the last available site.
+        return false;
+      }
+      if (!cleanup) return false;
+      this.#send(this.#receiver(record), {
+        channel: HOSTED_CHANNEL,
+        kind: "cleanup.manage",
+        accountRevision: record.revision,
+        expires_at_ms,
+        cleanup,
+      });
+      return true;
+    } else if (command.action !== "refresh") {
+      const id = command.action === "clear" ? command.id : undefined;
+      const website = id
+        ? this.#sessions.view(record).sites.find((entry) => entry.id === id)?.website
+        : undefined;
+      if (!this.#sessions.request(record, id)) return false;
+      await this.#cancelFills(record, website);
+      return true;
+    }
+    this.#showSessions(record);
+    return true;
+  }
+
+  async cleanup(
+    connection: string,
+    website: string,
+    idempotencyKey: string,
+  ): Promise<{ state: CleanupState }> {
+    if (!this.#sessions || !validOrigin(website) || !isCanonicalUuid(idempotencyKey))
+      return { state: "unavailable" };
+    const record = await this.#record(connection, false);
+    if (!record || !this.#valid(record)) return { state: "unavailable" };
+    const state = this.#sessions.agent(record, website, idempotencyKey);
+    if (state === "pending") await this.#cancelFills(record, website);
+    return { state };
+  }
+
+  async cleanupReceipt(
+    token: string,
+    action: "register" | "request" | "poll" | "failed" | "cleared",
+  ) {
+    const result = this.#sessions?.receiver(token, action);
+    if (!result) return "unavailable";
+    if (result.changed) {
+      const record = await this.#record(result.connection, false);
+      if (record && this.#valid(record) && record.revision === result.revision) {
+        if (result.state === "scheduled") this.#showSessions(record);
+        else await this.#cancelFills(record, result.website);
+      }
+    }
+    return result.state;
+  }
 
   canAcceptReceiver(): boolean {
     return (
@@ -770,6 +946,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     await this.runtime.storage.put(key(record.connection), structuredClone(record));
   }
   #contexts(record: RecordState): void {
+    this.#showSessions(record);
     const receiver = record.receiver
       ? {
           offer: record.receiver.offer,
@@ -874,6 +1051,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           this.#finish(operation, operation.state === "delivering" ? "input_unknown" : "refused");
           changed = true;
         }
+      if (invalid) this.#sessions?.detach(record);
       if (connection && connection.accountRevision !== record.revision) {
         record.revision = connection.accountRevision;
         changed = true;
@@ -1011,7 +1189,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
   }
   async #enrollReceiver(
     socket: PairingSocket,
-    command: { invitation: string; offer: unknown },
+    command: { invitation: string; offer: unknown; version?: string },
   ): Promise<void> {
     const connection = "c." + command.invitation.split(".")[1];
     await this.#serializeEnrollment(connection, async () => {
@@ -1093,6 +1271,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         connection,
         accountRevision: record.revision,
         receiverEpoch: offer.receiver_epoch,
+        version: command.version ?? null,
         socketId,
       });
       this.#contexts(record);
@@ -1483,7 +1662,10 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         this.#contexts(record);
         return this.#outcome(operation);
       }
-      if (!this.#paired(record)) return this.#failure(id, "unavailable");
+      if (!this.#paired(record) || !receiverSupported(this.#version(record)))
+        return this.#failure(id, "unavailable");
+      const access = this.#sessions?.access(record, command.website);
+      if (access === "blocked") return this.#failure(id, "refused");
       if (
         !record.discoveries.some(
           (candidate) =>
@@ -1502,7 +1684,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         record.operations.filter((value) => !terminal(value.state)).length >= 3
       )
         return this.#failure(id, "refused");
-      const allowance = this.#allowance(record);
+      const allowance = access === "manual" ? null : this.#allowance(record);
       if (allowance && !this.#sourceSocket(record)) return this.#failure(id, "unavailable");
       operation = {
         id,
@@ -1754,9 +1936,25 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           await this.#sync(record);
           return;
         }
+        // The last lease check and durable reservation precede dispatch without an await.
+        let cleanup;
+        try {
+          cleanup = this.#sessions?.issue(
+            record,
+            operation.website,
+            record.receiver!.offer.receiver_epoch,
+            operation.binding.expires_at_ms,
+          );
+        } catch {
+          this.#finish(operation, "refused");
+          await this.#save(record);
+          this.#contexts(record);
+          return;
+        }
         this.#send(this.#receiver(record), {
           channel: HOSTED_CHANNEL,
           kind: "deliver",
+          ...(cleanup ? { cleanup } : {}),
           accountRevision: record.revision,
           id: operation.rpcId,
           binding: operation.binding,
@@ -1832,6 +2030,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       if (!terminal(op.state))
         this.#finish(op, op.state === "delivering" ? "input_unknown" : "refused");
     const current = this.hooks.connection(connection);
+    if (!current || current.accountRevision !== record.revision) this.#sessions?.detach(record);
     if (current) record.revision = current.accountRevision;
     await this.#save(record);
     this.#contexts(record);
@@ -1842,6 +2041,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     if (this.#retiring.has(connection)) return;
     this.#retiring.add(connection);
     try {
+      this.#sessions?.detachConnection(connection);
       for (const pending of [...this.#accounts.values()])
         if (pending.connection === connection) pending.finish({ state: "unavailable" });
       for (const pending of [...this.#receiverQueries.values()])
@@ -1875,6 +2075,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     }
   }
   async sweep(): Promise<void> {
+    this.#sessions?.prune();
     const now = this.now();
     for (const pending of [...this.#accounts.values()])
       if (now >= pending.deadline) pending.finish({ state: "unavailable" });
@@ -1898,6 +2099,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
   }
   async nextDeadline(): Promise<number | null> {
     const times: number[] = [...this.#accounts.values()].map((value) => value.deadline);
+    const retireAt = this.#sessions?.nextExpiry();
+    if (retireAt) times.push(retireAt);
     for (const socket of this.runtime.sockets()) {
       const attachment = this.#attachment(socket);
       if (

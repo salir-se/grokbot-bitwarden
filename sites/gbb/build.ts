@@ -34,6 +34,7 @@ import {
   STAGING_PAGE_DESCRIPTION,
   stagingGrokConnector,
 } from "./src/content.ts";
+import { privacyPage } from "./src/privacy.ts";
 import { renderPage } from "./src/render.tsx";
 
 import compatibilityCss from "./src/compatibility.css" with { type: "text" };
@@ -153,6 +154,9 @@ export function sitemapText() {
     <loc>${SITE_ORIGIN}/compatibility</loc>
   </url>
   <url>
+    <loc>${SITE_ORIGIN}/privacy</loc>
+  </url>
+  <url>
     <loc>${SITE_ORIGIN}/llms.txt</loc>
   </url>
 </urlset>
@@ -261,6 +265,9 @@ ${COFFEE_BUTTON_STYLE}</style>
     script,
     carouselScript,
     compatibilityHtml,
+    privacyHtml: privacyPage(
+      await Bun.file(join(rootDir, "../../docs/receiver-privacy.md")).text(),
+    ),
     compatibilityScript,
     llms: llmsText(options.staging, setupPrompt),
     robots: robotsText(),
@@ -320,6 +327,7 @@ export async function writeSite(
   await writeFile(join(outDir, "404.html"), pages.html);
   await writeFile(join(outDir, "install.js"), pages.script);
   await writeFile(join(outDir, "carousel.js"), pages.carouselScript);
+  await writeFile(join(outDir, "privacy.html"), pages.privacyHtml);
   await writeFile(join(outDir, "compatibility.html"), pages.compatibilityHtml);
   await writeFile(join(outDir, "compatibility.js"), pages.compatibilityScript);
   await writeFile(join(outDir, "llms.txt"), pages.llms);

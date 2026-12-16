@@ -1,6 +1,8 @@
 import { HostedBrowser, type HostedChromeApi } from "./hosted-browser.ts";
 import { HostedChannel, type HostedChannelOptions } from "./hosted-channel.ts";
+import { installHostedCleanup } from "./hosted-cleanup.ts";
 import { HostedTeaching } from "./hosted-teaching.ts";
+import { type HostedUpdatesChrome, installHostedUpdates } from "./hosted-updates.ts";
 
 interface HostedMessageSender {
   readonly id?: string;
@@ -26,7 +28,7 @@ export function installHostedWorker(
   runtime: HostedRuntime,
   options: Partial<HostedChannelOptions> = {},
   teaching?: HostedTeaching,
-): void {
+): HostedChannel {
   const channel = new HostedChannel({
     ...options,
     ...(teaching
@@ -98,6 +100,7 @@ export function installHostedWorker(
       });
     return true;
   });
+  return channel;
 }
 
 declare const GBB_HOSTED_SERVICE_ORIGIN: string | undefined;
@@ -122,7 +125,14 @@ interface ChromeEvents {
     onRemoved: { addListener(listener: (tabId: number) => void): void };
   };
 }
-const chrome = (globalThis as unknown as { chrome?: HostedChromeApi & ChromeEvents }).chrome;
+const chrome = (
+  globalThis as unknown as {
+    chrome?: HostedChromeApi &
+      ChromeEvents &
+      HostedUpdatesChrome &
+      Parameters<typeof installHostedCleanup>[0];
+  }
+).chrome;
 if (chrome?.runtime) {
   const teaching = new HostedTeaching(chrome, Date.now, async (windowId) => {
     // Chrome can report an unfocused parent and windowId -1 while its action
@@ -149,15 +159,33 @@ if (chrome?.runtime) {
     event.addListener(({ tabId, frameId }) => teaching.navigated(tabId, frameId));
   chrome.tabs.onActivated.addListener(() => teaching.clear());
   chrome.tabs.onRemoved.addListener((tabId) => teaching.navigated(tabId, 0));
-  installHostedWorker(
+  const serviceOrigin =
+    typeof GBB_HOSTED_SERVICE_ORIGIN === "undefined"
+      ? "https://gbb.salir.one"
+      : GBB_HOSTED_SERVICE_ORIGIN;
+  const cleanup = installHostedCleanup(chrome, serviceOrigin);
+  const channel = installHostedWorker(
     chrome.runtime,
     {
       browser: new HostedBrowser(chrome),
-      serviceOrigin:
-        typeof GBB_HOSTED_SERVICE_ORIGIN === "undefined"
-          ? "https://gbb.salir.one"
-          : GBB_HOSTED_SERVICE_ORIGIN,
+      serviceOrigin,
+      version: chrome.runtime.getManifest().version,
+      async activeWebsite(website) {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        const tab = tabs[0];
+        return tabs.length === 1 && !!tab?.url && new URL(tab.url).origin === website;
+      },
+      cleanup,
+      allowed: () => updates.allowed(),
     },
     teaching,
+  );
+  const updates = installHostedUpdates(
+    chrome,
+    serviceOrigin,
+    () => !channel.busy() && !cleanup.busy(),
+    () => {
+      void channel.reset().catch(() => {});
+    },
   );
 }

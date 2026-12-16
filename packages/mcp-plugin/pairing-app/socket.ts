@@ -16,6 +16,7 @@ import {
   approvalsView,
   type PendingRequestView,
 } from "./approvals.ts";
+import { wireBrowserSessions } from "./browser-sessions.ts";
 import { clearConfirmation, restoreConfirmation, saveConfirmation } from "./confirmation.ts";
 import type { HeartbeatWorkerPort } from "./heartbeat.ts";
 import type { HostedOwnerPort } from "./hosted-owner.ts";
@@ -313,6 +314,7 @@ export function startPairingPage(browser?: Window): {
         showStatus(lastState === "revoked" ? "Disconnected" : "Reconnecting");
       },
       hosted: (frame) => accessLog.hosted(frame),
+      browserSessions: (frame) => browserSessions?.receive(frame),
       accountReset(hadSnapshot) {
         if (hadSnapshot) accessLog.accountReset();
         hiddenLegacyRequests.clear();
@@ -345,6 +347,7 @@ export function startPairingPage(browser?: Window): {
       },
     },
   );
+  const browserSessions = wireBrowserSessions(host, session);
   let clockTimer: number | null = null;
   let cliHandoffDeadline = 0;
   let localAccountLabel = "Bitwarden account";
@@ -803,6 +806,9 @@ export function startPairingPage(browser?: Window): {
     if (elements.pageEnded) {
       elements.pageEnded.hidden = !terminal;
       elements.pageEnded.textContent = terminal ? view.message : "";
+      if (terminal && browserSessions?.emergencyUnconfirmed())
+        elements.pageEnded.textContent +=
+          " Website cleanup remains unconfirmed. Check the agent browser before using it again.";
     }
     refreshClock();
   }
@@ -942,6 +948,7 @@ export function startPairingPage(browser?: Window): {
     isCliSource: () => session.snapshot()?.sourceMode === "cli",
     disconnectBitwarden(): void {
       accessLog.command({ type: "account.disconnect" });
+      browserSessions?.reset();
       clearCode();
       session.disconnectAccount();
       renderLatestRequests();

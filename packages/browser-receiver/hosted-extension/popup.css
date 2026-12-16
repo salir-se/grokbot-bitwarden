@@ -243,3 +243,8 @@ input {
 #teach-notice:empty {
   display: none;
 }
+#check-updates {
+  width: auto;
+  margin: 6px 0 12px;
+  padding: 6px 10px;
+}

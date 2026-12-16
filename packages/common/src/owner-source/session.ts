@@ -102,6 +102,8 @@ export interface OwnerSourceHooks {
   closed?(lastState: SessionState): void;
   /** A valid hosted frame of the current revision, before hosted listeners hear it. */
   hosted?(frame: HostedOwnerFrame): void;
+  /** Website cleanup is private to the admitted web owner. The page validates its payload. */
+  browserSessions?(message: unknown): void;
   /** The account revision moved on; `hadSnapshot` says whether a state was applied before. */
   accountReset?(hadSnapshot: boolean): void;
   /** A state is about to be applied, before state listeners hear it. */
@@ -288,6 +290,16 @@ export function createOwnerSource(
     }
     if ((message as unknown as { channel?: unknown })?.channel === HOSTED_CHANNEL) {
       receiveHosted(message);
+      return;
+    }
+    if (message && (message as { type: string }).type === "browser.sessions") {
+      if (
+        port.sourceKind !== "cli" &&
+        pendingReset === null &&
+        message.accountRevision === accountRevision &&
+        message.sourceGeneration === sourceGeneration
+      )
+        hooks.browserSessions?.(message);
       return;
     }
     if (message && (message as unknown as { type: string }).type === "cli.handoff") {

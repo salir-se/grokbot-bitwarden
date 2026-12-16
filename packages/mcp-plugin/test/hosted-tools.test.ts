@@ -265,3 +265,32 @@ test("an agent can request owner review of one unknown username, without asking 
     expect((await call({ ...args.point, ...extra })).isError).toBe(true);
   expect(asked).toBe(1);
 });
+
+test("Grok Bot can request early cleanup only by exact website and receives a bounded status", async () => {
+  // Given: the agent has an opaque connection and a request key.
+  const args = {
+    connection,
+    website: "https://shop.example.com",
+    idempotency_key: crypto.randomUUID(),
+  };
+  let calls = 0;
+  const adapter = {
+    ...port,
+    async cleanup() {
+      calls++;
+      return { state: "pending" as const };
+    },
+  };
+  // When: an exact request is followed by attempts to widen it.
+  const call = (value: Record<string, unknown>) =>
+    executeHostedTool("bitwarden_browser_cleanup", value, adapter);
+  expect((await call(args)).structuredContent).toEqual({ state: "pending" });
+  for (const bad of [
+    { all: true },
+    { website: args.website + "/path" },
+    { idempotency_key: "invalid" },
+  ])
+    expect((await call({ ...args, ...bad })).isError).toBe(true);
+  // Then: only the scoped request reached the browser control service.
+  expect(calls).toBe(1);
+});

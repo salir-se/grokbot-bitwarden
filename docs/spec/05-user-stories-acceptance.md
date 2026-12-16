@@ -801,3 +801,22 @@ As a maintainer or Vault Owner, I want setup instructions and release evidence t
 
 - AC-60.6 Given release inputs, when checks run, then a failed required documentation or browser job prevents tagging. A draft requires the existing matching tag and commit. Extracted tarballs match the intended package, and instructions distinguish example configuration, extension descriptor, local test ZIP and staging receiver.
 - AC-60.7 Given a provider comparison, when results are reported, then observed roles, unavailable roles, inaccessible pages and unobserved challenges are separate. A fixture score or public-page hint cannot establish authenticated use or a population coverage percentage.
+
+## US-61 — Keep the trusted Chrome receiver up to date
+
+As a Vault Owner, I want to see which version is running in Grok Bot’s browser and receive compatible updates without interrupting credential input.
+
+- AC-61.1 Given a development installation, when the receipt describes another build at the same numeric version, then the popup identifies the difference. A failed or invalid check never reports success.
+- AC-61.2 Given a store installation with an active input, when Chrome downloads a newer release, then the receiver drains current work before reloading. The new worker needs fresh pairing and reconciles the original cleanup deadlines.
+- AC-61.3 Given an incompatible or unidentified receiver, when the agent requests a fill, then the hub refuses new input and the owner can see that an update is needed.
+
+## US-62 — Withdraw website access from the owner’s phone
+
+As a Vault Owner, I want a time limit and an immediate way to remove Grok Bot’s website sessions, even if the agent stops cooperating.
+
+- AC-62.1 Given an unlocked owner and dedicated browser, when the owner enables cleanup and authorizes a fill, then the site appears with its original 24-hour deadline after durable registration. Further login steps cannot renew it.
+- AC-62.2 Given a managed login and a protected invoice, when the owner forces cleanup, then the tab closes, a fresh invoice request is unauthorized, local site data is gone and an unrelated session remains usable.
+- AC-62.3 Given a provider and a distinct active application, when the owner confirms the application origin, then it inherits the earliest deadline. Grok Bot can request early cleanup with one stable request key. Replaying a request cannot affect a later login.
+- AC-62.4 Given a disconnected browser, when the owner orders emergency cleanup, then credential access ends immediately. The extension can retrieve the order after restart without restoring pairing. The UI never claims successful erasure from a disconnect alone.
+- AC-62.5 Given a failed removal, when Chrome wakes, then the receiver retries. A lost acknowledgement after successful removal retries only the receipt. The owner must approve a new fill after cleanup even if a wider allowance still exists.
+- AC-62.6 Given a visitor without a connection, when they select **Receiver privacy policy** in the footer, then the static page at `/privacy` explains what data leaves each device, who can see it and how to remove it. Both site variants publish the same policy without requiring JavaScript.

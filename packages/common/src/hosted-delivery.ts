@@ -10,8 +10,24 @@ import {
 import { type FillTarget, parseFillTarget } from "./fill.ts";
 import { isCanonicalUuid, isConnectionHandle, isHex64, isRequestHandle } from "./ids.ts";
 import { normalizeHttpsOrigin } from "./origin.ts";
+import { compareReceiverVersions } from "./receiver-version.ts";
 import { requireExactFields } from "./validators.ts";
 
+export const MIN_HOSTED_RECEIVER_VERSION = "0.2.0";
+export function receiverSupported(version: unknown): version is string {
+  if (typeof version !== "string") return false;
+  try {
+    return compareReceiverVersions(version, MIN_HOSTED_RECEIVER_VERSION) >= 0;
+  } catch {
+    return false;
+  }
+}
+export interface CleanupTicket {
+  readonly website: string;
+  readonly token: string;
+  readonly expiresAt: number;
+}
+export type CleanupState = "cleared" | "pending" | "cleanup_failed" | "unavailable" | "not_managed";
 export const HOSTED_CHANNEL = "gbb-hosted-v1" as const;
 export const HOSTED_RECEIVER_PATH = "/pair/receiver";
 export const HOSTED_INVITATION_MS = 120_000;
@@ -249,6 +265,7 @@ export type HostedReceiverCommand =
   | {
       readonly channel: typeof HOSTED_CHANNEL;
       readonly kind: "receiver.hello";
+      readonly version?: string;
       readonly invitation: string;
       readonly offer: ExtensionReceiverOffer;
     }
@@ -271,6 +288,18 @@ export type HostedReceiverCommand =
       readonly accountRevision: number;
     };
 export type HostedReceiverFrame =
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "cleanup.manage";
+      readonly accountRevision: number;
+      readonly expires_at_ms: number;
+      readonly cleanup: CleanupTicket;
+    }
+  | {
+      readonly channel: typeof HOSTED_CHANNEL;
+      readonly kind: "cleanup.wake";
+      readonly accountRevision: number;
+    }
   | {
       readonly channel: typeof HOSTED_CHANNEL;
       readonly kind: "receiver.context";
@@ -320,6 +349,7 @@ export type HostedReceiverFrame =
   | {
       readonly channel: typeof HOSTED_CHANNEL;
       readonly kind: "deliver";
+      readonly cleanup?: CleanupTicket;
       readonly accountRevision: number;
       readonly id: string;
       readonly binding: ExtensionFillBinding;
@@ -358,6 +388,11 @@ export type HostedFieldsResult =
   | { readonly state: "ready"; readonly candidates: readonly FieldDiscovery[] }
   | { readonly state: "unavailable" };
 export interface HostedDeliveryPort {
+  cleanup?(
+    connection: string,
+    website: string,
+    idempotencyKey: string,
+  ): Promise<{ state: CleanupState }>;
   teach?(
     connection: string,
     website: string,
@@ -963,7 +998,17 @@ export function parseHostedReceiverCommand(raw: unknown): HostedReceiverCommand 
     const value = envelope(raw);
     switch (value.kind) {
       case "receiver.hello":
-        object(value, ["channel", "kind", "invitation", "offer"]);
+        object(value, [
+          "channel",
+          "kind",
+          "invitation",
+          "offer",
+          ...(Object.hasOwn(value, "version") ? ["version"] : []),
+        ]);
+        if (Object.hasOwn(value, "version")) {
+          if (typeof value.version !== "string") refused();
+          compareReceiverVersions(value.version, MIN_HOSTED_RECEIVER_VERSION);
+        }
         if (
           typeof value.invitation !== "string" ||
           !/^e\.[0-9a-z]{22}\.[0-9a-z]{22}$/.test(value.invitation)
@@ -1045,11 +1090,35 @@ export function parseHostedReceiverFrame(raw: unknown): HostedReceiverFrame {
         parseFieldSelection(value.selection);
         break;
       case "deliver":
-        base(value, ["id", "binding", "delivery"]);
+        base(value, [
+          "id",
+          "binding",
+          "delivery",
+          ...(Object.hasOwn(value, "cleanup") ? ["cleanup"] : []),
+        ]);
+        if (Object.hasOwn(value, "cleanup")) {
+          const ticket = object(value.cleanup, ["token", "website", "expiresAt"]);
+          uuid(ticket.token);
+          const binding = parseExtensionFillBinding(value.binding);
+          if (
+            origin(ticket.website) !== binding.target.origin ||
+            count(ticket.expiresAt, 1) > binding.issued_at_ms + 86_405_000
+          )
+            refused();
+        }
         uuid(value.id);
         parseExtensionFillBinding(value.binding);
         parseSignedExtensionDelivery(value.delivery);
         break;
+      case "cleanup.manage": {
+        base(value, ["cleanup", "expires_at_ms"]);
+        const ticket = object(value.cleanup, ["token", "website", "expiresAt"]);
+        uuid(ticket.token);
+        origin(ticket.website);
+        if (count(value.expires_at_ms, 1) > count(ticket.expiresAt, 1)) refused();
+        break;
+      }
+      case "cleanup.wake":
       case "revoke":
       case "pong":
         base(value, []);

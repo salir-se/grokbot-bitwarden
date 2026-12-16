@@ -663,6 +663,30 @@ test.skipIf(!enabled)(
           expect(await operation()).toEqual(receipt);
         };
 
+        // Given: the admitted owner explicitly accepts cleanup in this dedicated test browser.
+        phase = "enable-browser-cleanup";
+        const review = (expression: string) => evaluate(owner!, ownerPage.sessionId, expression);
+        await until(
+          async () =>
+            (await review("!!document.querySelector('#cleanup-enable:enabled')?.offsetWidth")) ||
+            undefined,
+        );
+        expect(
+          await review("document.querySelector('#cleanup-policy').textContent.includes('is off')"),
+        ).toBe(true);
+        await review(`(() => {
+          const confirm = window.confirm;
+          try {
+            window.confirm = text => text.includes('24 hours') && text.includes('subdomains');
+            document.querySelector('#cleanup-enable').click();
+          } finally { window.confirm = confirm; }
+        })()`);
+        await until(
+          async () =>
+            (await review(
+              "document.querySelector('#cleanup-policy').textContent.includes('is on')",
+            )) || undefined,
+        );
         for (const automatic of [false, true]) {
           if (automatic) {
             // Given: a new empty login form; the receiver correctly refuses overwriting filled inputs.
@@ -1168,7 +1192,6 @@ test.skipIf(!enabled)(
         phase = "recovery-open";
         const portal = await page(agent, lab.origin + "/member-login");
         const visit = (expression: string) => evaluate(agent!, portal.sessionId, expression);
-        const review = (expression: string) => evaluate(owner!, ownerPage.sessionId, expression);
         await until(async () => (await visit("!!document.querySelector('#member')")) || undefined);
         const invoice = () =>
           visit("fetch('/member-invoice',{cache:'no-store'}).then(r=>r.status)");
@@ -1313,7 +1336,58 @@ test.skipIf(!enabled)(
         expect(
           await visit("document.querySelector('p')?.textContent === 'Invoice 1042 · Paid'"),
         ).toBe(true);
-        await agent.call("Target.closeTarget", { targetId: portal.targetId });
+        // Given: the authenticated agent browser has data on the invoice site and an unrelated site.
+        phase = "prepare-browser-cleanup";
+        await visit("localStorage.setItem('cleanup-fixture','present')");
+        const unrelated = await page(agent, `https://workspace.company.test:${lab.port}/standard`);
+        const elsewhere = (expression: string) => evaluate(agent!, unrelated.sessionId, expression);
+        await until(
+          async () =>
+            (await elsewhere(
+              "location.hostname==='workspace.company.test' && document.readyState==='complete'",
+            )) || undefined,
+        );
+        await elsewhere("localStorage.setItem('cleanup-fixture','present')");
+
+        // When: the owner forces cleanup from the phone, without asking the agent to sign out.
+        phase = "owner-forced-cleanup";
+        const siteRow = `Array.from(document.querySelectorAll('#cleanup-sites li'))
+          .find(row => row.querySelector('strong').textContent === ${JSON.stringify(lab.origin)})`;
+        await until(
+          async () =>
+            (await review(`!!${siteRow}?.querySelector('button')?.offsetWidth`)) || undefined,
+        );
+        await review(`(() => {
+          const confirm = window.confirm;
+          try {
+            window.confirm = text => text.includes(${JSON.stringify(lab.origin)}) && text.includes('example.test and its subdomains');
+            ${siteRow}.querySelector('button').click();
+          } finally { window.confirm = confirm; }
+        })()`);
+        await until(
+          async () =>
+            (await review(`${siteRow}?.textContent.includes('Website data cleared')`)) || undefined,
+        );
+
+        // Then: Chrome closed the original tab and the same protected invoice now refuses access.
+        phase = "verify-owner-cleanup";
+        const targets = await agent.call("Target.getTargets");
+        expect(
+          targets.targetInfos.some(
+            (entry: { targetId: string }) => entry.targetId === portal.targetId,
+          ),
+        ).toBe(false);
+        const revisit = await page(agent, lab.origin + "/member-login");
+        const check = (expression: string) => evaluate(agent!, revisit.sessionId, expression);
+        await until(async () => (await check("!!document.querySelector('#member')")) || undefined);
+        expect(await check("fetch('/member-invoice',{cache:'no-store'}).then(r=>r.status)")).toBe(
+          401,
+        );
+        expect(await check("localStorage.getItem('cleanup-fixture')===null")).toBe(true);
+        // And: the unrelated tab and its data remain intact.
+        expect(await elsewhere("localStorage.getItem('cleanup-fixture')==='present'")).toBe(true);
+        await agent.call("Target.closeTarget", { targetId: revisit.targetId });
+        await agent.call("Target.closeTarget", { targetId: unrelated.targetId });
 
         if (oidc) {
           phase = "local-oidc-provider";
@@ -1330,6 +1404,44 @@ test.skipIf(!enabled)(
             selectProviderAccount,
             connection: guide.connection,
           });
+          // Given: the provider and its signed-in application have different cookie scopes.
+          phase = "manage-oidc-application";
+          const website = "https://workspace.company.test:" + lab.port;
+          await review(`(()=>{
+            const previous=window.confirm;
+            try{
+              window.confirm=text=>text.includes(${JSON.stringify(website)}) && text.includes("company.test and its subdomains");
+              document.querySelector("#cleanup-origin").value=${JSON.stringify(website)};
+              document.querySelector("#cleanup-add").click();
+            }finally{window.confirm=previous}
+          })()`);
+          await until(
+            async () =>
+              (await review(
+                `Array.from(document.querySelectorAll('#cleanup-sites strong')).some(row=>row.textContent===${JSON.stringify(website)})`,
+              )) || undefined,
+          );
+          // When: Grok Bot finishes the task and requests early cleanup for this managed application.
+          phase = "cleanup-oidc-application";
+          const cleanupArgs = {
+            connection: guide.connection,
+            website,
+            idempotency_key: crypto.randomUUID(),
+          };
+          const clean = () => tool("bitwarden_browser_cleanup", cleanupArgs);
+          expect(await clean()).toEqual({ state: "pending" });
+          await until(async () => (await clean()).state === "cleared" || undefined, 150);
+          // Then: the agent has lost application access, even if the provider session is still live.
+          const checkApp = await page(agent, website + "/oidc/session");
+          await until(
+            async () =>
+              (await evaluate(
+                agent!,
+                checkApp.sessionId,
+                `location.origin===${JSON.stringify(website)} && fetch('/oidc/session',{cache:"no-store"}).then(r=>r.status===401&&!r.redirected)`,
+              )) || undefined,
+          );
+          await agent.call("Target.closeTarget", { targetId: checkApp.targetId });
         }
 
         // Given: the owner's mobile-sized access page can approve a pending username request.
@@ -1395,6 +1507,7 @@ test.skipIf(!enabled)(
               "actual disposable Vaultwarden through browser-local fixed upstream adapter; not Bitwarden Cloud",
             browser: "actual Docker Chrome",
             pairing: true,
+            ownerForcedCleanupVerified: true,
             freshApprovals: 7,
             dynamicLoginWithoutDecoyInput: true,
             deniedWithoutInput: true,

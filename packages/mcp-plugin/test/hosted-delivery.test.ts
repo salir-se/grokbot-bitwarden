@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 
 import {
@@ -40,7 +41,8 @@ class Socket implements PairingSocket {
     return this.attachment;
   }
 }
-async function fixture() {
+async function fixture(managed = false) {
+  const db = managed ? new Database(":memory:") : null;
   let now = 1_800_000_000_000;
   let revision = 0;
   let bound = true;
@@ -65,6 +67,13 @@ async function fixture() {
   sockets.push(owner);
   const runtime: PairingRuntime = {
     storage: {
+      ...(db
+        ? {
+            sql: {
+              exec: (query: string, ...args: (string | number)[]) => db.query(query).all(...args),
+            },
+          }
+        : {}),
       async get(key) {
         return structuredClone(records.get(key));
       },
@@ -138,6 +147,7 @@ async function fixture() {
     await hub.receiverMessage(receiver, {
       channel: HOSTED_CHANNEL,
       kind: "receiver.hello",
+      version: "0.2.0",
       invitation: invitation.invitation,
       offer,
     });
@@ -205,6 +215,7 @@ async function fixture() {
   });
   const pending = async () => {
     await paired();
+    if (managed) await hub.browserAction(owner, { action: "enable" });
     await ownerCommand({ kind: "source.open", source });
     await discover();
     const commandValue = command();
@@ -1927,4 +1938,76 @@ test("a shared pattern requires owner opt-in and live confirmation and never cha
   expect(f.last("teach.resolve").share).toBe(true);
   expect(samples).toEqual([pattern]);
   expect(f.requestCount()).toBe(0);
+});
+
+test("an owner can force a pending delivery to end, and only its browser can confirm erasure", async () => {
+  // Given: the owner enabled managed sessions and delivery has reached a specific receiver.
+  const f = await fixture(true);
+  const p = await delivering(f);
+  const ticket = p.deliver.cleanup;
+  expect(ticket.website).toBe(website);
+  expect(f.owner.frames.findLast((frame) => frame.type === "browser.sessions").sites).toEqual([]);
+  expect(await f.hub.cleanupReceipt(ticket.token, "register")).toBe("scheduled");
+  const view = f.owner.frames.findLast((frame) => frame.type === "browser.sessions");
+  expect(view.enabled).toBe(true);
+  expect(view.version).toBe("0.2.0");
+  expect(JSON.stringify(view).includes(ticket.token)).toBe(false);
+  const command = { action: "clear" as const, id: view.sites[0].id };
+  // When: a foreign page tries first and then the owner forces cleanup.
+  expect(await f.hub.browserAction(new Socket(), command)).toBe(false);
+  expect(await f.hub.browserAction(f.owner, command)).toBe(true);
+  expect(f.last("cleanup.wake")).toBeDefined();
+  // Then: the previous delivery cannot be certified or retried and a later fill needs manual approval.
+  expect((await f.hub.fill(p.command)).state).toBe("input_unknown");
+  f.setAllowance({ revision: 2, expires_at_ms: null });
+  expect((await f.hub.fill(f.command())).state).toBe("refused");
+  f.reconstruct();
+  expect(await f.hub.cleanupReceipt(ticket.token, "poll")).toBe("pending");
+  expect(await f.hub.cleanupReceipt(ticket.token, "cleared")).toBe("cleared");
+  await f.discover();
+  expect((await f.hub.fill(f.command())).state).toBe("pending");
+  expect(
+    f.owner.frames.findLast((frame) => frame.kind === "context").requests[0].allowance_revision,
+  ).toBeUndefined();
+});
+
+test("an interrupted managed fill cannot leave a permanent phantom website", async () => {
+  // Given: the receiver never committed its first cleanup reservation.
+  const f = await fixture(true);
+  const p = await delivering(f);
+  // When: the first delivery authority expires.
+  f.advance(5001);
+  await f.hub.sweep();
+  // Then: no stale registration may create or delete a new session.
+  expect(await f.hub.cleanupReceipt(p.deliver.cleanup.token, "register")).toBe("unavailable");
+  expect(f.owner.frames.findLast((frame) => frame.type === "browser.sessions").sites).toEqual([]);
+});
+
+test("a separately confirmed application inherits the earliest website deadline", async () => {
+  // Given: the browser has registered a managed sign-in with its provider.
+  const f = await fixture(true),
+    p = await delivering(f);
+  const ticket = p.deliver.cleanup;
+  await f.hub.cleanupReceipt(ticket.token, "register");
+  f.advance(1000);
+  // When: the unlocked owner adds the destination application.
+  const app = "https://app.another.test";
+  const manage = { action: "manage" as const, website: app };
+  expect(await f.hub.browserAction(f.owner, manage)).toBe(true);
+  // Then: the application cannot extend access beyond the provider session.
+  expect(f.last("cleanup.manage").cleanup.expiresAt).toBe(ticket.expiresAt);
+  // And: pending applications also count toward capacity without breaking the owner connection.
+  for (let i = 0; i < 18; i++) {
+    expect(
+      await f.hub.browserAction(f.owner, {
+        action: "manage",
+        website: `https://app${i}.another.test`,
+      }),
+    ).toBe(true);
+  }
+  expect(
+    await f.hub.browserAction(f.owner, { action: "manage", website: "https://extra.another.test" }),
+  ).toBe(false);
+  f.lock();
+  expect(await f.hub.browserAction(f.owner, manage)).toBe(false);
 });

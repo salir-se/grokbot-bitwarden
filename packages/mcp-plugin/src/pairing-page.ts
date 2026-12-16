@@ -196,6 +196,16 @@ button:disabled { opacity: .6; cursor: wait; }
 #hosted-fill-list .secondary, #receiver-copy { border-color: var(--line); background: var(--surface); color: var(--ink); }
 #receiver-pairing { margin-top: 1rem; padding-top: .5rem; color: var(--muted); font-size: .85rem; }
 #receiver-pairing summary { color: var(--ink); font-size: 1rem; font-weight: 600; }
+#browser-sessions p:not(.section-step), #cleanup-sites span { color: var(--muted); font-size: .95rem; }
+#browser-sessions button { min-height: 3rem; max-width: 100%; border-radius: .5rem; white-space: normal; }
+#cleanup-sites { display: grid; gap: .85rem; list-style: none; padding: 0; overflow-wrap: anywhere; }
+#cleanup-sites li { display: grid; gap: .4rem; border-top: 1px solid var(--line); padding-top: .85rem; }
+#cleanup-sites button { justify-self: start; }
+#cleanup-sites button, #cleanup-refresh, #cleanup-all { color: var(--ink); background: var(--surface); border-color: var(--line); }
+.cleanup-actions { display: flex; gap: .6rem; flex-wrap: wrap; }
+#cleanup-emergency { background: #fff5f5; color: #a12233; border-color: #edbdc5; }
+#cleanup-feedback:empty { display: none; }
+#cleanup-feedback { margin: .75rem 0 0; }
 #approvals fieldset { display: grid; gap: .65rem; margin: 1.3rem 0 0; border: 0; padding: 0; }
 #approvals legend { margin-bottom: .7rem; color: var(--muted); font-size: .75rem; }
 #approvals label { display: flex; align-items: center; gap: .65rem; min-height: 3rem; border: 1px solid var(--line); border-radius: .5rem; padding: .7rem .85rem; font-size: .95rem; cursor: pointer; }
@@ -377,6 +387,28 @@ export function accessPage(): Response {
 
 <section id="cli-source" hidden aria-labelledby="cli-source-heading"><h2 id="cli-source-heading">Access source</h2><p id="cli-source-status" role="status"></p><button id="use-local-cli" type="button" hidden>Use local CLI</button><button id="use-this-page" type="button" hidden>Use this page instead</button><p id="cli-handoff" hidden>Type this private one-time code into <code>grokbot-bitwarden connect</code> in your own terminal: <code id="cli-handoff-code"></code>. It expires after 30 seconds. Never share it with Grok Bot.</p></section>
 <section id="approvals" hidden><p class="section-step">Stay in control</p><h2>Access settings</h2><p id="allowance" hidden></p><button id="stop-allowance" type="button" hidden>Stop allowing</button><details id="access-settings" class="access-settings" open><summary>When Grok Bot should ask</summary><p>Choose when this page should ask before a fill. During an allowance, matching account fills can proceed while the source stays unlocked. Multiple accounts need an explicit account handle from Grok Bot. Stop allowing ends automatic access; filling does not submit a form or prove sign-in.</p><fieldset id="approval-mode-controls"><legend>Approval mode</legend><label><input type="radio" name="approval-mode" id="mode-ask" checked> Ask me every time</label><label><input type="radio" name="approval-mode" id="mode-timed"> Allow everything for a while</label><span id="durations" hidden><label><input type="radio" name="approval-duration" id="duration-10-minutes"> 10 minutes</label><label><input type="radio" name="approval-duration" id="duration-1-hour"> 1 hour</label><label><input type="radio" name="approval-duration" id="duration-1-day"> 1 day</label></span><label><input type="radio" name="approval-mode" id="mode-until"> Allow everything until I disconnect</label><p id="until-warning" hidden>Danger: until disconnect has no timer. It stays on until you stop it here or press Disconnect.</p></fieldset></details><details class="activity-details"><summary>Recent activity</summary><ul id="activity-list"></ul><p class="empty-note">No decisions yet. Approved and denied requests will appear here.</p></details><p class="unavailable">A decision here records your choice only. Nothing is looked up in Bitwarden, released, or delivered, and no entry here means anyone signed in anywhere.</p></section>
+<section id="browser-sessions" aria-labelledby="cleanup-heading" hidden>
+  <p class="section-step">Grok Bot browser</p>
+  <h2 id="cleanup-heading">Website sessions</h2>
+  <p id="receiver-version"></p>
+  <p id="cleanup-policy"></p>
+  <p>Use a dedicated browser profile. Cleanup closes affected tabs, deletes data for each listed website and clears cookies across its domain and subdomains. It can sign out other accounts. Copies of session tokens elsewhere may still work.</p>
+  <button id="cleanup-enable" type="button" disabled>Enable 24-hour cleanup</button>
+  <details id="cleanup-extra" hidden>
+    <summary>Add a website after single sign-on</summary>
+    <p>Open the application in Grok Bot’s active tab. Enter its exact HTTPS origin here. It will share the earliest cleanup deadline. Check that the website appears below.</p>
+    <label for="cleanup-origin">Website origin</label>
+    <input id="cleanup-origin" type="url" autocomplete="off" placeholder="https://app.example.com" />
+    <button id="cleanup-add" type="button">Add website</button>
+  </details>
+  <ul id="cleanup-sites" aria-label="Managed websites" aria-live="polite"></ul>
+  <div class="cleanup-actions">
+    <button id="cleanup-refresh" type="button">Refresh</button>
+    <button id="cleanup-all" type="button" hidden>Force sign out of all websites</button>
+    <button id="cleanup-emergency" type="button">Emergency stop and disconnect</button>
+  </div>
+  <p id="cleanup-feedback" role="status"></p>
+</section>
 ${ACCESS_LOG_PANEL}
 <details class="access-trust"><summary>About this access page</summary><p>This browser stores the page address locally and keeps a live connection open. Sanitized access-log metadata stays in this tab across refresh and Disconnect; vault keys remain in memory only.</p><p>This page uses anonymous session-secret mode with browser admission. Other browsers need its QR code or invitation link.</p></details>
 </div>
