@@ -454,7 +454,7 @@ test("visitors can see which email sign-in options need another click before exp
   // Given: three reviewed sign-in choices and a separate first-page result for each site.
   const choices = [
     ["AWS", "Sign in using root user email", "selectable"],
-    ["JetBrains", "Continue with email", "blocked"],
+    ["JetBrains", "Continue with email", "selectable"],
     ["Okta Developer", "Sign In With Email", "missing"],
   ] as const;
 
@@ -481,10 +481,10 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("35 of 52 sites");
+  expect(compatibilityHtml).toContain("37 of 52 sites");
   expect(compatibilityHtml).toContain("30 immediately");
   expect(compatibilityHtml.includes("2 after a sign-in choice")).toBe(true);
-  expect(compatibilityHtml.includes("2 after cookie setup")).toBe(true);
+  expect(compatibilityHtml.includes("3 after cookie setup")).toBe(true);
 
   // When: a visitor checks either website before expanding it.
   for (const [site, action, original, badge, label, count] of [
@@ -497,6 +497,7 @@ test("a reviewed second step can show selectable fields while retaining the firs
       "After setup",
       1,
     ],
+    ["DigitalOcean", "Decline all", "Fields blocked", "Cookie setup", "After setup", 2],
     ["LINE", "Log in", "No fields found", "Behind Extra Click", "After click", 2],
     [
       "Salesforce",
@@ -516,6 +517,7 @@ test("a reviewed second step can show selectable fields while retaining the firs
     expect(summary).toContain('data-state="selectable"');
     expect(summary).toContain(badge);
     expect(summary!.split(label).length - 1).toBe(count);
+    if (site === "DigitalOcean") expect(detail).toContain("Close");
     if (site === "Facebook") expect(summary).not.toContain("Behind Extra Click");
     expect(detail).toContain(original);
     expect(detail).toContain(action);
@@ -751,7 +753,7 @@ test("preparation and human steps explain a failure without counting another sel
 
   // When: a visitor checks a site with extra requirements.
   for (const [site, badge, detail, state] of [
-    ["DigitalOcean", "Cookie setup", "Decline all", "blocked"],
+    ["Ubuntu One", "Alternate destination", "password recovery", "blocked"],
     ["Mozilla", "Human check", "verification", "missing"],
     ["Reddit", "Human check", "verification", "missing"],
     ["Apple", "Embedded sign-in", "embedded", "missing"],
@@ -786,12 +788,15 @@ test("an isolated browser comparison can distinguish a page loading failure from
     expect(row(site)).toContain("Background requests");
     expect(row(site)).not.toContain("Verified sign-in");
   }
-  // Then: Fastmail only offers an identifier and JetBrains withholds its newly visible identifier.
+  // Then: only JetBrains also requires the email choice. Count the combined case once.
   expect(row("Fastmail")).toContain('data-state="selectable"');
   expect(row("Fastmail")).toContain("After loading");
   expect(row("Fastmail")).toContain("Password </span>Blocked");
   expect(row("Fastmail")).not.toContain("After click");
-  expect(row("JetBrains")).toContain("Username </span>Blocked");
+  expect(compatibilityHtml).toContain("1 with both background requests and a sign-in choice");
+  expect(row("JetBrains")).toContain("Username </span>After click");
+  expect(row("JetBrains")).toContain("Password </span>Not detected");
+  expect(row("JetBrains")).toContain("Continue with email");
   // And: stale observations cannot promote a result or preserve its restrictions.
   const expired = directoryRows([], undefined, "2026-12-17").filter((r) =>
     ["Fastmail", "JetBrains"].includes(r.site),

@@ -129,7 +129,7 @@ function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | ScriptLo
   if (controls.some(overridesSubmission)) return "override";
   if (guardedForms.has(form) ? method !== "dialog" : method !== undefined) return "non_post";
   const doc = form.ownerDocument;
-  if (form.matches("[action],[target],[enctype]") || doc.querySelector("base[target],base[href]"))
+  if (form.matches("[target],[enctype]") || doc.querySelector("base[target],base[href]"))
     return "destination";
   if (
     !form.isConnected ||
@@ -142,6 +142,12 @@ function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | ScriptLo
   // Image submitters are absent from HTMLFormElement.elements and can be external.
   for (const image of doc.querySelectorAll<HTMLInputElement>('input[type="image" i]'))
     if (image.form === form) return "non_post";
+  // An explicit fragment still defaults to GET. Only the two strictly
+  // identified named layouts qualify for the native navigation guard.
+  if (form.hasAttribute("action"))
+    return form.getAttribute("action") === "#"
+      ? (namedLogin(form, controls) ?? "destination")
+      : "destination";
   if (controls.some((control) => control.hasAttribute("name")))
     return linkedEmailLogin(form, controls) ?? namedLogin(form, controls) ?? "named_control";
   if (controls.some((control) => control.hasAttribute("form") || !form.contains(control)))
@@ -635,8 +641,10 @@ export class TrustedFields {
   }
 
   #liveRole(field: Field, context: Context): FieldRole | null {
-    if (field.action && typeof field.action === "object")
-      return field.input === field.action.account ? "username" : "password";
+    if (field.action && typeof field.action === "object") {
+      if (field.input === field.action.account) return "username";
+      return field.input === field.action.password ? "password" : null;
+    }
     if (!field.emailPartner) return loginRole(field.input);
     if (emailPasswordPartner(field.input) !== field.emailPartner) return null;
     try {
@@ -751,7 +759,9 @@ export class TrustedFields {
           webauthn ||= conditional;
         } catch (error) {
           if (error instanceof ObstructedInput && field.members.length === 1) {
-            const role = blockedRole ?? loginRole(element);
+            // A covered pair can have roles only in the context of its form.
+            // Preserve those hints for the owner without issuing handles.
+            const role = blockedRole ?? this.#liveRole(field, context);
             if (role) {
               unavailable.add(role);
               preview?.push({ members: field.members, role, state: error.reason });

@@ -24,3 +24,10 @@ export const reviewedLogins = {
     <div aria-hidden="true" style="display:none"><input name="password" type="password" autocomplete="off" tabindex="-1"><button type="button" aria-label="Show password"></button></div>`,
 };
 export const nextButton = '<button type="button">Next</button>';
+
+// Both pages explicitly point at the document fragment and omit method.
+export const fragmentLogins = {
+  JetBrains: `<label><input id="email" name="email" autocomplete="username" placeholder="Email" aria-label="Email"></label><button>Continue</button>`,
+  DigitalOcean: `<label>email*<input required type="email" id="email" name="email" autocomplete="none" placeholder="Enter your email address"></label>
+    <label>Password*<input required type="password" id="password" name="password" autocomplete="none" placeholder="Enter your password"></label><button>Log In</button>`,
+};

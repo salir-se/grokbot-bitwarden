@@ -213,4 +213,20 @@ On 16 December 2026 the discovery-only extension tested all twelve public entry 
 
 The follow-up compared all seven remaining layouts with the previous receiver, then repeated each check twice with the final receiver in fresh signed-out Chrome profiles. Both runs agreed on all ten visible fields. On Zoom and Stripe the same fields were selectable before and after declining optional cookies. Their badges document the setup. Red Hat required the extra step. Only the local synthetic tests exercised input and native submission.
 
-The [directory](../../sites/gbb/compatibility.json) now has **35 of 52** entries with selectable fields, including thirteen with both roles. Thirty qualify immediately, one with background requests, two after cookie preparation and two after a sign-in choice. Three remain blocked, six lack recognized fields and eight returned HTTP 403. The other 45 entries retain their earlier observations. No public sign-in was verified.
+At that point the [directory](../../sites/gbb/compatibility.json) had **35 of 52** entries with selectable fields, including thirteen with both roles. Thirty qualify immediately, one with background requests, two after cookie preparation and two after a sign-in choice. Three remained blocked, six lacked recognized fields and eight returned HTTP 403. The other 45 entries retained their earlier observations. No public sign-in was verified.
+
+### Fragment actions and a separate recovery destination
+
+The [Chrome tests](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) added two layouts with an omitted method and a literal `action="#"`. The six unprotected control submissions exposed their synthetic markers in URLs. Six authorized inputs with the guard in place kept markers out of the monitored URLs, history, server queries, policy events and browser log. Four additional cases cleared the fallback entries after a method reset or a GET override. These 16 cases bring the navigation comparison to 220 attempts.
+
+The separate Ubuntu One qualification used two local HTTPS endpoints. In the native control, both Log In and Forgot your password? sent the synthetic email and password markers in the POST body. The receiver withheld both fields on a fresh page and left their values empty. This demonstrates the browser behavior in the replica. We did not submit the public form or assess how the real service handles recovery data.
+
+Two fresh signed-out runs on 16 December 2026 agreed for all three sites. The entry observations stayed unchanged. The [reviewed follow-ups](../../sites/gbb/src/compatibility.ts) record the new selectable roles.
+
+| Page | Preparation | Result |
+|---|---|---|
+| DigitalOcean | Decline all, then Close | The cookie dialogs initially covered both controls. Email and password became selectable together. |
+| JetBrains | Isolated HTTPS background requests, then Continue with email | Only the identifier was selectable. The default restricted probe stayed on the sign-in choices. |
+| Ubuntu One | None | Both fields stayed blocked because the recovery submitter specifies another destination. |
+
+The directory now shows **37 of 52** sites with selectable fields, including 14 with both roles. Thirty qualified immediately, three after cookie setup, two after a sign-in choice alone, one after background loading alone and one after both loading and a choice. Ubuntu One remains blocked. Six entries have no recognized field and eight returned HTTP 403. The other 49 entries retain their earlier evidence. No public sign-in was verified.

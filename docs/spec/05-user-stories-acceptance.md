@@ -422,7 +422,7 @@ As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the
 
 - AC-30.23 Given a site with extra requirements, when I search by badge or expand a result, then I can distinguish cookie preparation, a sign-in choice, human verification, a company domain, embedded sign-in and a page error. The details retain the original result, ordered steps where applicable and the observed outcome. Count “After setup” separately from “After click” and immediate detection. No badge alone establishes field eligibility or sign-in.
 
-- AC-30.24 Given an isolated comparison that allows background HTTPS requests, when two fresh visits agree, then show that dependency, retain the original result, distinguish blocked roles from absent fields and count a newly selectable role separately. The default probe keeps its request restrictions. Expired comparisons cannot supply roles.
+- AC-30.24 Given an isolated comparison that allows background HTTPS requests, when two fresh visits agree, then show that dependency, retain the original result, distinguish blocked roles from absent fields and count a newly selectable role separately. The default probe keeps its request restrictions. Expired comparisons cannot supply roles. A selectable identifier that needs both background requests and a click contributes one site to the total and shows both requirements.
 
 ## US-31 Open the access page from a short-lived phone link [M]
 
@@ -671,6 +671,8 @@ As a Vault Owner, I can verify the agent browser and approve one selected login 
 - AC-45.40 Given a changed login or expired approval, when revalidation fails, then halt further input. Leave the method unchanged before any possible input. Report uncertainty after possible delivery, retain the guard and never automatically retry.
 - AC-45.41 Given a staged email or account page with a hidden, empty password, when the accessible account label, field attributes and action agree, then only the identifier receives a handle. A visible or populated password, changed step or replaced Next button invalidates that selection. Never advance the page.
 - AC-45.42 Given a named sign-in with weak autocomplete, when the login prompt and independent labels identify an account or a visible pair, then select only those fields. Conflicting labels, ambiguous identifiers, disabled inputs and alternate destinations remain blocked. An IAM account ID and remember-me or password visibility choices remain untouched.
+- AC-45.43 Given a top-level named login with only a literal fragment action and no method, when the complete labelled email step or required email and password pair qualifies, then offer just those roles. Covered fields remain visible in diagnostics without handles. Reject explicit GET, any other action, a conflicting label, extra control, base destination or submitter override. Revalidate throughout input and guard native navigation before the first write.
+- AC-45.44 Given a login POST with a separate same-origin recovery submitter, when the local control sends both synthetic markers to both endpoints, then the receiver must withhold both roles on the corresponding page. Discovery and preview leave all values untouched and never submit the form.
 
 
 

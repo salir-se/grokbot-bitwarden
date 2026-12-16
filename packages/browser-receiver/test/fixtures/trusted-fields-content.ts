@@ -2,7 +2,7 @@ import { SecretBytes } from "@salir/gbb-common/browser";
 
 import { installTrustedFieldContent } from "../../src/trusted-field-content.ts";
 import { TrustedFields } from "../../src/trusted-fields.ts";
-import { nextButton, reviewedLogins } from "./reviewed-logins.ts";
+import { fragmentLogins, nextButton, reviewedLogins } from "./reviewed-logins.ts";
 
 declare const chrome: any;
 installTrustedFieldContent(chrome.runtime, document, "worker.js");
@@ -455,6 +455,14 @@ function namedReview() {
     document.body.innerHTML = markup;
     return new TrustedFields(document).discover().frames[0]!.fields.map((f) => f.role_hints[0]);
   };
+  const fragment = (markup: string) => '<form action="#">' + markup + "</form>";
+  const soloFragment = fragment(fragmentLogins.JetBrains),
+    pairFragment = fragment(fragmentLogins.DigitalOcean);
+  const fragments = [inspect(soloFragment), inspect(pairFragment)];
+  const covered = inspect(
+    pairFragment + '<div style="position:fixed;inset:0;background:white;z-index:10"></div>',
+  );
+  const preview = TrustedFields.preview(document).map((f) => [f.role, f.state]);
   const eligible = inspect(namedPair);
   const emailStep =
     '<form><label>Email<input type="email" name="user" autocomplete="username"></label></form>';
@@ -475,6 +483,31 @@ function namedReview() {
       .replace("</form>", '<button type="button">Options</button></form>'),
   );
   const variants = [
+    ...[soloFragment, pairFragment].flatMap((html) => [
+      ...["", "#other", " #", "/login", "https://other.example/"].map((action) =>
+        html.replace('action="#"', 'action="' + action + '"'),
+      ),
+      html.replace("<form", '<form method="get"'),
+      html.replace("<button", '<button formaction="/other"'),
+      html.replace("<button", '<button formmethod="get"'),
+      html.replace("<button", '<button aria-disabled="true"'),
+      html.replace("<button", '<input type="hidden" name="extra"><button'),
+      html.replace('id="email"', 'id="contact"'),
+      html.replace('name="email"', 'name="other"'),
+      html.replace("<button>", "<button>Register</button><button>"),
+      html + '<base href="/">',
+    ]),
+    namedPair.replace("<form", '<form action="#"'),
+    soloFragment.replace('aria-label="Email"', 'aria-label="Billing"'),
+    soloFragment.replace('autocomplete="username"', 'autocomplete="email"'),
+    soloFragment.replace("Continue", "Recover"),
+    soloFragment.replace("<label>", "<label>Recovery address"),
+    pairFragment.replace("Password*", "Recovery code*"),
+    pairFragment.replace("Log In", "Create account"),
+    pairFragment.replace("required", ""),
+    pairFragment.replace("none", "new-password"),
+    pairFragment.replace('type="password"', 'hidden type="password"'),
+    pairFragment.replace("Enter your password", "Enter your PIN"),
     emailStep.replace('autocomplete="username"', 'autocomplete="email"'),
     requiredPair.replace("required", ""),
     requiredPair.replace("Email or phone number *", "Card number *"),
@@ -519,7 +552,17 @@ function namedReview() {
     "<dialog open>" + namedPair + "</dialog>",
     namedPair + '<base href="/">',
   ];
-  return { eligible, solo, withButtons, required, explicit, rejected: variants.flatMap(inspect) };
+  return {
+    fragments,
+    covered,
+    preview,
+    eligible,
+    solo,
+    withButtons,
+    required,
+    explicit,
+    rejected: variants.flatMap(inspect),
+  };
 }
 function namedOperations() {
   return Object.fromEntries(
@@ -535,6 +578,9 @@ function namedOperations() {
       "after",
       "move",
       "guard-css",
+      "fragment-focus",
+      "fragment-input",
+      "fragment-denied",
       "reveal-focus",
       "reveal-restore",
       "reveal-input",
@@ -545,6 +591,8 @@ function namedOperations() {
         : scenario === "swap-next"
           ? "<form>" + reviewedLogins.Zoom + "</form>" + nextButton
           : namedPair;
+      if (scenario.startsWith("fragment-"))
+        document.body.innerHTML = '<form action="#">' + fragmentLogins.DigitalOcean + "</form>";
       if (scenario === "guard-css")
         document.body.insertAdjacentHTML("beforeend", "<style>form[method]{display:none}</style>");
       const form = document.forms[0]!;
@@ -568,6 +616,10 @@ function namedOperations() {
           pass.style.visibility = "visible";
           pass.style.visibility = "hidden";
         }
+        if (scenario === "fragment-focus") {
+          form.setAttribute("action", "/other");
+          form.setAttribute("action", "#");
+        }
         if (scenario === "reveal-focus") pass.style.visibility = "visible";
         if (scenario === "swap-next")
           document.body.lastElementChild!.replaceWith(
@@ -578,6 +630,7 @@ function namedOperations() {
       form.oninput = () => {
         events++;
         if (form.method !== "dialog") unsafe = true;
+        if (scenario === "fragment-input") form.setAttribute("action", "/other");
         if (scenario === "reveal-input") pass.style.visibility = "visible";
         if (scenario === "rename") pass.name = "changed";
         if (scenario === "replace") button.replaceWith(button.cloneNode(true));
@@ -614,7 +667,7 @@ function namedOperations() {
               ...(frame.fields.length === 2 ? { password: crypto.randomUUID() } : {}),
             }),
           ),
-          () => scenario !== "denied",
+          () => scenario !== "denied" && scenario !== "fragment-denied",
         );
       } catch (error) {
         result =

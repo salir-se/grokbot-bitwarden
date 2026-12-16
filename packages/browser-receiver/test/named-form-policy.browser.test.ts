@@ -7,7 +7,7 @@ import { buildProbe } from "../../../scripts/website-smoke.ts";
 import type { ChromiumTransport } from "../../fill-executor/src/chromium-pipe.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
 import { launchChromium } from "./chromium.ts";
-import { nextButton, reviewedLogins } from "./fixtures/reviewed-logins.ts";
+import { fragmentLogins, nextButton, reviewedLogins } from "./fixtures/reviewed-logins.ts";
 
 // Only input types and counts from the reviewed public checks. No site code,
 // real control names, account data or provider endpoints enter the lab.
@@ -26,6 +26,12 @@ const examples = [
   ["Zoom", ["text"], 1],
 ] as const;
 
+const layouts = [
+  ...examples,
+  ["JetBrains", ["text"], 0],
+  ["DigitalOcean", ["email", "password"], 0],
+] as const;
+
 // Observed variations on the reviewed steps. The original
 // twelve controls above stay unchanged for the security comparison.
 const variants = {
@@ -40,7 +46,7 @@ const variants = {
     '<button type="button">Other</button><label>Email<input type="email" name="user" autocomplete="username"></label><label>Password<input type="password" name="pass" autocomplete="current-password"></label><button>Log in</button>',
 };
 function fixture(index: number) {
-  const [, types, extra] = examples[index]!;
+  const [, types, extra] = layouts[index]!;
   const fields = types.map((type, i) => {
     const role =
       type === "password" ? "current-password" : types[i + 1] === "text" ? "off" : "username";
@@ -117,7 +123,7 @@ async function install(
   expect(ready).toBe(true);
 }
 
-test("approved input on twelve named login layouts prevents native navigation before URL construction", async () => {
+test("approved input on named login layouts prevents native navigation before URL construction", async () => {
   // Given: a local TLS server, disposable profile and discovery-only receiver.
   const scratch = await mkdtemp(join(tmpdir(), "gbb-named-form-"));
   let markers: string[] = [];
@@ -126,7 +132,7 @@ test("approved input on twelve named login layouts prevents native navigation be
     providerPage(request) {
       const url = new URL(request.url);
       const match = /^\/case-(\d+)$/.exec(url.pathname);
-      if (!match || !examples[Number(match[1])]) return new Response(null, { status: 404 });
+      if (!match || !layouts[Number(match[1])]) return new Response(null, { status: 404 });
       if (url.search) received = markers.map((value) => url.search.includes(value));
       return new Response(fixture(Number(match[1])), {
         headers: {
@@ -169,7 +175,7 @@ test("approved input on twelve named login layouts prevents native navigation be
       const guarded = mode !== "baseline";
       const changed = mode === "reset" || mode === "override";
       const approved = mode === "protected" || changed;
-      const [site, types] = examples[index]!;
+      const [site, types] = layouts[index]!;
       const path = "/case-" + index;
       const entry = lab.origin + path;
       markers = types.map(() => crypto.randomUUID());
@@ -180,6 +186,11 @@ test("approved input on twelve named login layouts prevents native navigation be
           `location.href===${JSON.stringify(entry)}&&document.readyState==="complete"&&!!document.forms.length`,
         ).catch(() => false),
       );
+      if (site === "JetBrains" || site === "DigitalOcean") {
+        await read(
+          `document.forms[0].setAttribute("action","#");document.forms[0].innerHTML=${JSON.stringify(fragmentLogins[site])};true`,
+        );
+      }
       if (variant) await read(`document.forms[0].innerHTML=${JSON.stringify(variant)};true`);
       if (variant && site === "Zoom")
         await read(`document.body.insertAdjacentHTML("beforeend",${JSON.stringify(nextButton)})`);
@@ -321,6 +332,17 @@ test("approved input on twelve named login layouts prevents native navigation be
         unsubscribe();
       }
     }
+    // Given: hash-only destinations still serialize named fields without the guard.
+    // When: Chrome submits each layout normally or after a late change.
+    // Then: only the unprotected controls expose markers to the local witnesses.
+    for (let index = examples.length; index < layouts.length; index++) {
+      for (const trigger of ["requestSubmit", "submit", "enter"] as const) {
+        await check(index, "protected", trigger);
+        await check(index, "baseline", trigger);
+      }
+      await check(index, "reset", "submit");
+      await check(index, "override", "requestSubmit");
+    }
     for (const [site, html] of Object.entries(variants)) {
       const index = examples.findIndex(([name]) => name === site);
       for (const trigger of ["requestSubmit", "submit", "enter"] as const)
@@ -342,3 +364,116 @@ test("approved input on twelve named login layouts prevents native navigation be
     await rm(scratch, { recursive: true, force: true });
   }
 }, 60000);
+
+test("the receiver withholds both fields when same-origin recovery can receive the login password", async () => {
+  // Given: an existing-account login and a recovery submitter share a local POST form.
+  const scratch = await mkdtemp(join(tmpdir(), "gbb-recovery-"));
+  const email = crypto.randomUUID() + "@example.test";
+  const marker = crypto.randomUUID();
+  const receipts: { route: string; email: boolean; password: boolean; query: boolean }[] = [];
+  const lab = await startHttpsLoginLab({
+    async providerPage(request) {
+      const url = new URL(request.url);
+      if (request.method === "POST") {
+        const data = await request.formData();
+        receipts.push({
+          route:
+            url.pathname === "/login"
+              ? "login"
+              : url.pathname === "/recover"
+                ? "recover"
+                : "unexpected",
+          email: data.get("email") === email,
+          password: data.get("password") === marker,
+          query: !!url.search,
+        });
+        return new Response(null, { status: 204 });
+      }
+      return new Response(
+        `<!doctype html><link rel="icon" href="data:,">
+      <form method="post" action="/login">
+        <input type="hidden" name="context">
+        <label>Email<input name="email" type="email"></label>
+        <label><input name="mode" type="radio">Create account</label>
+        <label><input name="mode" type="radio" checked>Existing account</label>
+        <label>Password<input name="password" type="password" autocomplete="off"></label>
+        <button id="login" name="login">Log In</button>
+        <input id="recover" name="recover" type="submit" formaction="/recover" value="Forgot your password?">
+        <input name="additional" hidden>
+      </form>`,
+        {
+          headers: { "Content-Type": "text/html", "Content-Security-Policy": "form-action 'self'" },
+        },
+      );
+    },
+  });
+  let chrome: ChromiumTransport | undefined;
+  try {
+    const extension = join(scratch, "extension");
+    await buildProbe(extension);
+    const browser = (chrome = await launchChromium(extension, join(scratch, "profile"), undefined, {
+      hosts: ["login.example.test"],
+      spki: lab.spki,
+    }));
+    const { sessionId: worker } = await browser.worker();
+    const open = async (guarded: boolean) => {
+      const { targetId } = await browser.call("Target.createTarget", { url: "about:blank" });
+      await browser.call("Target.activateTarget", { targetId });
+      const { sessionId } = await browser.call("Target.attachToTarget", {
+        targetId,
+        flatten: true,
+      });
+      if (guarded) expect(await browser.dispatch(worker, "guard")).toBe(true);
+      await browser.call("Page.navigate", { url: lab.origin + "/fixture" }, sessionId);
+      await until(() =>
+        evaluate(
+          browser,
+          sessionId,
+          'document.readyState==="complete" && !!document.getElementById("recover")',
+        ).catch(() => false),
+      );
+      return sessionId;
+    };
+    // When: the local control page submits synthetic markers via each ordinary action.
+    const control = await open(false);
+    for (const id of ["login", "recover"]) {
+      await evaluate(
+        browser,
+        control,
+        `document.querySelector("input[type=email]").value=${JSON.stringify(email)};
+        document.querySelector("input[type=password]").value=${JSON.stringify(marker)};
+        document.getElementById("${id}").click();true`,
+      );
+      await until(async () => receipts.length === (id === "login" ? 1 : 2));
+    }
+    // Then: native POST includes the password at both endpoints. This is the
+    // unprotected control, so the receiver must keep the override blocked.
+    expect(receipts).toEqual([
+      { route: "login", email: true, password: true, query: false },
+      { route: "recover", email: true, password: true, query: false },
+    ]);
+    // And: discovery on a fresh page must never grant either field or issue a request.
+    const page = await open(true);
+    await until(async () => (await browser.dispatch(worker, {})).status === "observed");
+    expect(await browser.dispatch(worker, "review")).toEqual([
+      { role: "username", state: "override" },
+      { role: "password", state: "override" },
+    ]);
+    expect(await browser.dispatch(worker, {})).toMatchObject({
+      hints: [],
+      unavailable: ["username", "password"],
+    });
+    expect(
+      await evaluate(
+        browser,
+        page,
+        '[...document.querySelectorAll("input[type=email],input[type=password]")].every(input=>input.value==="")',
+      ),
+    ).toBe(true);
+    expect(receipts).toHaveLength(2);
+  } finally {
+    await chrome?.stop();
+    await lab.stop();
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 20000);

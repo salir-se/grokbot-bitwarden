@@ -231,7 +231,9 @@ export function compatibilityMarkup(staging: boolean, version: string) {
   const rows = directoryRows();
   const firstScreen = rows.filter((row) => row.selectable.length && !row.step).length;
   const prepared = rows.filter((row) => row.step && row.badge === "Cookie setup").length;
-  const afterClick = rows.filter((row) => row.step && row.badge === "Behind Extra Click").length;
+  const choices = rows.filter((row) => row.step && row.badge === "Behind Extra Click");
+  const combined = choices.filter((row) => row.step?.background).length;
+  const afterClick = choices.length - combined;
   const loaded = rows.filter((row) => row.step && row.badge === "Background requests").length;
   const verified = rows.filter((row) => row.state === "verified").length;
   return renderToStaticMarkup(
@@ -279,9 +281,12 @@ export function compatibilityMarkup(staging: boolean, version: string) {
             </strong>{" "}
             {verified
               ? "Check the client listed under each verified result."
-              : `The extension could select fields on ${firstScreen + prepared + afterClick + loaded} of ${rows.length} sites. ${firstScreen} immediately` +
+              : `The extension could select fields on ${firstScreen + prepared + choices.length + loaded} of ${rows.length} sites. ${firstScreen} immediately` +
                 (afterClick ? ` · ${afterClick} after a sign-in choice` : "") +
-                (loaded ? ` · ${loaded} with background requests` : "") +
+                (loaded ? ` · ${loaded} with background requests alone` : "") +
+                (combined
+                  ? ` · ${combined} with both background requests and a sign-in choice`
+                  : "") +
                 (prepared ? ` · ${prepared} after cookie setup` : "") +
                 ". We checked without entering credentials."}{" "}
             {staging ? "Staging preview only." : "Website autofill is unavailable in this build."}

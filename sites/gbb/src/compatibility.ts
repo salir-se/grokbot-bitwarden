@@ -19,6 +19,7 @@ interface Review {
   url: string;
   initial: "blocked" | "missing" | "selectable";
   badge:
+    | "Alternate destination"
     | "Cookie setup"
     | "Behind Extra Click"
     | "Human check"
@@ -50,7 +51,15 @@ const reviews: Review[] = [
     initial: "blocked",
     badge: "Cookie setup",
     actions: ["Decline all", "Close"],
-    note: "A second dialog still covered the form after the first choice. Once both dialogs closed, the extension recognized both fields but could not confirm the submission destination.",
+    roles: ["username", "password"],
+    note: "Both the email and password fields became selectable after closing the cookie preferences and confirmation dialogs.",
+  },
+  {
+    site: "Ubuntu One",
+    url: "https://login.ubuntu.com/",
+    initial: "blocked",
+    badge: "Alternate destination",
+    note: "The password recovery button can send the same form to another destination. The extension withheld both fields. We did not submit the form.",
   },
   {
     site: "Red Hat",
@@ -109,8 +118,8 @@ const reviews: Review[] = [
     badge: "Behind Extra Click",
     actions: ["Continue with email"],
     background: true,
-    blocked: ["username"],
-    note: "The restricted browser stayed on the sign-in choices. With background requests enabled, the email choice revealed an identifier. The extension could not confirm a safe submission destination.",
+    roles: ["username"],
+    note: "The restricted browser stayed on the sign-in choices. With background requests enabled, Continue with email revealed a selectable email field. Later steps were not tested.",
   },
   {
     site: "Okta Developer",

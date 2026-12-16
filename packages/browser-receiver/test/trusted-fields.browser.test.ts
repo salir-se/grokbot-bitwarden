@@ -504,6 +504,12 @@ test("named script logins require an unambiguous top-level form and a stable nat
     const child = await run("named-review", "/same-frame");
     // Then: only the intact top-level pair receives handles.
     expect(review).toEqual({
+      fragments: [["username"], ["username", "password"]],
+      covered: [],
+      preview: [
+        ["username", "covered"],
+        ["password", "covered"],
+      ],
       eligible: ["username", "password"],
       solo: ["username"],
       withButtons: ["username", "password"],
@@ -512,6 +518,7 @@ test("named script logins require an unambiguous top-level form and a stable nat
       rejected: [],
     });
     expect(child.eligible).toEqual([]);
+    expect(child.fragments).toEqual([[], []]);
     // When: approval is withheld or a handler changes the form before or during input.
     const operations = await run("named-operations");
     // Then: no unapproved changes occur, partial delivery stops and native fallback cannot include credentials.
@@ -526,6 +533,9 @@ test("named script logins require an unambiguous top-level form and a stable nat
       remove: "uncertain-1",
       move: "uncertain-1",
       "guard-css": "refused-0",
+      "fragment-focus": "refused-0",
+      "fragment-input": "uncertain-1",
+      "fragment-denied": "refused-0",
       "reveal-focus": "refused-0",
       "reveal-restore": "refused-0",
       "reveal-input": "uncertain-1",

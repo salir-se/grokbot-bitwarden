@@ -675,6 +675,54 @@ function corroboratedLogin(
   return identifierStep(account, password, buttons, submit);
 }
 
+// Only run after the named-control and submission checks. Placeholder text
+// alone never establishes a role. Both controls must agree on the second layout.
+function fragmentLogin(fields: HTMLInputElement[], submit: HTMLButtonElement): ScriptLogin | null {
+  const [account, password] = fields;
+  if (
+    !account ||
+    account.id !== "email" ||
+    account.name !== "email" ||
+    nonLoginForm(account.form) ||
+    fields.some(
+      (c) =>
+        c.maxLength === 1 ||
+        c.labels?.length !== 1 ||
+        c.matches('[aria-disabled="true" i],[aria-labelledby],[aria-describedby],[title]'),
+    ) ||
+    conflictingField(account, "username")
+  )
+    return null;
+
+  if (!password) {
+    const label = account.labels![0]!.textContent.trim();
+    return account.type === "text" &&
+      account.autocomplete === "username" &&
+      (!label || /^email$/i.test(label)) &&
+      matchesLabel(account, null, /^email$/i) &&
+      /^email$/i.test(account.placeholder) &&
+      loginButton(submit, /^continue$/i)
+      ? { account, pairedLabel: false }
+      : null;
+  }
+
+  if (
+    account.type !== "email" ||
+    password.type !== "password" ||
+    password.name !== "password" ||
+    password.id !== "password" ||
+    fields.some((c) => !c.required || c.getAttribute("autocomplete") !== "none") ||
+    !consistentLabel(account, /^email\s*\*$/i) ||
+    !consistentLabel(password, /^password\s*\*$/i) ||
+    !/^enter your email address$/i.test(account.placeholder) ||
+    !/^enter your password$/i.test(password.placeholder) ||
+    conflictingField(password, "password") ||
+    !loginButton(submit, /^log in$/i)
+  )
+    return null;
+  return { account, password, pairedLabel: false };
+}
+
 // Keep named forms narrower than ordinary login hints. Only an explicit
 // account step, optionally followed by the current password, receives handles.
 export function namedLogin(form: HTMLFormElement, controls: Element[]): ScriptLogin | null {
@@ -717,6 +765,20 @@ export function namedLogin(form: HTMLFormElement, controls: Element[]): ScriptLo
     element,
     name: element.getAttribute("name"),
   }));
+  if (form.hasAttribute("action")) {
+    if (
+      form.getAttribute("action") !== "#" ||
+      !submit ||
+      controls.at(-1) !== submit ||
+      buttons.length !== 1 ||
+      checks.length ||
+      fields.length > 2 ||
+      submit.matches('[aria-disabled="true" i]')
+    )
+      return null;
+    const login = fragmentLogin(fields, submit);
+    return login && { ...login, namedControls };
+  }
   const corroborated = corroboratedLogin(fields, checks, buttons, submit);
   if (corroborated) return { ...corroborated, namedControls };
   if (checks.some((c) => !c.name) || buttons.some((b) => b.matches("[aria-disabled=true]")))
