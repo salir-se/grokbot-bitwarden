@@ -1,0 +1,262 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { buildProbe } from "../../../scripts/website-smoke.ts";
+import type { ChromiumTransport } from "../../fill-executor/src/chromium-pipe.ts";
+import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
+import { launchChromium } from "./chromium.ts";
+
+// Only input types and counts from the reviewed public checks. No site code,
+// real control names, account data or provider endpoints enter the lab.
+const examples = [
+  ["Adobe", ["email"], 1],
+  ["Asana", ["email"], 0],
+  ["Atlassian", ["email"], 2],
+  ["AWS", ["text", "text", "password"], 0],
+  ["Box", ["text"], 0],
+  ["Discord", ["text", "password"], 0],
+  ["Figma", ["email", "password"], 0],
+  ["Kakao", ["text", "password"], 1],
+  ["Red Hat", ["text"], 0],
+  ["Slack", ["email"], 0],
+  ["Stripe", ["email", "password"], 0],
+  ["Zoom", ["text"], 1],
+] as const;
+
+function fixture(index: number) {
+  const [, types, extra] = examples[index]!;
+  const fields = types.map((type, i) => {
+    const role =
+      type === "password" ? "current-password" : types[i + 1] === "text" ? "off" : "username";
+    return `<label>${role}<input type="${type}" name="field${i}" autocomplete="${role}"></label>`;
+  });
+  const auxiliary = Array.from(
+    { length: extra },
+    (_, i) => `<input type="checkbox" name="extra${i}">`,
+  );
+  return `<!doctype html><link rel="icon" href="data:,"><form>${fields.join("")}${auxiliary.join("")}<button>Continue</button></form>
+  <script>
+    window.blocked=0;
+    window.submits=0;
+    document.addEventListener("submit",()=>{window.submits++});
+    document.addEventListener("securitypolicyviolation",e=>{
+      if(e.effectiveDirective==="form-action"&&e.disposition==="enforce"){
+        window.blocked++;
+        window.exposed = window.markers.map(value => e.blockedURI.includes(value));
+      }
+    });
+  </script>`;
+}
+
+async function evaluate(browser: ChromiumTransport, session: string, expression: string) {
+  const reply = await browser.call(
+    "Runtime.evaluate",
+    { expression, returnByValue: true, awaitPromise: true },
+    session,
+  );
+  if (reply.exceptionDetails) throw Error("LAB_SCRIPT_FAILED");
+  return reply.result.value;
+}
+
+async function until(read: () => Promise<boolean>) {
+  const deadline = Date.now() + 3000;
+  do {
+    if (await read()) return;
+    await Bun.sleep(20);
+  } while (Date.now() < deadline);
+  throw Error("LAB_CONDITION_MISSING");
+}
+
+const policies = {
+  action: "form-action 'none'",
+  sandbox: "sandbox allow-scripts allow-same-origin",
+};
+type Mode = "baseline" | keyof typeof policies;
+type Trigger = "requestSubmit" | "submit" | "enter";
+async function install(
+  browser: ChromiumTransport,
+  worker: string,
+  origin: string,
+  mode: keyof typeof policies,
+) {
+  // Apply only in the active disposable lab tab and only on new responses.
+  const scope = JSON.stringify("|" + origin + "/");
+  const ready = await evaluate(
+    browser,
+    worker,
+    `(async()=>{
+    const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+    const policy=${JSON.stringify(policies[mode])};
+    const api=chrome.declarativeNetRequest;
+    await api.updateSessionRules({removeRuleIds:[31],addRules:[{
+      id:31,priority:3,condition:{tabIds:[tab.id],urlFilter:${scope},resourceTypes:["main_frame","sub_frame"]},
+      action:{type:"modifyHeaders",responseHeaders:[{header:"content-security-policy",operation:"append",value:policy}]}
+    }]});
+    const rule=(await api.getSessionRules()).find(r=>r.id===31);
+    return rule?.condition.tabIds[0]===tab.id&&rule.condition.urlFilter===${scope}&&rule.action.responseHeaders[0].value===policy;
+  })()`,
+  );
+  expect(ready).toBe(true);
+}
+
+test("blocking native requests alone does not protect the twelve named login layouts", async () => {
+  // Given: a local TLS server, disposable profile and discovery-only receiver.
+  const scratch = await mkdtemp(join(tmpdir(), "gbb-named-form-"));
+  let markers: string[] = [];
+  let received: boolean[] = [];
+  const lab = await startHttpsLoginLab({
+    providerPage(request) {
+      const url = new URL(request.url);
+      const match = /^\/case-(\d+)$/.exec(url.pathname);
+      if (!match || !examples[Number(match[1])]) return new Response(null, { status: 404 });
+      if (url.search) received = markers.map((value) => url.search.includes(value));
+      return new Response(fixture(Number(match[1])), {
+        headers: {
+          "Content-Type": "text/html",
+          "Cache-Control": "no-store",
+          "Content-Security-Policy": "form-action 'self'",
+        },
+      });
+    },
+  });
+  let chrome: ChromiumTransport | undefined;
+  try {
+    const extension = join(scratch, "extension");
+    await buildProbe(extension);
+    const browser = (chrome = await launchChromium(extension, join(scratch, "profile"), undefined, {
+      hosts: ["login.example.test"],
+      spki: lab.spki,
+    }));
+    const { sessionId: worker } = await browser.worker();
+    const { targetId } = await browser.call("Target.createTarget", { url: "about:blank" });
+    await browser.call("Target.activateTarget", { targetId });
+    const { sessionId: page } = await browser.call("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    expect(await browser.dispatch(worker, "guard")).toBe(true);
+    await browser.call("Log.enable", {}, page);
+    await browser.call("Network.enable", {}, page);
+    const read = (expression: string) => evaluate(browser, page, expression);
+
+    async function check(index: number, mode: Mode, trigger: Trigger) {
+      const guarded = mode !== "baseline";
+      const [site, types] = examples[index]!;
+      const path = "/case-" + index;
+      const entry = lab.origin + path;
+      markers = types.map(() => crypto.randomUUID());
+      received = markers.map(() => false);
+      await browser.call("Page.navigate", { url: entry }, page);
+      await until(() =>
+        read(
+          `location.href===${JSON.stringify(entry)}&&document.readyState==="complete"&&!!document.forms.length`,
+        ).catch(() => false),
+      );
+      // The receiver must still withhold every role. Only the fixture sets dummy markers.
+      const discovery = await browser.dispatch(worker, {});
+      expect(discovery, site).toMatchObject({
+        status: "observed",
+        hints: [],
+        unavailable: expect.arrayContaining(
+          types.some((t) => t === "password") ? ["username", "password"] : ["username"],
+        ),
+      });
+      const seen = {
+        network: markers.map(() => false),
+        diagnostic: markers.map(() => false),
+        sandbox: false,
+      };
+      function checkText(values: boolean[], text: string) {
+        for (const [i, marker] of markers.entries()) if (text.includes(marker)) values[i] = true;
+      }
+      const unsubscribe = browser.onEvent!(({ method, sessionId, params }) => {
+        if (sessionId !== page) return;
+        if (method === "Network.requestWillBeSent") checkText(seen.network, params?.request.url);
+        if (method === "Log.entryAdded") {
+          checkText(seen.diagnostic, params?.entry.text);
+          if (params?.entry.text.includes("allow-forms")) seen.sandbox = true;
+        }
+      });
+      try {
+        expect(
+          await read(`(()=>{
+          window.markers=${JSON.stringify(markers)};
+          const form=document.forms[0];
+          const inputs=[...form.querySelectorAll("input:not([type=checkbox])")];
+          for(const [i,input] of inputs.entries())
+            input.value=markers[i]+(input.type==="email"?"@example.test":"");
+          const data=new FormData(form);
+          inputs[0].focus();
+          return form.checkValidity() && inputs.length===${types.length} && inputs.every(input=>data.get(input.name)===input.value);
+        })()`),
+          site,
+        ).toBe(true);
+        // When: the same omitted-method form submits an otherwise valid identifier.
+        if (trigger === "enter") {
+          const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+          await browser.call(
+            "Input.dispatchKeyEvent",
+            { ...key, type: "keyDown", text: "\r" },
+            page,
+          );
+          await browser.call("Input.dispatchKeyEvent", { ...key, type: "keyUp" }, page);
+        } else await read("document.forms[0]." + trigger + "()");
+        await until(
+          async () =>
+            seen.sandbox || (await read("window.blocked>0||!!location.search").catch(() => false)),
+        );
+        await until(() => read("document.readyState==='complete'").catch(() => false));
+        const current = await read(
+          `${JSON.stringify(markers)}.map(value=>location.href.includes(value))`,
+        );
+        const history = await browser.call("Page.getNavigationHistory", {}, page);
+        const inHistory = markers.map((marker) =>
+          history.entries.some((e: { url: string }) => e.url.includes(marker)),
+        );
+        const event = (await read("window.exposed")) ?? markers.map(() => false);
+        const evidence = {
+          current,
+          history: inHistory,
+          server: received,
+          ...seen,
+          violation: await read("window.blocked>0"),
+          event,
+        };
+        // Then: the unprotected control proves the witnesses can see every field.
+        // And: characterize Chrome's disclosure even on a blocked attempt. If the
+        // engine changes, requalify instead of treating a missing request as safe.
+        const action = mode === "action";
+        const context = site + " / " + mode + " / " + trigger;
+        const delivered = markers.map(() => !guarded);
+        const exposed = markers.map(() => action || (mode === "sandbox" && trigger === "submit"));
+        if (guarded)
+          expect(await read("window.submits"), context).toBe(
+            action && trigger !== "submit" ? 1 : 0,
+          );
+        expect(evidence, context).toEqual({
+          current: delivered,
+          history: delivered,
+          server: delivered,
+          network: delivered,
+          diagnostic: exposed,
+          event: markers.map(() => action),
+          violation: action,
+          sandbox: mode === "sandbox",
+        });
+      } finally {
+        unsubscribe();
+      }
+    }
+    for (const mode of ["baseline", "action", "sandbox"] as const) {
+      if (mode !== "baseline") await install(browser, worker, lab.origin, mode);
+      for (const trigger of ["requestSubmit", "submit", "enter"] as const)
+        for (const index of examples.keys()) await check(index, mode, trigger);
+    }
+  } finally {
+    await chrome?.stop();
+    await lab.stop();
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 60000);

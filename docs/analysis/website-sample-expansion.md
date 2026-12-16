@@ -159,3 +159,25 @@ The reviewed total is **23 of 52**. Nineteen qualified immediately, one with bac
 On 12 of the 13 previously blocked forms with named controls the visible account input itself had a name. On Vimeo the identifier was unnamed. The only other controls were two hidden named text areas and a single unnamed external submit button explicitly linked to the form. The [synthetic Chrome checks](../../packages/browser-receiver/test/trusted-fields.browser.test.ts) verified that native serialization contained only the text areas and the receiver never clicked or submitted. The browser [omits unnamed inputs from its form entry list](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-entry-list). A trusted site's scripts can still read or copy the username. The [hosted receiver rule](../../packages/browser-receiver/README.md#which-fields-the-hosted-receiver-can-fill) permits only the reviewed username pattern and revalidates the original controls during input. Two independent fresh checks confirmed username selection.
 
 **29 sites remain unresolved.** Fifteen recognize fields but block selection. Twelve have named login inputs, DigitalOcean and JetBrains have destination restrictions and Ubuntu One has a submission override. Six have no recognized main-page field, including the two human checks, and eight returned HTTP 403. All remain in the denominator.
+
+## Named login inputs in synthetic Chrome on 16 December 2026
+
+**Keep all 12 layouts blocked.** Both tested policies stopped every native GET from reaching the local server. Neither kept all synthetic values out of Chrome diagnostics.
+
+The [qualification test](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) reproduces the observed named input types and counts, with unrelated named controls represented by unchecked checkboxes. Seven layouts have only an identifier (Adobe, Asana, Atlassian, Box, Red Hat, Slack and Zoom). Five include a password (AWS, Discord, Figma, Kakao and Stripe). AWS also has a second text field. These are local approximations. They contain no provider scripts and establish no public login or site vulnerability.
+
+Each local HTTPS form omits method and action. The receiver reports unavailable roles and offers no field handles. The fixture itself assigns a different random marker to each field and checks native serialization. The disposable lab extension applies [response header rules](https://developer.chrome.com/docs/extensions/reference/api/declarativeNetRequest) before loading a new document. The control response permits same-origin form submission. The comparison policies append either [a form destination restriction](https://www.w3.org/TR/CSP3/#directive-form-action) or [a sandbox](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox) that permits scripts and same-origin access but omits form submission permission.
+
+Each row covers 12 layouts and three triggers, for 108 attempts in total. Counts represent attempts in which the observer saw a marker.
+
+| Browser policy | Network URL and server | Document URL and tab history | Chrome diagnostic | Page violation event |
+|---|---:|---:|---:|---:|
+| Same-origin control | 36/36 | 36/36 | 0/36 | 0/36 |
+| `form-action 'none'` | 0/36 | 0/36 | 36/36 | 36/36 |
+| Sandbox without `allow-forms` | 0/36 | 0/36 | 12/36 | 0/36 |
+
+- The destination restriction exposed every field marker in Chrome's log event and the page's [blocked URI](https://developer.mozilla.org/en-US/docs/Web/API/SecurityPolicyViolationEvent/blockedURI). The five password layouts exposed their password markers on all three triggers.
+- The sandbox kept markers out of these diagnostics for Enter and `requestSubmit()`, but also suppressed the page's submit event. A site that relies on that event may stop working. Direct `form.submit()` still exposed every field marker in Chrome's diagnostic on all 12 layouts, including all five password markers.
+- The test observes Chrome's document URL, tab navigation history, network request URL, local server receipt, log entries and page policy events. It reports booleans. It does not establish that a log was persisted, that a third party received it or that a public site would trigger the same path.
+
+Run `bun scripts/docker-chromium.ts packages/browser-receiver/test/named-form-policy.browser.test.ts` with the [pinned browser](../../scripts/docker-chromium.ts). A passing test reproduces the documented failure modes. Reconsider eligibility only with evidence that the candidate protection prevents disclosure on every trigger and preserves the intended sign-in interaction. Production policy and the public survey are unchanged.
