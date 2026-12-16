@@ -3,7 +3,7 @@
 #
 #   changes ──┬─> docs ───────────────────────────┐
 #             ├─> static (format, types, audits…) ─┼─> result (all selected lanes green,
-#             └─> nightly × 9 layers ────────────────┘            combined coverage, summary)
+#             └─> nightly layers + mutations ────────────────┘            combined coverage, summary)
 #
 # On pull requests, docs/static/tests only run when their paths changed (see `changes`).
 # Map of every workflow: docs/architecture/ci-cd.md
@@ -223,12 +223,57 @@ jobs:
           if [ -n "${CHROMIUM_FIXTURE_DIR:-}" ]; then rm -rf -- "$CHROMIUM_FIXTURE_DIR"; fi
           if [ -n "${AAC_FIXTURE_DIR:-}" ]; then rm -rf -- "$AAC_FIXTURE_DIR"; fi
 
+  # Keep experimental faults isolated from ordinary tests and their coverage reports.
+  mutations:
+    name: Mutations
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun-workspace
+      - name: Collect recent scheduled measurements when available
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=$(gh run list --workflow ci.yml --branch "$GITHUB_REF_NAME" --event schedule \
+            --limit 8 --json databaseId,status --jq '.[] | select(.status == "completed") | .databaseId') || {
+            echo "::warning::Mutation history unavailable"
+            exit 0
+          }
+          for id in $runs; do
+            gh run download "$id" --name mutation-evidence --dir ".output/mutation-history/$id" ||
+              echo "No retained mutation evidence for run $id"
+          done
+      - name: Test known faults and rotating boundaries in a disposable copy
+        run: bun run test:mutations
+      - name: Summarize detection scores and surviving faults
+        if: always()
+        run: cat .output/mutations/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-evidence
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            .output/mutations/report.json
+            .output/mutations/summary.md
+
   # Every selected lane must pass. The full matrix is required for scheduled and manual qualification.
   code-check:
     name: Gate
-    needs: [changes, docs-check, quality-check, pyramid-tests]
+    needs: [changes, docs-check, quality-check, pyramid-tests, mutations]
     if: always()
     env:
+      MUTATIONS_EXPECTED: ${{ github.event_name == 'schedule' && 'success' || 'skipped' }}
       FULL_EXPECTED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'success' || 'skipped' }}
       DOCS_EXPECTED: ${{ github.event_name == 'pull_request' && needs.changes.outputs.docs == 'false' && 'skipped' || 'success' }}
       CODE_EXPECTED: ${{ github.event_name == 'pull_request' && needs.changes.outputs.code == 'false' && 'skipped' || 'success' }}
@@ -257,9 +302,10 @@ jobs:
           DOCS_RESULT: ${{ needs.docs-check.result }}
           QUALITY_RESULT: ${{ needs.quality-check.result }}
           TEST_RESULT: ${{ needs.pyramid-tests.result }}
+          MUTATIONS_RESULT: ${{ needs.mutations.result }}
         run: |
           bun scripts/ci/job-summary.ts "CI · Checks" "Docs=$DOCS_RESULT" \
-            "Static and quick checks=$QUALITY_RESULT" "Tests (all layers)=$TEST_RESULT"
+            "Static and quick checks=$QUALITY_RESULT" "Tests (all layers)=$TEST_RESULT" "Mutations=$MUTATIONS_RESULT"
           if [ -f .output/test-performance/summary.md ]; then
             cat .output/test-performance/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -269,11 +315,13 @@ jobs:
           DOCS_RESULT: ${{ needs.docs-check.result }}
           QUALITY_RESULT: ${{ needs.quality-check.result }}
           TEST_RESULT: ${{ needs.pyramid-tests.result }}
+          MUTATIONS_RESULT: ${{ needs.mutations.result }}
         run: |
           test "$PATHS_RESULT" = success
           test "$DOCS_RESULT" = "$DOCS_EXPECTED"
           test "$QUALITY_RESULT" = "$CODE_EXPECTED"
           test "$TEST_RESULT" = "$FULL_EXPECTED"
+          test "$MUTATIONS_RESULT" = "$MUTATIONS_EXPECTED"
       - name: Retain combined slow-test inventory and coverage acceptance
         if: always() && env.FULL_EXPECTED == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

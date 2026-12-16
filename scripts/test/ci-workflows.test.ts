@@ -167,6 +167,7 @@ test("the release gate accepts only successful required lanes or intentional pat
     DOCS_RESULT: "${{ needs.docs-check.result }}",
     QUALITY_RESULT: "${{ needs.quality-check.result }}",
     TEST_RESULT: "${{ needs.pyramid-tests.result }}",
+    MUTATIONS_RESULT: "${{ needs.mutations.result }}",
   });
 
   // When: the same decision runs with the actual outcomes of each selected lane.
@@ -180,6 +181,8 @@ test("the release gate accepts only successful required lanes or intentional pat
         QUALITY_RESULT: "success",
         FULL_EXPECTED: "success",
         TEST_RESULT: "success",
+        MUTATIONS_EXPECTED: "success",
+        MUTATIONS_RESULT: "success",
         ...overrides,
       },
     }).exitCode === 0;
@@ -194,7 +197,14 @@ test("the release gate accepts only successful required lanes or intentional pat
 
   // And: code-only and docs-only reviews can finish without collecting unrelated coverage.
   expect(accepts({ DOCS_EXPECTED: "skipped", DOCS_RESULT: "skipped" })).toBe(true);
-  const routine = { FULL_EXPECTED: "skipped", TEST_RESULT: "skipped" };
+  const routine = {
+    FULL_EXPECTED: "skipped",
+    TEST_RESULT: "skipped",
+    MUTATIONS_EXPECTED: "skipped",
+    MUTATIONS_RESULT: "skipped",
+  };
+  expect(accepts({ ...routine, MUTATIONS_RESULT: "success" })).toBe(false);
+  expect(accepts({ MUTATIONS_EXPECTED: "skipped", MUTATIONS_RESULT: "skipped" })).toBe(true);
   expect(accepts(routine)).toBe(true);
   expect(accepts({ ...routine, QUALITY_RESULT: "failure" })).toBe(false);
   expect(accepts({ ...routine, TEST_RESULT: "cancelled" })).toBe(false);
@@ -423,4 +433,28 @@ test("fast delivery keeps the full matrix nightly and full qualification on rele
   expect(shared.jobs.quick.if).toBe("inputs.staging");
   expect(steps(shared.jobs.quick).some((step) => step.run === "bun run verify")).toBe(true);
   expect(steps(shared.jobs.verify).some((step) => step.run === "bun run verify:full")).toBe(true);
+});
+
+test("only nightly CI measures mutation detection and keeps evidence after a missed fault", () => {
+  // Given: a scheduled check shares the workflow with pull requests and main pushes.
+  const ci = workflows.find(({ file }) => file === "ci.yml")!.parsed;
+
+  // When: the nightly job selects the isolated runner.
+  const job = ci.jobs.mutations;
+  expect(job.if).toBe("github.event_name == 'schedule'");
+  expect(job.permissions).toEqual({ contents: "read", actions: "read" });
+  const run = steps(job).find((step) => step.run === "bun run test:mutations");
+  expect(run).toBeDefined();
+  expect(run["continue-on-error"]).toBeUndefined();
+  expect(run.env?.GH_TOKEN).toBeUndefined();
+
+  // Then: missed known faults block the nightly gate and still publish the report.
+  expect(ci.jobs["code-check"].needs).toContain("mutations");
+  expect(ci.jobs["code-check"].env.MUTATIONS_EXPECTED).toBe(
+    "${{ github.event_name == 'schedule' && 'success' || 'skipped' }}",
+  );
+  const upload = steps(job).find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+  expect(upload.if).toBe("always()");
+  expect(upload.with.name).toBe("mutation-evidence");
+  expect(upload.with["if-no-files-found"]).toBe("error");
 });
