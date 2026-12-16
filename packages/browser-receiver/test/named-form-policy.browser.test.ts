@@ -123,6 +123,18 @@ async function install(
   expect(ready).toBe(true);
 }
 
+async function buildLocalProbe(extension: string) {
+  await buildProbe(extension);
+  const built = await Bun.build({
+    entrypoints: [join(import.meta.dir, "fixtures/named-form-content.ts")],
+    outdir: extension,
+    naming: "content.js",
+    target: "browser",
+    format: "iife",
+  });
+  expect(built.success).toBe(true);
+}
+
 test("approved input on named login layouts prevents native navigation before URL construction", async () => {
   // Given: a local TLS server, disposable profile and discovery-only receiver.
   const scratch = await mkdtemp(join(tmpdir(), "gbb-named-form-"));
@@ -146,15 +158,7 @@ test("approved input on named login layouts prevents native navigation before UR
   let chrome: ChromiumTransport | undefined;
   try {
     const extension = join(scratch, "extension");
-    await buildProbe(extension);
-    const built = await Bun.build({
-      entrypoints: [join(import.meta.dir, "fixtures/named-form-content.ts")],
-      outdir: extension,
-      naming: "content.js",
-      target: "browser",
-      format: "iife",
-    });
-    expect(built.success).toBe(true);
+    await buildLocalProbe(extension);
     const browser = (chrome = await launchChromium(extension, join(scratch, "profile"), undefined, {
       hosts: ["login.example.test"],
       spki: lab.spki,
@@ -365,7 +369,7 @@ test("approved input on named login layouts prevents native navigation before UR
   }
 }, 60000);
 
-test("the receiver withholds both fields when same-origin recovery can receive the login password", async () => {
+test("the hosted receiver fills an existing login but permits only its login POST, never recovery", async () => {
   // Given: an existing-account login and a recovery submitter share a local POST form.
   const scratch = await mkdtemp(join(tmpdir(), "gbb-recovery-"));
   const email = crypto.randomUUID() + "@example.test";
@@ -378,9 +382,9 @@ test("the receiver withholds both fields when same-origin recovery can receive t
         const data = await request.formData();
         receipts.push({
           route:
-            url.pathname === "/login"
+            url.pathname === "/+login"
               ? "login"
-              : url.pathname === "/recover"
+              : url.pathname === "/+forgot_password"
                 ? "recover"
                 : "unexpected",
           email: data.get("email") === email,
@@ -391,14 +395,14 @@ test("the receiver withholds both fields when same-origin recovery can receive t
       }
       return new Response(
         `<!doctype html><link rel="icon" href="data:,">
-      <form method="post" action="/login">
+      <form method="post" action="/+login">
         <input type="hidden" name="context">
         <label>Email<input name="email" type="email"></label>
         <label><input name="mode" type="radio">Create account</label>
         <label><input name="mode" type="radio" checked>Existing account</label>
         <label>Password<input name="password" type="password" autocomplete="off"></label>
         <button id="login" name="login">Log In</button>
-        <input id="recover" name="recover" type="submit" formaction="/recover" value="Forgot your password?">
+        <input id="recover" name="recover" type="submit" formnovalidate formaction="/+forgot_password" value="Forgot your password?">
         <input name="additional" hidden>
       </form>`,
         {
@@ -410,20 +414,21 @@ test("the receiver withholds both fields when same-origin recovery can receive t
   let chrome: ChromiumTransport | undefined;
   try {
     const extension = join(scratch, "extension");
-    await buildProbe(extension);
+    await buildLocalProbe(extension);
     const browser = (chrome = await launchChromium(extension, join(scratch, "profile"), undefined, {
       hosts: ["login.example.test"],
       spki: lab.spki,
     }));
     const { sessionId: worker } = await browser.worker();
-    const open = async (guarded: boolean) => {
+    const open = async (probe = false) => {
       const { targetId } = await browser.call("Target.createTarget", { url: "about:blank" });
       await browser.call("Target.activateTarget", { targetId });
       const { sessionId } = await browser.call("Target.attachToTarget", {
         targetId,
         flatten: true,
       });
-      if (guarded) expect(await browser.dispatch(worker, "guard")).toBe(true);
+
+      if (probe) expect(await browser.dispatch(worker, "guard")).toBe(true);
       await browser.call("Page.navigate", { url: lab.origin + "/fixture" }, sessionId);
       await until(() =>
         evaluate(
@@ -435,7 +440,7 @@ test("the receiver withholds both fields when same-origin recovery can receive t
       return sessionId;
     };
     // When: the local control page submits synthetic markers via each ordinary action.
-    const control = await open(false);
+    const control = await open();
     for (const id of ["login", "recover"]) {
       await evaluate(
         browser,
@@ -446,31 +451,112 @@ test("the receiver withholds both fields when same-origin recovery can receive t
       );
       await until(async () => receipts.length === (id === "login" ? 1 : 2));
     }
-    // Then: native POST includes the password at both endpoints. This is the
-    // unprotected control, so the receiver must keep the override blocked.
+    // Then: native POST includes the password at both endpoints without a guard.
     expect(receipts).toEqual([
       { route: "login", email: true, password: true, query: false },
       { route: "recover", email: true, password: true, query: false },
     ]);
-    // And: discovery on a fresh page must never grant either field or issue a request.
+    // When: a fresh page offers the same pair as the Bitwarden manual Fill control.
     const page = await open(true);
+    const read = (expression: string) => evaluate(browser, page, expression);
+    const fill = (approved: boolean) =>
+      evaluate(
+        browser,
+        worker,
+        `(async()=>{
+      const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+      return chrome.tabs.sendMessage(tab.id,{kind:"local-lab",approved:${approved},
+        sample:${JSON.stringify({ username: email, password: marker })}},{frameId:0});
+    })()`,
+      );
+    const blank =
+      'Array.from(document.querySelectorAll("input[type=email],input[type=password]")).every(input=>input.value==="")';
     await until(async () => (await browser.dispatch(worker, {})).status === "observed");
     expect(await browser.dispatch(worker, "review")).toEqual([
-      { role: "username", state: "override" },
-      { role: "password", state: "override" },
+      { role: "username", state: "selectable" },
+      { role: "password", state: "selectable" },
     ]);
-    expect(await browser.dispatch(worker, {})).toMatchObject({
-      hints: [],
-      unavailable: ["username", "password"],
-    });
+    expect(await read(blank)).toBe(true);
+    expect(await fill(false)).toBe("refused");
+    expect(await read(blank)).toBe(true);
+
+    // And: another destination, submitter or account mode must not inherit the exception.
+    await read("window.original=document.forms[0].outerHTML;true");
+    for (const mutation of [
+      'recover.formAction="https://other.example.test/+forgot_password"',
+      'recover.formAction="/other"',
+      'recover.formMethod="get"',
+      'recover.formTarget="_blank"',
+      'recover.formEnctype="text/plain"',
+      'login.formAction="/+forgot_password"',
+      'document.forms[0].action="/other"',
+      'document.forms[0].insertAdjacentHTML("beforeend","<button>Other</button>")',
+      `document.forms[0].id="owner";document.body.insertAdjacentHTML("beforeend",'<input type="image" form="owner">')`,
+      'document.querySelector("input[type=radio]").checked=true',
+      'document.forms[0].method="get"',
+      'document.forms[0].target="_blank"',
+      'document.forms[0].id="owner";recover.setAttribute("form","owner")',
+      'document.forms[0].insertAdjacentHTML("beforeend","<base href=/>")',
+      'login.textContent="Register"',
+      'document.querySelector("[name=additional]").hidden=false',
+    ]) {
+      await read(mutation + ";true");
+      expect((await browser.dispatch(worker, {})).hints, mutation).toEqual([]);
+      await read("document.body.innerHTML=window.original;true");
+    }
+    // And: even a temporary change during focus invalidates discovery before the first write.
+    await read(
+      'document.querySelector("[name=email]").onfocus=()=>{recover.formAction="/other";recover.setAttribute("formaction","/+forgot_password")};true',
+    );
+    expect(await fill(true)).toBe("refused");
+    expect(await read(blank)).toBe(true);
+    await read("document.body.innerHTML=window.original;true");
+
+    // Remove only the local test probe's network block so the guard is tested against real loopback POSTs.
+    await evaluate(
+      browser,
+      worker,
+      "chrome.declarativeNetRequest.updateSessionRules({removeRuleIds:[1,2]}).then(()=>true)",
+    );
+    // And: a destination change during email input stops the password and strips fallback data.
+    await read(
+      'document.querySelector("[name=email]").oninput=()=>{document.forms[0].action="/+forgot_password"};true',
+    );
+    expect(await fill(true)).toBe("uncertain");
     expect(
-      await evaluate(
-        browser,
-        page,
-        '[...document.querySelectorAll("input[type=email],input[type=password]")].every(input=>input.value==="")',
+      await read(
+        '!document.querySelector("[name=password]").value && !Array.from(new FormData(document.forms[0]).keys()).length',
       ),
     ).toBe(true);
+    await read("document.body.innerHTML=window.original;true");
+
+    // Then: approved fill writes both fields without submitting, even with a recovery request during input.
+    await read(
+      'window.submissions=0;document.addEventListener("submit",()=>window.submissions++);true',
+    );
+    await read(
+      'document.querySelector("[name=password]").oninput=()=>document.forms[0].requestSubmit(recover);true',
+    );
+    expect(await fill(true)).toBe("filled");
+    expect(
+      await read(`document.querySelector("[name=email]").value===${JSON.stringify(email)} &&
+      document.querySelector("[name=password]").value===${JSON.stringify(marker)}`),
+    ).toBe(true);
     expect(receipts).toHaveLength(2);
+    // And: recovery, a changed endpoint and a replacement login cannot submit the filled form.
+    await read(`recover.click();document.forms[0].requestSubmit(recover);
+      document.forms[0].action="/+forgot_password";login.click();
+      document.forms[0].action="/+login";window.saved=login;login.replaceWith(login.cloneNode(true));
+      login.click();login.replaceWith(window.saved);true`);
+    expect(await read("window.submissions")).toBe(0);
+    expect(receipts).toHaveLength(2);
+    // And: only a separate activation of the original login sends the expected POST.
+    await read("document.forms[0].requestSubmit(login);true");
+    await until(async () => receipts.length >= 3);
+    expect(await read("window.submissions")).toBe(1);
+    expect(receipts.slice(2)).toEqual([
+      { route: "login", email: true, password: true, query: false },
+    ]);
   } finally {
     await chrome?.stop();
     await lab.stop();

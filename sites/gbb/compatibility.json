@@ -293,8 +293,8 @@
       "host": "login.ubuntu.com",
       "url": "https://login.ubuntu.com/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["override"]
     },
     {

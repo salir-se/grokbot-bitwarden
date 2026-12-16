@@ -230,3 +230,13 @@ Two fresh signed-out runs on 16 December 2026 agreed for all three sites. The en
 | Ubuntu One | None | Both fields stayed blocked because the recovery submitter specifies another destination. |
 
 The directory now shows **37 of 52** sites with selectable fields, including 14 with both roles. Thirty qualified immediately, three after cookie setup, two after a sign-in choice alone, one after background loading alone and one after both loading and a choice. Ubuntu One remains blocked. Six entries have no recognized field and eight returned HTTP 403. The other 49 entries retain their earlier evidence. No public sign-in was verified.
+
+### Ubuntu One autofill and submission
+
+On 16 December 2026, two local runs with the original [Bitwarden Chrome extension 2026.11.1](https://github.com/bitwarden/clients/releases/tag/browser-v2026.11.1) filled both fields through manual Fill, with and without the recovery button. Neither fill submitted the form. Bitwarden provided the reference for autofill. The login-only submission guard belongs to Grok Bot.
+
+The [Chrome regression test](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) compares unguarded and approved input on a local HTTPS replica. Without protection, either button sent both markers. With the hosted receiver, declined input left both fields blank. Approved input populated both without submission. Recovery attempts during and after input, a changed endpoint and a replacement login button could not submit the form. Only the original Log In action sent a POST containing both markers. This test covers native form behavior. A trusted website can still read fields and send its own requests.
+
+The [52-site survey](../../sites/gbb/compatibility.json) repeated all entry checks in signed-out Chrome with private screenshots. The only change was Ubuntu One, where two fresh profiles showed selectable email and password fields. All five cookie preparation checks also reproduced their expected roles. The other four follow-up results retain their earlier evidence.
+
+**38 of 52** sites have a selectable field and 15 offer both roles. There are 31 immediate results, three after cookie preparation, two after a sign-in choice alone, one after background loading alone and one after both loading and a choice. Six sites had no recognized main-page field and eight returned HTTP 403. No public credentials were entered and no sign-in was verified.

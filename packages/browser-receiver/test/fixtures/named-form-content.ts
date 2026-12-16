@@ -9,6 +9,7 @@ chrome.runtime.onMessage.addListener(
     if (sender.id !== chrome.runtime.id || sender.tab || message?.kind !== "local-lab") return;
     if (location.hostname !== "login.example.test" || window !== top) return;
     const form = document.forms[0]!;
+    const method = form.getAttribute("method");
     const receiver = new TrustedFields(document);
     const discovery = receiver.discover();
     const frame = discovery.frames[0]!;
@@ -26,7 +27,7 @@ chrome.runtime.onMessage.addListener(
         operation,
         Date.now() + 5000,
       );
-      if (form.hasAttribute("method")) return reply("changed-before-approval");
+      if (form.getAttribute("method") !== method) return reply("changed-before-approval");
       receiver.fill(
         operation,
         SecretBytes.fromUtf8(JSON.stringify(message.sample)),

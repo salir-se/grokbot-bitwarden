@@ -481,8 +481,8 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("37 of 52 sites");
-  expect(compatibilityHtml).toContain("30 immediately");
+  expect(compatibilityHtml).toContain("38 of 52 sites");
+  expect(compatibilityHtml).toContain("31 immediately");
   expect(compatibilityHtml.includes("2 after a sign-in choice")).toBe(true);
   expect(compatibilityHtml.includes("3 after cookie setup")).toBe(true);
 
@@ -734,6 +734,11 @@ test("the directory distinguishes selectable account steps from blocked forms wi
     );
     expect(entry(name)).not.toContain("Verified sign-in");
   }
+  // And: the alternate destination affects submission, while both login fields are selectable.
+  expect(entry("Ubuntu One")).toContain("Username </span>Selectable");
+  expect(entry("Ubuntu One")).toContain("Password </span>Selectable");
+  expect(entry("Ubuntu One")).toContain("Log In");
+  expect(entry("Ubuntu One")).not.toContain("Verified sign-in");
   expect(entry("AWS")).toContain("IAM username");
   expect(entry("AWS")).toContain("Account ID");
   for (const site of ["Stripe", "Zoom"]) {
@@ -753,7 +758,7 @@ test("preparation and human steps explain a failure without counting another sel
 
   // When: a visitor checks a site with extra requirements.
   for (const [site, badge, detail, state] of [
-    ["Ubuntu One", "Alternate destination", "password recovery", "blocked"],
+    ["Ubuntu One", "Alternate destination", "password recovery", "selectable"],
     ["Mozilla", "Human check", "verification", "missing"],
     ["Reddit", "Human check", "verification", "missing"],
     ["Apple", "Embedded sign-in", "embedded", "missing"],

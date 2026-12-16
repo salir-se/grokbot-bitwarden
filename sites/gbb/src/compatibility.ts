@@ -57,9 +57,9 @@ const reviews: Review[] = [
   {
     site: "Ubuntu One",
     url: "https://login.ubuntu.com/",
-    initial: "blocked",
+    initial: "selectable",
     badge: "Alternate destination",
-    note: "The password recovery button can send the same form to another destination. The extension withheld both fields. We did not submit the form.",
+    note: "Email and password were selectable. After autofill, use Log In. The extension blocks the password recovery button from submitting the filled form. Reload the page before using recovery. We did not enter credentials or submit this page.",
   },
   {
     site: "Red Hat",

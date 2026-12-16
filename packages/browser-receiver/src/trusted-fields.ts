@@ -28,6 +28,12 @@ import {
   reviewPasswordPartner,
   type ScriptLogin,
 } from "./login-role.ts";
+import {
+  guardRecovery,
+  type RecoveryBinding,
+  recoveryLogin,
+  sameRecovery,
+} from "./recovery-login.ts";
 export type {
   FieldRole,
   FieldKind,
@@ -57,7 +63,7 @@ interface Field {
   members: HTMLInputElement[];
   form: HTMLFormElement | null;
   root: Document | ShadowRoot;
-  action: string | null | ScriptLogin;
+  action: string | null | (ScriptLogin & { recovery?: RecoveryBinding });
   kind: string;
   invalid: boolean;
 }
@@ -369,7 +375,7 @@ export class TrustedFields {
         ![null, "application/x-www-form-urlencoded"].includes(form.getAttribute("enctype"))
       )
         refuse();
-      if (formControls(form).some(overridesSubmission)) return UNAVAILABLE;
+      if (formControls(form).some(overridesSubmission)) return recoveryLogin(form) ?? UNAVAILABLE;
       return action.href;
     } catch {
       return refuse();
@@ -406,6 +412,7 @@ export class TrustedFields {
       if (
         !action ||
         typeof action !== "object" ||
+        !sameRecovery(action.recovery, bound.recovery) ||
         action.account !== bound.account ||
         action.password !== bound.password ||
         action.nextButton !== bound.nextButton ||
@@ -428,6 +435,7 @@ export class TrustedFields {
         refuse();
       // Weak identifiers need both labels and the rendered pair throughout input.
       if (
+        bound.recovery ||
         bound.pairedLabel ||
         (bound.namedControls && bound.password) ||
         field.input === bound.password
@@ -470,6 +478,17 @@ export class TrustedFields {
               record.attributeName ?? "",
             ) &&
             contains(record.target, deferred)
+          )
+            return true;
+          const recovery =
+            field.action && typeof field.action === "object" && field.action.recovery;
+          if (
+            recovery &&
+            recovery.controls.some(
+              (element) =>
+                element === record.target ||
+                Array.from(record.removedNodes).some((node) => contains(node, element)),
+            )
           )
             return true;
           const linked = field.action && typeof field.action === "object" && field.action.emailStep;
@@ -1000,6 +1019,13 @@ export class TrustedFields {
               refuse();
             check();
           }
+          if (
+            field.form &&
+            field.action &&
+            typeof field.action === "object" &&
+            field.action.recovery
+          )
+            guardRecovery(field.form, field.action.recovery);
           if (field.form && guardedForms.has(field.form)) guardedInputs.add(input);
           possibleInput = true;
           setter.call(input, part);
