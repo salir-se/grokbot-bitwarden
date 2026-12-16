@@ -247,6 +247,7 @@ test("CI runs each pyramid layer independently and requires every lane before co
     "docs-check",
     "quality-check",
     "pyramid-tests",
+    "mutations",
   ]);
   expect(
     workflow.jobs["pyramid-tests"].steps.some(

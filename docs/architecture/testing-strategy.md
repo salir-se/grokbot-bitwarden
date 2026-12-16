@@ -32,6 +32,7 @@ PRs with code changes and pushes run the quick checks in the static job. Schedul
 | `bun run test:load` | Local pairing regression using 100 concurrent bootstrap requests against an in-memory room. Checks per-client limits, distinct links, restart and retry timing. The recorded burst duration gives no deployment capacity or soak evidence. |
 | `bun run test:tooling` | Actual build, release and workflow-tool qualification |
 | `bun run test` | Complete serial run with explicitly enforced aggregate line/function coverage floors |
+| `bun run test:mutations` | Nightly regression detection experiment with separate evidence and no coverage contribution |
 | `bun run test:report` | Validate all lane artifacts and enforce combined coverage |
 
 Every native JUnit case above **100 ms** appears in `.output/test-performance/<lane>/slow-tests.md`
@@ -40,6 +41,16 @@ at all levels. Real browser and process tests retain explicit longer budgets. Fi
 records setup/cleanup separately when available and contains no page data, identifiers or credentials.
 Raw application diagnostics and raw JUnit failure bodies never enter these artifacts. Use direct
 `bun test <file>` for private debugging. Scoped commands accept `--randomize` and `--seed=<number>`.
+
+### Nightly mutation testing
+
+At 02:17 UTC the scheduled CI workflow asks whether unit tests catch deliberately introduced regressions. Run `bun run test:mutations` locally or replay a sample at its recorded revision with `bun run test:mutations 2026-12-16` (UTC date). Use a clean checkout with dependencies installed. The runner copies tracked working files into a temporary directory, runs each assigned unit file unchanged, then changes one source location at a time and starts a fresh Bun test process. It restores the source between trials and removes the copy afterward.
+
+- **Audited regressions** replay the [34 reviewed faults](unit-test-audit-2026-12.md). Each requires an assertion failure in the expected scenario. A survivor fails nightly CI. When refactoring a target or renaming a test, update the [catalogue](../../scripts/mutations/catalog.ts) in the same change and confirm the scenario still catches the intended fault.
+- **Rotating sample** changes six numeric boundaries each day in selected modules. Any assertion failure in the assigned unit file counts. Review survivors against the intended behaviour, including whether the change is equivalent or a different suite already exercises it. Add a behaviour test for a meaningful gap. This sample is advisory and varies by date.
+- **Invalid evidence** fails the job and suppresses the affected score. Examples include a stale or ambiguous target, a failing baseline, a changed or skipped test inventory, a crash or a timeout. Fix the experiment before interpreting the score.
+
+Each score is the percentage of that group's mutations detected by the assigned unit files. Neither score estimates detection across the entire repository. The job summary lists survivors and invalid trials with their source and test paths. The `mutation-evidence` artifact retains `report.json` and `summary.md` for 30 days. Local results go to `.output/mutations/`. Reports omit source snippets, raw test output and failure bodies. History shows up to seven previous scheduled measurements with the same audited catalogue hash. Missing history leaves the current measurement usable.
 
 ### Keeping suites cheap
 
