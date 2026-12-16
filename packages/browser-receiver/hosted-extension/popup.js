@@ -243,3 +243,55 @@ async function showUpdate(manual) {
 }
 checkUpdates.addEventListener("click", () => void showUpdate(true));
 void showUpdate(false);
+
+const preview = document.getElementById("preview-fields");
+const previewStatus = document.getElementById("preview-status");
+if (ownPopup) {
+  const hideButton = document.getElementById("preview-hide");
+  function resetPreview() {
+    hideButton.hidden = true;
+    previewStatus.replaceChildren();
+  }
+  let dismiss;
+  async function checkFields(event) {
+    if (!event.isTrusted || !document.hasFocus()) return;
+    preview.disabled = true;
+    clearTimeout(dismiss);
+    const hide = event.currentTarget === hideButton;
+    resetPreview();
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id || !tab.url?.startsWith("https://")) throw Error();
+      const frame = await chrome.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
+      if (!frame?.documentId || frame.url !== tab.url) throw Error();
+      const rows = await chrome.tabs.sendMessage(
+        tab.id,
+        hide ? "gbb-preview-hide" : "gbb-preview-show",
+        {
+          frameId: 0,
+          documentId: frame.documentId,
+        },
+      );
+      if (hide) return;
+      if (!Array.isArray(rows)) throw Error();
+      if (!rows.length) {
+        previewStatus.textContent =
+          "No login fields detected. Open the sign-in form and check again.";
+        return;
+      }
+      for (const row of rows) {
+        const line = document.createElement("div");
+        line.textContent = row;
+        previewStatus.append(line);
+      }
+      hideButton.hidden = false;
+      dismiss = setTimeout(resetPreview, 15000);
+    } catch {
+      previewStatus.textContent = "Open an HTTPS sign-in page and reload it before checking.";
+    } finally {
+      preview.disabled = false;
+    }
+  }
+  preview.addEventListener("click", checkFields);
+  hideButton.addEventListener("click", checkFields);
+} else preview.closest("section").remove();

@@ -321,7 +321,7 @@
       "url": "https://accounts.kakao.com/",
       "status": "observed",
       "hints": ["webauthn"],
-      "unavailable": ["password"],
+      "unavailable": ["username", "password"],
       "conditions": ["other_webauthn", "non_post", "not_hit"]
     },
     {

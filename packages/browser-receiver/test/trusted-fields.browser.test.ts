@@ -313,6 +313,11 @@ test("paired login hints on non-POST forms remain recognizable without permittin
     const explicitPassword = { hints: [[], ["password"]], accepted: [[], ["password"]] };
     expect(pairs).toEqual({
       stripe: both,
+      loginId: both,
+      loginIdAlone: neither,
+      loginIdHidden: neither,
+      loginIdMismatch: password,
+      loginIdPost: explicitPassword,
       digitalOcean: both,
       steam: both,
       shortLabel: both,

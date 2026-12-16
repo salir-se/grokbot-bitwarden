@@ -20,6 +20,8 @@ Your access page uses a browser admission cookie, local pairing information and 
 
 The service stores connection identifiers, pairing verification data, approval settings, request and cleanup records to coordinate access and retries. Unfinished setup expires after ten minutes. With no access page open, ordinary sessions expire after 24 hours of inactivity. Revoked sessions have a 15-minute idle retention period. Cleanup records follow the separate schedule below.
 
+**Field highlighting stays in your browser.** When you choose Highlight fields, the extension briefly marks recognized fields on the current page and shows their roles and any blocking reasons in the popup. The website may notice the overlay. This check does not fill the form, save examples or send its results to Grok Bot or our service.
+
 **Field suggestions are optional.** You can save up to 20 examples of field categories locally and clear them in the popup. Separately, if you choose to share a pattern on the access page, the receiver sends categories describing the field’s label and the shape of its name and ID to improve recognition. Shared patterns omit values, raw labels, website addresses and account identifiers. The service removes them at UTC midnight on day 30.
 
 ## How to clear website sessions

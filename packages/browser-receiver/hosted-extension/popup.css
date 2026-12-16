@@ -220,8 +220,25 @@ input {
   background: #175ddc;
   color: #fff;
 }
+.preview button,
 .teaching button {
   margin-top: 10px;
+}
+.preview-actions {
+  display: flex;
+  gap: 8px;
+}
+#preview-hide {
+  width: auto;
+}
+#preview-status:not(:empty) {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f3f6fc;
+  color: #233d65;
+  font-size: 12px;
+  line-height: 1.65;
 }
 #teach-save {
   color: #fff;

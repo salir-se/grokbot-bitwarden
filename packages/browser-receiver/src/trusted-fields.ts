@@ -66,7 +66,17 @@ const UNAVAILABLE = Symbol("unavailable form destination");
 
 // Only discovery may distinguish an in-viewport control behind an overlay.
 // Every operation still treats the failed hit test as a hard refusal.
-class ObstructedInput extends Error {}
+class ObstructedInput extends Error {
+  constructor(readonly reason: "covered" | "inaccessible") {
+    super("FIELD_REQUEST_REFUSED");
+  }
+}
+
+export interface FieldPreview {
+  members: HTMLInputElement[];
+  role: FieldRole;
+  state: "selectable" | "non_post" | "override" | "covered" | "inaccessible";
+}
 
 function refuse(): never {
   throw new Error("FIELD_REQUEST_REFUSED");
@@ -165,7 +175,7 @@ export function visible(
   }
   // Dialogs can mark the background inaccessible without changing its layout.
   // Report only aggregate hints after validating the entire rendered control.
-  if (inaccessible) throw new ObstructedInput("FIELD_REQUEST_REFUSED");
+  if (inaccessible) throw new ObstructedInput("inaccessible");
   return rect;
 }
 
@@ -320,7 +330,7 @@ export class TrustedFields {
       y = rect.top + rect.height / 2;
     const target = hit(this.page, x, y);
     if (target !== input) {
-      if (target && !context.frames.length) throw new ObstructedInput("FIELD_REQUEST_REFUSED");
+      if (target && !context.frames.length) throw new ObstructedInput("covered");
       refuse();
     }
     for (let index = 0; index < context.frames.length; index++) {
@@ -509,7 +519,24 @@ export class TrustedFields {
       : null;
   }
 
+  // Use a separate scan so a local preview cannot replace the agent's discovery
+  // or inherit a one-use teaching decision. Never return handles to the popup.
+  static preview(page: Document): FieldPreview[] {
+    const scan = new TrustedFields(page);
+    const fields: FieldPreview[] = [];
+    try {
+      scan.#discover(undefined, fields);
+      return fields;
+    } finally {
+      scan.#observer?.disconnect();
+    }
+  }
+
   discover(reviewId?: string): FieldDiscovery {
+    return this.#discover(reviewId);
+  }
+
+  #discover(reviewId?: string, preview?: FieldPreview[]): FieldDiscovery {
     const context = this.#currentContext();
     this.#observer?.disconnect();
     this.#context = context;
@@ -561,7 +588,17 @@ export class TrustedFields {
               !element.readOnly
             ) {
               this.#checkVisibility(element, context);
-              if (blockedRole) unavailable.add(blockedRole);
+              if (blockedRole) {
+                unavailable.add(blockedRole);
+                preview?.push({
+                  members: field.members,
+                  role: blockedRole,
+                  state:
+                    field.form?.getAttribute("method")?.toLowerCase() === "post"
+                      ? "override"
+                      : "non_post",
+                });
+              }
               webauthn ||= conditional;
             }
             continue;
@@ -580,7 +617,10 @@ export class TrustedFields {
         } catch (error) {
           if (error instanceof ObstructedInput && field.members.length === 1) {
             const role = blockedRole ?? loginRole(element);
-            if (role) unavailable.add(role);
+            if (role) {
+              unavailable.add(role);
+              preview?.push({ members: field.members, role, state: error.reason });
+            }
             webauthn ||= conditional;
           }
           continue;
@@ -594,6 +634,7 @@ export class TrustedFields {
           field.members.length > 1
             ? "totp"
             : (this.#liveRole(field, context) ?? this.#retryRole(element, reviewId));
+        if (role) preview?.push({ members: field.members, role, state: "selectable" });
         fields.push(
           Object.freeze({
             field_handle: fieldHandle,

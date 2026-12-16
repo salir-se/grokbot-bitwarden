@@ -407,8 +407,16 @@ export function blockedFormRole(
     !purpose &&
     user.labels?.length === 1 &&
     matchesLabel(user, user.labels[0]!.textContent, /^(?:sign in with )?account name$/i);
+  const conditionalLogin =
+    user.type === "text" &&
+    purpose === "webauthn" &&
+    /^loginid$/i.test(user.name) &&
+    /^loginid[-_]*\d+$/i.test(user.id) &&
+    /\bemail\b/i.test(user.placeholder) &&
+    password.name === "password";
   const pairedLogin =
-    (labelledName || (email && purpose === "username email")) && loginRole(password) === "password";
+    (labelledName || conditionalLogin || (email && purpose === "username email")) &&
+    loginRole(password) === "password";
   if (!pairedOptOut && !pairedLogin) return null;
 
   // Hidden helpers and inactive steps cannot corroborate the visible field.

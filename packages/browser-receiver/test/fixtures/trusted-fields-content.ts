@@ -199,6 +199,9 @@ function blockedPairs() {
   const masked =
     '<label>Password<input type="password" name="password" autocomplete="none"></label>';
   const account = '<label>Sign in with account name<input type="text"></label>';
+  const identifier =
+    '<input name="loginId" id="loginId-1" autocomplete="webauthn" placeholder="Email or phone number">';
+  const partner = '<input type="password" name="password" autocomplete="off">';
   const password = '<label>Password<input type="password"></label>';
   const receiver = new TrustedFields(document);
   const inspect = (controls: string, covered = false) => {
@@ -213,6 +216,11 @@ function blockedPairs() {
   };
   return {
     stripe: inspect(stripe + current),
+    loginId: inspect(identifier + partner),
+    loginIdAlone: inspect(identifier),
+    loginIdHidden: inspect(identifier + partner.replace("<input", "<input hidden")),
+    loginIdMismatch: inspect(identifier.replace("loginId-1", "other") + partner),
+    loginIdPost: selectable(identifier + partner),
     digitalOcean: inspect(ocean + masked, true),
     steam: inspect(account + password),
     shortLabel: inspect("<label>Account name<input></label>" + password),

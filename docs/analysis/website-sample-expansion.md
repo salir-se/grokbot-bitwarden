@@ -93,7 +93,7 @@ The 52-site pass retained all 12 first-screen selections, including four pages w
 |---|---|---|
 | [Facebook](https://www.facebook.com/login/) | Both controls were behind a dialog. | Choosing **Decline optional cookies** revealed selectable username and password fields on two runs. This is a navigation finding. The owner chooses how to handle the dialog. |
 | [LINE Store](https://store.line.me/) | The previous direct account URL led to a marketing page. The store provides a public sign-in action. | **Log in** opened the LINE account form. Before the receiver change, only password was selectable. With the new paired-email check both fields were selectable on repeat visits. |
-| [Kakao](https://accounts.kakao.com/) | The account homepage started a login flow where the direct login path had yielded no fields. | The receiver recognized a password and a passkey hint. The native form lacked explicit POST. Neither credential field was selectable. |
+| [Kakao](https://accounts.kakao.com/) | The account homepage started a login flow where the direct login path had yielded no fields. | The receiver first recognized a password and a passkey hint. A follow-up check also identified the username using the matching login identifiers, email prompt and visible current password. The native form lacked explicit POST. Neither credential field was selectable. |
 
 The [reviewed follow-ups](../../sites/gbb/src/compatibility.ts) are separate from the [first-screen survey](../../sites/gbb/compatibility.json). They bring the number of sites with a selectable field on a tested step to 14 and those with both fields to six. No session was verified. The receiver change accounts for the additional username on LINE. It does not automate cookie decisions or sign-in navigation.
 
