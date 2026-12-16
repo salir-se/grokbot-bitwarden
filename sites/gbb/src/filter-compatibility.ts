@@ -12,7 +12,7 @@ function filter() {
   for (const row of entries) {
     row.hidden =
       !(selected === "all" || row.dataset.state === selected) ||
-      !row.dataset.site!.toLowerCase().includes(query);
+      !(row.dataset.site + " " + (row.dataset.badge ?? "")).toLowerCase().includes(query);
     if (row.hidden) row.open = false;
     else total++;
   }

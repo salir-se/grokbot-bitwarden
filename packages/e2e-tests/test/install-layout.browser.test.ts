@@ -629,6 +629,8 @@ if (!deployed)
         const search=document.querySelector('input'), list=()=>Array.from(document.querySelectorAll('details:not([hidden])'));
         const lookup=q=>{search.value=q;search.dispatchEvent(new Event('input'))};
         const before=performance.getEntriesByType('resource').length;
+        lookup('cooKie setup');
+        const preparation=list().map(r=>r.querySelector('summary strong').textContent).sort();
         lookup('  GITHUB.COM ');
         const count=list().length;
         const row=list()[0];
@@ -640,11 +642,12 @@ if (!deployed)
         document.querySelector('[data-filter='+ (row.dataset.state==='failed'?'selectable':'failed') +']').click();
         const empty=!document.getElementById('no-results').hidden && !list().length;
         document.getElementById('clear-filters').click();
-        return {count,open,link,fits,empty,reset:search.value==='' && document.activeElement===search && list().length===document.querySelectorAll('details').length,local:location.search===''&&performance.getEntriesByType('resource').length===before};
+        return {preparation,count,open,link,fits,empty,reset:search.value==='' && document.activeElement===search && list().length===document.querySelectorAll('details').length,local:location.search===''&&performance.getEntriesByType('resource').length===before};
       })()`,
         );
         // Then: the matching page is readable, an empty view is recoverable and no request carried their search.
         expect(result).toEqual({
+          preparation: ["DigitalOcean", "Facebook", "Red Hat"],
           count: 1,
           open: true,
           link: true,

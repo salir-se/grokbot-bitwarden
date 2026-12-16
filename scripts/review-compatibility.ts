@@ -5,7 +5,14 @@ import { previewRoles, previewStates } from "../packages/browser-receiver/src/fi
 import type { ChromiumTransport } from "../packages/fill-executor/src/chromium-pipe.ts";
 import { directoryRows, results } from "../sites/gbb/src/compatibility.ts";
 import { createDockerChromiumRunner } from "./docker-chromium.ts";
-import { buildProbe, destinations, observe, validateObservation } from "./website-smoke.ts";
+import {
+  buildProbe,
+  destinations,
+  observe,
+  validateObservation,
+  waitForObservation,
+} from "./website-smoke.ts";
+import { prepareCookies } from "./website-smoke/prepare-cookies.ts";
 
 type Field = { role: keyof typeof previewRoles; state: keyof typeof previewStates };
 interface Review {
@@ -15,12 +22,16 @@ interface Review {
   file?: string;
   code?: number;
   detail?: string;
+  preparation?: string[];
+  before?: string;
 }
 
-export function reviewSites(rows = directoryRows()) {
+export function reviewSites(rows = directoryRows(), prepare = false) {
   const trusted = destinations();
   return rows
-    .filter(({ state }) => ["blocked", "missing", "failed"].includes(state))
+    .filter(({ state, badge }) =>
+      prepare ? badge === "Cookie setup" : ["blocked", "missing", "failed"].includes(state),
+    )
     .map((row) => {
       if (!trusted.some(({ site, url }) => site === row.site && url === row.url))
         throw Error("UNREVIEWED_ENTRY");
@@ -77,11 +88,25 @@ async function capture(
   runner: Awaited<ReturnType<typeof createDockerChromiumRunner>>,
   url: string,
   path: string,
+  preparation?: string[],
 ) {
   let evidence: Pick<Review, "fields" | "code" | "detail"> | undefined;
   await observe(url, runner, undefined, async (browser, worker, page, observation) => {
     if (observation.status === "http_error" && observation.code) await Bun.sleep(1250);
     else if (observation.status !== "observed") throw Error("REVIEW_UNAVAILABLE");
+    if (preparation) {
+      if (observation.status !== "observed") throw Error("SETUP_UNAVAILABLE");
+      const before = await reviewScreenshot(browser, worker, page);
+      if (
+        !before.fields.some((field) => field.state === "covered" || field.state === "inaccessible")
+      )
+        throw Error("SETUP_UNAVAILABLE");
+      await writeFile(path + ".before.jpg", before.image, { mode: 0o600, flag: "wx" });
+      if (!(await prepareCookies(browser, page, new URL(url).origin, preparation)))
+        throw Error("SETUP_UNAVAILABLE");
+      observation = await waitForObservation(() => browser.dispatch(worker, {}));
+      if (observation.status !== "observed") throw Error("SETUP_UNAVAILABLE");
+    }
     const { image, fields, code } = await reviewScreenshot(
       browser,
       worker,
@@ -142,6 +167,7 @@ export function gallery(rows: Review[], date = new Date()) {
         const file = row.file && Bun.escapeHTML(row.file);
         return `<article><h3>${name}${row.code ? ` <span class="gray">HTTP ${row.code}</span>` : ""}</h3>
         ${file ? `<a href="${file}" aria-label="View ${name} at full size"><img src="${file}" width="1440" height="1000" alt="${name} sign-in check"></a>` : ""}
+        ${row.preparation && row.before ? `<footer><a href="${Bun.escapeHTML(row.before)}">Before setup</a> · ${Bun.escapeHTML(row.preparation.join(" → "))}</footer>` : ""}
         <footer>${caption(row)}</footer></article>`;
       })
       .join("")}</div><a href="#top">Back to overview ↑</a>
@@ -179,15 +205,17 @@ span{display:inline-block;padding:3px 8px;border-radius:5px;font-weight:600;font
 </style></head>
 <body id="top"><header><strong>PRIVATE REVIEW · ${date.toISOString().slice(0, 10)} UTC</strong>
 <h1>Sign-in field review</h1>
-<p>${rows.filter((r) => r.file).length} of ${rows.length} screenshots captured. Sections follow the directory result. Each caption reports the new check. Open any screenshot for the full view.</p>
+<p>${rows.filter((r) => r.file).length} of ${rows.length} screenshots captured. Sections follow the ${rows.some((r) => r.preparation) ? "first screen" : "directory result"}. Each caption reports the new check. Open any screenshot for the full view.</p>
 <p><span class="amber">Blocked</span> <span class="blue">Selectable</span> <span class="gray">Covered or inaccessible</span> Only visible, unobstructed fields get outlines.</p>
-<p>Signed-out entry pages only. No clicks, credentials or sign-in attempts. Keep these images private.</p>
+<p>Signed-out entry pages only. ${rows.some((r) => r.preparation) ? "Cookie setup only. No credentials or sign-in attempts." : "No clicks, credentials or sign-in attempts."} Keep these images private.</p>
 <nav>${links.join("")}</nav></header>${sections.join("")}</body></html>`;
 }
 
 if (import.meta.main) {
-  if (Bun.argv.length !== 2) throw Error("REVIEW_TAKES_NO_ARGUMENTS");
-  const sites = reviewSites();
+  const prepare = Bun.argv.length === 3 && Bun.argv[2] === "--prepare-cookies";
+  if (!prepare && Bun.argv.length !== 2) throw Error("INVALID_REVIEW_OPTIONS");
+  const sites = reviewSites(directoryRows(), prepare);
+  if (prepare && !sites.length) throw Error("NO_CURRENT_COOKIE_CHECKS");
   await mkdir(".output", { recursive: true });
   const folder = await mkdtemp(".output/compatibility-review-");
   const rows: Review[] = [];
@@ -200,17 +228,28 @@ if (import.meta.main) {
         // Each launch starts a separate container with a new memory-only profile.
         while (next < sites.length) {
           const index = next++;
-          const { site, state, url } = sites[index]!;
+          const { site, state: current, url, review } = sites[index]!;
+          const preparation = prepare ? review?.actions : undefined;
+          if (prepare && !preparation) throw Error("MISSING_COOKIE_STEPS");
+          const state = prepare ? review!.initial : current;
           const file =
             String(index + 1).padStart(2, "0") +
             "-" +
             site.toLowerCase().replace(/[^a-z0-9]+/g, "-") +
             ".jpg";
-          const run = () => capture(runner, url, join(folder, file));
+          const run = () => capture(runner, url, join(folder, file), preparation);
           const shot = await run()
-            .catch(run)
+            .catch(() => (prepare ? undefined : run()))
             .catch(() => undefined);
-          rows[index] = shot ? { site, state, file, ...shot } : { site, state, fields: [] };
+          const before = file + ".before.jpg";
+          const capturedBefore = preparation && (await Bun.file(join(folder, before)).exists());
+          rows[index] = {
+            site,
+            state,
+            ...(preparation ? { preparation } : {}),
+            ...(capturedBefore ? { before } : {}),
+            ...(shot ? { file, ...shot } : { fields: [] }),
+          };
           console.log(
             site,
             shot ? (shot.code ?? shot.fields.length + " fields") : "Capture unavailable",

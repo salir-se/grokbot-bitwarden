@@ -463,7 +463,7 @@ test("visitors can see which email sign-in options need another click before exp
     const { compatibilityHtml } = await buildSite("e".repeat(40), { staging });
 
     // Then: each marked row names the next action and preserves its field result.
-    expect(compatibilityHtml.match(/Behind Extra Click/g)).toHaveLength(choices.length + 2);
+    expect(compatibilityHtml.match(/>Behind Extra Click</g)).toHaveLength(choices.length + 2);
     for (const [site, action, state] of choices) {
       const row = compatibilityHtml
         .split('<details data-site="' + site + " ")[1]!
@@ -477,26 +477,38 @@ test("visitors can see which email sign-in options need another click before exp
 });
 
 test("a reviewed second step can show selectable fields while retaining the first-screen result", async () => {
-  // Given: two public login flows where the receiver needed a second discovery.
+  // Given: the receiver needs fresh discovery after browser setup or a sign-in choice.
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml.includes("2 more after a click")).toBe(true);
+  expect(compatibilityHtml).toContain("21 of 52 sites");
+  expect(compatibilityHtml).toContain("18 immediately");
+  expect(compatibilityHtml.includes("2 after a sign-in choice")).toBe(true);
+  expect(compatibilityHtml.includes("1 after cookie setup")).toBe(true);
 
   // When: a visitor checks either website before expanding it.
-  for (const [site, action, original] of [
-    ["Facebook", "Decline optional cookies", "Fields blocked"],
-    ["LINE", "Log in", "No fields found"],
+  for (const [site, action, original, badge, label, count] of [
+    ["Facebook", "Decline optional cookies", "Fields blocked", "Cookie setup", "After setup", 2],
+    ["LINE", "Log in", "No fields found", "Behind Extra Click", "After click", 2],
+    [
+      "Salesforce",
+      "Log in with username",
+      "Fields blocked",
+      "Behind Extra Click",
+      "After click",
+      1,
+    ],
   ] as const) {
     const row = compatibilityHtml
       .split('<details data-site="' + site + " ")[1]!
       .split("</details>")[0]!;
     const [summary, detail] = row.split("</summary>");
 
-    // Then: both fields are conditional, the first check remains visible and no session is claimed.
+    // Then: the evidence applies only to the observed roles and retains the initial result.
     expect(summary).toContain('data-state="selectable"');
-    expect(summary).toContain("Behind Extra Click");
-    expect(summary!.match(/After click/g)).toHaveLength(2);
+    expect(summary).toContain(badge);
+    expect(summary!.split(label).length - 1).toBe(count);
+    if (site === "Facebook") expect(summary).not.toContain("Behind Extra Click");
     expect(detail).toContain(original);
     expect(detail).toContain(action);
     expect(row).not.toContain("Verified sign-in");
@@ -692,4 +704,34 @@ test("the directory distinguishes selectable account steps from blocked forms wi
   expect(entry("Vimeo")).toContain('data-state="blocked"');
   expect(entry("Vimeo")).toContain("named controls");
   expect(entry("Vimeo")).not.toContain("Verified sign-in");
+});
+
+test("preparation and human steps explain a failure without counting another selectable site", async () => {
+  // Given: the initial screen can hide a form or ask for something other than an account name.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+
+  // When: a visitor checks a site with extra requirements.
+  for (const [site, badge, detail, state] of [
+    ["DigitalOcean", "Cookie setup", "Decline all", "blocked"],
+    ["Red Hat", "Cookie setup", "Proceed with required cookies only", "blocked"],
+    ["Mozilla", "Human check", "verification", "missing"],
+    ["Reddit", "Human check", "verification", "missing"],
+    ["Apple", "Embedded sign-in", "embedded", "missing"],
+    ["OneLogin", "Company domain", "domain", "missing"],
+    ["Fastmail", "Page error", "connect", "missing"],
+    ["Nintendo", "Page error", "error", "missing"],
+  ]) {
+    const row = compatibilityHtml
+      .split('<details data-site="' + site + " ")[1]!
+      .split("</details>")[0]!;
+    const [summary, description] = row.split("</summary>");
+
+    // Then: the badge and its explanation leave the original result intact.
+    expect(summary).toContain('data-state="' + state + '"');
+    expect(summary).toContain(badge!);
+    expect(summary).not.toContain("After setup");
+    expect(description).toContain(detail!);
+  }
+  // And: a newer check cannot inherit an old preparation or challenge.
+  expect(directoryRows([], undefined, "2026-12-17").some((row) => row.badge)).toBe(false);
 });

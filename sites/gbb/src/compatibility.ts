@@ -12,26 +12,135 @@ interface SessionEvidence {
 }
 const reviewedSessions: SessionEvidence[] = [];
 
-// Two fresh discovery runs after a reviewed navigation step. Neither the
-// first-screen importer nor a user report can promote an entry into this list.
-const reviewedSteps = [
+// Reviewed browser observations. The importer and public reports cannot
+// add steps or roles. A nonempty role list needs two fresh follow-up checks.
+interface Review {
+  site: string;
+  url: string;
+  initial: "blocked" | "missing";
+  badge:
+    | "Cookie setup"
+    | "Behind Extra Click"
+    | "Human check"
+    | "Company domain"
+    | "Embedded sign-in"
+    | "Page error";
+  actions?: string[];
+  roles?: ("username" | "password")[];
+  note: string;
+}
+const reviewDate = "2026-12-16";
+const reviews: Review[] = [
   {
     site: "Facebook",
     url: "https://www.facebook.com/login/",
-    checked: "2026-12-16",
     initial: "blocked",
-    action: "Decline optional cookies",
+    badge: "Cookie setup",
+    actions: ["Decline optional cookies"],
     roles: ["username", "password"],
+    note: "After the cookie dialog closed, both sign-in fields were selectable.",
+  },
+  {
+    site: "DigitalOcean",
+    url: "https://cloud.digitalocean.com/login",
+    initial: "blocked",
+    badge: "Cookie setup",
+    actions: ["Decline all", "Close"],
+    note: "A second dialog still covered the form after the first choice. Once both dialogs closed, the extension recognized both fields but could not confirm the submission destination.",
+  },
+  {
+    site: "Red Hat",
+    url: "https://sso.redhat.com/",
+    initial: "blocked",
+    badge: "Cookie setup",
+    actions: ["Proceed with required cookies only"],
+    note: "The dialog closed. The identifier stayed blocked because the form had named controls and no explicit submission method.",
   },
   {
     site: "LINE",
     url: "https://store.line.me/",
-    checked: "2026-12-16",
     initial: "missing",
-    action: "Log in",
+    badge: "Behind Extra Click",
+    actions: ["Log in"],
     roles: ["username", "password"],
+    note: "Opening the sign-in page revealed both fields.",
   },
-] as const;
+  {
+    site: "Salesforce",
+    url: "https://login.salesforce.com/",
+    initial: "blocked",
+    badge: "Behind Extra Click",
+    actions: ["Log in with username"],
+    roles: ["username"],
+    note: "The first email form was blocked. The username option exposed a selectable identifier. Later steps were not tested.",
+  },
+  {
+    site: "AWS",
+    url: "https://console.aws.amazon.com/",
+    initial: "blocked",
+    badge: "Behind Extra Click",
+    actions: ["Sign in using root user email"],
+    note: "The root email field was also blocked. Both sign-in options used named controls without an explicit submission method.",
+  },
+  {
+    site: "JetBrains",
+    url: "https://account.jetbrains.com/login",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    actions: ["Continue with email"],
+    note: "The test browser stayed on the sign-in choices. If an email field appears in your browser, check the fields again.",
+  },
+  {
+    site: "Okta Developer",
+    url: "https://developer.okta.com/login/",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    actions: ["Sign In With Email"],
+    note: "The next screen asked for an organization domain. The test stopped before entering a domain.",
+  },
+  {
+    site: "Apple",
+    url: "https://account.apple.com/sign-in",
+    initial: "missing",
+    badge: "Embedded sign-in",
+    note: "The sign-in panel is embedded. The test checked only the main page and could not assess the embedded field.",
+  },
+  {
+    site: "OneLogin",
+    url: "https://app.onelogin.com/login",
+    initial: "missing",
+    badge: "Company domain",
+    note: "The first step asks for a company domain. A domain cannot be filled as a username. Check fields again after choosing your organization.",
+  },
+  {
+    site: "Mozilla",
+    url: "https://accounts.firefox.com/",
+    initial: "missing",
+    badge: "Human check",
+    note: "The browser showed an image verification task. The test stopped before a login field appeared.",
+  },
+  {
+    site: "Reddit",
+    url: "https://www.reddit.com/login/",
+    initial: "missing",
+    badge: "Human check",
+    note: "The browser showed a human verification challenge. The test stopped there.",
+  },
+  {
+    site: "Fastmail",
+    url: "https://app.fastmail.com/login/",
+    initial: "missing",
+    badge: "Page error",
+    note: "The login page could not connect to its server in the test browser. Try a fresh check when the form loads.",
+  },
+  {
+    site: "Nintendo",
+    url: "https://accounts.nintendo.com/login",
+    initial: "missing",
+    badge: "Page error",
+    note: "The entry page showed an error before a sign-in form appeared. Field support is still unknown.",
+  },
+];
 
 export const results = {
   verified: "Verified sign-in",
@@ -71,18 +180,18 @@ export function directoryRows(
       const hints = page.hints ?? [];
       const unavailable = page.unavailable ?? [];
       const firstRoles = hints.filter((role) => role !== "webauthn");
-      const step =
-        observed && !firstRoles.length
-          ? reviewedSteps.find(
+      const review =
+        observed && !firstRoles.length && surveyDate === reviewDate
+          ? reviews.find(
               (record) =>
                 record.site === page.site &&
                 record.url === page.url &&
                 new URL(record.url).hostname === page.host &&
-                record.checked === surveyDate &&
                 record.initial === (unavailable.length ? "blocked" : "missing"),
             )
           : undefined;
-      const selectable = step ? [...step.roles] : firstRoles;
+      const step = review?.roles?.length ? review : undefined;
+      const selectable = step?.roles ? [...step.roles] : firstRoles;
       const verified = proofs.filter(
         (record) =>
           observed &&
@@ -107,6 +216,8 @@ export function directoryRows(
       return {
         ...page,
         state,
+        review,
+        badge: review?.badge,
         step,
         verified,
         selectable,

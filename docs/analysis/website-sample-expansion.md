@@ -110,3 +110,31 @@ We rechecked the [52 entry pages](../../sites/gbb/compatibility.json) in disposa
 | Vimeo | The email input was unnamed but two other controls on its form had names. Selection stayed blocked. |
 
 Amazon initially returned HTTP 503. A fresh check restored its previous selectable identifier. The reviewed snapshot therefore has 18 first-screen selections and two previously confirmed after a click. Eight sites offered both fields. The other 32 entries include 16 blocked, eight without detected fields and eight HTTP 403 responses. These observations establish no authenticated sessions. The hosted profile still trusts the destination scripts, which can read or alter inputs.
+
+## Cookie preparation and sign-in choices on 16 December 2026
+
+The next pass covered the 32 remaining sites and repeated all 52 entry checks with private screenshots. All first-screen results matched the previous snapshot. Of 52 sites, **21 offered at least one selectable field**. Eighteen did so immediately, one after test environment preparation and two after choosing a sign-in path. Eight offered both username and password. Salesforce was the one new selection. The receiver's credential rules did not change. We entered no account data and verified no public session.
+
+| Test environment preparation | What changed after setup |
+|---|---|
+| Facebook · Decline optional cookies | Both fields became selectable. |
+| DigitalOcean · Decline all → Close | The first choice left a second dialog. Once the second closed, both fields were visible. The receiver could not confirm a safe submission destination. |
+| Red Hat · Proceed with required cookies only | The identifier became visible. Its form contained named controls and lacked an explicit method, so selection stayed blocked. |
+
+The [opt-in review command](../../sites/gbb/README.md#refresh-website-compatibility) records both views. The default probe keeps the original screen. A setup action alone gives no credit for selection.
+
+| Sign-in choice | Observed outcome |
+|---|---|
+| Salesforce · Log in with username | The original email form was blocked. Two fresh profiles confirmed a selectable username on the next screen. Later steps remain untested. |
+| LINE · Log in | Both fields remained selectable on repeat checks. |
+| AWS · Sign in using root user email | The alternative identifier was also blocked on a form with named controls and no explicit method. |
+| JetBrains · Continue with email | The sign-in choices remained visible without a recognized field. |
+| Okta Developer · Sign In With Email | The next step requested an organization domain. It is not a username. |
+
+### Why 31 sites remain unresolved
+
+- **15 blocked forms.** Adobe, Asana, Atlassian, AWS, Box, Discord, Figma, Kakao, Red Hat, Slack, Stripe, Vimeo and Zoom have named controls on forms without explicit POST. A native submission could put values in the URL. DigitalOcean has a destination restriction. Ubuntu One has a submitter that changes the destination. Recognition alone cannot lift these restrictions.
+- **8 without a recognized main-page field.** Apple embeds sign-in. OneLogin and Okta Developer need an organization domain. Mozilla and Reddit showed human checks. Fastmail and Nintendo showed page errors. JetBrains did not advance to an email field in the test browser.
+- **8 HTTP 403 responses.** Cloudflare, eBay, Etsy, GitLab, npm, PayPal, WordPress.com and X remain unassessed. We stopped on denials and human checks.
+
+The [48 proposed additions](proposed-developer-sites.md) are outside the current check and its denominator.

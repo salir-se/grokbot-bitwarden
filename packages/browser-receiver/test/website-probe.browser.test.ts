@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { reviewScreenshot } from "../../../scripts/review-compatibility.ts";
 import { buildProbe, validateObservation } from "../../../scripts/website-smoke.ts";
+import { prepareCookies } from "../../../scripts/website-smoke/prepare-cookies.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
 import { launchChromium } from "./chromium.ts";
 
@@ -41,6 +42,67 @@ test("the public website probe can observe visible roles but cannot submit even 
       conditions: [],
       unavailable: [],
     });
+    // Given: cookie choices can be duplicated, obscured or mixed with a submit control.
+    const setup = async (markup: string) => {
+      await browser!.call(
+        "Runtime.evaluate",
+        {
+          expression: `document.body.innerHTML=${JSON.stringify(markup)}; window.actions=0; document.body.onclick=()=>window.actions++`,
+        },
+        sessionId,
+      );
+    };
+    const decline = '<button type="button">Decline all</button>';
+    const confirm = async () =>
+      (await browser!.call("Runtime.evaluate", { expression: "window.actions" }, sessionId)).result
+        .value;
+    for (const html of [
+      decline + decline,
+      '<button type="button">Accept all</button>',
+      "<form><button>Decline all</button></form>",
+      '<a role="button" href="/other">Decline all</a>',
+      '<button type="button" aria-label="Accept all">Decline all</button>',
+      decline + '<div style="position:fixed;inset:0;background:white"></div>',
+    ]) {
+      await setup(html);
+      // When: the test browser looks for a uniquely reviewed decline action.
+      // Then: unclear, obscured and unsafe choices are left untouched.
+      expect(await prepareCookies(browser, sessionId, lab.origin, ["Decline all"])).toBe(false);
+      expect(await confirm()).toBe(0);
+    }
+    // And: only a matching origin and a single explicit decline followed by a shadow dialog close qualify.
+    await setup(decline + '<div id="modal"></div>');
+    await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: `document.querySelector("#modal").attachShadow({mode:"open"}).innerHTML='<a href="#" role="button">Close</a>'`,
+      },
+      sessionId,
+    );
+    expect(
+      await prepareCookies(browser, sessionId, "https://other.example.test", ["Decline all"]),
+    ).toBe(false);
+    expect(await prepareCookies(browser, sessionId, lab.origin, ["Accept all"])).toBe(false);
+    // And: an unrelated Close in another component is never clicked.
+    expect(await prepareCookies(browser, sessionId, lab.origin, ["Decline all", "Close"])).toBe(
+      false,
+    );
+    expect(await confirm()).toBe(0);
+    await setup('<div id="consent"></div>');
+    await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: `const root=document.querySelector("#consent").attachShadow({mode:"open"});
+      root.innerHTML='<a href="#" role="button">DECLINE ALL</a>';
+      root.querySelector("a").onclick=()=>{root.innerHTML='<a href="#" role="button">close</a>'}`,
+      },
+      sessionId,
+    );
+    expect(await prepareCookies(browser, sessionId, lab.origin, ["Decline all", "Close"])).toBe(
+      true,
+    );
+    expect(await confirm()).toBe(2);
+
     // When: a reviewer requests evidence of a recognized but blocked form.
     await browser.call(
       "Runtime.evaluate",

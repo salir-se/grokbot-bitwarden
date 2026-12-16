@@ -47,3 +47,27 @@ test("private screenshots have closed field reasons and no arbitrary diagnostic 
     expect(() => reviewFields([entry])).toThrow();
   expect(() => reviewFields(Array(21).fill({ role: "username", state: "covered" }))).toThrow();
 });
+
+test("preparation selects only reviewed cookie dialogs and reports the extra step privately", () => {
+  // Given: cookie setup is distinct from navigating to a login method.
+  const rows = directoryRows();
+
+  // When: the reviewer asks for the dedicated setup run.
+  const sites = reviewSites(rows, true);
+  const html = gallery([
+    {
+      site: "Facebook",
+      state: "blocked",
+      file: "after.jpg",
+      fields: [],
+      preparation: ["Decline optional cookies"],
+      before: "before.jpg",
+    },
+  ]);
+
+  // Then: it includes successful and still-blocked cookie cases without visiting other pages.
+  expect(sites.map((r) => r.site).sort()).toEqual(["DigitalOcean", "Facebook", "Red Hat"]);
+  expect(html).toContain("Decline optional cookies");
+  expect(html).toContain("before.jpg");
+  expect(html).not.toContain("No clicks");
+});

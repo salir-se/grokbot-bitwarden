@@ -66,7 +66,9 @@ function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames
       <span className="small-label">{fieldNames[role]} </span>
       {available
         ? row.step
-          ? "After click"
+          ? row.badge === "Cookie setup"
+            ? "After setup"
+            : "After click"
           : "Selectable"
         : blocked
           ? "Blocked"
@@ -98,17 +100,11 @@ function checkDetails(row: DirectoryRow) {
   }
 }
 
-// Reviewed navigation hints are separate from the automated first-page survey.
-const emailChoices = new Map([
-  ["https://console.aws.amazon.com/", "Sign in using root user email"],
-  ["https://account.jetbrains.com/login", "Continue with email"],
-  ["https://developer.okta.com/login/", "Sign In With Email"],
-]);
-
 function Entry({ row }: { row: DirectoryRow }) {
   const { site, host, state } = row;
-  const emailChoice = emailChoices.get(row.url);
+  const { badge, review } = row;
   const explanation =
+    review?.note ??
     checkDetails(row) ??
     {
       verified: "We confirmed a signed-in session with standard setup for the client listed below.",
@@ -121,7 +117,7 @@ function Entry({ row }: { row: DirectoryRow }) {
       failed: "We could not assess this sign-in page. Its compatibility is still unknown.",
     }[state];
   return (
-    <details data-site={site + " " + host} data-state={state}>
+    <details data-site={site + " " + host} data-state={state} data-badge={badge}>
       <summary className="columns">
         <span className="site">
           <span className={"initial tone-" + (site.charCodeAt(0) % 6)} aria-hidden="true">
@@ -138,7 +134,7 @@ function Entry({ row }: { row: DirectoryRow }) {
             >
               {host} <span aria-hidden="true">↗</span>
             </a>
-            {(emailChoice || row.step) && <span className="extra-click">Behind Extra Click</span>}
+            {badge && <span className="step-badge">{badge}</span>}
           </span>
         </span>
         <span className="result">
@@ -167,17 +163,26 @@ function Entry({ row }: { row: DirectoryRow }) {
       </summary>
       <div className="detail">
         <time dateTime={checked}>Checked {checkDate}</time>
-        {row.step && (
-          <p>
-            First screen · {results[row.step.initial]}. We selected{" "}
-            <strong>{row.step.action}</strong> and checked the fields again.
-          </p>
-        )}
-        {emailChoice && (
-          <p>
-            Choose <strong>{emailChoice}</strong> to open the email sign-in step. The field results
-            above cover the first screen.
-          </p>
+        {review?.actions && (
+          <div className="tested-steps">
+            <strong>
+              {badge === "Cookie setup" ? "Test environment preparation" : "Sign-in steps"}
+            </strong>
+            <ol>
+              <li>First screen · {results[review.initial]}</li>
+              {review.actions.map((action) => (
+                <li key={action}>
+                  Choose <strong>{action}</strong>
+                </li>
+              ))}
+              <li>Check the fields again.</li>
+            </ol>
+            {badge === "Cookie setup" && (
+              <p>
+                These were the choices in a fresh test browser. You control cookies in your browser.
+              </p>
+            )}
+          </div>
         )}
         <p>
           {explanation}{" "}
@@ -201,7 +206,8 @@ function Entry({ row }: { row: DirectoryRow }) {
 export function compatibilityMarkup(staging: boolean, version: string) {
   const rows = directoryRows();
   const firstScreen = rows.filter((row) => row.selectable.length && !row.step).length;
-  const afterClick = rows.filter((row) => row.step).length;
+  const prepared = rows.filter((row) => row.step && row.badge === "Cookie setup").length;
+  const afterClick = rows.filter((row) => row.step && row.badge === "Behind Extra Click").length;
   const verified = rows.filter((row) => row.state === "verified").length;
   return renderToStaticMarkup(
     <>
@@ -248,8 +254,9 @@ export function compatibilityMarkup(staging: boolean, version: string) {
             </strong>{" "}
             {verified
               ? "Check the client listed under each verified result."
-              : `The extension could select fields on ${firstScreen} sites immediately` +
-                (afterClick ? ` and ${afterClick} more after a click` : "") +
+              : `The extension could select fields on ${firstScreen + prepared + afterClick} of ${rows.length} sites. ${firstScreen} immediately` +
+                (afterClick ? ` · ${afterClick} after a sign-in choice` : "") +
+                (prepared ? ` · ${prepared} after cookie setup` : "") +
                 ". We checked without entering credentials."}{" "}
             {staging ? "Staging preview only." : "Website autofill is unavailable in this build."}
           </div>
@@ -271,8 +278,8 @@ export function compatibilityMarkup(staging: boolean, version: string) {
               </svg>
               <input
                 type="search"
-                placeholder="Search by website or domain"
-                aria-label="Search by website or domain"
+                placeholder="Search by site, domain or badge"
+                aria-label="Search by site, domain or badge"
                 autoComplete="off"
                 spellCheck={false}
               />

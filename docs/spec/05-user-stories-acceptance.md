@@ -416,7 +416,11 @@ As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the
 
 - AC-30.20 Given a desktop or mobile visitor, when the visitor follows the homepage demo link, then the two-factor sign-in preview appears first and the invoice preview follows. Local posters rotate every eight seconds while visible without requesting YouTube. Reduced motion starts paused. Visitors can pause or resume, swipe, or use buttons and arrow keys. Choosing Play stops rotation, opens only the selected captioned video in place and sends only the site origin as its referrer. Changing slides removes the player. Without JavaScript, each poster links directly to the corresponding YouTube video.
 
-- AC-30.21 Given a reviewer requests screenshots of unresolved compatibility checks, when each reviewed public entry page opens in a fresh signed-out profile, then the private gallery shows the receiver's field outlines and reasons, reports covered controls without drawing over them, and preserves HTTP failures without attributing fields to error pages. Missing captures are explicit. The command performs no clicks, fills, submissions or publication.
+- AC-30.21 Given a reviewer requests screenshots of unresolved compatibility checks, when each reviewed public entry page opens in a fresh signed-out profile, then the private gallery shows the receiver's field outlines and reasons, reports covered controls without drawing over them, and preserves HTTP failures without attributing fields to error pages. Missing captures are explicit. The default command performs no clicks. Neither mode fills, submits or publishes.
+
+- AC-30.22 Given a reviewed cookie dialog, when a reviewer explicitly requests cookie preparation, then only the reviewed non-submit decline or required-only action and any reviewed follow-up inside that consent component may run. Stop on mismatched origins, unclear or covered buttons or navigation. Capture the initial screen and repeat detection after setup. A blocked form stays blocked even if the dialog closes.
+
+- AC-30.23 Given a site with extra requirements, when I search by badge or expand a result, then I can distinguish cookie preparation, a sign-in choice, human verification, a company domain, embedded sign-in and a page error. The details retain the original result, ordered steps where applicable and the observed outcome. Count “After setup” separately from “After click” and immediate detection. No badge alone establishes field eligibility or sign-in.
 
 ## US-31 Open the access page from a short-lived phone link [M]
 

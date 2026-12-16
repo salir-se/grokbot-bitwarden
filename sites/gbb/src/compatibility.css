@@ -274,7 +274,7 @@ summary::-webkit-details-marker {
   max-width: 100%;
   color: #1356bf;
 }
-.extra-click {
+.step-badge {
   display: block;
   width: fit-content;
   max-width: 100%;
@@ -285,6 +285,22 @@ summary::-webkit-details-marker {
   color: #5934a2;
   font-size: 13px;
   font-weight: 700;
+}
+[data-badge="Cookie setup"] .step-badge {
+  background: #d9f4f2;
+  color: #075d5a;
+}
+[data-badge="Human check"] .step-badge,
+[data-badge="Page error"] .step-badge {
+  background: #fff0d9;
+  color: #7f4205;
+}
+.tested-steps ol {
+  margin: 6px 0 8px;
+  padding-left: 1.4em;
+}
+.tested-steps li {
+  padding: 2px 0;
 }
 .initial {
   display: grid;
