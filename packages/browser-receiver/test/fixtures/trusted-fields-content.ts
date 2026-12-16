@@ -238,6 +238,58 @@ function blockedPairs() {
   };
 }
 
+function pairedEmail() {
+  const user = '<input name="tid" placeholder="Email address">';
+  const password = '<input type="password" name="tpasswd" placeholder="Password">';
+  const setup = (contents: string) => {
+    document.body.innerHTML = '<form method="post"><fieldset>' + contents + "</fieldset></form>";
+  };
+  const cases = [
+    user + password,
+    user,
+    user + password + password,
+    user + password.replace("tpasswd", "another"),
+    user + password.replace("<input", "<input hidden"),
+    user + password.replace("<input", "<input readonly"),
+    user + password.replace("<input", '<input autocomplete="new-password"'),
+    user.replace("Email address", "Recovery email") + password,
+    user.replace("tid", "transaction") + password,
+    user.replace("<input", '<input aria-label="Card number"') + password,
+  ];
+  const selections = cases.map((html) => {
+    setup(html);
+    return tryRoles().accepted[0];
+  });
+  const fills = ["stable", "hide", "replace"].map((change) => {
+    setup(user + "<span>" + password + "</span>");
+    const [account, partner] = inputs();
+    const fields = new TrustedFields(document);
+    const discovery = fields.discover();
+    const frame = discovery.frames[0]!;
+    const operation = crypto.randomUUID();
+    account!.onfocus = () => {
+      if (change === "hide") partner!.hidden = true;
+      if (change === "replace") partner!.replaceWith(partner!.cloneNode(true));
+    };
+    try {
+      fields.prepare(
+        {
+          discovery_id: discovery.discovery_id,
+          frame_handle: frame.frame_handle,
+          fields: [{ role: "username", field_handle: frame.fields[0]!.field_handle }],
+        },
+        operation,
+        Date.now() + 5000,
+      );
+      fields.fill(operation, SecretBytes.fromUtf8('{"username":"synthetic-user"}'), () => true);
+      return account!.value === "synthetic-user" && !partner!.value ? "matched" : "unexpected";
+    } catch {
+      return account!.value || partner!.value ? "unexpected" : "untouched";
+    }
+  });
+  return { selections, fills };
+}
+
 function tryRoles() {
   const fields = new TrustedFields(document);
   const discovery = fields.discover();
@@ -491,6 +543,7 @@ chrome.runtime.onMessage.addListener(
       reply({ results });
       return;
     }
+    if (message.scenario === "paired-email") return reply(pairedEmail());
     if (message.scenario === "account-labels") return reply(accountLabels());
     if (message.scenario === "mixed-forms") return reply(mixedForms());
     if (message.scenario === "blocked-pairs") return reply(blockedPairs());

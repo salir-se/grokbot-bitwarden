@@ -84,3 +84,17 @@ We also reviewed the ten entries with no detected fields for email sign-in choic
 Fastmail showed its form directly in a regular browser. We found no confirmed email choice on the main page for Apple, Kakao, LINE, Mozilla, Nintendo, OneLogin or Reddit. Embedded panels and steps requiring an account remain unassessed.
 
 The [local hosted journey](../../packages/browser-receiver/test/hosted-journey.outcome.test.ts) verified opt-in collection with a synthetic username correction. Denial, a replaced field and private approval left the database empty. Explicit sharing stored one categorized pattern. The separate [storage tests](../../packages/mcp-plugin/test/field-learning.integration.test.ts) covered deduplication, rejection of unexpected metadata and expiry. These tests use an isolated local backend. The public survey never sends training examples.
+
+## Selection after a navigation step on 16 December 2026
+
+The 52-site pass retained all 12 first-screen selections, including four pages with both username and password. Two additional sites offered both fields after one action. Each follow-up used a fresh disposable profile, the discovery-only extension, the same HTTPS and request-method restrictions, and another discovery on the active page. We entered no account details.
+
+| Public entry | First screen | Action and result |
+|---|---|---|
+| [Facebook](https://www.facebook.com/login/) | Both controls were behind a dialog. | Choosing **Decline optional cookies** revealed selectable username and password fields on two runs. This is a navigation finding. The owner chooses how to handle the dialog. |
+| [LINE Store](https://store.line.me/) | The previous direct account URL led to a marketing page. The store provides a public sign-in action. | **Log in** opened the LINE account form. Before the receiver change, only password was selectable. With the new paired-email check both fields were selectable on repeat visits. |
+| [Kakao](https://accounts.kakao.com/) | The account homepage started a login flow where the direct login path had yielded no fields. | The receiver recognized a password and a passkey hint. The native form lacked explicit POST. Neither credential field was selectable. |
+
+The [reviewed follow-ups](../../sites/gbb/src/compatibility.ts) are separate from the [first-screen survey](../../sites/gbb/compatibility.json). They bring the number of sites with a selectable field on a tested step to 14 and those with both fields to six. No session was verified. The receiver change accounts for the additional username on LINE. It does not automate cookie decisions or sign-in navigation.
+
+The original 22 blocked pages included 20 with non-POST forms, one with an overlay and one with a submitter override. The survey also saw non-POST search forms on pages with selectable logins. A page-wide condition alone cannot establish that the credential field belongs to that form. The receiver checks the individual field owner and requires explicit POST on native forms. Declining a dialog cannot resolve an unsafe form method.

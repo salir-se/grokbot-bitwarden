@@ -272,12 +272,12 @@
     },
     {
       "site": "LINE",
-      "host": "access.line.me",
-      "url": "https://access.line.me/",
+      "host": "store.line.me",
+      "url": "https://store.line.me/",
       "status": "observed",
       "hints": [],
       "unavailable": [],
-      "conditions": []
+      "conditions": ["non_post", "text_control"]
     },
     {
       "site": "Mozilla",
@@ -318,11 +318,11 @@
     {
       "site": "Kakao",
       "host": "accounts.kakao.com",
-      "url": "https://accounts.kakao.com/login",
+      "url": "https://accounts.kakao.com/",
       "status": "observed",
-      "hints": [],
-      "unavailable": [],
-      "conditions": []
+      "hints": ["webauthn"],
+      "unavailable": ["password"],
+      "conditions": ["other_webauthn", "non_post", "not_hit"]
     },
     {
       "site": "Nintendo",

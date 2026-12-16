@@ -37,6 +37,16 @@ test("AWS visitors can start sign-in without an existing console redirect", () =
   expect(aws?.url).toBe("https://console.aws.amazon.com/");
 });
 
+test("LINE and Kakao use public entry points that start their login flows", () => {
+  // Given: a visitor without a private tenant or an existing sign-in transaction.
+  const sites = destinations();
+
+  // When: the visitor opens LINE or Kakao from the reviewed sample.
+  // Then: LINE offers its Log in action and Kakao initializes its own sign-in context.
+  expect(sites.find((row) => row.site === "LINE")?.url).toBe("https://store.line.me/");
+  expect(sites.find((row) => row.site === "Kakao")?.url).toBe("https://accounts.kakao.com/");
+});
+
 test("the public survey preserves the historical sample and can repeat only the new sites", () => {
   // Given: a reviewer comparing two fixed samples of public sign-in experiences.
   const baseline = destinations(["--baseline"]);

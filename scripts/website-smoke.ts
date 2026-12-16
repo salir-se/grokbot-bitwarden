@@ -37,14 +37,14 @@ export function destinations(args: string[] = []) {
     { site: "Pinterest", url: "https://www.pinterest.com/login/" },
     { site: "PayPal", url: "https://www.paypal.com/signin" },
     { site: "X", url: "https://x.com/i/flow/login" },
-    { site: "LINE", url: "https://access.line.me/" },
+    { site: "LINE", url: "https://store.line.me/" },
   ];
   const additional = [
     { site: "Mozilla", url: "https://accounts.firefox.com/" },
     { site: "Ubuntu One", url: "https://login.ubuntu.com/" },
     { site: "Red Hat", url: "https://sso.redhat.com/" },
     { site: "JetBrains", url: "https://account.jetbrains.com/login" },
-    { site: "Kakao", url: "https://accounts.kakao.com/login" },
+    { site: "Kakao", url: "https://accounts.kakao.com/" },
     { site: "Nintendo", url: "https://accounts.nintendo.com/login" },
     { site: "DigitalOcean", url: "https://cloud.digitalocean.com/login" },
     { site: "PyPI", url: "https://pypi.org/account/login/" },

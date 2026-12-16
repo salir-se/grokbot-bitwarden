@@ -324,6 +324,46 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
   return null;
 }
 
+// The short identifier alone could also mean a transaction. Require the exact
+// email/password pair and let the receiver check the partner's live visibility.
+export function emailPasswordPartner(input: HTMLInputElement): HTMLInputElement | null {
+  const form = input.form;
+  if (
+    input.name !== "tid" ||
+    input.type !== "text" ||
+    !/^email address$/i.test(input.placeholder) ||
+    !form ||
+    form.getAttribute("method")?.toLowerCase() !== "post" ||
+    nonLoginForm(form)
+  )
+    return null;
+
+  const controls = formControls(form).filter(
+    (control) => !control.matches('input[type="hidden"], button, input[type="submit"], fieldset'),
+  );
+  const partner = controls[1];
+  if (
+    controls.length !== 2 ||
+    controls[0] !== input ||
+    !(partner instanceof HTMLInputElement) ||
+    partner.type !== "password" ||
+    partner.name !== "tpasswd" ||
+    !/^password$/i.test(partner.placeholder) ||
+    loginRole(partner) !== "password" ||
+    [input, partner].some(
+      (control) =>
+        control.maxLength === 1 ||
+        control.matches(
+          ":disabled, [readonly], [form], [id], [autocomplete], [aria-label], [aria-labelledby], [aria-describedby], [title]",
+        ) ||
+        control.labels?.length !== 0 ||
+        !form.contains(control),
+    )
+  )
+    return null;
+  return partner;
+}
+
 // Only report these weaker paired clues when the form was already refused.
 // Input selection, preparation and focus checks must continue to use loginRole.
 export function blockedFormRole(

@@ -65,7 +65,9 @@ function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames
     <span className={available ? "available" : "neutral"}>
       <span className="small-label">{fieldNames[role]} </span>
       {available
-        ? "Selectable"
+        ? row.step
+          ? "After click"
+          : "Selectable"
         : blocked
           ? "Blocked"
           : row.state === "failed"
@@ -136,7 +138,7 @@ function Entry({ row }: { row: DirectoryRow }) {
             >
               {host} <span aria-hidden="true">↗</span>
             </a>
-            {emailChoice && <span className="extra-click">Behind Extra Click</span>}
+            {(emailChoice || row.step) && <span className="extra-click">Behind Extra Click</span>}
           </span>
         </span>
         <span className="result">
@@ -165,6 +167,12 @@ function Entry({ row }: { row: DirectoryRow }) {
       </summary>
       <div className="detail">
         <time dateTime={checked}>Checked {checkDate}</time>
+        {row.step && (
+          <p>
+            First screen · {results[row.step.initial]}. We selected{" "}
+            <strong>{row.step.action}</strong> and checked the fields again.
+          </p>
+        )}
         {emailChoice && (
           <p>
             Choose <strong>{emailChoice}</strong> to open the email sign-in step. The field results
@@ -192,7 +200,8 @@ function Entry({ row }: { row: DirectoryRow }) {
 
 export function compatibilityMarkup(staging: boolean, version: string) {
   const rows = directoryRows();
-  const recognized = rows.filter((row) => row.selectable.length || row.unavailable.length).length;
+  const firstScreen = rows.filter((row) => row.selectable.length && !row.step).length;
+  const afterClick = rows.filter((row) => row.step).length;
   const verified = rows.filter((row) => row.state === "verified").length;
   return renderToStaticMarkup(
     <>
@@ -239,9 +248,9 @@ export function compatibilityMarkup(staging: boolean, version: string) {
             </strong>{" "}
             {verified
               ? "Check the client listed under each verified result."
-              : "The extension recognized fields on " +
-                recognized +
-                " sites. We checked without entering credentials."}{" "}
+              : `The extension could select fields on ${firstScreen} sites immediately` +
+                (afterClick ? ` and ${afterClick} more after a click` : "") +
+                ". We checked without entering credentials."}{" "}
             {staging ? "Staging preview only." : "Website autofill is unavailable in this build."}
           </div>
         </div>

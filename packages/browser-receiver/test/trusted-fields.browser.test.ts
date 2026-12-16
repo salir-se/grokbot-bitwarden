@@ -337,6 +337,18 @@ test("paired login hints on non-POST forms remain recognizable without permittin
   });
 }, 30_000);
 
+test("a paired email identifier needs a visible current password through focus", async () => {
+  // Given: a login with an unfamiliar identifier, plus unrelated and ambiguous lookalikes.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: the receiver selects each account field and retries with the partner hidden or replaced on focus.
+    const result = await run("paired-email");
+
+    // Then: only the intact pair allows username selection and only that field receives input.
+    expect(result.selections).toEqual([["username"], [], [], [], [], [], [], [], [], []]);
+    expect(result.fills).toEqual(["matched", "untouched", "untouched"]);
+  });
+}, 30_000);
+
 test("account fields need an explicit username label without competing purposes", async () => {
   // Given: native and ARIA-labelled account fields alongside ambiguous identity prompts.
   await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {

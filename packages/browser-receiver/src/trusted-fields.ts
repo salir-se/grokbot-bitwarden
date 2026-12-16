@@ -20,6 +20,7 @@ import {
   advertisesPasskey,
   authenticatorSegments,
   blockedFormRole,
+  emailPasswordPartner,
   loginRole,
   reviewPasswordPartner,
 } from "./login-role.ts";
@@ -48,6 +49,7 @@ interface Context {
 }
 interface Field {
   input: HTMLInputElement;
+  emailPartner?: HTMLInputElement;
   members: HTMLInputElement[];
   form: HTMLFormElement | null;
   root: Document | ShadowRoot;
@@ -362,7 +364,7 @@ export class TrustedFields {
             return false;
           return (
             record.target === field.form ||
-            field.members.some(
+            (field.emailPartner ? [field.input, field.emailPartner] : field.members).some(
               (input) =>
                 contains(record.target, input) ||
                 Array.from(record.removedNodes).some(
@@ -486,6 +488,17 @@ export class TrustedFields {
     retry.approved = true;
   }
 
+  #liveRole(field: Field, context: Context): FieldRole | null {
+    if (!field.emailPartner) return loginRole(field.input);
+    if (emailPasswordPartner(field.input) !== field.emailPartner) return null;
+    try {
+      this.#checkVisibility(field.emailPartner, context);
+      return "username";
+    } catch {
+      return null;
+    }
+  }
+
   #retryRole(input: HTMLInputElement, id?: string, operation?: string): "username" | null {
     const retry = this.#retry;
     return retry?.approved &&
@@ -560,6 +573,8 @@ export class TrustedFields {
             field.members = segments;
           }
           this.#checkField(field, context);
+          const partner = emailPasswordPartner(element);
+          if (partner) field.emailPartner = partner;
           if (segments) for (const box of segments) grouped.add(box);
           webauthn ||= conditional;
         } catch (error) {
@@ -578,7 +593,7 @@ export class TrustedFields {
         const role =
           field.members.length > 1
             ? "totp"
-            : (loginRole(element) ?? this.#retryRole(element, reviewId));
+            : (this.#liveRole(field, context) ?? this.#retryRole(element, reviewId));
         fields.push(
           Object.freeze({
             field_handle: fieldHandle,
@@ -658,7 +673,8 @@ export class TrustedFields {
         ) ||
         (field.members.length > 1
           ? "totp"
-          : (loginRole(field.input) ?? this.#retryRole(field.input, reviewId))) !== selected.role ||
+          : (this.#liveRole(field, context) ?? this.#retryRole(field.input, reviewId))) !==
+          selected.role ||
         field.members.some((input) => input.value !== "")
       )
         refuse();
@@ -749,8 +765,8 @@ export class TrustedFields {
           if (field.members.length > 1) {
             if (role !== "totp" || length !== field.members.length) refuse();
           } else if (
-            (loginRole(field.input) ?? this.#retryRole(field.input, undefined, operationId)) !==
-              role ||
+            (this.#liveRole(field, context) ??
+              this.#retryRole(field.input, undefined, operationId)) !== role ||
             (field.input.maxLength >= 0 && length > field.input.maxLength)
           )
             refuse();

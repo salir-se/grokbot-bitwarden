@@ -463,7 +463,7 @@ test("visitors can see which email sign-in options need another click before exp
     const { compatibilityHtml } = await buildSite("e".repeat(40), { staging });
 
     // Then: each marked row names the next action and preserves its field result.
-    expect(compatibilityHtml.match(/Behind Extra Click/g)).toHaveLength(choices.length);
+    expect(compatibilityHtml.match(/Behind Extra Click/g)).toHaveLength(choices.length + 2);
     for (const [site, action, state] of choices) {
       const row = compatibilityHtml
         .split('<details data-site="' + site + " ")[1]!
@@ -474,6 +474,46 @@ test("visitors can see which email sign-in options need another click before exp
       expect(detail).toContain(action);
     }
   }
+});
+
+test("a reviewed second step can show selectable fields while retaining the first-screen result", async () => {
+  // Given: two public login flows where the receiver needed a second discovery.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+
+  // When: the visitor reads the totals, the extra steps are counted separately.
+  expect(compatibilityHtml.includes("2 more after a click")).toBe(true);
+
+  // When: a visitor checks either website before expanding it.
+  for (const [site, action, original] of [
+    ["Facebook", "Decline optional cookies", "Fields blocked"],
+    ["LINE", "Log in", "No fields found"],
+  ] as const) {
+    const row = compatibilityHtml
+      .split('<details data-site="' + site + " ")[1]!
+      .split("</details>")[0]!;
+    const [summary, detail] = row.split("</summary>");
+
+    // Then: both fields are conditional, the first check remains visible and no session is claimed.
+    expect(summary).toContain('data-state="selectable"');
+    expect(summary).toContain("Behind Extra Click");
+    expect(summary!.match(/After click/g)).toHaveLength(2);
+    expect(detail).toContain(original);
+    expect(detail).toContain(action);
+    expect(row).not.toContain("Verified sign-in");
+  }
+
+  // And: stale, failed or mismatched first-screen checks cannot inherit those results.
+  const page = {
+    site: "LINE",
+    host: "store.line.me",
+    url: "https://store.line.me/",
+    status: "observed",
+    hints: [],
+  };
+  expect(directoryRows([], [page], "2026-12-17")[0]!.state).toBe("missing");
+  expect(directoryRows([], [{ ...page, status: "http_error" }])[0]!.state).toBe("failed");
+  expect(directoryRows([], [{ ...page, url: page.url + "other" }])[0]!.state).toBe("missing");
+  expect(directoryRows([], [{ ...page, unavailable: ["username"] }])[0]!.state).toBe("blocked");
 });
 
 test("visitors can find the complete compatibility directory before choosing an MCP client", async () => {
