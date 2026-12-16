@@ -450,6 +450,32 @@ test("critical fonts are discovered before styles and the displayed logo stays s
   }
 });
 
+test("visitors can see which email sign-in options need another click before expanding a row", async () => {
+  // Given: three reviewed sign-in choices and a separate first-page result for each site.
+  const choices = [
+    ["AWS", "Sign in using root user email", "blocked"],
+    ["JetBrains", "Continue with email", "missing"],
+    ["Okta Developer", "Sign In With Email", "missing"],
+  ] as const;
+
+  // When: a visitor reads either version of the directory without JavaScript.
+  for (const staging of [false, true]) {
+    const { compatibilityHtml } = await buildSite("e".repeat(40), { staging });
+
+    // Then: each marked row names the next action and preserves its field result.
+    expect(compatibilityHtml.match(/Behind Extra Click/g)).toHaveLength(choices.length);
+    for (const [site, action, state] of choices) {
+      const row = compatibilityHtml
+        .split('<details data-site="' + site + " ")[1]!
+        .split("</details>")[0]!;
+      const [summary, detail] = row.split("</summary>");
+      expect(summary).toContain('data-state="' + state + '"');
+      expect(summary).toContain("Behind Extra Click");
+      expect(detail).toContain(action);
+    }
+  }
+});
+
 test("visitors can find the complete compatibility directory before choosing an MCP client", async () => {
   // Given: both the public and preview install pages.
   const directory = await mkdtemp(join(tmpdir(), "gbb-directory-"));

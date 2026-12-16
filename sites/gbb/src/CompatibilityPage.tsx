@@ -96,8 +96,16 @@ function checkDetails(row: DirectoryRow) {
   }
 }
 
+// Reviewed navigation hints are separate from the automated first-page survey.
+const emailChoices = new Map([
+  ["https://console.aws.amazon.com/", "Sign in using root user email"],
+  ["https://account.jetbrains.com/login", "Continue with email"],
+  ["https://developer.okta.com/login/", "Sign In With Email"],
+]);
+
 function Entry({ row }: { row: DirectoryRow }) {
   const { site, host, state } = row;
+  const emailChoice = emailChoices.get(row.url);
   const explanation =
     checkDetails(row) ??
     {
@@ -128,6 +136,7 @@ function Entry({ row }: { row: DirectoryRow }) {
             >
               {host} <span aria-hidden="true">↗</span>
             </a>
+            {emailChoice && <span className="extra-click">Behind Extra Click</span>}
           </span>
         </span>
         <span className="result">
@@ -156,6 +165,12 @@ function Entry({ row }: { row: DirectoryRow }) {
       </summary>
       <div className="detail">
         <time dateTime={checked}>Checked {checkDate}</time>
+        {emailChoice && (
+          <p>
+            Choose <strong>{emailChoice}</strong> to open the email sign-in step. The field results
+            above cover the first screen.
+          </p>
+        )}
         <p>
           {explanation}{" "}
           {site === "Pinterest" && "Results varied across visits. Some pages blocked both fields."}

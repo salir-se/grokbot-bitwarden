@@ -25,7 +25,7 @@ export function destinations(args: string[] = []) {
     { site: "Slack", url: "https://slack.com/signin" },
     { site: "WordPress.com", url: "https://wordpress.com/log-in" },
     { site: "Adobe", url: "https://auth.services.adobe.com/en_US/index.html" },
-    { site: "AWS", url: "https://signin.aws.amazon.com/signin" },
+    { site: "AWS", url: "https://console.aws.amazon.com/" },
     { site: "Box", url: "https://account.box.com/login" },
     { site: "Zoho", url: "https://accounts.zoho.com/signin" },
     { site: "Cloudflare", url: "https://dash.cloudflare.com/login" },

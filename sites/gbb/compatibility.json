@@ -1,5 +1,5 @@
 {
-  "checked": "2026-12-14",
+  "checked": "2026-12-16",
   "pages": [
     {
       "site": "Google",
@@ -170,10 +170,12 @@
     },
     {
       "site": "AWS",
-      "host": "signin.aws.amazon.com",
-      "url": "https://signin.aws.amazon.com/signin",
-      "status": "http_error",
-      "code": 400
+      "host": "console.aws.amazon.com",
+      "url": "https://console.aws.amazon.com/",
+      "status": "observed",
+      "hints": [],
+      "unavailable": ["username", "password"],
+      "conditions": ["non_post"]
     },
     {
       "site": "Box",

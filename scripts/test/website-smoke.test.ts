@@ -28,6 +28,15 @@ test("the identity provider sample has a fixed HTTPS entry point per sign-in exp
   }
 });
 
+test("AWS visitors can start sign-in without an existing console redirect", () => {
+  // Given: a visitor with no AWS session or account-specific link.
+  const aws = directory.pages.find(({ site }) => site === "AWS");
+
+  // When: the visitor follows the AWS link from the directory.
+  // Then: it opens the public console entry point documented by AWS.
+  expect(aws?.url).toBe("https://console.aws.amazon.com/");
+});
+
 test("the public survey preserves the historical sample and can repeat only the new sites", () => {
   // Given: a reviewer comparing two fixed samples of public sign-in experiences.
   const baseline = destinations(["--baseline"]);

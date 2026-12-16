@@ -68,3 +68,19 @@ We compared the [directory snapshot](../../sites/gbb/compatibility.json) against
 Independent markers now show **27 of 27** username and **12 of 13** password roles recognized, including blocked controls. The remaining Zoho marker is the empty helper described above. All eight WebAuthn autocomplete markers were reported. No site presented a one-time-code marker, so the survey gives no public evidence for TOTP recognition. The remaining ten missing pages and nine HTTP failures are unknown for successful login. See [the update procedure](../../sites/gbb/README.md#refresh-website-compatibility) and [local teaching workflow](../../packages/browser-receiver/README.md#teach-a-field-in-hosted-chrome).
 
 The diagnostic comparison used only categories such as control type, login intent, form method, obstruction and frame presence. Page-wide observations in later directory imports may refer to a different control. Reproduce the exact pattern with matching and misleading local examples before changing receiver rules.
+
+## Failed checks and email sign-in choices on 16 December 2026
+
+The [AWS sign-in guide](https://docs.aws.amazon.com/signin/latest/userguide/sign-in-urls-defined.html) identifies the [console](https://console.aws.amazon.com/) as the public entry point. With that correction, the 52-site survey changed only AWS. The extension recognized the username and password there. The form lacked explicit POST, so neither field was selectable. A second check of the original nine failures reproduced the AWS result and HTTP 403 responses from Cloudflare, eBay, Etsy, GitLab, npm, PayPal, WordPress.com and X. The survey stops at an HTTP error before running field discovery.
+
+We also reviewed the ten entries with no detected fields for email sign-in choices. Separate browser checks used fresh profiles without entering account details or submitting forms. The [directory](../../sites/gbb/src/CompatibilityPage.tsx) marks these reviewed choices independently of its first-screen results.
+
+| Site | Action | Follow-up observation |
+|---|---|---|
+| AWS | Sign in using root user email | The receiver recognized the email field and withheld selection on the non-POST form. |
+| JetBrains | Continue with email | A regular browser revealed a username field. The restricted survey browser reported no field after the click. |
+| Okta Developer | Sign In With Email | The link opened the Okta sign-in step. The receiver reported no selectable role. |
+
+Fastmail showed its form directly in a regular browser. We found no confirmed email choice on the main page for Apple, Kakao, LINE, Mozilla, Nintendo, OneLogin or Reddit. Embedded panels and steps requiring an account remain unassessed.
+
+The [local hosted journey](../../packages/browser-receiver/test/hosted-journey.outcome.test.ts) verified opt-in collection with a synthetic username correction. Denial, a replaced field and private approval left the database empty. Explicit sharing stored one categorized pattern. The separate [storage tests](../../packages/mcp-plugin/test/field-learning.integration.test.ts) covered deduplication, rejection of unexpected metadata and expiry. These tests use an isolated local backend. The public survey never sends training examples.

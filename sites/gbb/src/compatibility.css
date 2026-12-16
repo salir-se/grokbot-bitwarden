@@ -274,6 +274,18 @@ summary::-webkit-details-marker {
   max-width: 100%;
   color: #1356bf;
 }
+.extra-click {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #f0ebff;
+  color: #5934a2;
+  font-size: 13px;
+  font-weight: 700;
+}
 .initial {
   display: grid;
   place-items: center;
