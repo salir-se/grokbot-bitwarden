@@ -454,7 +454,7 @@ test("visitors can see which email sign-in options need another click before exp
   // Given: three reviewed sign-in choices and a separate first-page result for each site.
   const choices = [
     ["AWS", "Sign in using root user email", "blocked"],
-    ["JetBrains", "Continue with email", "missing"],
+    ["JetBrains", "Continue with email", "blocked"],
     ["Okta Developer", "Sign In With Email", "missing"],
   ] as const;
 
@@ -481,8 +481,8 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("21 of 52 sites");
-  expect(compatibilityHtml).toContain("18 immediately");
+  expect(compatibilityHtml).toContain("23 of 52 sites");
+  expect(compatibilityHtml).toContain("19 immediately");
   expect(compatibilityHtml.includes("2 after a sign-in choice")).toBe(true);
   expect(compatibilityHtml.includes("1 after cookie setup")).toBe(true);
 
@@ -701,8 +701,11 @@ test("the directory distinguishes selectable account steps from blocked forms wi
   // Then: a selectable field explains the limit of discovery and a blocked result explains the risk.
   expect(entry("HubSpot")).toContain('data-state="selectable"');
   expect(entry("HubSpot")).toContain("did not enter credentials");
-  expect(entry("Vimeo")).toContain('data-state="blocked"');
-  expect(entry("Vimeo")).toContain("named controls");
+  expect(entry("Asana")).toContain('data-state="blocked"');
+  expect(entry("Asana")).toContain("named controls");
+  expect(entry("Vimeo")).toContain('data-state="selectable"');
+  expect(entry("Vimeo")).toContain("Username </span>Selectable");
+  expect(entry("Vimeo")).toContain("Password </span>Not detected");
   expect(entry("Vimeo")).not.toContain("Verified sign-in");
 });
 
@@ -718,7 +721,6 @@ test("preparation and human steps explain a failure without counting another sel
     ["Reddit", "Human check", "verification", "missing"],
     ["Apple", "Embedded sign-in", "embedded", "missing"],
     ["OneLogin", "Company domain", "domain", "missing"],
-    ["Fastmail", "Page error", "connect", "missing"],
     ["Nintendo", "Page error", "error", "missing"],
   ]) {
     const row = compatibilityHtml
@@ -734,4 +736,33 @@ test("preparation and human steps explain a failure without counting another sel
   }
   // And: a newer check cannot inherit an old preparation or challenge.
   expect(directoryRows([], undefined, "2026-12-17").some((row) => row.badge)).toBe(false);
+});
+
+test("an isolated browser comparison can distinguish a page loading failure from a field restriction", async () => {
+  // Given: the default check found no fields on two pages that use background requests.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+  const row = (site: string) =>
+    compatibilityHtml.split('<details data-site="' + site + " ")[1]!.split("</details>")[0]!;
+
+  // When: a visitor compares their reviewed follow-ups with the default survey.
+  expect(compatibilityHtml).toContain("1 with background requests");
+  for (const site of ["JetBrains", "Fastmail"]) {
+    expect(row(site)).toContain("First screen · No fields found");
+    expect(row(site)).toContain("Background requests");
+    expect(row(site)).not.toContain("Verified sign-in");
+  }
+  // Then: Fastmail only offers an identifier and JetBrains withholds its newly visible identifier.
+  expect(row("Fastmail")).toContain('data-state="selectable"');
+  expect(row("Fastmail")).toContain("After loading");
+  expect(row("Fastmail")).toContain("Password </span>Blocked");
+  expect(row("Fastmail")).not.toContain("After click");
+  expect(row("JetBrains")).toContain("Username </span>Blocked");
+  // And: stale observations cannot promote a result or preserve its restrictions.
+  const expired = directoryRows([], undefined, "2026-12-17").filter((r) =>
+    ["Fastmail", "JetBrains"].includes(r.site),
+  );
+  expect(expired.map((r) => [r.state, r.unavailable])).toEqual([
+    ["missing", []],
+    ["missing", []],
+  ]);
 });

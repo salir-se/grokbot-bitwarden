@@ -325,11 +325,81 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
 }
 
 // A missing method can fall back to GET. The caller must first rule out
-// all named controls, destination attributes and submitter overrides.
+// destination attributes, image submitters and submission overrides.
 export interface UnnamedLogin {
   account: HTMLInputElement;
   password?: HTMLInputElement;
   pairedLabel: boolean;
+  emailStep?: {
+    submit: HTMLButtonElement;
+    formId: string;
+    areas: { element: HTMLTextAreaElement; name: string }[];
+  };
+}
+
+// A single unnamed email input is absent from native form data. The two
+// named text areas are owned by the page and must never receive input.
+export function linkedEmailLogin(form: HTMLFormElement, controls: Element[]): UnnamedLogin | null {
+  const [account, first, second, submit] = controls;
+  if (
+    controls.length !== 4 ||
+    !(account instanceof HTMLInputElement) ||
+    account.type !== "text" ||
+    account.autocomplete !== "username" ||
+    account.matches("[name],[form],:disabled,[readonly],[multiple]") ||
+    !form.contains(account) ||
+    account.labels?.length !== 1 ||
+    conflictingField(account, "username") ||
+    loginRole(account) !== "username" ||
+    !(first instanceof HTMLTextAreaElement) ||
+    !(second instanceof HTMLTextAreaElement) ||
+    first.name === second.name ||
+    !(submit instanceof HTMLButtonElement) ||
+    submit.type !== "submit" ||
+    submit.matches("[name],:disabled,[aria-disabled=true],[popovertarget],[commandfor]") ||
+    submit.closest("form") ||
+    submit.form !== form ||
+    !form.parentElement?.contains(submit) ||
+    !form.id ||
+    typeof form.id !== "string" ||
+    form.id.length > 160 ||
+    submit.getAttribute("form") !== form.id ||
+    form.ownerDocument.querySelectorAll("#" + CSS.escape(form.id)).length !== 1
+  )
+    return null;
+  const label = account.labels[0]!.textContent.trim();
+  const email = /^enter (?:your )?email(?: address)?$/i;
+  const continuation = /^continue with email$/i;
+  if (
+    !email.test(label) ||
+    !matchesLabel(account, label, email) ||
+    !continuation.test(submit.textContent.trim()) ||
+    !matchesLabel(submit, submit.textContent, continuation) ||
+    !submit.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+  )
+    return null;
+  const areas = [first, second];
+  if (
+    areas.some(
+      (area) =>
+        !area.name.trim() ||
+        area.name.length > 160 ||
+        area.matches("[form],:disabled,[readonly]") ||
+        !form.contains(area) ||
+        getComputedStyle(area).display !== "none" ||
+        area.getClientRects().length !== 0,
+    )
+  )
+    return null;
+  return {
+    account,
+    pairedLabel: false,
+    emailStep: {
+      submit,
+      formId: form.id,
+      areas: areas.map((element) => ({ element, name: element.name })),
+    },
+  };
 }
 
 export function unnamedLogin(controls: Element[]): UnnamedLogin | null {

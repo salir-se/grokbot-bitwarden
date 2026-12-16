@@ -246,6 +246,153 @@ function blockedPairs() {
   };
 }
 
+function emailStepFixture() {
+  const account = '<label>Enter your email<input type="text" autocomplete="username"></label>';
+  const auxiliary =
+    '<textarea name="first" style="display:none"></textarea><textarea name="second" style="display:none"></textarea>';
+  const submit = '<button form="login" type="submit">Continue with email</button>';
+  function render(body = account + auxiliary, other = submit, attributes = "") {
+    document.body.innerHTML =
+      '<div><form id="login" ' + attributes + ">" + body + "</form>" + other + "</div>";
+    return document.forms[0]!;
+  }
+  return { render, account, auxiliary, submit };
+}
+
+function emailStepReview() {
+  const { render, account, auxiliary, submit } = emailStepFixture();
+  function accepted(...args: Parameters<typeof render>) {
+    render(...args);
+    return tryRoles().accepted.flat();
+  }
+  const eligible = accepted();
+  const rejected = [
+    accepted(account.replace("input ", 'input name="user" ') + auxiliary),
+    accepted(account.replace("username", "email") + auxiliary),
+    accepted(account.replace("input ", 'input placeholder="Recovery code" ') + auxiliary),
+    accepted(account + auxiliary, submit.replace("button ", "button hidden ")),
+    accepted(account + auxiliary, submit.replace("button ", 'button formmethod="get" ')),
+    accepted(account + auxiliary.replace("textarea ", 'textarea form="login" ')),
+    accepted(account.replace("Enter your email", "Reset password") + auxiliary),
+    accepted(account.replace("input ", 'input aria-label="Coupon code" ') + auxiliary),
+    accepted(account + auxiliary + '<input type="password">'),
+    accepted(account + auxiliary + '<input type="hidden" name="extra">'),
+    accepted(account + auxiliary.replace("display:none", "display:block")),
+    accepted(account + auxiliary.replace("second", "first")),
+    accepted(account + auxiliary.replace("textarea ", 'textarea dirname="dir" ')),
+    accepted(account + auxiliary, submit + '<input form="login">'),
+    accepted(account + auxiliary, submit + '<input form="login" type="image">'),
+    accepted(account + auxiliary, submit + submit),
+    accepted(account + auxiliary, submit + '<div id="login"></div>'),
+    accepted(account + auxiliary, submit.replace("button ", 'button name="other" ')),
+    accepted(account + auxiliary, submit.replace("button ", 'button formaction="/other" ')),
+    accepted(account + auxiliary, submit.replace("Continue with email", "Create account")),
+    accepted(account + auxiliary, submit, 'method="get"'),
+    accepted(account + auxiliary, submit, 'action=""'),
+    accepted(account + auxiliary, submit + '<base href="/">'),
+  ];
+  document.querySelector("base")?.remove();
+  return { eligible, rejected };
+}
+
+function emailStepOperations() {
+  const cases = [
+    "stable",
+    "no-approval",
+    "visible",
+    "replace",
+    "relink",
+    "override",
+    "rename",
+    "after",
+    "swap",
+    "rename-hidden",
+    "new-button",
+    "duplicate",
+    "restore",
+    "restore-visible",
+  ];
+  return Object.fromEntries(
+    cases.map((scenario) => {
+      const form = emailStepFixture().render();
+      const account = document.querySelector("input")!;
+      const area = document.querySelector("textarea")!;
+      const button = document.querySelector("button")!;
+      const fields = new TrustedFields(document);
+      const discovery = fields.discover();
+      const frame = discovery.frames[0]!;
+      const operation = crypto.randomUUID();
+      let submitted = false;
+      const prevent = (e: Event) => {
+        submitted = true;
+        e.preventDefault();
+      };
+      form.onsubmit = prevent;
+      button.onclick = prevent;
+      if (scenario === "visible") area.style.display = "block";
+      account.onfocus = () => {
+        if (scenario === "restore") {
+          button.formAction = "/other";
+          button.removeAttribute("formaction");
+        }
+        if (scenario === "restore-visible") {
+          area.style.display = "block";
+          area.style.display = "none";
+        }
+        if (scenario === "replace") button.replaceWith(button.cloneNode(true));
+        if (scenario === "relink") button.removeAttribute("form");
+        if (scenario === "override") button.formMethod = "get";
+        if (scenario === "rename") account.name = "user";
+        if (scenario === "swap") area.replaceWith(area.cloneNode(true));
+        if (scenario === "rename-hidden") area.name = "other";
+        if (scenario === "new-button") button.after(button.cloneNode(true));
+        if (scenario === "duplicate")
+          button.insertAdjacentHTML("afterend", '<div id="login"></div>');
+      };
+      account.oninput = () => {
+        if (scenario === "after") area.style.display = "block";
+      };
+      let result = "ok";
+      try {
+        fields.prepare(
+          {
+            discovery_id: discovery.discovery_id,
+            frame_handle: frame.frame_handle,
+            fields: [{ role: "username", field_handle: frame.fields[0]!.field_handle }],
+          },
+          operation,
+          Date.now() + 5000,
+        );
+        fields.fill(
+          operation,
+          SecretBytes.fromUtf8('{"username":"fixture@example.test"}'),
+          () => scenario !== "no-approval",
+        );
+      } catch (error) {
+        result =
+          error instanceof Error && error.message === "FIELD_INPUT_UNKNOWN"
+            ? "uncertain"
+            : "refused";
+      }
+      if (scenario === "stable") {
+        const native = Array.from(new FormData(form, button).entries());
+        if (
+          JSON.stringify(native) !==
+          JSON.stringify([
+            ["first", ""],
+            ["second", ""],
+          ])
+        )
+          result = "unexpected-native-data";
+      }
+      return [
+        scenario,
+        submitted ? "submitted" : result + "-" + Number(account.value === "fixture@example.test"),
+      ];
+    }),
+  );
+}
+
 function unnamedReview() {
   const account = '<label>Email<input type="email" id="email"></label>';
   const password = '<label>Password<input type="password" autocomplete="current-password"></label>';
@@ -680,6 +827,8 @@ chrome.runtime.onMessage.addListener(
       reply({ results });
       return;
     }
+    if (message.scenario === "email-step-review") return reply(emailStepReview());
+    if (message.scenario === "email-step-operations") return reply(emailStepOperations());
     if (message.scenario === "unnamed-operations") return reply(unnamedOperations());
     if (message.scenario === "unnamed-review") return reply(unnamedReview());
     if (message.scenario === "paired-email") return reply(pairedEmail());

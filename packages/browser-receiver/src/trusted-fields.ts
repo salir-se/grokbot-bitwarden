@@ -21,6 +21,7 @@ import {
   authenticatorSegments,
   blockedFormRole,
   emailPasswordPartner,
+  linkedEmailLogin,
   loginRole,
   reviewPasswordPartner,
   type UnnamedLogin,
@@ -101,18 +102,21 @@ function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | UnnamedL
   const doc = form.ownerDocument;
   if (form.matches("[action],[target],[enctype]") || doc.querySelector("base[target],base[href]"))
     return "destination";
-  if (controls.some((control) => control.hasAttribute("name"))) return "named_control";
   if (
     !form.isConnected ||
     form.getRootNode() !== doc ||
     doc.defaultView !== doc.defaultView?.top ||
     controls.length > 16 ||
-    controls.some((control) => control.matches("[form],[dirname]") || !form.contains(control))
+    controls.some((control) => control.hasAttribute("dirname"))
   )
     return "non_post";
   // Image submitters are absent from HTMLFormElement.elements and can be external.
   for (const image of doc.querySelectorAll<HTMLInputElement>('input[type="image" i]'))
     if (image.form === form) return "non_post";
+  if (controls.some((control) => control.hasAttribute("name")))
+    return linkedEmailLogin(form, controls) ?? "named_control";
+  if (controls.some((control) => control.hasAttribute("form") || !form.contains(control)))
+    return "non_post";
   return unnamedLogin(controls) ?? "non_post";
 }
 
@@ -370,6 +374,12 @@ export class TrustedFields {
         action.account !== bound.account ||
         action.password !== bound.password ||
         action.pairedLabel !== bound.pairedLabel ||
+        action.emailStep?.submit !== bound.emailStep?.submit ||
+        action.emailStep?.formId !== bound.emailStep?.formId ||
+        bound.emailStep?.areas.some(
+          ({ element, name }, index) =>
+            element !== action.emailStep?.areas[index]?.element || name !== element.name,
+        ) ||
         (field.input !== bound.account && field.input !== bound.password)
       )
         refuse();
@@ -403,6 +413,14 @@ export class TrustedFields {
     for (const field of this.#fields.values())
       if (
         records.some((record) => {
+          // A hidden area may become visible and be restored in the same focus handler.
+          const linked = field.action && typeof field.action === "object" && field.action.emailStep;
+          if (
+            linked &&
+            (record.target === linked.submit ||
+              linked.areas.some((area) => area.element === record.target))
+          )
+            return true;
           if (
             record.type === "attributes" &&
             ![

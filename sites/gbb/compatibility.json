@@ -449,8 +449,8 @@
       "host": "vimeo.com",
       "url": "https://vimeo.com/log_in",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     }
   ]

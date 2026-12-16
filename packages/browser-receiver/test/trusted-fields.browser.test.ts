@@ -441,3 +441,42 @@ test("unnamed fields require live approval and an unchanged form throughout inpu
     });
   });
 }, 30000);
+
+test("an email step with two hidden text areas requires a unique linked submit button", async () => {
+  // Given: an unnamed email step and lookalikes with competing roles and submission paths.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: Chrome offers each credential role in the main document and a child.
+    const top = await run("email-step-review");
+    const child = await run("email-step-review", "/same-frame");
+    // Then: only the intact top-level email step can receive a username.
+    expect(top.eligible).toEqual(["username"]);
+    expect(top.rejected).toEqual(Array.from({ length: 23 }, () => []));
+    expect(child.eligible).toEqual([]);
+  });
+}, 30000);
+
+test("only the unmodified email step receives input and native form data omits the username", async () => {
+  // Given: a current username selection with a linked button and two hidden text areas.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: the owner declines or the page changes the selected form during input.
+    const results = await run("email-step-operations");
+    // Then: the intact approved step receives the synthetic identifier without submission.
+    // And: later mutations stop input and report uncertainty after possible delivery.
+    expect(results).toEqual({
+      stable: "ok-1",
+      "no-approval": "refused-0",
+      visible: "refused-0",
+      replace: "refused-0",
+      relink: "refused-0",
+      override: "refused-0",
+      rename: "refused-0",
+      after: "uncertain-1",
+      swap: "refused-0",
+      "rename-hidden": "refused-0",
+      "new-button": "refused-0",
+      duplicate: "refused-0",
+      restore: "refused-0",
+      "restore-visible": "refused-0",
+    });
+  });
+}, 30000);

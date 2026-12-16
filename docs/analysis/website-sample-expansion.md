@@ -138,3 +138,24 @@ The [opt-in review command](../../sites/gbb/README.md#refresh-website-compatibil
 - **8 HTTP 403 responses.** Cloudflare, eBay, Etsy, GitLab, npm, PayPal, WordPress.com and X remain unassessed. We stopped on denials and human checks.
 
 The [48 proposed additions](proposed-developer-sites.md) are outside the current check and its denominator.
+
+## Email steps and background requests on 16 December 2026
+
+We repeated all 52 entry checks with the default HTTPS GET and HEAD restriction. Vimeo was the only change. The receiver could now select its username. All 18 earlier immediate selections remained, for **19 first-screen selections**.
+
+In a separate comparison the owner authorized fresh profiles for Fastmail and JetBrains with HTTPS background fetch and XHR requests, including POST and OPTIONS. The browser still blocked non-GET navigation except HEAD. No account data was entered and no form was submitted. Two runs agreed on the following observations.
+
+| Site | Default probe | Isolated comparison |
+|---|---|---|
+| Fastmail | The page reported a connection error. | The username was selectable. Chrome hid the password from accessibility tools and the receiver withheld it. |
+| JetBrains | The email choice did not reveal a field. | **Continue with email** revealed a username. The receiver blocked selection because it could not confirm the submission destination. |
+
+The browser comparison establishes a dependency on loading conditions. It does not identify a specific network call as the cause. The default probe and the browser extension have no new network permissions.
+
+The reviewed total is **23 of 52**. Nineteen qualified immediately, one with background requests, one after cookie setup and two after a sign-in choice. Eight offered both roles. We verified no public sign-ins.
+
+### What distinguishes Vimeo
+
+On 12 of the 13 previously blocked forms with named controls the visible account input itself had a name. On Vimeo the identifier was unnamed. The only other controls were two hidden named text areas and a single unnamed external submit button explicitly linked to the form. The [synthetic Chrome checks](../../packages/browser-receiver/test/trusted-fields.browser.test.ts) verified that native serialization contained only the text areas and the receiver never clicked or submitted. The browser [omits unnamed inputs from its form entry list](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-entry-list). A trusted site's scripts can still read or copy the username. The [hosted receiver rule](../../packages/browser-receiver/README.md#which-fields-the-hosted-receiver-can-fill) permits only the reviewed username pattern and revalidates the original controls during input. Two independent fresh checks confirmed username selection.
+
+**29 sites remain unresolved.** Fifteen recognize fields but block selection. Twelve have named login inputs, DigitalOcean and JetBrains have destination restrictions and Ubuntu One has a submission override. Six have no recognized main-page field, including the two human checks, and eight returned HTTP 403. All remain in the denominator.

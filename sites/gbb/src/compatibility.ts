@@ -24,7 +24,11 @@ interface Review {
     | "Human check"
     | "Company domain"
     | "Embedded sign-in"
-    | "Page error";
+    | "Page error"
+    | "Background requests";
+  background?: true;
+  blocked?: ("username" | "password")[];
+  passkey?: true;
   actions?: string[];
   roles?: ("username" | "password")[];
   note: string;
@@ -88,7 +92,9 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Behind Extra Click",
     actions: ["Continue with email"],
-    note: "The test browser stayed on the sign-in choices. If an email field appears in your browser, check the fields again.",
+    background: true,
+    blocked: ["username"],
+    note: "The restricted browser stayed on the sign-in choices. With background requests enabled, the email choice revealed an identifier. The extension could not confirm a safe submission destination.",
   },
   {
     site: "Okta Developer",
@@ -130,8 +136,12 @@ const reviews: Review[] = [
     site: "Fastmail",
     url: "https://app.fastmail.com/login/",
     initial: "missing",
-    badge: "Page error",
-    note: "The login page could not connect to its server in the test browser. Try a fresh check when the form loads.",
+    badge: "Background requests",
+    background: true,
+    roles: ["username"],
+    blocked: ["password"],
+    passkey: true,
+    note: "The restricted browser could not connect. With background requests enabled, the username became selectable. The password was hidden from accessibility tools and stayed blocked.",
   },
   {
     site: "Nintendo",
@@ -178,7 +188,7 @@ export function directoryRows(
     .map((page) => {
       const observed = page.status === "observed";
       const hints = page.hints ?? [];
-      const unavailable = page.unavailable ?? [];
+      const initialBlocked = page.unavailable ?? [];
       const firstRoles = hints.filter((role) => role !== "webauthn");
       const review =
         observed && !firstRoles.length && surveyDate === reviewDate
@@ -187,9 +197,10 @@ export function directoryRows(
                 record.site === page.site &&
                 record.url === page.url &&
                 new URL(record.url).hostname === page.host &&
-                record.initial === (unavailable.length ? "blocked" : "missing"),
+                record.initial === (initialBlocked.length ? "blocked" : "missing"),
             )
           : undefined;
+      const unavailable = review?.blocked ?? initialBlocked;
       const step = review?.roles?.length ? review : undefined;
       const selectable = step?.roles ? [...step.roles] : firstRoles;
       const verified = proofs.filter(
@@ -222,7 +233,7 @@ export function directoryRows(
         verified,
         selectable,
         unavailable,
-        passkey: hints.includes("webauthn"),
+        passkey: review?.passkey ?? hints.includes("webauthn"),
       };
     })
     .sort(
