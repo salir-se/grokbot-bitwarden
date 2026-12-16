@@ -393,6 +393,177 @@ function emailStepOperations() {
   );
 }
 
+const namedPair =
+  '<form id="login"><label>Email<input type="email" name="user" autocomplete="username"></label><label>Password<input type="password" name="pass" autocomplete="current-password"></label><button>Sign in</button></form>';
+function namedReview() {
+  const inspect = (markup: string) => {
+    document.body.innerHTML = markup;
+    return new TrustedFields(document).discover().frames[0]!.fields.map((f) => f.role_hints[0]);
+  };
+  const eligible = inspect(namedPair);
+  const emailStep =
+    '<form><label>Email<input type="email" name="user" autocomplete="username"></label></form>';
+  const solo = inspect(emailStep);
+  const requiredPair = namedPair
+    .replace(
+      "Email<input",
+      'Email or phone number *<input aria-label="Email or phone number" required',
+    )
+    .replace("Password<input", 'Password *<input aria-label="Password" required');
+  const required = inspect(requiredPair);
+  const explicitStep =
+    '<form><label>Enter your email address<input name="email" type="email" autocomplete="on"></label><button>Sign in with email</button></form>';
+  const explicit = inspect(explicitStep);
+  const withButtons = inspect(
+    namedPair
+      .replace("<button>", '<button type="button">Help</button><button>')
+      .replace("</form>", '<button type="button">Options</button></form>'),
+  );
+  const variants = [
+    emailStep.replace('autocomplete="username"', 'autocomplete="email"'),
+    requiredPair.replace("required", ""),
+    requiredPair.replace("Email or phone number *", "Card number *"),
+    requiredPair.replace("Password *", "Billing address *"),
+    explicitStep.replace("Sign in with email", "Continue"),
+    explicitStep.replace('name="email"', 'name="delivery"'),
+    explicitStep.replace("Enter your email address", "Recovery address"),
+    namedPair.replace("<button>Sign in</button>", ""),
+    namedPair.replace("<button>", '<button type="button" formmethod="get">Other</button><button>'),
+    ...[
+      'method="get"',
+      'method="dialog"',
+      'method=""',
+      'action="/other"',
+      'target="_blank"',
+      'enctype="text/plain"',
+      'role="search"',
+    ].map((attr) => namedPair.replace("<form", "<form " + attr)),
+    ...[
+      'formaction="/alt"',
+      'formmethod="get"',
+      'formtarget="_blank"',
+      'formenctype="text/plain"',
+      'name="other"',
+    ].map((attr) => namedPair.replace("<button", "<button " + attr)),
+    ...[
+      '<input name="also" autocomplete="username">',
+      '<input type="hidden" name="hidden">',
+      '<textarea name="extra"></textarea>',
+      "<button>Continue</button>",
+    ].map((extra) => namedPair.replace("</form>", extra + "</form>")),
+    namedPair.replace('name="pass"', 'name="user"'),
+    namedPair.replace('name="pass"', 'name="otp"'),
+    namedPair.replace('name="user"', 'name="method"'),
+    namedPair.replace("current-password", "new-password"),
+    namedPair.replace("Email", "Billing address"),
+    namedPair.replace("Sign in", "Register"),
+    namedPair.replace('name="pass"', 'name="pass" dirname="other"'),
+    namedPair.replace('name="user"', 'name="user" form="login"'),
+    namedPair + '<input form="login" type="image">',
+    namedPair + '<button form="login">Continue</button>',
+    "<dialog open>" + namedPair + "</dialog>",
+    namedPair + '<base href="/">',
+  ];
+  return { eligible, solo, withButtons, required, explicit, rejected: variants.flatMap(inspect) };
+}
+function namedOperations() {
+  return Object.fromEntries(
+    [
+      "stable",
+      "denied",
+      "before",
+      "focus",
+      "rename",
+      "replace",
+      "override",
+      "remove",
+      "after",
+      "move",
+      "guard-css",
+    ].map((scenario) => {
+      document.body.innerHTML = namedPair;
+      if (scenario === "guard-css")
+        document.body.insertAdjacentHTML("beforeend", "<style>form[method]{display:none}</style>");
+      const form = document.forms[0]!;
+      const account = form.querySelector("input")!;
+      const pass = form.querySelector<HTMLInputElement>("input[type=password]")!;
+      const button = form.querySelector("button")!;
+      const fields = new TrustedFields(document);
+      const discovery = fields.discover(),
+        frame = discovery.frames[0]!;
+      const operation = crypto.randomUUID();
+      let result = "ok",
+        events = 0,
+        unsafe = false;
+      form.onsubmit = (event) => {
+        event.preventDefault();
+        unsafe = true;
+      };
+      if (scenario === "before") button.formMethod = "get";
+      account.onfocus = () => {
+        if (scenario === "focus") button.formAction = "/other";
+      };
+      form.oninput = () => {
+        events++;
+        if (form.method !== "dialog") unsafe = true;
+        if (scenario === "rename") pass.name = "changed";
+        if (scenario === "replace") button.replaceWith(button.cloneNode(true));
+        if (scenario === "override") button.formMethod = "get";
+        if (scenario === "remove") form.removeAttribute("method");
+        if (scenario === "move") {
+          const other = document.body.appendChild(document.createElement("form"));
+          other.append(account);
+          if (new FormData(other).has("user")) unsafe = true;
+        }
+      };
+      pass.onchange = () => {
+        if (scenario === "after") form.method = "get";
+      };
+      try {
+        fields.prepare(
+          {
+            discovery_id: discovery.discovery_id,
+            frame_handle: frame.frame_handle,
+            fields: frame.fields.map((f) => ({
+              field_handle: f.field_handle,
+              role: f.role_hints[0]!,
+            })),
+          },
+          operation,
+          Date.now() + 5000,
+        );
+        if (form.hasAttribute("method")) unsafe = true;
+        fields.fill(
+          operation,
+          SecretBytes.fromUtf8(
+            JSON.stringify({
+              username: crypto.randomUUID() + "@example.test",
+              password: crypto.randomUUID(),
+            }),
+          ),
+          () => scenario !== "denied",
+        );
+      } catch (error) {
+        result =
+          error instanceof Error && error.message === "FIELD_INPUT_UNKNOWN"
+            ? "uncertain"
+            : "refused";
+      }
+      const data = new FormData(form);
+      if (["override", "remove", "after"].includes(scenario) && Array.from(data.keys()).length)
+        unsafe = true;
+      if (
+        scenario === "stable" &&
+        (data.get("user") !== account.value || data.get("pass") !== pass.value)
+      )
+        unsafe = true;
+      if (!events && (form.hasAttribute("method") || account.value || pass.value)) unsafe = true;
+      if (events === 1 && pass.value) unsafe = true;
+      return [scenario, unsafe ? "unsafe" : result + "-" + events];
+    }),
+  );
+}
+
 function unnamedReview() {
   const account = '<label>Email<input type="email" id="email"></label>';
   const password = '<label>Password<input type="password" autocomplete="current-password"></label>';
@@ -829,6 +1000,8 @@ chrome.runtime.onMessage.addListener(
     }
     if (message.scenario === "email-step-review") return reply(emailStepReview());
     if (message.scenario === "email-step-operations") return reply(emailStepOperations());
+    if (message.scenario === "named-operations") return reply(namedOperations());
+    if (message.scenario === "named-review") return reply(namedReview());
     if (message.scenario === "unnamed-operations") return reply(unnamedOperations());
     if (message.scenario === "unnamed-review") return reply(unnamedReview());
     if (message.scenario === "paired-email") return reply(pairedEmail());

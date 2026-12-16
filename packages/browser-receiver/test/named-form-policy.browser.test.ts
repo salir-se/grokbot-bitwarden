@@ -25,6 +25,18 @@ const examples = [
   ["Zoom", ["text"], 1],
 ] as const;
 
+// Observed variations on the five newly selectable steps. The original
+// twelve controls above stay unchanged for the security comparison.
+const variants = {
+  Asana: '<label>Email<input type="email" name="user" autocomplete="username"></label>',
+  Box: '<label>Email address<input name="user" autocomplete="username"></label><button>Next</button>',
+  Slack:
+    '<label>Enter your email address<input name="email" type="email" autocomplete="on"></label><button>Sign in with email</button>',
+  Discord:
+    '<label>Email or phone number *<input aria-label="Email or phone number" required name="user" autocomplete="username webauthn"></label><label>Password *<input aria-label="Password" required name="pass" type="password" autocomplete="current-password"></label><button type="button">Help</button><button>Log in</button><button type="button">Other</button>',
+  Figma:
+    '<button type="button">Other</button><label>Email<input type="email" name="user" autocomplete="username"></label><label>Password<input type="password" name="pass" autocomplete="current-password"></label><button>Log in</button>',
+};
 function fixture(index: number) {
   const [, types, extra] = examples[index]!;
   const fields = types.map((type, i) => {
@@ -40,6 +52,8 @@ function fixture(index: number) {
   <script>
     window.blocked=0;
     window.submits=0;
+    window.serialized=0;
+    document.addEventListener("formdata",()=>{window.serialized++});
     document.addEventListener("submit",()=>{window.submits++});
     document.addEventListener("securitypolicyviolation",e=>{
       if(e.effectiveDirective==="form-action"&&e.disposition==="enforce"){
@@ -73,7 +87,7 @@ const policies = {
   action: "form-action 'none'",
   sandbox: "sandbox allow-scripts allow-same-origin",
 };
-type Mode = "baseline" | keyof typeof policies;
+type Mode = "reset" | "override" | "protected" | "baseline" | keyof typeof policies;
 type Trigger = "requestSubmit" | "submit" | "enter";
 async function install(
   browser: ChromiumTransport,
@@ -101,7 +115,7 @@ async function install(
   expect(ready).toBe(true);
 }
 
-test("blocking native requests alone does not protect the twelve named login layouts", async () => {
+test("approved input on twelve named login layouts prevents native navigation before URL construction", async () => {
   // Given: a local TLS server, disposable profile and discovery-only receiver.
   const scratch = await mkdtemp(join(tmpdir(), "gbb-named-form-"));
   let markers: string[] = [];
@@ -125,6 +139,14 @@ test("blocking native requests alone does not protect the twelve named login lay
   try {
     const extension = join(scratch, "extension");
     await buildProbe(extension);
+    const built = await Bun.build({
+      entrypoints: [join(import.meta.dir, "fixtures/named-form-content.ts")],
+      outdir: extension,
+      naming: "content.js",
+      target: "browser",
+      format: "iife",
+    });
+    expect(built.success).toBe(true);
     const browser = (chrome = await launchChromium(extension, join(scratch, "profile"), undefined, {
       hosts: ["login.example.test"],
       spki: lab.spki,
@@ -141,8 +163,10 @@ test("blocking native requests alone does not protect the twelve named login lay
     await browser.call("Network.enable", {}, page);
     const read = (expression: string) => evaluate(browser, page, expression);
 
-    async function check(index: number, mode: Mode, trigger: Trigger) {
+    async function check(index: number, mode: Mode, trigger: Trigger, variant?: string) {
       const guarded = mode !== "baseline";
+      const changed = mode === "reset" || mode === "override";
+      const approved = mode === "protected" || changed;
       const [site, types] = examples[index]!;
       const path = "/case-" + index;
       const entry = lab.origin + path;
@@ -154,15 +178,12 @@ test("blocking native requests alone does not protect the twelve named login lay
           `location.href===${JSON.stringify(entry)}&&document.readyState==="complete"&&!!document.forms.length`,
         ).catch(() => false),
       );
-      // The receiver must still withhold every role. Only the fixture sets dummy markers.
+      if (variant) await read(`document.forms[0].innerHTML=${JSON.stringify(variant)};true`);
+      // Given: the normal probe must recognize exactly the login roles and leave the DOM alone.
       const discovery = await browser.dispatch(worker, {});
-      expect(discovery, site).toMatchObject({
-        status: "observed",
-        hints: [],
-        unavailable: expect.arrayContaining(
-          types.some((t) => t === "password") ? ["username", "password"] : ["username"],
-        ),
-      });
+      const hints = types.some((t) => t === "password") ? ["username", "password"] : ["username"];
+      if (variant && site === "Discord") hints.unshift("webauthn");
+      expect(discovery, site).toMatchObject({ status: "observed", hints, unavailable: [] });
       const seen = {
         network: markers.map(() => false),
         diagnostic: markers.map(() => false),
@@ -180,20 +201,44 @@ test("blocking native requests alone does not protect the twelve named login lay
         }
       });
       try {
+        if (approved) {
+          const user = types.length === 3 ? 1 : 0;
+          const sample = {
+            username: markers[user] + (types[user] === "email" ? "@example.test" : ""),
+            ...(types.some((t) => t === "password") ? { password: markers.at(-1) } : {}),
+          };
+          const result = await evaluate(
+            browser,
+            worker,
+            `(async()=>{
+            const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+            return chrome.tabs.sendMessage(tab.id,{kind:"local-lab",approved:true,sample:${JSON.stringify(sample)}},{frameId:0});
+          })()`,
+          );
+          expect(result, site).toBe("filled");
+        }
         expect(
           await read(`(()=>{
           window.markers=${JSON.stringify(markers)};
           const form=document.forms[0];
           const inputs=[...form.querySelectorAll("input:not([type=checkbox])")];
-          for(const [i,input] of inputs.entries())
-            input.value=markers[i]+(input.type==="email"?"@example.test":"");
+          for(const [i,input] of inputs.entries()){
+            const value=markers[i]+(input.type==="email"?"@example.test":"");
+            if(${approved}){
+              if(input.value!==(input.autocomplete==="off"?"":value))return false;
+            }else input.value=value;
+          }
+          if(window.submits||window.serialized||document.querySelector(":checked"))return false;
           const data=new FormData(form);
+          window.serialized=0;
           inputs[0].focus();
           return form.checkValidity() && inputs.length===${types.length} && inputs.every(input=>data.get(input.name)===input.value);
         })()`),
           site,
         ).toBe(true);
         // When: the same omitted-method form submits an otherwise valid identifier.
+        if (mode === "reset") await read('document.forms[0].removeAttribute("method")');
+        if (mode === "override") await read('document.querySelector("button").formMethod="get"');
         if (trigger === "enter") {
           const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
           await browser.call(
@@ -202,11 +247,27 @@ test("blocking native requests alone does not protect the twelve named login lay
             page,
           );
           await browser.call("Input.dispatchKeyEvent", { ...key, type: "keyUp" }, page);
-        } else await read("document.forms[0]." + trigger + "()");
-        await until(
-          async () =>
-            seen.sandbox || (await read("window.blocked>0||!!location.search").catch(() => false)),
-        );
+        } else if (mode === "override")
+          await read('document.forms[0].requestSubmit(document.querySelector("button"))');
+        else await read("document.forms[0]." + trigger + "()");
+        if (mode === "protected") {
+          // Then: JavaScript still receives Enter and requestSubmit. Even direct
+          // native submission must stop before Chrome constructs a URL.
+          await read(
+            "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))",
+          );
+          expect(await read("window.serialized")).toBe(0);
+          expect(await read("window.submits")).toBe(trigger === "submit" ? 0 : 1);
+          expect(await read(`location.href===${JSON.stringify(entry)}`)).toBe(true);
+        } else if (changed) {
+          // A late reset or submitter override can navigate, but the native entry list must be empty.
+          await until(() => read("!window.markers && !!document.forms.length").catch(() => false));
+        } else
+          await until(
+            async () =>
+              seen.sandbox ||
+              (await read("window.blocked>0||!!location.search").catch(() => false)),
+          );
         await until(() => read("document.readyState==='complete'").catch(() => false));
         const current = await read(
           `${JSON.stringify(markers)}.map(value=>location.href.includes(value))`,
@@ -231,7 +292,7 @@ test("blocking native requests alone does not protect the twelve named login lay
         const context = site + " / " + mode + " / " + trigger;
         const delivered = markers.map(() => !guarded);
         const exposed = markers.map(() => action || (mode === "sandbox" && trigger === "submit"));
-        if (guarded)
+        if (guarded && !approved)
           expect(await read("window.submits"), context).toBe(
             action && trigger !== "submit" ? 1 : 0,
           );
@@ -249,8 +310,18 @@ test("blocking native requests alone does not protect the twelve named login lay
         unsubscribe();
       }
     }
-    for (const mode of ["baseline", "action", "sandbox"] as const) {
-      if (mode !== "baseline") await install(browser, worker, lab.origin, mode);
+    for (const [site, html] of Object.entries(variants)) {
+      const index = examples.findIndex(([name]) => name === site);
+      for (const trigger of ["requestSubmit", "submit", "enter"] as const)
+        await check(index, "protected", trigger, html);
+    }
+    for (const index of examples.keys()) {
+      await check(index, "reset", "submit");
+      await check(index, "override", "requestSubmit");
+    }
+    for (const mode of ["protected", "baseline", "action", "sandbox"] as const) {
+      if (mode !== "baseline" && mode !== "protected")
+        await install(browser, worker, lab.origin, mode);
       for (const trigger of ["requestSubmit", "submit", "enter"] as const)
         for (const index of examples.keys()) await check(index, mode, trigger);
     }

@@ -21,11 +21,12 @@ import {
   authenticatorSegments,
   blockedFormRole,
   emailPasswordPartner,
+  labelledLogin,
   linkedEmailLogin,
   loginRole,
+  namedLogin,
   reviewPasswordPartner,
-  type UnnamedLogin,
-  unnamedLogin,
+  type ScriptLogin,
 } from "./login-role.ts";
 export type {
   FieldRole,
@@ -56,7 +57,7 @@ interface Field {
   members: HTMLInputElement[];
   form: HTMLFormElement | null;
   root: Document | ShadowRoot;
-  action: string | null | UnnamedLogin;
+  action: string | null | ScriptLogin;
   kind: string;
   invalid: boolean;
 }
@@ -93,12 +94,40 @@ function overridesSubmission(control: Element) {
   return control.matches("[formaction],[formmethod],[formtarget],[formenctype]");
 }
 
-function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | UnnamedLogin {
+// Native dialog submission outside a dialog ends without navigation. Only
+// trust a method set by this isolated receiver after authorization. Leave it
+// installed while the page owns the entered values, even after partial input.
+const guardedForms = new WeakSet<HTMLFormElement>();
+
+const guardedInputs = new WeakSet<Element>();
+
+// Chrome dispatches formdata before constructing a native GET URL. If the
+// site resets the method, moves a filled control or adds an override, discard
+// the fallback entries. Never read or retain values. Trusted JavaScript can
+// still read the intact form with new FormData(form).
+function protectFormData(event: FormDataEvent) {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  const controls = formControls(form);
+  if (!guardedForms.has(form) && !controls.some((c) => guardedInputs.has(c))) return;
+  if (
+    guardedForms.has(form) &&
+    Element.prototype.getAttribute.call(form, "method") === "dialog" &&
+    !controls.some(overridesSubmission) &&
+    !Array.from(
+      document.querySelectorAll<HTMLInputElement>('input[type="image" i][formmethod]'),
+    ).some((image) => image.form === form)
+  )
+    return;
+  for (const key of new Set(event.formData.keys())) event.formData.delete(key);
+}
+
+function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | ScriptLogin {
   const method = form.getAttribute("method")?.toLowerCase();
   if (method === "get") return "explicit_get";
   const controls = formControls(form);
   if (controls.some(overridesSubmission)) return "override";
-  if (method !== undefined) return "non_post";
+  if (guardedForms.has(form) ? method !== "dialog" : method !== undefined) return "non_post";
   const doc = form.ownerDocument;
   if (form.matches("[action],[target],[enctype]") || doc.querySelector("base[target],base[href]"))
     return "destination";
@@ -114,10 +143,10 @@ function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | UnnamedL
   for (const image of doc.querySelectorAll<HTMLInputElement>('input[type="image" i]'))
     if (image.form === form) return "non_post";
   if (controls.some((control) => control.hasAttribute("name")))
-    return linkedEmailLogin(form, controls) ?? "named_control";
+    return linkedEmailLogin(form, controls) ?? namedLogin(form, controls) ?? "named_control";
   if (controls.some((control) => control.hasAttribute("form") || !form.contains(control)))
     return "non_post";
-  return unnamedLogin(controls) ?? "non_post";
+  return labelledLogin(controls) ?? "non_post";
 }
 
 function blockedFormState(form: HTMLFormElement): FieldPreview["state"] {
@@ -308,7 +337,7 @@ export class TrustedFields {
     // Script-owned login inputs have no native submission destination.
     if (!form) return null;
     try {
-      if (form.getAttribute("method")?.toLowerCase() !== "post") {
+      if (guardedForms.has(form) || form.getAttribute("method")?.toLowerCase() !== "post") {
         const login = inspectNonPost(form);
         return typeof login === "string" ? UNAVAILABLE : login;
       }
@@ -374,6 +403,12 @@ export class TrustedFields {
         action.account !== bound.account ||
         action.password !== bound.password ||
         action.pairedLabel !== bound.pairedLabel ||
+        action.namedControls?.length !== bound.namedControls?.length ||
+        bound.namedControls?.some(
+          ({ element, name }, index) =>
+            element !== action.namedControls?.[index]?.element ||
+            name !== element.getAttribute("name"),
+        ) ||
         action.emailStep?.submit !== bound.emailStep?.submit ||
         action.emailStep?.formId !== bound.emailStep?.formId ||
         bound.emailStep?.areas.some(
@@ -384,7 +419,11 @@ export class TrustedFields {
       )
         refuse();
       // Weak identifiers need both labels and the rendered pair throughout input.
-      if (bound.pairedLabel || field.input === bound.password) {
+      if (
+        bound.pairedLabel ||
+        (bound.namedControls && bound.password) ||
+        field.input === bound.password
+      ) {
         this.#checkVisibility(bound.account, context);
         this.#checkVisibility(bound.password!, context);
       }
@@ -444,11 +483,20 @@ export class TrustedFields {
               "formtarget",
               "formenctype",
               "sandbox",
+              "dirname",
+              "multiple",
             ].includes(record.attributeName ?? "")
           )
             return false;
           return (
             record.target === field.form ||
+            (field.action &&
+              typeof field.action === "object" &&
+              field.action.namedControls?.some(
+                ({ element }) =>
+                  element === record.target ||
+                  Array.from(record.removedNodes).some((node) => contains(node, element)),
+              )) ||
             (field.emailPartner ? [field.input, field.emailPartner] : field.members).some(
               (input) =>
                 contains(record.target, input) ||
@@ -833,6 +881,7 @@ export class TrustedFields {
     const operation = this.#operations.get(operationId);
     this.cancel(operationId);
     let possibleInput = false;
+    let installed: HTMLFormElement | undefined;
     try {
       if (
         !operation ||
@@ -903,6 +952,32 @@ export class TrustedFields {
           input.focus({ preventScroll: true });
           focused = input;
           check();
+          if (
+            field.form &&
+            field.action &&
+            typeof field.action === "object" &&
+            field.action.namedControls &&
+            !guardedForms.has(field.form)
+          ) {
+            const form = field.form;
+            view.addEventListener("formdata", protectFormData, true);
+            form.addEventListener("formdata", protectFormData, true);
+            form.setAttribute("method", "dialog");
+            installed = form;
+            guardedForms.add(form);
+            // The preflight check just flushed the observer. Only the single
+            // receiver-authored change may be consumed here.
+            const records = this.#observer!.takeRecords();
+            if (
+              records.length !== 1 ||
+              records[0]!.target !== form ||
+              records[0]!.attributeName !== "method" ||
+              form.method !== "dialog"
+            )
+              refuse();
+            check();
+          }
+          if (field.form && guardedForms.has(field.form)) guardedInputs.add(input);
           possibleInput = true;
           setter.call(input, part);
           entered.set(input, part);
@@ -923,6 +998,13 @@ export class TrustedFields {
       throw new Error(possibleInput ? "FIELD_INPUT_UNKNOWN" : "FIELD_REQUEST_REFUSED");
     } finally {
       values.zeroize();
+      // A CSS or approval change at the last preflight must not leave the
+      // website modified when no credential could have reached the controls.
+      if (installed && !possibleInput) {
+        guardedForms.delete(installed);
+        installed.removeEventListener("formdata", protectFormData, true);
+        if (installed.getAttribute("method") === "dialog") installed.removeAttribute("method");
+      }
     }
   }
 }

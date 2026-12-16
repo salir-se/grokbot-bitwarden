@@ -666,6 +666,10 @@ As a Vault Owner, I can verify the agent browser and approve one selected login 
 - AC-45.36 Given an approved selection on an unnamed form, when any bound field or submission rule changes, then preparation and live checks prevent further input. After possible input the receiver reports an uncertain outcome and does not retry. The stable synthetic pair produces no native form entries, no submission and no input without approval.
 
 - AC-45.37 Given a top-level form with no method or destination, one unnamed labelled email step with username autocomplete, two distinct named text areas hidden with `display:none` and one unnamed “Continue with email” button outside the form explicitly linked by unique ID, when the receiver revalidates the entire step, then only username is selectable. Native serialization excludes the username. An extra control, external input, ambiguous label, override or changed binding stops the operation. After possible input the outcome is uncertain. No click or submission occurs.
+- AC-45.38 Given a supported named account step on the top HTTPS document, when the owner previews or prepares a fill, then only the identified username and optional current password receive handles. Reject ambiguous purposes, competing submitters, a dialog ancestor, pre-existing dialog or GET methods, external associations and destination overrides. Leave other text fields and checkboxes untouched.
+- AC-45.39 Given an authorized named login, when Chrome receives Enter, a request to submit or direct native submission after fill, then the intact form never navigates or discloses a synthetic marker through network URLs, history, browser logs or policy events. Normal submit events and script access to the intact form data still work. A late method reset or GET override must omit every marker from the fallback request.
+- AC-45.40 Given a changed login or expired approval, when revalidation fails, then halt further input. Leave the method unchanged before any possible input. Report uncertainty after possible delivery, retain the guard and never automatically retry.
+
 
 
 ## US-46 Test each delivery seam independently before a full journey [M]

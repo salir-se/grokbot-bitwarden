@@ -162,7 +162,7 @@ On 12 of the 13 previously blocked forms with named controls the visible account
 
 ## Named login inputs in synthetic Chrome on 16 December 2026
 
-**Keep all 12 layouts blocked.** Both tested policies stopped every native GET from reaching the local server. Neither kept all synthetic values out of Chrome diagnostics.
+**The initial network restrictions failed qualification.** Both tested policies stopped every native GET from reaching the local server. Neither kept all synthetic values out of Chrome diagnostics.
 
 The [qualification test](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) reproduces the observed named input types and counts, with unrelated named controls represented by unchecked checkboxes. Seven layouts have only an identifier (Adobe, Asana, Atlassian, Box, Red Hat, Slack and Zoom). Five include a password (AWS, Discord, Figma, Kakao and Stripe). AWS also has a second text field. These are local approximations. They contain no provider scripts and establish no public login or site vulnerability.
 
@@ -180,4 +180,34 @@ Each row covers 12 layouts and three triggers, for 108 attempts in total. Counts
 - The sandbox kept markers out of these diagnostics for Enter and `requestSubmit()`, but also suppressed the page's submit event. A site that relies on that event may stop working. Direct `form.submit()` still exposed every field marker in Chrome's diagnostic on all 12 layouts, including all five password markers.
 - The test observes Chrome's document URL, tab navigation history, network request URL, local server receipt, log entries and page policy events. It reports booleans. It does not establish that a log was persisted, that a third party received it or that a public site would trigger the same path.
 
-Run `bun scripts/docker-chromium.ts packages/browser-receiver/test/named-form-policy.browser.test.ts` with the [pinned browser](../../scripts/docker-chromium.ts). A passing test reproduces the documented failure modes. Reconsider eligibility only with evidence that the candidate protection prevents disclosure on every trigger and preserves the intended sign-in interaction. Production policy and the public survey are unchanged.
+Run `bun scripts/docker-chromium.ts packages/browser-receiver/test/named-form-policy.browser.test.ts` with the [pinned browser](../../scripts/docker-chromium.ts). A passing test reproduces the documented failure modes. Reconsider eligibility only with evidence that the candidate protection prevents disclosure on every trigger and preserves the intended sign-in interaction. The initial experiment left production policy and the public survey unchanged.
+
+## Guarding named login steps in hosted Chrome
+
+The [receiver](../../packages/browser-receiver/src/trusted-fields.ts) now separates permission to fill from native submission. It changes only an authorized, focused, eligible form outside a dialog. Chrome honors [the dialog method](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm) without generating a navigation URL. A script that handles the submit event can still read the named fields. The receiver neither submits nor rewrites the destination to POST. It cannot constrain the website's own JavaScript.
+
+The [Chrome qualification](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) retains the original 108 baseline and policy attempts. The test-only content script also exercises actual discovery, preparation and authorized input. The following 75 additional attempts produced no marker in network URLs, the server query, current URL, history, Chrome log entries or policy violation events.
+
+| Local exercise | Attempts | Observation |
+|---|---:|---|
+| Twelve original layouts with the guard | 36 | No native navigation. Enter and requestSubmit delivered submit events. |
+| Five variants with the latest label and button patterns | 15 | The same three triggers passed. Scripts could read the expected entries. |
+| Method removed after input | 12 | Direct submission could navigate with an empty entry list. |
+| A submit button switched to GET after input | 12 | The override could navigate without the entered values. |
+
+The [negative cases](../../packages/browser-receiver/test/trusted-fields.browser.test.ts) cover denial, changed ownership, control replacement, changed names, CSS changes at preflight and method or submitter changes. The test uses a trusted local page. Site code can copy data, suppress listeners or implement a different request. An application that relies on native navigation or inspects the method may need a different sign-in path.
+
+### Signed-out recheck of the twelve entries
+
+On 16 December 2026 the discovery-only extension tested all twelve public entry pages without credentials. Each gain was confirmed in at least two fresh profiles. Red Hat was checked again after choosing required cookies only. These observations measure selectable fields and do not establish that the website handles a filled value or that a user signed in.
+
+| Sites | Result |
+|---|---|
+| Asana, Box, Slack | Username selectable |
+| Discord, Figma | Username and password selectable |
+| Adobe, Atlassian, Zoom | Additional password controls without a qualifying visible pair |
+| AWS, Kakao | Account or password hints do not meet the named login requirements |
+| Red Hat | No qualifying autocomplete hint after cookie setup |
+| Stripe | Multiple labels and an unsupported account autocomplete combination |
+
+The [directory](../../sites/gbb/compatibility.json) now has **28 of 52** entries with selectable fields, including ten with both roles. Twenty-four qualify immediately, one with background requests, one after cookie preparation and two after a sign-in choice. Ten remain blocked, six lack recognized fields and eight returned HTTP 403. The other 40 entries retain their earlier observations. No public sign-in was verified.

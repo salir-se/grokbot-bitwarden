@@ -130,8 +130,8 @@
       "host": "discord.com",
       "url": "https://discord.com/login",
       "status": "observed",
-      "hints": ["webauthn"],
-      "unavailable": ["username", "password"],
+      "hints": ["webauthn", "username", "password"],
+      "unavailable": [],
       "conditions": ["non_post", "transformed"]
     },
     {
@@ -148,8 +148,8 @@
       "host": "slack.com",
       "url": "https://slack.com/signin",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -182,8 +182,8 @@
       "host": "account.box.com",
       "url": "https://account.box.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -390,8 +390,8 @@
       "host": "www.figma.com",
       "url": "https://www.figma.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -399,8 +399,8 @@
       "host": "app.asana.com",
       "url": "https://app.asana.com/-/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {

@@ -326,10 +326,11 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
 
 // A missing method can fall back to GET. The caller must first rule out
 // destination attributes, image submitters and submission overrides.
-export interface UnnamedLogin {
+export interface ScriptLogin {
   account: HTMLInputElement;
   password?: HTMLInputElement;
   pairedLabel: boolean;
+  namedControls?: { element: Element; name: string | null }[];
   emailStep?: {
     submit: HTMLButtonElement;
     formId: string;
@@ -339,7 +340,7 @@ export interface UnnamedLogin {
 
 // A single unnamed email input is absent from native form data. The two
 // named text areas are owned by the page and must never receive input.
-export function linkedEmailLogin(form: HTMLFormElement, controls: Element[]): UnnamedLogin | null {
+export function linkedEmailLogin(form: HTMLFormElement, controls: Element[]): ScriptLogin | null {
   const [account, first, second, submit] = controls;
   if (
     controls.length !== 4 ||
@@ -402,7 +403,16 @@ export function linkedEmailLogin(form: HTMLFormElement, controls: Element[]): Un
   };
 }
 
-export function unnamedLogin(controls: Element[]): UnnamedLogin | null {
+// A required marker is decoration only when the field is required and a
+// separate accessible name confirms the role. Never discard arbitrary text.
+function loginLabel(input: HTMLInputElement): string {
+  const text = input.labels?.[0]?.textContent.trim() ?? "";
+  if (input.name && input.required && input.hasAttribute("aria-label") && text.endsWith("*"))
+    return text.slice(0, -1).trimEnd();
+  return text;
+}
+
+export function labelledLogin(controls: Element[]): ScriptLogin | null {
   const inputs = controls.filter((e) => !(e instanceof HTMLButtonElement));
   const [account, password] = inputs;
   if (
@@ -424,7 +434,7 @@ export function unnamedLogin(controls: Element[]): UnnamedLogin | null {
   )
     return null;
 
-  const label = account.labels[0]!.textContent.trim();
+  const label = loginLabel(account);
   const accountLabel =
     /^(?:e-?mail(?: address)?|username|username or e-?mail|e-?mail or username|e-?mail or phone number)$/i;
   const usernameHint = /^username(?: webauthn)?$/i.test(account.autocomplete);
@@ -463,6 +473,99 @@ export function unnamedLogin(controls: Element[]): UnnamedLogin | null {
       return null;
   }
   return password ? { account, password, pairedLabel } : { account, pairedLabel };
+}
+
+// Keep named forms narrower than ordinary login hints. Only an explicit
+// account step, optionally followed by the current password, receives handles.
+export function namedLogin(form: HTMLFormElement, controls: Element[]): ScriptLogin | null {
+  if (
+    form.closest("dialog") ||
+    form.hasAttribute("is") ||
+    controls.some(
+      (c) =>
+        c.matches("[form],[is],:disabled,[readonly],[multiple]") ||
+        !form.contains(c) ||
+        [c.id, c.getAttribute("name")].some((key) => key && key in HTMLFormElement.prototype),
+    )
+  )
+    return null;
+  const buttons = controls.filter((c) => c instanceof HTMLButtonElement);
+  if (
+    buttons.some(
+      (b) =>
+        b.matches("[name],[aria-disabled=true],[popovertarget],[commandfor]") ||
+        (b.type !== "button" && b.type !== "submit"),
+    )
+  )
+    return null;
+  const submitters = buttons.filter((b) => b.type === "submit");
+  const submit = submitters[0];
+  if (submitters.length > 1) return null;
+  const inputs = controls.filter((c) => !(c instanceof HTMLButtonElement));
+  if (
+    inputs.some((c) => !(c instanceof HTMLInputElement) || !c.getAttribute("name")?.trim()) ||
+    new Set(inputs.map((c) => c.getAttribute("name"))).size !== inputs.length
+  )
+    return null;
+
+  const fields = inputs.filter((c) => !c.matches('input[type="checkbox" i]'));
+  if (inputs.length - fields.length > 2) return null;
+  // Some sign-ins ask for a tenant first. Never choose that extra text box.
+  if (fields.length === 3) {
+    const first = fields.shift();
+    if (
+      !(first instanceof HTMLInputElement) ||
+      first.type !== "text" ||
+      first.autocomplete !== "off" ||
+      loginRole(first) !== null ||
+      !(fields[1] instanceof HTMLInputElement) ||
+      fields[1].type !== "password"
+    )
+      return null;
+  }
+  const first = fields[0];
+  const prompt = /^enter your email address$/i;
+  const passwordLabel = /^(?:current[- ]?)?password$/i;
+  const emailStep = submit && /^sign in with email$/i.test(submit.textContent.trim());
+  let login: ScriptLogin | null;
+  if (emailStep) {
+    if (
+      controls.length !== 2 ||
+      !(first instanceof HTMLInputElement) ||
+      first.type !== "email" ||
+      first.name !== "email" ||
+      first.autocomplete !== "on" ||
+      first.labels?.length !== 1 ||
+      !prompt.test(loginLabel(first)) ||
+      !matchesLabel(first, loginLabel(first), prompt) ||
+      loginRole(first) !== "username" ||
+      conflictingField(first, "username")
+    )
+      return null;
+    login = { account: first, pairedLabel: false };
+  } else {
+    if (submit && !/^(?:continue|next|sign in|log in)$/i.test(submit.textContent.trim()))
+      return null;
+    login = labelledLogin([...fields, ...buttons]);
+    if (
+      !login ||
+      login.pairedLabel ||
+      (!submit &&
+        (controls.length !== 1 ||
+          login.account.type !== "email" ||
+          login.account.autocomplete !== "username")) ||
+      !/^(?:username|email)(?: webauthn)?$/i.test(login.account.autocomplete) ||
+      (login.password &&
+        (login.password.labels?.length !== 1 ||
+          !passwordLabel.test(loginLabel(login.password)) ||
+          !matchesLabel(login.password, loginLabel(login.password), passwordLabel)))
+    )
+      return null;
+  }
+  return {
+    ...login,
+    namedControls: controls.map((element) => ({ element, name: element.getAttribute("name") })),
+  };
 }
 
 // The short identifier alone could also mean a transaction. Require the exact

@@ -480,3 +480,38 @@ test("only the unmodified email step receives input and native form data omits t
     });
   });
 }, 30000);
+
+test("named script logins require an unambiguous top-level form and a stable native submission guard", async () => {
+  // Given: a labelled account, a current password and an ordinary login button.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: the same login is embedded or mixed with competing submission paths.
+    const review = await run("named-review");
+    const child = await run("named-review", "/same-frame");
+    // Then: only the intact top-level pair receives handles.
+    expect(review).toEqual({
+      eligible: ["username", "password"],
+      solo: ["username"],
+      withButtons: ["username", "password"],
+      required: ["username", "password"],
+      explicit: ["username"],
+      rejected: [],
+    });
+    expect(child.eligible).toEqual([]);
+    // When: approval is withheld or a handler changes the form before or during input.
+    const operations = await run("named-operations");
+    // Then: no unapproved changes occur, partial delivery stops and native fallback cannot include credentials.
+    expect(operations).toEqual({
+      stable: "ok-2",
+      denied: "refused-0",
+      before: "refused-0",
+      focus: "refused-0",
+      rename: "uncertain-1",
+      replace: "uncertain-1",
+      override: "uncertain-1",
+      remove: "uncertain-1",
+      move: "uncertain-1",
+      "guard-css": "refused-0",
+      after: "uncertain-2",
+    });
+  });
+}, 30000);

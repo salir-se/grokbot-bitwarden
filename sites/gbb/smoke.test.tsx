@@ -481,8 +481,8 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("23 of 52 sites");
-  expect(compatibilityHtml).toContain("19 immediately");
+  expect(compatibilityHtml).toContain("28 of 52 sites");
+  expect(compatibilityHtml).toContain("24 immediately");
   expect(compatibilityHtml.includes("2 after a sign-in choice")).toBe(true);
   expect(compatibilityHtml.includes("1 after cookie setup")).toBe(true);
 
@@ -701,8 +701,19 @@ test("the directory distinguishes selectable account steps from blocked forms wi
   // Then: a selectable field explains the limit of discovery and a blocked result explains the risk.
   expect(entry("HubSpot")).toContain('data-state="selectable"');
   expect(entry("HubSpot")).toContain("did not enter credentials");
-  expect(entry("Asana")).toContain('data-state="blocked"');
-  expect(entry("Asana")).toContain("named controls");
+  // And: two matching public checks support five named login steps without a sign-in claim.
+  for (const name of ["Asana", "Box", "Slack", "Discord", "Figma"]) {
+    expect(entry(name)).toContain('data-state="selectable"');
+    expect(entry(name)).toContain("Username </span>Selectable");
+    expect(entry(name)).toContain(
+      ["Discord", "Figma"].includes(name)
+        ? "Password </span>Selectable"
+        : "Password </span>Not detected",
+    );
+    expect(entry(name)).not.toContain("Verified sign-in");
+  }
+  expect(entry("Atlassian")).toContain('data-state="blocked"');
+  expect(entry("Atlassian")).toContain("named controls");
   expect(entry("Vimeo")).toContain('data-state="selectable"');
   expect(entry("Vimeo")).toContain("Username </span>Selectable");
   expect(entry("Vimeo")).toContain("Password </span>Not detected");

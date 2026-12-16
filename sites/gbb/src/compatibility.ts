@@ -58,7 +58,7 @@ const reviews: Review[] = [
     initial: "blocked",
     badge: "Cookie setup",
     actions: ["Proceed with required cookies only"],
-    note: "The dialog closed. The identifier stayed blocked because the form had named controls and no explicit submission method.",
+    note: "The cookie dialog closed. The named login field lacked the autocomplete hint required for this step.",
   },
   {
     site: "LINE",
@@ -84,7 +84,7 @@ const reviews: Review[] = [
     initial: "blocked",
     badge: "Behind Extra Click",
     actions: ["Sign in using root user email"],
-    note: "The root email field was also blocked. Both sign-in options used named controls without an explicit submission method.",
+    note: "Both sign-in options were blocked in the original check. The account and username fields on the first screen still lack the required role hints.",
   },
   {
     site: "JetBrains",

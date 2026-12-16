@@ -91,7 +91,7 @@ function checkDetails(row: DirectoryRow) {
     if (conditions.includes("override"))
       return "A button on this page could change where or how the form submits. The extension withheld access.";
     if (conditions.includes("non_post"))
-      return "The extension withheld access to this form. Without POST, named controls can put credentials in the URL. The extension requires a clearly identified, unnamed login input and a supported form layout.";
+      return "The extension could not confirm a supported sign-in form. Without a safe submission method, named controls can put credentials in the URL.";
     if (conditions.includes("not_hit") || conditions.includes("aria_hidden"))
       return "The page had covered or hidden controls. If a dialog is open, close it and check again.";
   }
