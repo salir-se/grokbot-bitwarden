@@ -31,7 +31,7 @@ export function mountCarousel(root: HTMLElement) {
     if (rotating && visible && !viewport.matches(":hover")) autoplay.play();
     else autoplay.stop();
     toggle.setAttribute("aria-label", rotating ? "Pause slideshow" : "Start slideshow");
-    toggle.firstElementChild!.textContent = rotating ? "Ⅱ" : "▶";
+    toggle.toggleAttribute("data-paused", !rotating);
     count.setAttribute("aria-live", rotating ? "off" : "polite");
   }
 
