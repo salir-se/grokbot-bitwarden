@@ -318,8 +318,17 @@ export async function startHttpsLoginLab(
           });
         }
         const kind = providerUsername ? "username" : url.pathname.slice(1);
+        const plainUsername = `<input name="username" type="text" autocomplete="username">`;
         const username =
-          kind === "password" ? "" : `<input name="username" type="text" autocomplete="username">`;
+          kind === "password"
+            ? ""
+            : kind === "own-label-cover"
+              ? `<label style="position:relative;display:block"><span style="position:absolute;inset:0;z-index:2;background:white">Username</span>${plainUsername}</label>`
+              : kind === "foreign-cover"
+                ? `<label for="user">Username</label><div style="position:relative"><div style="position:absolute;inset:0;z-index:2;background:white"></div><input id="user" name="username" type="text" autocomplete="username"></div>`
+                : kind === "edge-cut" || kind === "centre-outside"
+                  ? `<input name="username" type="text" autocomplete="username" style="width:200px;margin-left:${kind === "edge-cut" ? -80 : -300}px">`
+                  : plainUsername;
         const password =
           kind === "username"
             ? ""

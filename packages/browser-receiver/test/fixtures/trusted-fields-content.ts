@@ -562,6 +562,8 @@ function floatingReview() {
   return [
     inspect(floatingLogin),
     inspect(floatingLogin, true),
+    // Intended Bitwarden parity: a field fully covered by its own label is now accepted; the old
+    // rule's second hit point directly on the input is dropped. Foreign covers still block (below).
     inspect(floatingLogin.replace("40%", "0")),
     inspect(floatingLogin.replace('for="username"', 'for="other"')),
     inspect(floatingLogin.replace("</form>", '<label for="username">Other</label></form>')),
