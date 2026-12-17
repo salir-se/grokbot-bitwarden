@@ -4,6 +4,7 @@ All project documentation lives under `docs/`:
 
 - **[GBB tutorial production](tutorials/README.md)** — Versioned film source, isolated media tooling, reusable music and review/publication boundaries.
 
+- **[Website compatibility handoff](analysis/compatibility-handoff.md)** — Field-selection results for 100 sign-in paths, unresolved screens and next checks.
 - **[Extension-delivery checkpoint](plan/extension-delivery-implementation.md)** — Tested components, outstanding hosted adapters, and qualification order.
 - **[Website-passkey design](architecture/website-passkeys.md)** — Owner-side signing, trusted browser requests, proxy coexistence, and current unavailable capability.
 
