@@ -1,5 +1,10 @@
 /// <reference lib="dom" />
-import { isCanonicalUuid, normalizeHttpsOrigin, type SecretBytes } from "@salir/gbb-common/browser";
+import {
+  APPLE_ACCOUNT,
+  isCanonicalUuid,
+  normalizeHttpsOrigin,
+  type SecretBytes,
+} from "@salir/gbb-common/browser";
 import type {
   DiscoveredField,
   DiscoveredFrame,
@@ -9,6 +14,7 @@ import type {
   FieldSelection,
 } from "@salir/gbb-common/browser";
 
+import { accountPrompt, appleChild } from "./apple-account.ts";
 import {
   composedParent as parent,
   deepActive as walkDeepActive,
@@ -20,9 +26,20 @@ import {
   advertisesPasskey,
   authenticatorSegments,
   blockedFormRole,
+  emailPasswordPartner,
+  labelledLogin,
+  linkedEmailLogin,
   loginRole,
+  namedLogin,
   reviewPasswordPartner,
+  type ScriptLogin,
 } from "./login-role.ts";
+import {
+  guardRecovery,
+  type RecoveryBinding,
+  recoveryLogin,
+  sameRecovery,
+} from "./recovery-login.ts";
 export type {
   FieldRole,
   FieldKind,
@@ -41,17 +58,20 @@ export interface PreparedFieldSelection extends FieldSelection {
 }
 
 interface Context {
+  apple?: boolean;
   origin: string;
   documents: Document[];
   frames: Element[];
   urls: string[];
 }
 interface Field {
+  prompt?: Element;
   input: HTMLInputElement;
+  emailPartner?: HTMLInputElement;
   members: HTMLInputElement[];
   form: HTMLFormElement | null;
   root: Document | ShadowRoot;
-  action: string | null;
+  action: string | null | (ScriptLogin & { recovery?: RecoveryBinding });
   kind: string;
   invalid: boolean;
 }
@@ -64,7 +84,96 @@ const UNAVAILABLE = Symbol("unavailable form destination");
 
 // Only discovery may distinguish an in-viewport control behind an overlay.
 // Every operation still treats the failed hit test as a hard refusal.
-class ObstructedInput extends Error {}
+class ObstructedInput extends Error {
+  constructor(readonly reason: "covered" | "inaccessible") {
+    super("FIELD_REQUEST_REFUSED");
+  }
+}
+
+export interface FieldPreview {
+  members: HTMLInputElement[];
+  role: FieldRole;
+  state:
+    | "selectable"
+    | "non_post"
+    | "explicit_get"
+    | "named_control"
+    | "destination"
+    | "override"
+    | "covered"
+    | "inaccessible";
+}
+
+function overridesSubmission(control: Element) {
+  return control.matches("[formaction],[formmethod],[formtarget],[formenctype]");
+}
+
+// Native dialog submission outside a dialog ends without navigation. Only
+// trust a method set by this isolated receiver after authorization. Leave it
+// installed while the page owns the entered values, even after partial input.
+const guardedForms = new WeakSet<HTMLFormElement>();
+
+const guardedInputs = new WeakSet<Element>();
+
+// Chrome dispatches formdata before constructing a native GET URL. If the
+// site resets the method, moves a filled control or adds an override, discard
+// the fallback entries. Never read or retain values. Trusted JavaScript can
+// still read the intact form with new FormData(form).
+function protectFormData(event: FormDataEvent) {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  const controls = formControls(form);
+  if (!guardedForms.has(form) && !controls.some((c) => guardedInputs.has(c))) return;
+  if (
+    guardedForms.has(form) &&
+    Element.prototype.getAttribute.call(form, "method") === "dialog" &&
+    !controls.some(overridesSubmission) &&
+    !Array.from(
+      document.querySelectorAll<HTMLInputElement>('input[type="image" i][formmethod]'),
+    ).some((image) => image.form === form)
+  )
+    return;
+  for (const key of new Set(event.formData.keys())) event.formData.delete(key);
+}
+
+function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | ScriptLogin {
+  const method = form.getAttribute("method")?.toLowerCase();
+  if (method === "get") return "explicit_get";
+  const controls = formControls(form);
+  if (controls.some(overridesSubmission)) return "override";
+  if (guardedForms.has(form) ? method !== "dialog" : method !== undefined) return "non_post";
+  const doc = form.ownerDocument;
+  if (form.matches("[target],[enctype]") || doc.querySelector("base[target],base[href]"))
+    return "destination";
+  if (
+    !form.isConnected ||
+    form.getRootNode() !== doc ||
+    doc.defaultView !== doc.defaultView?.top ||
+    controls.length > 16 ||
+    controls.some((control) => control.hasAttribute("dirname"))
+  )
+    return "non_post";
+  // Image submitters are absent from HTMLFormElement.elements and can be external.
+  for (const image of doc.querySelectorAll<HTMLInputElement>('input[type="image" i]'))
+    if (image.form === form) return "non_post";
+  // An explicit fragment still defaults to GET. Only the two strictly
+  // identified named layouts qualify for the native navigation guard.
+  if (form.hasAttribute("action"))
+    return form.getAttribute("action") === "#"
+      ? (namedLogin(form, controls) ?? "destination")
+      : "destination";
+  if (controls.some((control) => control.hasAttribute("name")))
+    return linkedEmailLogin(form, controls) ?? namedLogin(form, controls) ?? "named_control";
+  if (controls.some((control) => control.hasAttribute("form") || !form.contains(control)))
+    return "non_post";
+  return labelledLogin(controls) ?? "non_post";
+}
+
+function blockedFormState(form: HTMLFormElement): FieldPreview["state"] {
+  if (form.getAttribute("method")?.toLowerCase() === "post") return "override";
+  const result = inspectNonPost(form);
+  return typeof result === "string" ? result : "non_post";
+}
 
 function refuse(): never {
   throw new Error("FIELD_REQUEST_REFUSED");
@@ -163,7 +272,7 @@ export function visible(
   }
   // Dialogs can mark the background inaccessible without changing its layout.
   // Report only aggregate hints after validating the entire rendered control.
-  if (inaccessible) throw new ObstructedInput("FIELD_REQUEST_REFUSED");
+  if (inaccessible) throw new ObstructedInput("inaccessible");
   return rect;
 }
 
@@ -180,6 +289,7 @@ export class TrustedFields {
   constructor(
     private readonly page: Document = document,
     private readonly now = Date.now,
+    private readonly allowPanel = false,
   ) {}
 
   #currentContext(): Context {
@@ -194,6 +304,15 @@ export class TrustedFields {
       )
         refuse();
       const context: Context = { origin: origin.origin, documents: [], frames: [], urls: [] };
+      if (this.allowPanel && appleChild(this.page)) {
+        return {
+          apple: true,
+          origin: origin.origin,
+          documents: [this.page],
+          frames: [],
+          urls: [this.page.location.href],
+        };
+      }
       let current: Window = view;
       for (let depth = 0; ; depth++) {
         if (
@@ -233,6 +352,7 @@ export class TrustedFields {
     const prior = this.#context;
     if (
       !prior ||
+      current.apple !== prior.apple ||
       current.documents.length !== prior.documents.length ||
       current.documents.some(
         (entry, index) =>
@@ -244,11 +364,14 @@ export class TrustedFields {
     return current;
   }
 
-  #action(form: HTMLFormElement | null, origin: string): string | null | typeof UNAVAILABLE {
+  #action(form: HTMLFormElement | null, origin: string): Field["action"] | typeof UNAVAILABLE {
     // Script-owned login inputs have no native submission destination.
     if (!form) return null;
     try {
-      if ((form.getAttribute("method") ?? "get").toLowerCase() !== "post") return UNAVAILABLE;
+      if (guardedForms.has(form) || form.getAttribute("method")?.toLowerCase() !== "post") {
+        const login = inspectNonPost(form);
+        return typeof login === "string" ? UNAVAILABLE : login;
+      }
       const target = (
         form.getAttribute("target") ||
         this.page.querySelector("base[target]")?.getAttribute("target") ||
@@ -271,14 +394,7 @@ export class TrustedFields {
         ![null, "application/x-www-form-urlencoded"].includes(form.getAttribute("enctype"))
       )
         refuse();
-      if (
-        formControls(form).some((entry) =>
-          ["formaction", "formmethod", "formtarget", "formenctype"].some((name) =>
-            entry.hasAttribute(name),
-          ),
-        )
-      )
-        return UNAVAILABLE;
+      if (formControls(form).some(overridesSubmission)) return recoveryLogin(form) ?? UNAVAILABLE;
       return action.href;
     } catch {
       return refuse();
@@ -287,6 +403,11 @@ export class TrustedFields {
 
   #checkField(field: Field, context: Context): void {
     if (field.invalid) refuse();
+    if (field.prompt) {
+      const match = accountPrompt(this.page);
+      if (!match || match.input !== field.input || match.label !== field.prompt || field.form)
+        refuse();
+    }
     if (field.members.length > 1) {
       const live = authenticatorSegments(field.input);
       if (
@@ -309,7 +430,44 @@ export class TrustedFields {
         refuse();
       this.#checkVisibility(input, context);
     }
-    if (this.#action(field.form, context.origin) !== field.action) refuse();
+    const action = this.#action(field.form, context.origin);
+    const bound = field.action;
+    if (bound && typeof bound === "object") {
+      if (
+        !action ||
+        typeof action !== "object" ||
+        !sameRecovery(action.recovery, bound.recovery) ||
+        action.account !== bound.account ||
+        action.password !== bound.password ||
+        action.nextButton !== bound.nextButton ||
+        action.deferredPassword !== bound.deferredPassword ||
+        action.pairedLabel !== bound.pairedLabel ||
+        action.namedControls?.length !== bound.namedControls?.length ||
+        bound.namedControls?.some(
+          ({ element, name }, index) =>
+            element !== action.namedControls?.[index]?.element ||
+            name !== element.getAttribute("name"),
+        ) ||
+        action.emailStep?.submit !== bound.emailStep?.submit ||
+        action.emailStep?.formId !== bound.emailStep?.formId ||
+        bound.emailStep?.areas.some(
+          ({ element, name }, index) =>
+            element !== action.emailStep?.areas[index]?.element || name !== element.name,
+        ) ||
+        (field.input !== bound.account && field.input !== bound.password)
+      )
+        refuse();
+      // Weak identifiers need both labels and the rendered pair throughout input.
+      if (
+        bound.recovery ||
+        bound.pairedLabel ||
+        (bound.namedControls && bound.password) ||
+        field.input === bound.password
+      ) {
+        this.#checkVisibility(bound.account, context);
+        this.#checkVisibility(bound.password!, context);
+      }
+    } else if (action !== bound) refuse();
   }
 
   #checkVisibility(input: HTMLInputElement, context: Context): void {
@@ -318,7 +476,7 @@ export class TrustedFields {
       y = rect.top + rect.height / 2;
     const target = hit(this.page, x, y);
     if (target !== input) {
-      if (target && !context.frames.length) throw new ObstructedInput("FIELD_REQUEST_REFUSED");
+      if (target && !context.frames.length) throw new ObstructedInput("covered");
       refuse();
     }
     for (let index = 0; index < context.frames.length; index++) {
@@ -334,6 +492,44 @@ export class TrustedFields {
     for (const field of this.#fields.values())
       if (
         records.some((record) => {
+          if (
+            field.prompt &&
+            (field.prompt.contains(record.target) ||
+              Array.from(record.removedNodes).some((node) => contains(node, field.prompt!)) ||
+              (record.target === field.input &&
+                ["aria-labelledby", "required"].includes(record.attributeName ?? "")))
+          )
+            return true;
+          // A hidden area may become visible and be restored in the same focus handler.
+          const deferred =
+            field.action && typeof field.action === "object" && field.action.deferredPassword;
+          if (
+            deferred &&
+            record.type === "attributes" &&
+            ["hidden", "aria-hidden", "style", "class", "tabindex"].includes(
+              record.attributeName ?? "",
+            ) &&
+            contains(record.target, deferred)
+          )
+            return true;
+          const recovery =
+            field.action && typeof field.action === "object" && field.action.recovery;
+          if (
+            recovery &&
+            recovery.controls.some(
+              (element) =>
+                element === record.target ||
+                Array.from(record.removedNodes).some((node) => contains(node, element)),
+            )
+          )
+            return true;
+          const linked = field.action && typeof field.action === "object" && field.action.emailStep;
+          if (
+            linked &&
+            (record.target === linked.submit ||
+              linked.areas.some((area) => area.element === record.target))
+          )
+            return true;
           if (
             record.type === "attributes" &&
             ![
@@ -357,12 +553,21 @@ export class TrustedFields {
               "formtarget",
               "formenctype",
               "sandbox",
+              "dirname",
+              "multiple",
             ].includes(record.attributeName ?? "")
           )
             return false;
           return (
             record.target === field.form ||
-            field.members.some(
+            (field.action &&
+              typeof field.action === "object" &&
+              field.action.namedControls?.some(
+                ({ element }) =>
+                  element === record.target ||
+                  Array.from(record.removedNodes).some((node) => contains(node, element)),
+              )) ||
+            (field.emailPartner ? [field.input, field.emailPartner] : field.members).some(
               (input) =>
                 contains(record.target, input) ||
                 Array.from(record.removedNodes).some(
@@ -399,6 +604,7 @@ export class TrustedFields {
     const password = reviewPasswordPartner(input);
     if (
       !isCanonicalUuid(id) ||
+      context.apple ||
       context.frames.length ||
       !form ||
       typeof action !== "string" ||
@@ -486,6 +692,22 @@ export class TrustedFields {
     retry.approved = true;
   }
 
+  #liveRole(field: Field, context: Context): FieldRole | null {
+    if (field.action && typeof field.action === "object") {
+      if (field.input === field.action.account) return "username";
+      return field.input === field.action.password ? "password" : null;
+    }
+    if (field.prompt) return "username";
+    if (!field.emailPartner) return loginRole(field.input);
+    if (emailPasswordPartner(field.input) !== field.emailPartner) return null;
+    try {
+      this.#checkVisibility(field.emailPartner, context);
+      return "username";
+    } catch {
+      return null;
+    }
+  }
+
   #retryRole(input: HTMLInputElement, id?: string, operation?: string): "username" | null {
     const retry = this.#retry;
     return retry?.approved &&
@@ -496,7 +718,24 @@ export class TrustedFields {
       : null;
   }
 
+  // Use a separate scan so a local preview cannot replace the agent's discovery
+  // or inherit a one-use teaching decision. Never return handles to the popup.
+  static preview(page: Document, allowPanel = false): FieldPreview[] {
+    const scan = new TrustedFields(page, Date.now, allowPanel);
+    const fields: FieldPreview[] = [];
+    try {
+      scan.#discover(undefined, fields);
+      return fields;
+    } finally {
+      scan.#observer?.disconnect();
+    }
+  }
+
   discover(reviewId?: string): FieldDiscovery {
+    return this.#discover(reviewId);
+  }
+
+  #discover(reviewId?: string, preview?: FieldPreview[]): FieldDiscovery {
     const context = this.#currentContext();
     this.#observer?.disconnect();
     this.#context = context;
@@ -505,6 +744,11 @@ export class TrustedFields {
     const view = this.page.defaultView! as Window & typeof globalThis;
     this.#observer = new view.MutationObserver((records) => this.#mutations(records));
     const roots: Array<Document | ShadowRoot> = [this.page];
+    const prompt =
+      context.apple ||
+      (this.allowPanel && context.origin === APPLE_ACCOUNT && !context.frames.length)
+        ? accountPrompt(this.page)
+        : null;
     const fields: DiscoveredField[] = [];
     const unavailable = new Set<FieldRole>();
     const grouped = new Set<HTMLInputElement>();
@@ -515,17 +759,24 @@ export class TrustedFields {
       const root = roots[index]!;
       const elements = root.querySelectorAll("*");
       if (elements.length > 4096) refuse();
-      this.#observer.observe(root, { subtree: true, childList: true, attributes: true });
+      this.#observer.observe(root, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: !!prompt,
+      });
       for (const element of elements) {
         if (element.shadowRoot) roots.push(element.shadowRoot);
         if (
           !(element instanceof view.HTMLInputElement) ||
+          (context.apple && element !== prompt?.input) ||
           grouped.has(element) ||
           !["text", "email", "password", "tel"].includes(element.type)
         )
           continue;
         const field: Field = {
           input: element,
+          ...(element === prompt?.input ? { prompt: prompt.label } : {}),
           members: [element],
           form: element.form,
           root,
@@ -548,7 +799,14 @@ export class TrustedFields {
               !element.readOnly
             ) {
               this.#checkVisibility(element, context);
-              if (blockedRole) unavailable.add(blockedRole);
+              if (blockedRole) {
+                unavailable.add(blockedRole);
+                preview?.push({
+                  members: field.members,
+                  role: blockedRole,
+                  state: blockedFormState(field.form!),
+                });
+              }
               webauthn ||= conditional;
             }
             continue;
@@ -560,12 +818,19 @@ export class TrustedFields {
             field.members = segments;
           }
           this.#checkField(field, context);
+          const partner = emailPasswordPartner(element);
+          if (partner) field.emailPartner = partner;
           if (segments) for (const box of segments) grouped.add(box);
           webauthn ||= conditional;
         } catch (error) {
           if (error instanceof ObstructedInput && field.members.length === 1) {
-            const role = blockedRole ?? loginRole(element);
-            if (role) unavailable.add(role);
+            // A covered pair can have roles only in the context of its form.
+            // Preserve those hints for the owner without issuing handles.
+            const role = blockedRole ?? this.#liveRole(field, context);
+            if (role) {
+              unavailable.add(role);
+              preview?.push({ members: field.members, role, state: error.reason });
+            }
             webauthn ||= conditional;
           }
           continue;
@@ -578,11 +843,12 @@ export class TrustedFields {
         const role =
           field.members.length > 1
             ? "totp"
-            : (loginRole(element) ?? this.#retryRole(element, reviewId));
+            : (this.#liveRole(field, context) ?? this.#retryRole(element, reviewId));
+        if (role) preview?.push({ members: field.members, role, state: "selectable" });
         fields.push(
           Object.freeze({
             field_handle: fieldHandle,
-            form_handle: formHandle,
+            form_handle: context.apple ? null : formHandle,
             ordinal: fields.length + 1,
             kind: element.type as FieldKind,
             role_hints: Object.freeze(role ? [role] : []),
@@ -595,12 +861,16 @@ export class TrustedFields {
     if (!Number.isSafeInteger(now) || now < 0) refuse();
     this.#discovery = Object.freeze({
       discovery_id: crypto.randomUUID(),
-      top_origin: context.origin,
+      top_origin: context.apple ? APPLE_ACCOUNT : context.origin,
       expires_at_ms: now + 30_000,
       frames: Object.freeze([
         Object.freeze({
           frame_handle: crypto.randomUUID(),
-          origin_chain: Object.freeze(context.documents.map(() => context.origin)),
+          origin_chain: Object.freeze(
+            context.apple
+              ? [APPLE_ACCOUNT, context.origin]
+              : context.documents.map(() => context.origin),
+          ),
           fields: Object.freeze(fields),
           ...(webauthn ? { webauthn_autocomplete: true as const } : {}),
           ...(unavailable.size ? { unavailable_roles: Object.freeze([...unavailable]) } : {}),
@@ -658,7 +928,8 @@ export class TrustedFields {
         ) ||
         (field.members.length > 1
           ? "totp"
-          : (loginRole(field.input) ?? this.#retryRole(field.input, reviewId))) !== selected.role ||
+          : (this.#liveRole(field, context) ?? this.#retryRole(field.input, reviewId))) !==
+          selected.role ||
         field.members.some((input) => input.value !== "")
       )
         refuse();
@@ -702,6 +973,7 @@ export class TrustedFields {
     const operation = this.#operations.get(operationId);
     this.cancel(operationId);
     let possibleInput = false;
+    let installed: HTMLFormElement | undefined;
     try {
       if (
         !operation ||
@@ -741,7 +1013,7 @@ export class TrustedFields {
         )
           refuse();
         const context = this.#checkContext();
-        if (!context.documents.at(-1)!.hasFocus()) refuse();
+        if (!context.apple && !context.documents.at(-1)!.hasFocus()) refuse();
         if (focused && (!this.page.hasFocus() || active(this.page) !== focused)) refuse();
         for (const { field, role } of operation.fields) {
           this.#checkField(field, context);
@@ -749,8 +1021,8 @@ export class TrustedFields {
           if (field.members.length > 1) {
             if (role !== "totp" || length !== field.members.length) refuse();
           } else if (
-            (loginRole(field.input) ?? this.#retryRole(field.input, undefined, operationId)) !==
-              role ||
+            (this.#liveRole(field, context) ??
+              this.#retryRole(field.input, undefined, operationId)) !== role ||
             (field.input.maxLength >= 0 && length > field.input.maxLength)
           )
             refuse();
@@ -772,6 +1044,39 @@ export class TrustedFields {
           input.focus({ preventScroll: true });
           focused = input;
           check();
+          if (
+            field.form &&
+            field.action &&
+            typeof field.action === "object" &&
+            field.action.namedControls &&
+            !guardedForms.has(field.form)
+          ) {
+            const form = field.form;
+            view.addEventListener("formdata", protectFormData, true);
+            form.addEventListener("formdata", protectFormData, true);
+            form.setAttribute("method", "dialog");
+            installed = form;
+            guardedForms.add(form);
+            // The preflight check just flushed the observer. Only the single
+            // receiver-authored change may be consumed here.
+            const records = this.#observer!.takeRecords();
+            if (
+              records.length !== 1 ||
+              records[0]!.target !== form ||
+              records[0]!.attributeName !== "method" ||
+              form.method !== "dialog"
+            )
+              refuse();
+            check();
+          }
+          if (
+            field.form &&
+            field.action &&
+            typeof field.action === "object" &&
+            field.action.recovery
+          )
+            guardRecovery(field.form, field.action.recovery);
+          if (field.form && guardedForms.has(field.form)) guardedInputs.add(input);
           possibleInput = true;
           setter.call(input, part);
           entered.set(input, part);
@@ -792,6 +1097,13 @@ export class TrustedFields {
       throw new Error(possibleInput ? "FIELD_INPUT_UNKNOWN" : "FIELD_REQUEST_REFUSED");
     } finally {
       values.zeroize();
+      // A CSS or approval change at the last preflight must not leave the
+      // website modified when no credential could have reached the controls.
+      if (installed && !possibleInput) {
+        guardedForms.delete(installed);
+        installed.removeEventListener("formdata", protectFormData, true);
+        if (installed.getAttribute("method") === "dialog") installed.removeAttribute("method");
+      }
     }
   }
 }

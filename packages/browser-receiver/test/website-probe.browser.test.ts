@@ -3,7 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { reviewScreenshot } from "../../../scripts/review-compatibility.ts";
 import { buildProbe, validateObservation } from "../../../scripts/website-smoke.ts";
+import { prepareCookies } from "../../../scripts/website-smoke/prepare-cookies.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
 import { launchChromium } from "./chromium.ts";
 
@@ -40,6 +42,150 @@ test("the public website probe can observe visible roles but cannot submit even 
       conditions: [],
       unavailable: [],
     });
+    // Given: cookie choices can be duplicated, obscured or mixed with a submit control.
+    const setup = async (markup: string) => {
+      await browser!.call(
+        "Runtime.evaluate",
+        {
+          expression: `document.body.innerHTML=${JSON.stringify(markup)}; window.actions=0; document.body.onclick=()=>window.actions++`,
+        },
+        sessionId,
+      );
+    };
+    const decline = '<button type="button">Decline all</button>';
+    const confirm = async () =>
+      (await browser!.call("Runtime.evaluate", { expression: "window.actions" }, sessionId)).result
+        .value;
+    for (const html of [
+      decline + decline,
+      '<button type="button">Accept all</button>',
+      "<form><button>Decline all</button></form>",
+      '<a role="button" href="/other">Decline all</a>',
+      '<button type="button" aria-label="Accept all">Decline all</button>',
+      decline + '<div style="position:fixed;inset:0;background:white"></div>',
+    ]) {
+      await setup(html);
+      // When: the test browser looks for a uniquely reviewed decline action.
+      // Then: unclear, obscured and unsafe choices are left untouched.
+      expect(await prepareCookies(browser, sessionId, lab.origin, ["Decline all"])).toBe(false);
+      expect(await confirm()).toBe(0);
+    }
+    // And: an explicit cookie refusal can prepare a signed-out page without accepting optional cookies.
+    for (const [choice, markup] of [
+      ["Decline Cookies", '<div id="cookie-banner"><button>Decline Cookies</button></div>'],
+      ["Reject all", '<div role="dialog">Cookies <a role="button">Reject all</a></div>'],
+    ] as const) {
+      await setup(markup + '<button type="button">Accept all</button>');
+      expect(await prepareCookies(browser, sessionId, lab.origin, [choice])).toBe(true);
+      expect(await confirm()).toBe(1);
+    }
+    // And: never click a generic rejection, a navigation or an associated submitter.
+    for (const html of [
+      '<a role="button">Reject all</a>',
+      '<div role="dialog">Cookies <a href="/" role="button">Reject all</a></div>',
+      '<div role="dialog">Invitations<a role="button">Reject all</a></div>',
+      '<form id="f"></form><div id="cookie-banner"><button form="f">Decline Cookies</button></div>',
+    ]) {
+      await setup(html);
+      expect(
+        await prepareCookies(browser, sessionId, lab.origin, [
+          html.includes("Decline") ? "Decline Cookies" : "Reject all",
+        ]),
+      ).toBe(false);
+      expect(await confirm()).toBe(0);
+    }
+    // And: only a matching origin and a single explicit decline followed by a shadow dialog close qualify.
+    await setup(decline + '<div id="modal"></div>');
+    await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: `document.querySelector("#modal").attachShadow({mode:"open"}).innerHTML='<a href="#" role="button">Close</a>'`,
+      },
+      sessionId,
+    );
+    expect(
+      await prepareCookies(browser, sessionId, "https://other.example.test", ["Decline all"]),
+    ).toBe(false);
+    expect(await prepareCookies(browser, sessionId, lab.origin, ["Accept all"])).toBe(false);
+    // And: an unrelated Close in another component is never clicked.
+    expect(await prepareCookies(browser, sessionId, lab.origin, ["Decline all", "Close"])).toBe(
+      false,
+    );
+    expect(await confirm()).toBe(0);
+    await setup('<div id="consent"></div>');
+    await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: `const root=document.querySelector("#consent").attachShadow({mode:"open"});
+      root.innerHTML='<a href="#" role="button">DECLINE ALL</a>';
+      root.querySelector("a").onclick=()=>{root.innerHTML='<a href="#" role="button">close</a>'}`,
+      },
+      sessionId,
+    );
+    expect(await prepareCookies(browser, sessionId, lab.origin, ["Decline all", "Close"])).toBe(
+      true,
+    );
+    expect(await confirm()).toBe(2);
+
+    // When: a reviewer requests evidence of a recognized but blocked form.
+    await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: `document.body.innerHTML='<form><input type="email" placeholder="private"></form>'`,
+      },
+      sessionId,
+    );
+    expect(await browser.dispatch(worker.sessionId, "review")).toEqual([
+      { role: "username", state: "non_post" },
+    ]);
+
+    // Then: the outline is visible with no page copy or field contents in the report.
+    const host = await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: '!!document.querySelector("[data-gbb-field-preview]")',
+      },
+      sessionId,
+    );
+    expect(host.result.value).toBe(true);
+    expect(await browser.dispatch(worker.sessionId, "confirm")).toBe(true);
+
+    const screenshot = await reviewScreenshot(browser, worker.sessionId, sessionId);
+    expect(screenshot.fields).toEqual([{ role: "username", state: "non_post" }]);
+    expect(screenshot.image.byteLength).toBeGreaterThan(1000);
+
+    // And: replacing the form invalidates the screenshot before it can be retained.
+    await browser.call(
+      "Runtime.evaluate",
+      { expression: "document.body.replaceChildren()" },
+      sessionId,
+    );
+    expect(await browser.dispatch(worker.sessionId, "confirm")).toBe(false);
+
+    // When: a native GET, a missing method with named controls and an override look alike.
+    await browser.call(
+      "Runtime.evaluate",
+      {
+        expression: `document.body.innerHTML='<form method="get"><input type="email"></form><form id="other"><input type="email"></form><textarea form="other" name="extra"></textarea><form><input type="email"><button formmethod="post">Continue</button></form><form action="/support"><input type="email"></form>'`,
+      },
+      sessionId,
+    );
+
+    // Then: the reviewer sees why each form was withheld, without a control name or target URL.
+    expect(await browser.dispatch(worker.sessionId, "review")).toEqual([
+      { role: "username", state: "explicit_get" },
+      { role: "username", state: "named_control" },
+      { role: "username", state: "override" },
+      { role: "username", state: "destination" },
+    ]);
+
+    // And: diagnostics alone cannot make any of those fields selectable.
+    expect(validateObservation(await browser.dispatch(worker.sessionId, {}))).toMatchObject({
+      status: "observed",
+      hints: [],
+      unavailable: ["username"],
+    });
+
     // When: an overlay masks a login and a password-manager helper has only padding.
     await browser.call(
       "Runtime.evaluate",
@@ -88,11 +234,37 @@ test("the public website probe can observe visible roles but cannot submit even 
     );
     expect(blocked.result.value).toBe(true);
     expect(lab.counters.posts).toBe(0);
+    // When: the destination displays an email box on an HTTP error page.
+    // The response code can arrive before Chrome has committed the new page.
+    await browser.call("Page.enable", {}, sessionId);
+    let loaded = false;
+    const unsubscribe = browser.onEvent!((event) => {
+      if (event.sessionId === sessionId && event.method === "Page.loadEventFired") loaded = true;
+    });
+    await browser.call("Page.navigate", { url: lab.origin + "/fixture/denied" }, sessionId);
+    const until = Date.now() + 3000;
+    while (
+      (!loaded || (await browser.dispatch(worker.sessionId, {})).status !== "http_error") &&
+      Date.now() < until
+    )
+      await Bun.sleep(50);
+    unsubscribe();
+    expect(loaded).toBe(true);
+    const failed = await reviewScreenshot(browser, worker.sessionId, sessionId, 403);
+
+    // Then: the evidence preserves the response without attributing fields to an error page.
+    expect(failed.code).toBe(403);
+    expect(failed.fields).toEqual([]);
+    expect(failed.image.byteLength).toBeGreaterThan(1000);
+
     // And: an unrelated foreground tab cannot replace the original observation.
     const other = await browser.call("Target.createTarget", { url: lab.origin + "/standard" });
     await browser.call("Target.activateTarget", { targetId: other.targetId });
     await Bun.sleep(200);
     expect(await browser.dispatch(worker.sessionId, {})).toEqual({ status: "navigation_error" });
+    expect(await browser.dispatch(worker.sessionId, "review")).toEqual({
+      status: "navigation_error",
+    });
   } finally {
     await browser?.stop();
     await lab.stop();

@@ -14,6 +14,9 @@ import {
 
 import type { McpToolCallResult, McpToolDefinition } from "./tools.ts";
 
+const organizationHelp =
+  " For Okta and OneLogin, open the owner-provided organization HTTPS site first. Use its exact host and port for accounts and fresh field discovery. Never guess the organization or enter a username in a company prompt.";
+
 export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> & {
   readonly inputSchema: Readonly<Record<string, unknown>>;
 })[] = [
@@ -68,7 +71,8 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     name: "bitwarden_browser_fields",
     title: "Discover browser field handles",
     description:
-      "Reads safe field metadata from the paired receiver's active HTTPS page. Returns opaque discovery/frame/field handles, kinds and hints only, never values, labels or selectors. webauthn_autocomplete means a rendered field advertises conditional passkey UI, even if covered. It proves no active request. Hand passkeys to the owner. unavailable_roles lists roles on non-POST forms, forms with submitter overrides or covered controls without selectable handles. Do not try to fill them. Discover again after the owner clears any overlay. A one-time-code field may be SMS or email. Confirm the site requests an authenticator before selecting TOTP. A supported group of six or eight digit boxes has one handle. Never select individual boxes or guess a method. Same-origin nested frames and open shadow roots are supported. Handles last 30 seconds. The owner trusts your browser runtime.",
+      "Reads safe field metadata from the paired receiver's active HTTPS page. Returns opaque discovery/frame/field handles, kinds and hints only, never values, labels or selectors. webauthn_autocomplete means a rendered field advertises conditional passkey UI, even if covered. It proves no active request. Hand passkeys to the owner. unavailable_roles lists roles on non-POST forms, forms with submitter overrides or covered controls without selectable handles. Do not try to fill them. Discover again after the owner clears any overlay. A one-time-code field may be SMS or email. Confirm the site requests an authenticator before selecting TOTP. A supported group of six or eight digit boxes has one handle. Never select individual boxes or guess a method. Same-origin nested frames and open shadow roots are supported. Handles last 30 seconds. The owner trusts your browser runtime." +
+      organizationHelp,
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -135,7 +139,8 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     name: "bitwarden_browser_accounts",
     title: "List matching Bitwarden accounts",
     description:
-      "Lists at most twenty safe account labels, available field roles and temporary opaque account handles for an exact HTTPS origin. Requires the currently unlocked owner source. Never returns usernames, passwords, TOTP seeds or vault item IDs. Choose an account_handle when multiple accounts match; handles expire after at most three minutes and are bound to that source and website.",
+      "Lists at most twenty safe account labels, available field roles and temporary opaque account handles for an exact HTTPS origin. Requires the currently unlocked owner source. Never returns usernames, passwords, TOTP seeds or vault item IDs. Choose an account_handle when multiple accounts match; handles expire after at most three minutes and are bound to that source and website." +
+      organizationHelp,
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,

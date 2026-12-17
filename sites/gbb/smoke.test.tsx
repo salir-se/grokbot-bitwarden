@@ -450,6 +450,94 @@ test("critical fonts are discovered before styles and the displayed logo stays s
   }
 });
 
+test("visitors can see which email sign-in options need another click before expanding a row", async () => {
+  // Given: three reviewed sign-in choices and a separate first-page result for each site.
+  const choices = [
+    ["AWS", "Sign in using root user email", "selectable"],
+    ["JetBrains", "Continue with email", "selectable"],
+    ["Okta Developer", "Sign In With Email", "missing"],
+  ] as const;
+
+  // When: a visitor reads either version of the directory without JavaScript.
+  for (const staging of [false, true]) {
+    const { compatibilityHtml } = await buildSite("e".repeat(40), { staging });
+
+    // Then: each marked row names the next action and preserves its field result.
+    expect(compatibilityHtml.match(/>Behind Extra Click</g)).toHaveLength(choices.length + 2);
+    for (const [site, action, state] of choices) {
+      const row = compatibilityHtml
+        .split('<details data-site="' + site + " ")[1]!
+        .split("</details>")[0]!;
+      const [summary, detail] = row.split("</summary>");
+      expect(summary).toContain('data-state="' + state + '"');
+      expect(summary).toContain("Behind Extra Click");
+      expect(detail).toContain(action);
+    }
+  }
+});
+
+test("a reviewed second step can show selectable fields while retaining the first-screen result", async () => {
+  // Given: the receiver needs fresh discovery after browser setup or a sign-in choice.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+
+  // When: the visitor reads the totals, the extra steps are counted separately.
+  expect(compatibilityHtml).toContain("39 of 52 sites");
+  expect(compatibilityHtml).toContain("32 immediately");
+  expect(compatibilityHtml.includes("2 after a sign-in choice")).toBe(true);
+  expect(compatibilityHtml.includes("3 after cookie setup")).toBe(true);
+
+  // When: a visitor checks either website before expanding it.
+  for (const [site, action, original, badge, label, count] of [
+    ["Facebook", "Decline optional cookies", "Fields blocked", "Cookie setup", "After setup", 2],
+    [
+      "Red Hat",
+      "Proceed with required cookies only",
+      "Fields blocked",
+      "Cookie setup",
+      "After setup",
+      1,
+    ],
+    ["DigitalOcean", "Decline all", "Fields blocked", "Cookie setup", "After setup", 2],
+    ["LINE", "Log in", "No fields found", "Behind Extra Click", "After click", 2],
+    [
+      "Salesforce",
+      "Log in with username",
+      "Fields blocked",
+      "Behind Extra Click",
+      "After click",
+      1,
+    ],
+  ] as const) {
+    const row = compatibilityHtml
+      .split('<details data-site="' + site + " ")[1]!
+      .split("</details>")[0]!;
+    const [summary, detail] = row.split("</summary>");
+
+    // Then: the evidence applies only to the observed roles and retains the initial result.
+    expect(summary).toContain('data-state="selectable"');
+    expect(summary).toContain(badge);
+    expect(summary!.split(label).length - 1).toBe(count);
+    if (site === "DigitalOcean") expect(detail).toContain("Close");
+    if (site === "Facebook") expect(summary).not.toContain("Behind Extra Click");
+    expect(detail).toContain(original);
+    expect(detail).toContain(action);
+    expect(row).not.toContain("Verified sign-in");
+  }
+
+  // And: stale, failed or mismatched first-screen checks cannot inherit those results.
+  const page = {
+    site: "LINE",
+    host: "store.line.me",
+    url: "https://store.line.me/",
+    status: "observed",
+    hints: [],
+  };
+  expect(directoryRows([], [page], "2026-12-18")[0]!.state).toBe("missing");
+  expect(directoryRows([], [{ ...page, status: "http_error" }])[0]!.state).toBe("failed");
+  expect(directoryRows([], [{ ...page, url: page.url + "other" }])[0]!.state).toBe("missing");
+  expect(directoryRows([], [{ ...page, unavailable: ["username"] }])[0]!.state).toBe("blocked");
+});
+
 test("visitors can find the complete compatibility directory before choosing an MCP client", async () => {
   // Given: both the public and preview install pages.
   const directory = await mkdtemp(join(tmpdir(), "gbb-directory-"));
@@ -609,5 +697,143 @@ test("the receiver privacy policy is one click away without signing in or runnin
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the directory distinguishes selectable account steps from blocked forms without claiming sign-in", async () => {
+  // Given: the reviewed entry checks include both eligible and blocked forms without a POST method.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+
+  // When: a visitor opens the detailed result for each kind of account step.
+  const entry = (site: string) =>
+    compatibilityHtml.split('<details data-site="' + site + " ")[1]!.split("</details>")[0]!;
+
+  // Then: a selectable field explains the limit of discovery and a blocked result explains the risk.
+  expect(entry("HubSpot")).toContain('data-state="selectable"');
+  expect(entry("HubSpot")).toContain("did not enter credentials");
+  // And: immediate results describe only the roles selectable on the first screen.
+  for (const name of [
+    "Asana",
+    "Box",
+    "Slack",
+    "Discord",
+    "Figma",
+    "Adobe",
+    "Atlassian",
+    "Zoom",
+    "AWS",
+    "Kakao",
+    "Stripe",
+  ]) {
+    expect(entry(name)).toContain('data-state="selectable"');
+    expect(entry(name)).toContain("Username </span>Selectable");
+    expect(entry(name)).toContain(
+      ["Discord", "Figma", "AWS", "Kakao", "Stripe"].includes(name)
+        ? "Password </span>Selectable"
+        : "Password </span>Not detected",
+    );
+    expect(entry(name)).not.toContain("Verified sign-in");
+  }
+  // And: the alternate destination affects submission, while both login fields are selectable.
+  expect(entry("Ubuntu One")).toContain("Username </span>Selectable");
+  expect(entry("Ubuntu One")).toContain("Password </span>Selectable");
+  expect(entry("Ubuntu One")).toContain("Log In");
+  expect(entry("Ubuntu One")).not.toContain("Verified sign-in");
+  expect(entry("AWS")).toContain("IAM username");
+  expect(entry("AWS")).toContain("Account ID");
+  for (const site of ["Stripe", "Zoom"]) {
+    expect(entry(site)).toContain("Cookie setup");
+    expect(entry(site)).toContain("First screen · Fields selectable");
+    expect(entry(site)).not.toContain("After setup");
+  }
+  expect(entry("Vimeo")).toContain('data-state="selectable"');
+  expect(entry("Vimeo")).toContain("Username </span>Selectable");
+  expect(entry("Vimeo")).toContain("Password </span>Not detected");
+  expect(entry("Vimeo")).not.toContain("Verified sign-in");
+});
+
+test("preparation and human steps explain a failure without counting another selectable site", async () => {
+  // Given: the initial screen can hide a form or ask for something other than an account name.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+
+  // When: a visitor checks a site with extra requirements.
+  for (const [site, badge, detail, state] of [
+    ["Ubuntu One", "Alternate destination", "password recovery", "selectable"],
+    ["Mozilla", "Human check", "verification", "missing"],
+    ["Reddit", "Human check", "verification", "missing"],
+    ["Apple", "Embedded sign-in", "idmsa.apple.com", "selectable"],
+    ["OneLogin", "Company domain", "domain", "missing"],
+    ["Nintendo", "Page error", "error", "missing"],
+  ]) {
+    const row = compatibilityHtml
+      .split('<details data-site="' + site + " ")[1]!
+      .split("</details>")[0]!;
+    const [summary, description] = row.split("</summary>");
+
+    // Then: the badge and its explanation leave the original result intact.
+    expect(summary).toContain('data-state="' + state + '"');
+    expect(summary).toContain(badge!);
+    expect(summary).not.toContain("After setup");
+    expect(description).toContain(detail!);
+  }
+  // And: a newer check cannot inherit an old preparation or challenge.
+  expect(directoryRows([], undefined, "2026-12-18").some((row) => row.badge)).toBe(false);
+});
+
+test("an isolated browser comparison can distinguish a page loading failure from a field restriction", async () => {
+  // Given: the default check found no fields on two pages that use background requests.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+  const row = (site: string) =>
+    compatibilityHtml.split('<details data-site="' + site + " ")[1]!.split("</details>")[0]!;
+
+  // When: a visitor compares their reviewed follow-ups with the default survey.
+  expect(compatibilityHtml).toContain("1 with background requests");
+  for (const site of ["JetBrains", "Fastmail"]) {
+    expect(row(site)).toContain("First screen · No fields found");
+    expect(row(site)).toContain("Background requests");
+    expect(row(site)).not.toContain("Verified sign-in");
+  }
+  // Then: only JetBrains also requires the email choice. Count the combined case once.
+  expect(row("Fastmail")).toContain('data-state="selectable"');
+  expect(row("Fastmail")).toContain("After loading");
+  expect(row("Fastmail")).toContain("Password </span>Blocked");
+  expect(row("Fastmail")).not.toContain("After click");
+  expect(compatibilityHtml).toContain("1 with both background requests and a sign-in choice");
+  expect(row("JetBrains")).toContain("Username </span>After click");
+  expect(row("JetBrains")).toContain("Password </span>Not detected");
+  expect(row("JetBrains")).toContain("Continue with email");
+  // And: stale observations cannot promote a result or preserve its restrictions.
+  const expired = directoryRows([], undefined, "2026-12-18").filter((r) =>
+    ["Fastmail", "JetBrains"].includes(r.site),
+  );
+  expect(expired.map((r) => [r.state, r.unavailable])).toEqual([
+    ["missing", []],
+    ["missing", []],
+  ]);
+});
+
+test("the embedded Apple check counts only the username at the first step", () => {
+  // Given: the published survey includes an embedded login panel.
+  const apple = directoryRows().find((row) => row.site === "Apple")!;
+
+  // When: a reader filters on available roles.
+  expect(apple.selectable).toEqual(["username"]);
+  expect(apple.step).toBeUndefined();
+
+  // Then: no password step or confirmed session is implied.
+  expect(apple.verified).toHaveLength(0);
+  expect(apple.review?.note).toContain("password");
+});
+
+test("organization instructions never promote a portal to a tested company login", () => {
+  // Given: both providers need the owner's organization.
+  for (const site of ["Okta Developer", "OneLogin"]) {
+    // When: a visitor reads the public results.
+    const entry = directoryRows().find((row) => row.site === site)!;
+    // Then: they learn how to continue without being promised field or session coverage.
+    expect(entry.review?.note).toContain("Open sign-in in a new tab");
+    expect(entry.review?.note).toContain("exact host and port");
+    expect(entry.selectable).toEqual([]);
+    expect(entry.state).toBe("missing");
   }
 });

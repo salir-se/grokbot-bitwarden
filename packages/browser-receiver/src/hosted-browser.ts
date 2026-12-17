@@ -1,5 +1,7 @@
 /// <reference lib="dom" />
 import {
+  APPLE_ACCOUNT,
+  APPLE_SIGN_IN,
   type ExtensionFillBinding,
   type FieldSelection,
   type FillTarget,
@@ -15,11 +17,13 @@ import {
   type SecretBytes,
 } from "@salir/gbb-common/browser";
 
+import { type ApplePanel, inspectApplePanel } from "./apple-panel.ts";
 import type { TrustedFieldPort } from "./trusted-extension-fill.ts";
 
 export interface HostedChromeFrame {
   readonly frameId: number;
   readonly parentFrameId: number;
+  readonly parentDocumentId?: string;
   readonly documentId?: string;
   readonly url: string;
 }
@@ -55,6 +59,7 @@ export interface HostedBrowserPort extends TrustedFieldPort {
   reset(): void;
 }
 interface Operation {
+  readonly panel?: ApplePanel;
   readonly binding: ExtensionFillBinding;
   readonly generation: number;
   prepared: boolean;
@@ -70,6 +75,7 @@ function same(a: unknown, b: unknown): boolean {
 /** Ordinary Chrome authority: actual browser metadata selects documents; no values enter discovery. */
 export class HostedBrowser implements HostedBrowserPort {
   #generation = 0;
+  readonly #panels = new WeakMap<HostedDiscoveryCandidate, ApplePanel>();
   readonly #candidates = new Map<string, HostedDiscoveryCandidate>();
   readonly #operations = new Map<string, Operation>();
   /** One-use operation ids with their binding deadline; expired ids are pruned. */
@@ -90,7 +96,7 @@ export class HostedBrowser implements HostedBrowserPort {
       { frameId: target.frame_id, documentId: target.document_id },
     );
   }
-  async #targetCurrent(target: FillTarget): Promise<boolean> {
+  async #targetCurrent(target: FillTarget, panel?: ApplePanel): Promise<boolean> {
     try {
       const tab = await this.api.tabs.get(target.tab_id);
       const window = await this.api.windows.get(tab.windowId);
@@ -105,6 +111,19 @@ export class HostedBrowser implements HostedBrowserPort {
         return false;
       const current = frames.find((frame) => frame.frameId === target.frame_id);
       if (!current || current.documentId !== target.document_id) return false;
+      if (panel) {
+        const measured = await inspectApplePanel(this.api, target.tab_id, frames);
+        return (
+          !!measured &&
+          target.origin === APPLE_SIGN_IN &&
+          panel.frameId === target.frame_id &&
+          panel.documentId === target.document_id &&
+          measured.documentId === panel.documentId &&
+          measured.frameId === panel.frameId &&
+          measured.parentDocumentId === panel.parentDocumentId &&
+          panel.geometry.every((v, i) => measured.geometry[i] === v)
+        );
+      }
       const visited = new Set<number>();
       for (
         let frame: HostedChromeFrame | undefined = current;
@@ -171,18 +190,22 @@ export class HostedBrowser implements HostedBrowserPort {
     for (const frame of frames) {
       let candidate: HostedDiscoveryCandidate | undefined;
       try {
+        const embedded = website === APPLE_ACCOUNT && new URL(frame.url).origin === APPLE_SIGN_IN;
+        const panel = embedded ? await inspectApplePanel(this.api, tab.id!, frames) : undefined;
+        if (embedded && (!panel || reviewId)) continue;
         const target = parseFillTarget({
           tab_id: tab.id,
           frame_id: frame.frameId,
           document_id: frame.documentId,
-          origin: website,
+          origin: panel ? APPLE_SIGN_IN : website,
         });
-        if (!(await this.#targetCurrent(target))) continue;
+        if (!(await this.#targetCurrent(target, panel ?? undefined))) continue;
         const response = await this.#send(target, {
           kind: "discover",
           ...(reviewId ? { review_id: reviewId } : {}),
         });
-        if (response?.ok !== true || !(await this.#targetCurrent(target))) continue;
+        if (response?.ok !== true || !(await this.#targetCurrent(target, panel ?? undefined)))
+          continue;
         const checked = parseHostedReceiverResult({
           candidates: [{ discovery: response.discovery, target }],
         });
@@ -192,12 +215,10 @@ export class HostedBrowser implements HostedBrowserPort {
           candidate.discovery.top_origin !== website ||
           candidate.discovery.expires_at_ms > this.now() + HOSTED_DISCOVERY_MS ||
           !this.#live(candidate.discovery.expires_at_ms) ||
-          candidate.discovery.frames.length !== 1 ||
-          candidate.discovery.frames.some((entry) =>
-            entry.origin_chain.some((value) => value !== website),
-          )
+          candidate.discovery.frames.length !== 1
         )
           continue;
+        if (panel) this.#panels.set(candidate, panel);
       } catch {
         continue;
       }
@@ -239,6 +260,15 @@ export class HostedBrowser implements HostedBrowserPort {
     const frame = candidate.discovery.frames.find(
       (entry) => entry.frame_handle === selection.frame_handle,
     );
+    const panel = this.#panels.get(candidate);
+    if (
+      panel &&
+      (reviewId ||
+        binding.fields !== 1 ||
+        selection.fields.length !== 1 ||
+        selection.fields[0]?.role !== "username")
+    )
+      refused();
     const roles = ["username", "password", "totp"];
     if (
       !frame ||
@@ -251,11 +281,16 @@ export class HostedBrowser implements HostedBrowserPort {
       refused();
     const generation = this.#generation;
     this.#consumed.set(binding.operation_id, binding.expires_at_ms);
-    const operation: Operation = { binding: structuredClone(binding), generation, prepared: false };
+    const operation: Operation = {
+      binding: structuredClone(binding),
+      generation,
+      ...(panel ? { panel } : {}),
+      prepared: false,
+    };
     this.#operations.set(binding.operation_id, operation);
     try {
       if (
-        !(await this.#targetCurrent(binding.target)) ||
+        !(await this.#targetCurrent(binding.target, operation.panel)) ||
         generation !== this.#generation ||
         !this.#live(binding.expires_at_ms)
       )
@@ -269,7 +304,7 @@ export class HostedBrowser implements HostedBrowserPort {
       });
       if (
         response?.ok !== true ||
-        !(await this.#targetCurrent(binding.target)) ||
+        !(await this.#targetCurrent(binding.target, operation.panel)) ||
         generation !== this.#generation ||
         !this.#live(binding.expires_at_ms)
       )
@@ -294,7 +329,7 @@ export class HostedBrowser implements HostedBrowserPort {
       same(operation.binding, binding) &&
       this.#live(binding.expires_at_ms) &&
       this.now() >= binding.issued_at_ms &&
-      (await this.#targetCurrent(binding.target)) &&
+      (await this.#targetCurrent(binding.target, operation.panel)) &&
       this.#operations.get(binding.operation_id) === operation &&
       operation.prepared &&
       operation.generation === this.#generation &&

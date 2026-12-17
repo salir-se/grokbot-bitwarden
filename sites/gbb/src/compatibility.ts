@@ -12,6 +12,172 @@ interface SessionEvidence {
 }
 const reviewedSessions: SessionEvidence[] = [];
 
+// Reviewed browser observations. The importer and public reports cannot
+// add steps or roles. A nonempty role list needs two fresh follow-up checks.
+interface Review {
+  site: string;
+  url: string;
+  initial: "blocked" | "missing" | "selectable";
+  badge:
+    | "Alternate destination"
+    | "Cookie setup"
+    | "Behind Extra Click"
+    | "Human check"
+    | "Company domain"
+    | "Embedded sign-in"
+    | "Page error"
+    | "Background requests";
+  background?: true;
+  blocked?: ("username" | "password")[];
+  passkey?: true;
+  actions?: string[];
+  roles?: ("username" | "password")[];
+  note: string;
+}
+// Re-reviewed against the latest entry screens. Dates for earlier follow-ups appear in the notes.
+const reviewDate = "2026-12-17";
+const reviews: Review[] = [
+  {
+    site: "Facebook",
+    url: "https://www.facebook.com/login/",
+    initial: "blocked",
+    badge: "Cookie setup",
+    actions: ["Decline optional cookies"],
+    roles: ["username", "password"],
+    note: "After the cookie dialog closed, both sign-in fields were selectable.",
+  },
+  {
+    site: "DigitalOcean",
+    url: "https://cloud.digitalocean.com/login",
+    initial: "blocked",
+    badge: "Cookie setup",
+    actions: ["Decline all", "Close"],
+    roles: ["username", "password"],
+    note: "Both the email and password fields became selectable after closing the cookie preferences and confirmation dialogs.",
+  },
+  {
+    site: "Ubuntu One",
+    url: "https://login.ubuntu.com/",
+    initial: "selectable",
+    badge: "Alternate destination",
+    note: "Email and password were selectable. After autofill, use Log In. The extension blocks the password recovery button from submitting the filled form. Reload the page before using recovery. We did not enter credentials or submit this page.",
+  },
+  {
+    site: "Red Hat",
+    url: "https://sso.redhat.com/",
+    initial: "blocked",
+    badge: "Cookie setup",
+    actions: ["Proceed with required cookies only"],
+    roles: ["username"],
+    note: "After the cookie dialog closed, the required Red Hat login field was selectable. Later steps were not tested.",
+  },
+  {
+    site: "Zoom",
+    url: "https://zoom.us/signin",
+    initial: "selectable",
+    badge: "Cookie setup",
+    actions: ["Decline Cookies"],
+    note: "The account field was selectable before and after the cookie choice. The password step was not tested.",
+  },
+  {
+    site: "Stripe",
+    url: "https://dashboard.stripe.com/login",
+    initial: "selectable",
+    badge: "Cookie setup",
+    actions: ["Reject all"],
+    note: "Both fields were selectable before and after the cookie choice. The remember-me setting was unchanged.",
+  },
+  {
+    site: "LINE",
+    url: "https://store.line.me/",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    actions: ["Log in"],
+    roles: ["username", "password"],
+    note: "Follow-up on 16 Dec 2026. Opening the sign-in page revealed both fields.",
+  },
+  {
+    site: "Salesforce",
+    url: "https://login.salesforce.com/",
+    initial: "blocked",
+    badge: "Behind Extra Click",
+    actions: ["Log in with username"],
+    roles: ["username"],
+    note: "Follow-up on 16 Dec 2026. The first email form was blocked. The username option exposed a selectable identifier. Later steps were not tested.",
+  },
+  {
+    site: "AWS",
+    url: "https://console.aws.amazon.com/",
+    initial: "selectable",
+    badge: "Behind Extra Click",
+    note: "Follow-up on 16 Dec 2026. The IAM username and password were selectable on the first screen. Account ID or alias stays manual. The separate “Sign in using root user email” choice needs another click and was not rechecked.",
+  },
+  {
+    site: "JetBrains",
+    url: "https://account.jetbrains.com/login",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    actions: ["Continue with email"],
+    background: true,
+    roles: ["username"],
+    note: "Follow-up on 16 Dec 2026. The restricted browser stayed on the sign-in choices. With background requests enabled, Continue with email revealed a selectable email field. Later steps were not tested.",
+  },
+  {
+    site: "Okta Developer",
+    url: "https://developer.okta.com/login/",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    actions: ["Sign In With Email"],
+    note: "Sign In With Email leads to an organization URL prompt. In the receiver popup, enter your organization website from Bitwarden and choose Open sign-in in a new tab. Your saved login must match the exact host and port. The public check stopped at the prompt.",
+  },
+  {
+    site: "Apple",
+    url: "https://account.apple.com/sign-in",
+    initial: "selectable",
+    badge: "Embedded sign-in",
+    note: "The embedded Email or Phone Number field was selectable as a username. Your saved Bitwarden login must match both account.apple.com and idmsa.apple.com. The password step was not tested.",
+  },
+  {
+    site: "OneLogin",
+    url: "https://app.onelogin.com/login",
+    initial: "missing",
+    badge: "Company domain",
+    note: "This page needs your company domain. In the receiver popup, enter your organization website from Bitwarden and choose Open sign-in in a new tab. Your saved login must match the exact host and port. The public check stopped at the prompt.",
+  },
+  {
+    site: "Mozilla",
+    url: "https://accounts.firefox.com/",
+    initial: "missing",
+    badge: "Human check",
+    note: "The browser showed an image verification task. The test stopped before a login field appeared.",
+  },
+  {
+    site: "Reddit",
+    url: "https://www.reddit.com/login/",
+    initial: "missing",
+    badge: "Human check",
+    note: "The browser showed a human verification challenge. The test stopped there.",
+  },
+  {
+    site: "Fastmail",
+    url: "https://app.fastmail.com/login/",
+    initial: "missing",
+    badge: "Background requests",
+    background: true,
+    roles: ["username"],
+    blocked: ["password"],
+    passkey: true,
+    note: "Follow-up on 16 Dec 2026. The restricted browser could not connect. With background requests enabled, the username became selectable. The password was hidden from accessibility tools and stayed blocked.",
+  },
+  {
+    site: "Nintendo",
+    url: "https://accounts.nintendo.com/login",
+    initial: "missing",
+    badge: "Page error",
+    note: "The entry page showed an error before a sign-in form appeared. Field support is still unknown.",
+  },
+];
+
 export const results = {
   verified: "Verified sign-in",
   selectable: "Fields selectable",
@@ -39,19 +205,41 @@ interface CheckedPage {
   unavailable?: string[];
 }
 
-export function directoryRows(proofs = reviewedSessions, pages: CheckedPage[] = survey.pages) {
+export function directoryRows(
+  proofs = reviewedSessions,
+  pages: CheckedPage[] = survey.pages,
+  surveyDate = checked,
+) {
   return pages
     .map((page) => {
       const observed = page.status === "observed";
       const hints = page.hints ?? [];
-      const unavailable = page.unavailable ?? [];
-      const selectable = hints.filter((role) => role !== "webauthn");
+      const initialBlocked = page.unavailable ?? [];
+      const firstRoles = hints.filter((role) => role !== "webauthn");
+      const review =
+        observed && surveyDate === reviewDate
+          ? reviews.find(
+              (record) =>
+                record.site === page.site &&
+                record.url === page.url &&
+                new URL(record.url).hostname === page.host &&
+                record.initial ===
+                  (firstRoles.length
+                    ? "selectable"
+                    : initialBlocked.length
+                      ? "blocked"
+                      : "missing"),
+            )
+          : undefined;
+      const unavailable = review?.blocked ?? initialBlocked;
+      const step = !firstRoles.length && review?.roles?.length ? review : undefined;
+      const selectable = step?.roles ? [...step.roles] : firstRoles;
       const verified = proofs.filter(
         (record) =>
           observed &&
-          selectable.length > 0 &&
+          firstRoles.length > 0 &&
           record.host === page.host &&
-          record.checked === checked &&
+          record.checked === surveyDate &&
           record.client.trim() &&
           record.sessionConfirmed === true &&
           record.noSiteSetup === true &&
@@ -70,10 +258,13 @@ export function directoryRows(proofs = reviewedSessions, pages: CheckedPage[] = 
       return {
         ...page,
         state,
+        review,
+        badge: review?.badge,
+        step,
         verified,
         selectable,
         unavailable,
-        passkey: hints.includes("webauthn"),
+        passkey: review?.passkey ?? hints.includes("webauthn"),
       };
     })
     .sort(

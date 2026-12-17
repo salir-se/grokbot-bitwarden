@@ -101,3 +101,44 @@ describe("saved Bitwarden URI policies with an origin-only target", () => {
       expect(matchesBitwardenUri(target, { uri: "https://docker.com", match: 0 })).toBe(false);
   });
 });
+
+test("organization logins stay on their saved host and port even under Base domain matching", () => {
+  // Given: different companies share the provider's registrable domain.
+  for (const domain of [
+    "okta.com",
+    "okta-emea.com",
+    "okta-gov.com",
+    "okta.mil",
+    "oktapreview.com",
+    "onelogin.com",
+  ]) {
+    const origin = "https://team-one." + domain;
+    for (const match of [null, 0, 1] as const) {
+      const saved = { uri: origin + "/login", match };
+
+      // When: Grok Bot checks the actual organization and other possible destinations.
+      expect(matchesBitwardenUri(origin, saved), domain).toBe(true);
+      expect(
+        matchesBitwardenUri(origin + ":8443", { ...saved, uri: origin + ":8443/signin" }),
+      ).toBe(true);
+
+      // Then: another company, provider portal, nested host and changed port never qualify.
+      for (const destination of [
+        "https://team-two." + domain,
+        "https://" + domain,
+        "https://app." + domain,
+        "https://login." + domain,
+        "https://nested.team-one." + domain,
+        origin + ":8443",
+      ]) {
+        expect(matchesBitwardenUri(destination, saved), destination).toBe(false);
+        expect(matchesBitwardenUri(origin, { uri: destination, match })).toBe(false);
+      }
+    }
+    expect(matchesBitwardenUri(origin, { uri: origin, match: 5 })).toBe(false);
+  }
+  // And: similar names do not change unrelated sites' Base domain policy.
+  expect(
+    matchesBitwardenUri("https://a.notokta.com", { uri: "https://b.notokta.com", match: 0 }),
+  ).toBe(true);
+});

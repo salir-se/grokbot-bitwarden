@@ -61,11 +61,19 @@ function BrowserArt() {
 function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames }) {
   const available = row.selectable.includes(role);
   const blocked = row.unavailable.includes(role);
+  const selectedLabel =
+    row.badge === "Background requests"
+      ? "After loading"
+      : row.badge === "Cookie setup"
+        ? "After setup"
+        : "After click";
   return (
     <span className={available ? "available" : "neutral"}>
       <span className="small-label">{fieldNames[role]} </span>
       {available
-        ? "Selectable"
+        ? row.step
+          ? selectedLabel
+          : "Selectable"
         : blocked
           ? "Blocked"
           : row.state === "failed"
@@ -83,7 +91,7 @@ function checkDetails(row: DirectoryRow) {
     if (conditions.includes("override"))
       return "A button on this page could change where or how the form submits. The extension withheld access.";
     if (conditions.includes("non_post"))
-      return "This page had a form without an explicit POST method. Such forms can put credentials in the URL, so the extension blocks them.";
+      return "The extension could not confirm a supported sign-in form. Without a safe submission method, named controls can put credentials in the URL.";
     if (conditions.includes("not_hit") || conditions.includes("aria_hidden"))
       return "The page had covered or hidden controls. If a dialog is open, close it and check again.";
   }
@@ -98,7 +106,11 @@ function checkDetails(row: DirectoryRow) {
 
 function Entry({ row }: { row: DirectoryRow }) {
   const { site, host, state } = row;
+  const { badge, review } = row;
+  const badges = badge ? [badge] : [];
+  if (review?.background && badge !== "Background requests") badges.push("Background requests");
   const explanation =
+    review?.note ??
     checkDetails(row) ??
     {
       verified: "We confirmed a signed-in session with standard setup for the client listed below.",
@@ -111,7 +123,11 @@ function Entry({ row }: { row: DirectoryRow }) {
       failed: "We could not assess this sign-in page. Its compatibility is still unknown.",
     }[state];
   return (
-    <details data-site={site + " " + host} data-state={state}>
+    <details
+      data-site={site + " " + host}
+      data-state={state}
+      data-badge={badges.length ? badges.join(" ") : undefined}
+    >
       <summary className="columns">
         <span className="site">
           <span className={"initial tone-" + (site.charCodeAt(0) % 6)} aria-hidden="true">
@@ -128,6 +144,11 @@ function Entry({ row }: { row: DirectoryRow }) {
             >
               {host} <span aria-hidden="true">↗</span>
             </a>
+            {badges.map((text) => (
+              <span key={text} className="step-badge">
+                {text}
+              </span>
+            ))}
           </span>
         </span>
         <span className="result">
@@ -156,6 +177,37 @@ function Entry({ row }: { row: DirectoryRow }) {
       </summary>
       <div className="detail">
         <time dateTime={checked}>Checked {checkDate}</time>
+        {review && (review.actions || review.background) && (
+          <div className="tested-steps">
+            <strong>
+              {review.background
+                ? "Isolated browser comparison"
+                : badge === "Cookie setup"
+                  ? "Test environment preparation"
+                  : "Sign-in steps"}
+            </strong>
+            <ol>
+              <li>First screen · {results[review.initial]}</li>
+              {review.background && (
+                <li>
+                  Reload in a fresh test browser with background HTTPS requests enabled. Form
+                  submissions stay blocked.
+                </li>
+              )}
+              {review.actions?.map((action) => (
+                <li key={action}>
+                  Choose <strong>{action}</strong>
+                </li>
+              ))}
+              <li>Check the fields again.</li>
+            </ol>
+            {badge === "Cookie setup" && (
+              <p>
+                These were the choices in a fresh test browser. You control cookies in your browser.
+              </p>
+            )}
+          </div>
+        )}
         <p>
           {explanation}{" "}
           {site === "Pinterest" && "Results varied across visits. Some pages blocked both fields."}
@@ -177,7 +229,12 @@ function Entry({ row }: { row: DirectoryRow }) {
 
 export function compatibilityMarkup(staging: boolean, version: string) {
   const rows = directoryRows();
-  const recognized = rows.filter((row) => row.selectable.length || row.unavailable.length).length;
+  const firstScreen = rows.filter((row) => row.selectable.length && !row.step).length;
+  const prepared = rows.filter((row) => row.step && row.badge === "Cookie setup").length;
+  const choices = rows.filter((row) => row.step && row.badge === "Behind Extra Click");
+  const combined = choices.filter((row) => row.step?.background).length;
+  const afterClick = choices.length - combined;
+  const loaded = rows.filter((row) => row.step && row.badge === "Background requests").length;
   const verified = rows.filter((row) => row.state === "verified").length;
   return renderToStaticMarkup(
     <>
@@ -224,9 +281,14 @@ export function compatibilityMarkup(staging: boolean, version: string) {
             </strong>{" "}
             {verified
               ? "Check the client listed under each verified result."
-              : "The extension recognized fields on " +
-                recognized +
-                " sites. We checked without entering credentials."}{" "}
+              : `The extension could select fields on ${firstScreen + prepared + choices.length + loaded} of ${rows.length} sites. ${firstScreen} immediately` +
+                (afterClick ? ` · ${afterClick} after a sign-in choice` : "") +
+                (loaded ? ` · ${loaded} with background requests alone` : "") +
+                (combined
+                  ? ` · ${combined} with both background requests and a sign-in choice`
+                  : "") +
+                (prepared ? ` · ${prepared} after cookie setup` : "") +
+                ". We checked without entering credentials."}{" "}
             {staging ? "Staging preview only." : "Website autofill is unavailable in this build."}
           </div>
         </div>
@@ -247,8 +309,8 @@ export function compatibilityMarkup(staging: boolean, version: string) {
               </svg>
               <input
                 type="search"
-                placeholder="Search by website or domain"
-                aria-label="Search by website or domain"
+                placeholder="Search by site, domain or badge"
+                aria-label="Search by site, domain or badge"
                 autoComplete="off"
                 spellCheck={false}
               />

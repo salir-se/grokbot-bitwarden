@@ -230,6 +230,11 @@ export async function startHttpsLoginLab(
               headers: { "content-type": "text/html", "cache-control": "no-store" },
             });
         }
+        if (url.pathname === "/fixture/denied")
+          return new Response('<!doctype html><p>Access denied</p><input type="email">', {
+            status: 403,
+            headers: { "content-type": "text/html" },
+          });
         if (url.pathname === "/fixture/worker.js") {
           counters.workerScripts++;
           return new Response("self.onmessage=()=>{}", {

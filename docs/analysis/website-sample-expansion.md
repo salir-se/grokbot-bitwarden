@@ -68,3 +68,189 @@ We compared the [directory snapshot](../../sites/gbb/compatibility.json) against
 Independent markers now show **27 of 27** username and **12 of 13** password roles recognized, including blocked controls. The remaining Zoho marker is the empty helper described above. All eight WebAuthn autocomplete markers were reported. No site presented a one-time-code marker, so the survey gives no public evidence for TOTP recognition. The remaining ten missing pages and nine HTTP failures are unknown for successful login. See [the update procedure](../../sites/gbb/README.md#refresh-website-compatibility) and [local teaching workflow](../../packages/browser-receiver/README.md#teach-a-field-in-hosted-chrome).
 
 The diagnostic comparison used only categories such as control type, login intent, form method, obstruction and frame presence. Page-wide observations in later directory imports may refer to a different control. Reproduce the exact pattern with matching and misleading local examples before changing receiver rules.
+
+## Failed checks and email sign-in choices on 16 December 2026
+
+The [AWS sign-in guide](https://docs.aws.amazon.com/signin/latest/userguide/sign-in-urls-defined.html) identifies the [console](https://console.aws.amazon.com/) as the public entry point. With that correction, the 52-site survey changed only AWS. The extension recognized the username and password there. The form lacked explicit POST, so neither field was selectable. A second check of the original nine failures reproduced the AWS result and HTTP 403 responses from Cloudflare, eBay, Etsy, GitLab, npm, PayPal, WordPress.com and X. The survey stops at an HTTP error before running field discovery.
+
+We also reviewed the ten entries with no detected fields for email sign-in choices. Separate browser checks used fresh profiles without entering account details or submitting forms. The [directory](../../sites/gbb/src/CompatibilityPage.tsx) marks these reviewed choices independently of its first-screen results.
+
+| Site | Action | Follow-up observation |
+|---|---|---|
+| AWS | Sign in using root user email | The receiver recognized the email field and withheld selection on the non-POST form. |
+| JetBrains | Continue with email | A regular browser revealed a username field. The restricted survey browser reported no field after the click. |
+| Okta Developer | Sign In With Email | The link opened the Okta sign-in step. The receiver reported no selectable role. |
+
+Fastmail showed its form directly in a regular browser. We found no confirmed email choice on the main page for Apple, Kakao, LINE, Mozilla, Nintendo, OneLogin or Reddit. Embedded panels and steps requiring an account remain unassessed.
+
+The [local hosted journey](../../packages/browser-receiver/test/hosted-journey.outcome.test.ts) verified opt-in collection with a synthetic username correction. Denial, a replaced field and private approval left the database empty. Explicit sharing stored one categorized pattern. The separate [storage tests](../../packages/mcp-plugin/test/field-learning.integration.test.ts) covered deduplication, rejection of unexpected metadata and expiry. These tests use an isolated local backend. The public survey never sends training examples.
+
+## Selection after a navigation step on 16 December 2026
+
+The 52-site pass retained all 12 first-screen selections, including four pages with both username and password. Two additional sites offered both fields after one action. Each follow-up used a fresh disposable profile, the discovery-only extension, the same HTTPS and request-method restrictions, and another discovery on the active page. We entered no account details.
+
+| Public entry | First screen | Action and result |
+|---|---|---|
+| [Facebook](https://www.facebook.com/login/) | Both controls were behind a dialog. | Choosing **Decline optional cookies** revealed selectable username and password fields on two runs. This is a navigation finding. The owner chooses how to handle the dialog. |
+| [LINE Store](https://store.line.me/) | The previous direct account URL led to a marketing page. The store provides a public sign-in action. | **Log in** opened the LINE account form. Before the receiver change, only password was selectable. With the new paired-email check both fields were selectable on repeat visits. |
+| [Kakao](https://accounts.kakao.com/) | The account homepage started a login flow where the direct login path had yielded no fields. | The receiver first recognized a password and a passkey hint. A follow-up check also identified the username using the matching login identifiers, email prompt and visible current password. The native form lacked explicit POST. Neither credential field was selectable. |
+
+The [reviewed follow-ups](../../sites/gbb/src/compatibility.ts) are separate from the [first-screen survey](../../sites/gbb/compatibility.json). They bring the number of sites with a selectable field on a tested step to 14 and those with both fields to six. No session was verified. The receiver change accounts for the additional username on LINE. It does not automate cookie decisions or sign-in navigation.
+
+The original 22 blocked pages included 20 with non-POST forms, one with an overlay and one with a submitter override. The survey also saw non-POST search forms on pages with selectable logins. A page-wide condition alone cannot establish that the credential field belongs to that form. At that point the receiver required explicit POST on native forms. Declining a dialog cannot resolve an unsafe form method.
+
+## Unnamed controls on 16 December 2026
+
+We rechecked the [52 entry pages](../../sites/gbb/compatibility.json) in disposable signed-out browsers and took private screenshots of all 38 previously unresolved entries. The extension used the same field checks as the owner preview. No credentials were entered. The [synthetic browser tests](../../packages/browser-receiver/test/trusted-fields.browser.test.ts) exercise preparation, native form data and authorization during input separately.
+
+| Public entries | New selection result |
+|---|---|
+| HubSpot, Notion, Spotify, Twitch | The identifier was selectable. Twitch also advertised a passkey. |
+| Pinterest, Steam | The identifier and password were selectable. |
+| Vimeo | The email input was unnamed but two other controls on its form had names. Selection stayed blocked. |
+
+Amazon initially returned HTTP 503. A fresh check restored its previous selectable identifier. The reviewed snapshot therefore has 18 first-screen selections and two previously confirmed after a click. Eight sites offered both fields. The other 32 entries include 16 blocked, eight without detected fields and eight HTTP 403 responses. These observations establish no authenticated sessions. The hosted profile still trusts the destination scripts, which can read or alter inputs.
+
+## Cookie preparation and sign-in choices on 16 December 2026
+
+The next pass covered the 32 remaining sites and repeated all 52 entry checks with private screenshots. All first-screen results matched the previous snapshot. Of 52 sites, **21 offered at least one selectable field**. Eighteen did so immediately, one after test environment preparation and two after choosing a sign-in path. Eight offered both username and password. Salesforce was the one new selection. The receiver's credential rules did not change. We entered no account data and verified no public session.
+
+| Test environment preparation | What changed after setup |
+|---|---|
+| Facebook · Decline optional cookies | Both fields became selectable. |
+| DigitalOcean · Decline all → Close | The first choice left a second dialog. Once the second closed, both fields were visible. The receiver could not confirm a safe submission destination. |
+| Red Hat · Proceed with required cookies only | The identifier became visible. Its form contained named controls and lacked an explicit method, so selection stayed blocked. |
+
+The [opt-in review command](../../sites/gbb/README.md#refresh-website-compatibility) records both views. The default probe keeps the original screen. A setup action alone gives no credit for selection.
+
+| Sign-in choice | Observed outcome |
+|---|---|
+| Salesforce · Log in with username | The original email form was blocked. Two fresh profiles confirmed a selectable username on the next screen. Later steps remain untested. |
+| LINE · Log in | Both fields remained selectable on repeat checks. |
+| AWS · Sign in using root user email | The alternative identifier was also blocked on a form with named controls and no explicit method. |
+| JetBrains · Continue with email | The sign-in choices remained visible without a recognized field. |
+| Okta Developer · Sign In With Email | The next step requested an organization domain. It is not a username. |
+
+### Why 31 sites remain unresolved
+
+- **15 blocked forms.** Adobe, Asana, Atlassian, AWS, Box, Discord, Figma, Kakao, Red Hat, Slack, Stripe, Vimeo and Zoom have named controls on forms without explicit POST. A native submission could put values in the URL. DigitalOcean has a destination restriction. Ubuntu One has a submitter that changes the destination. Recognition alone cannot lift these restrictions.
+- **8 without a recognized main-page field.** Apple embeds sign-in. OneLogin and Okta Developer need an organization domain. Mozilla and Reddit showed human checks. Fastmail and Nintendo showed page errors. JetBrains did not advance to an email field in the test browser.
+- **8 HTTP 403 responses.** Cloudflare, eBay, Etsy, GitLab, npm, PayPal, WordPress.com and X remain unassessed. We stopped on denials and human checks.
+
+The [48 proposed additions](proposed-developer-sites.md) are outside the current check and its denominator.
+
+## Email steps and background requests on 16 December 2026
+
+We repeated all 52 entry checks with the default HTTPS GET and HEAD restriction. Vimeo was the only change. The receiver could now select its username. All 18 earlier immediate selections remained, for **19 first-screen selections**.
+
+In a separate comparison the owner authorized fresh profiles for Fastmail and JetBrains with HTTPS background fetch and XHR requests, including POST and OPTIONS. The browser still blocked non-GET navigation except HEAD. No account data was entered and no form was submitted. Two runs agreed on the following observations.
+
+| Site | Default probe | Isolated comparison |
+|---|---|---|
+| Fastmail | The page reported a connection error. | The username was selectable. Chrome hid the password from accessibility tools and the receiver withheld it. |
+| JetBrains | The email choice did not reveal a field. | **Continue with email** revealed a username. The receiver blocked selection because it could not confirm the submission destination. |
+
+The browser comparison establishes a dependency on loading conditions. It does not identify a specific network call as the cause. The default probe and the browser extension have no new network permissions.
+
+The reviewed total is **23 of 52**. Nineteen qualified immediately, one with background requests, one after cookie setup and two after a sign-in choice. Eight offered both roles. We verified no public sign-ins.
+
+### What distinguishes Vimeo
+
+On 12 of the 13 previously blocked forms with named controls the visible account input itself had a name. On Vimeo the identifier was unnamed. The only other controls were two hidden named text areas and a single unnamed external submit button explicitly linked to the form. The [synthetic Chrome checks](../../packages/browser-receiver/test/trusted-fields.browser.test.ts) verified that native serialization contained only the text areas and the receiver never clicked or submitted. The browser [omits unnamed inputs from its form entry list](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-entry-list). A trusted site's scripts can still read or copy the username. The [hosted receiver rule](../../packages/browser-receiver/README.md#which-fields-the-hosted-receiver-can-fill) permits only the reviewed username pattern and revalidates the original controls during input. Two independent fresh checks confirmed username selection.
+
+**29 sites remain unresolved.** Fifteen recognize fields but block selection. Twelve have named login inputs, DigitalOcean and JetBrains have destination restrictions and Ubuntu One has a submission override. Six have no recognized main-page field, including the two human checks, and eight returned HTTP 403. All remain in the denominator.
+
+## Named login inputs in synthetic Chrome on 16 December 2026
+
+**The initial network restrictions failed qualification.** Both tested policies stopped every native GET from reaching the local server. Neither kept all synthetic values out of Chrome diagnostics.
+
+The [qualification test](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) reproduces the observed named input types and counts, with unrelated named controls represented by unchecked checkboxes. Seven layouts have only an identifier (Adobe, Asana, Atlassian, Box, Red Hat, Slack and Zoom). Five include a password (AWS, Discord, Figma, Kakao and Stripe). AWS also has a second text field. These are local approximations. They contain no provider scripts and establish no public login or site vulnerability.
+
+Each local HTTPS form omits method and action. The receiver reports unavailable roles and offers no field handles. The fixture itself assigns a different random marker to each field and checks native serialization. The disposable lab extension applies [response header rules](https://developer.chrome.com/docs/extensions/reference/api/declarativeNetRequest) before loading a new document. The control response permits same-origin form submission. The comparison policies append either [a form destination restriction](https://www.w3.org/TR/CSP3/#directive-form-action) or [a sandbox](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox) that permits scripts and same-origin access but omits form submission permission.
+
+Each row covers 12 layouts and three triggers, for 108 attempts in total. Counts represent attempts in which the observer saw a marker.
+
+| Browser policy | Network URL and server | Document URL and tab history | Chrome diagnostic | Page violation event |
+|---|---:|---:|---:|---:|
+| Same-origin control | 36/36 | 36/36 | 0/36 | 0/36 |
+| `form-action 'none'` | 0/36 | 0/36 | 36/36 | 36/36 |
+| Sandbox without `allow-forms` | 0/36 | 0/36 | 12/36 | 0/36 |
+
+- The destination restriction exposed every field marker in Chrome's log event and the page's [blocked URI](https://developer.mozilla.org/en-US/docs/Web/API/SecurityPolicyViolationEvent/blockedURI). The five password layouts exposed their password markers on all three triggers.
+- The sandbox kept markers out of these diagnostics for Enter and `requestSubmit()`, but also suppressed the page's submit event. A site that relies on that event may stop working. Direct `form.submit()` still exposed every field marker in Chrome's diagnostic on all 12 layouts, including all five password markers.
+- The test observes Chrome's document URL, tab navigation history, network request URL, local server receipt, log entries and page policy events. It reports booleans. It does not establish that a log was persisted, that a third party received it or that a public site would trigger the same path.
+
+Run `bun scripts/docker-chromium.ts packages/browser-receiver/test/named-form-policy.browser.test.ts` with the [pinned browser](../../scripts/docker-chromium.ts). A passing test reproduces the documented failure modes. Reconsider eligibility only with evidence that the candidate protection prevents disclosure on every trigger and preserves the intended sign-in interaction. The initial experiment left production policy and the public survey unchanged.
+
+## Guarding named login steps in hosted Chrome
+
+The [receiver](../../packages/browser-receiver/src/trusted-fields.ts) now separates permission to fill from native submission. It changes only an authorized, focused, eligible form outside a dialog. Chrome honors [the dialog method](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm) without generating a navigation URL. A script that handles the submit event can still read the named fields. The receiver neither submits nor rewrites the destination to POST. It cannot constrain the website's own JavaScript.
+
+The [Chrome qualification](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) retains the original 108 baseline and policy attempts. The test-only content script also exercises actual discovery, preparation and authorized input. The following 96 additional attempts produced no marker in network URLs, the server query, current URL, history, Chrome log entries or policy violation events.
+
+| Local exercise | Attempts | Observation |
+|---|---:|---|
+| Twelve original layouts with the guard | 36 | No native navigation. Enter and requestSubmit delivered submit events. |
+| Twelve variants with reviewed label, visibility and button patterns | 36 | All three triggers kept markers out of URLs. Scripts could read the expected entries. Enter produced no submit event on the two variants without a submit button. |
+| Method removed after input | 12 | Direct submission could navigate with an empty entry list. |
+| A submit button switched to GET after input | 12 | The override could navigate without the entered values. |
+
+The [negative cases](../../packages/browser-receiver/test/trusted-fields.browser.test.ts) cover denial, changed ownership, control replacement, changed names, CSS changes at preflight and method or submitter changes. The test uses a trusted local page. Site code can copy data, suppress listeners or implement a different request. An application that relies on native navigation or inspects the method may need a different sign-in path.
+
+### Signed-out recheck of the twelve entries
+
+On 16 December 2026 the discovery-only extension tested all twelve public entry pages without credentials. Each gain was confirmed in at least two fresh profiles. Red Hat was checked again after choosing required cookies only. These observations measure selectable fields and do not establish that the website handles a filled value or that a user signed in.
+
+| Sites | Result |
+|---|---|
+| Asana, Box, Slack | Username selectable |
+| Discord, Figma | Username and password selectable |
+| Adobe, Atlassian, Zoom | Identifier selectable while the password stays hidden. The receiver never advances the page. |
+| AWS | IAM username and password selectable. Account ID remains manual. The root user choice was not rechecked. |
+| Kakao | Account and password selectable with matching login labels and a Log In button. |
+| Red Hat | Login selectable after keeping only required cookies. |
+| Stripe | Email and password selectable with corroborating labels. The remember-me checkbox stayed checked. |
+
+The follow-up compared all seven remaining layouts with the previous receiver, then repeated each check twice with the final receiver in fresh signed-out Chrome profiles. Both runs agreed on all ten visible fields. On Zoom and Stripe the same fields were selectable before and after declining optional cookies. Their badges document the setup. Red Hat required the extra step. Only the local synthetic tests exercised input and native submission.
+
+At that point the [directory](../../sites/gbb/compatibility.json) had **35 of 52** entries with selectable fields, including thirteen with both roles. Thirty qualify immediately, one with background requests, two after cookie preparation and two after a sign-in choice. Three remained blocked, six lacked recognized fields and eight returned HTTP 403. The other 45 entries retained their earlier observations. No public sign-in was verified.
+
+### Fragment actions and a separate recovery destination
+
+The [Chrome tests](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) added two layouts with an omitted method and a literal `action="#"`. The six unprotected control submissions exposed their synthetic markers in URLs. Six authorized inputs with the guard in place kept markers out of the monitored URLs, history, server queries, policy events and browser log. Four additional cases cleared the fallback entries after a method reset or a GET override. These 16 cases bring the navigation comparison to 220 attempts.
+
+The separate Ubuntu One qualification used two local HTTPS endpoints. In the native control, both Log In and Forgot your password? sent the synthetic email and password markers in the POST body. The receiver withheld both fields on a fresh page and left their values empty. This demonstrates the browser behavior in the replica. We did not submit the public form or assess how the real service handles recovery data.
+
+Two fresh signed-out runs on 16 December 2026 agreed for all three sites. The entry observations stayed unchanged. The [reviewed follow-ups](../../sites/gbb/src/compatibility.ts) record the new selectable roles.
+
+| Page | Preparation | Result |
+|---|---|---|
+| DigitalOcean | Decline all, then Close | The cookie dialogs initially covered both controls. Email and password became selectable together. |
+| JetBrains | Isolated HTTPS background requests, then Continue with email | Only the identifier was selectable. The default restricted probe stayed on the sign-in choices. |
+| Ubuntu One | None | Both fields stayed blocked because the recovery submitter specifies another destination. |
+
+The directory now shows **37 of 52** sites with selectable fields, including 14 with both roles. Thirty qualified immediately, three after cookie setup, two after a sign-in choice alone, one after background loading alone and one after both loading and a choice. Ubuntu One remains blocked. Six entries have no recognized field and eight returned HTTP 403. The other 49 entries retain their earlier evidence. No public sign-in was verified.
+
+### Ubuntu One autofill and submission
+
+On 16 December 2026, two local runs with the original [Bitwarden Chrome extension 2026.11.1](https://github.com/bitwarden/clients/releases/tag/browser-v2026.11.1) filled both fields through manual Fill, with and without the recovery button. Neither fill submitted the form. Bitwarden provided the reference for autofill. The login-only submission guard belongs to Grok Bot.
+
+The [Chrome regression test](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) compares unguarded and approved input on a local HTTPS replica. Without protection, either button sent both markers. With the hosted receiver, declined input left both fields blank. Approved input populated both without submission. Recovery attempts during and after input, a changed endpoint and a replacement login button could not submit the form. Only the original Log In action sent a POST containing both markers. This test covers native form behavior. A trusted website can still read fields and send its own requests.
+
+The [52-site survey](../../sites/gbb/compatibility.json) repeated all entry checks in signed-out Chrome with private screenshots. The only change was Ubuntu One, where two fresh profiles showed selectable email and password fields. All five cookie preparation checks also reproduced their expected roles. The other four follow-up results retain their earlier evidence.
+
+**38 of 52** sites have a selectable field and 15 offer both roles. There are 31 immediate results, three after cookie preparation, two after a sign-in choice alone, one after background loading alone and one after both loading and a choice. Six sites had no recognized main-page field and eight returned HTTP 403. No public credentials were entered and no sign-in was verified.
+
+### Apple Account on 17 December 2026
+
+The main document exposed no login field. In the direct sign-in frame the required text field used a floating “Email or Phone Number” label referenced by the input. The label itself was marked as hidden to accessibility tools. The frame container also used a static horizontal translation. The [synthetic Chrome test](../../packages/browser-receiver/test/apple-frame.browser.test.ts) covers these together, including refusal if the label or frame changes. The owner must have a saved login matching both origins.
+
+Two fresh signed-out Chrome profiles independently selected the username and highlighted that field alone. Neither entered data. All 52 entry screens were captured privately and Apple was the only changed result. The five cookie preparation checks repeated successfully. The earlier sign-in choices and isolated background-loading comparisons remain dated 16 December.
+
+The [directory](../../sites/gbb/compatibility.json) now has **39 of 52** sites with selectable fields, 15 with both roles. Of these, 32 qualified immediately, three after cookie setup, two after choosing a sign-in option, one after background loading alone and one after both loading and a choice. Five showed no login field and eight returned HTTP 403. No public sign-in was attempted.
+
+### Organization sign-in on 17 December 2026
+
+Okta Developer’s email link opened an organization URL prompt. OneLogin asked for a company domain. Neither prompt identified a user. The receiver now lets the user open a company site from either portal in a new tab. In a [local HTTPS test](../../packages/browser-receiver/test/organization-sign-in.browser.test.ts), each portal stayed untouched, the popup rejected a lookalike address and the new site exposed username and password. The first highlighted run stopped after one field because removing the preview changed the document during input. Deferring that removal until the synchronous checks finish keeps the mutation guard intact. The receiver entered both generated markers on each local form without submitting. [Separate source tests](../../packages/mcp-plugin/test/unlock-controller.test.ts) verified that a sibling company could neither discover nor receive the saved login under the default policy.
+
+All 52 public entry checks matched the previous snapshot, and the five cookie checks were repeated. The [directory](../../sites/gbb/compatibility.json) remains at **39 of 52** with a selectable field on a reviewed step. The two local journeys are excluded from this total. Testing the next public step requires an authorized organization sign-in address for each provider.

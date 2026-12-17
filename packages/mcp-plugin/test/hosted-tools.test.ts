@@ -294,3 +294,15 @@ test("Grok Bot can request early cleanup only by exact website and receives a bo
   // Then: only the scoped request reached the browser control service.
   expect(calls).toBe(1);
 });
+
+test("organization sign-in guidance keeps company prompts out of account and field selection", () => {
+  // Given: the agent reaches a shared provider portal.
+  for (const name of ["bitwarden_browser_accounts", "bitwarden_browser_fields"]) {
+    // When: it reads the tool instructions.
+    const text = HOSTED_MCP_TOOLS.find((t) => t.name === name)!.description;
+    // Then: it must use the organization's own site, without guessing a tenant or entering a username.
+    expect(text).toContain("Okta and OneLogin");
+    expect(text).toContain("exact host and port");
+    expect(text).toContain("Never guess");
+  }
+});

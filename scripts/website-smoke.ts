@@ -1,7 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { launchChromium } from "../packages/fill-executor/src/chromium-pipe.ts";
+import {
+  type ChromiumTransport,
+  launchChromium,
+} from "../packages/fill-executor/src/chromium-pipe.ts";
 import { createDockerChromiumRunner } from "./docker-chromium.ts";
 
 export function destinations(args: string[] = []) {
@@ -25,7 +28,7 @@ export function destinations(args: string[] = []) {
     { site: "Slack", url: "https://slack.com/signin" },
     { site: "WordPress.com", url: "https://wordpress.com/log-in" },
     { site: "Adobe", url: "https://auth.services.adobe.com/en_US/index.html" },
-    { site: "AWS", url: "https://signin.aws.amazon.com/signin" },
+    { site: "AWS", url: "https://console.aws.amazon.com/" },
     { site: "Box", url: "https://account.box.com/login" },
     { site: "Zoho", url: "https://accounts.zoho.com/signin" },
     { site: "Cloudflare", url: "https://dash.cloudflare.com/login" },
@@ -37,14 +40,14 @@ export function destinations(args: string[] = []) {
     { site: "Pinterest", url: "https://www.pinterest.com/login/" },
     { site: "PayPal", url: "https://www.paypal.com/signin" },
     { site: "X", url: "https://x.com/i/flow/login" },
-    { site: "LINE", url: "https://access.line.me/" },
+    { site: "LINE", url: "https://store.line.me/" },
   ];
   const additional = [
     { site: "Mozilla", url: "https://accounts.firefox.com/" },
     { site: "Ubuntu One", url: "https://login.ubuntu.com/" },
     { site: "Red Hat", url: "https://sso.redhat.com/" },
     { site: "JetBrains", url: "https://account.jetbrains.com/login" },
-    { site: "Kakao", url: "https://accounts.kakao.com/login" },
+    { site: "Kakao", url: "https://accounts.kakao.com/" },
     { site: "Nintendo", url: "https://accounts.nintendo.com/login" },
     { site: "DigitalOcean", url: "https://cloud.digitalocean.com/login" },
     { site: "PyPI", url: "https://pypi.org/account/login/" },
@@ -263,6 +266,12 @@ export async function observe(
   url: string,
   runner: Awaited<ReturnType<typeof createDockerChromiumRunner>>,
   localSpki?: string,
+  review?: (
+    browser: ChromiumTransport,
+    worker: string,
+    page: string,
+    observation: Observation,
+  ) => Promise<void>,
 ): Promise<Observation> {
   const browser = await launchChromium(
     join(runner.root, "extension"),
@@ -284,7 +293,9 @@ export async function observe(
     );
     await browser.call("Page.navigate", { url }, page.sessionId, 15000);
     await browser.call("Target.activateTarget", { targetId });
-    return await waitForObservation(() => browser.dispatch(sessionId, {}));
+    const observation = await waitForObservation(() => browser.dispatch(sessionId, {}));
+    await review?.(browser, sessionId, page.sessionId, observation);
+    return observation;
   } finally {
     await browser.stop();
   }

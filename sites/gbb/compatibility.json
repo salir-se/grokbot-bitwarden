@@ -1,5 +1,5 @@
 {
-  "checked": "2026-12-14",
+  "checked": "2026-12-17",
   "pages": [
     {
       "site": "Google",
@@ -60,7 +60,7 @@
       "host": "account.apple.com",
       "url": "https://account.apple.com/sign-in",
       "status": "observed",
-      "hints": [],
+      "hints": ["username"],
       "unavailable": [],
       "conditions": ["embedded_panel"]
     },
@@ -85,8 +85,8 @@
       "host": "id.atlassian.com",
       "url": "https://id.atlassian.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -130,8 +130,8 @@
       "host": "discord.com",
       "url": "https://discord.com/login",
       "status": "observed",
-      "hints": ["webauthn"],
-      "unavailable": ["username", "password"],
+      "hints": ["webauthn", "username", "password"],
+      "unavailable": [],
       "conditions": ["non_post", "transformed"]
     },
     {
@@ -148,8 +148,8 @@
       "host": "slack.com",
       "url": "https://slack.com/signin",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -164,24 +164,26 @@
       "host": "auth.services.adobe.com",
       "url": "https://auth.services.adobe.com/en_US/index.html",
       "status": "observed",
-      "hints": ["webauthn"],
-      "unavailable": ["username"],
+      "hints": ["webauthn", "username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
       "site": "AWS",
-      "host": "signin.aws.amazon.com",
-      "url": "https://signin.aws.amazon.com/signin",
-      "status": "http_error",
-      "code": 400
+      "host": "console.aws.amazon.com",
+      "url": "https://console.aws.amazon.com/",
+      "status": "observed",
+      "hints": ["username", "password"],
+      "unavailable": [],
+      "conditions": ["non_post"]
     },
     {
       "site": "Box",
       "host": "account.box.com",
       "url": "https://account.box.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -214,8 +216,8 @@
       "host": "www.notion.so",
       "url": "https://www.notion.so/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -223,8 +225,8 @@
       "host": "accounts.spotify.com",
       "url": "https://accounts.spotify.com/en/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -232,8 +234,8 @@
       "host": "www.twitch.tv",
       "url": "https://www.twitch.tv/login",
       "status": "observed",
-      "hints": ["webauthn"],
-      "unavailable": ["username"],
+      "hints": ["webauthn", "username"],
+      "unavailable": [],
       "conditions": ["non_post", "transformed"]
     },
     {
@@ -250,8 +252,8 @@
       "host": "www.pinterest.com",
       "url": "https://www.pinterest.com/login/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post", "transformed"]
     },
     {
@@ -270,12 +272,12 @@
     },
     {
       "site": "LINE",
-      "host": "access.line.me",
-      "url": "https://access.line.me/",
+      "host": "store.line.me",
+      "url": "https://store.line.me/",
       "status": "observed",
       "hints": [],
       "unavailable": [],
-      "conditions": []
+      "conditions": ["non_post", "text_control"]
     },
     {
       "site": "Mozilla",
@@ -291,8 +293,8 @@
       "host": "login.ubuntu.com",
       "url": "https://login.ubuntu.com/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["override"]
     },
     {
@@ -316,11 +318,11 @@
     {
       "site": "Kakao",
       "host": "accounts.kakao.com",
-      "url": "https://accounts.kakao.com/login",
+      "url": "https://accounts.kakao.com/",
       "status": "observed",
-      "hints": [],
+      "hints": ["webauthn", "username", "password"],
       "unavailable": [],
-      "conditions": []
+      "conditions": ["other_webauthn", "non_post", "not_hit"]
     },
     {
       "site": "Nintendo",
@@ -379,8 +381,8 @@
       "host": "zoom.us",
       "url": "https://zoom.us/signin",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post", "text_control"]
     },
     {
@@ -388,8 +390,8 @@
       "host": "www.figma.com",
       "url": "https://www.figma.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -397,8 +399,8 @@
       "host": "app.asana.com",
       "url": "https://app.asana.com/-/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -406,8 +408,8 @@
       "host": "app.hubspot.com",
       "url": "https://app.hubspot.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -415,8 +417,8 @@
       "host": "dashboard.stripe.com",
       "url": "https://dashboard.stripe.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post", "transformed"]
     },
     {
@@ -424,8 +426,8 @@
       "host": "store.steampowered.com",
       "url": "https://store.steampowered.com/login/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -447,8 +449,8 @@
       "host": "vimeo.com",
       "url": "https://vimeo.com/log_in",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     }
   ]
