@@ -1,3 +1,6 @@
+import { APPLE_ACCOUNT } from "@salir/gbb-common/browser";
+
+import { inspectApplePanel } from "../src/apple-panel.ts";
 import "./cleanup.js";
 import { readExamples, withExample } from "../src/teaching-example.ts";
 
@@ -264,12 +267,20 @@ if (ownPopup) {
       if (!tab?.id || !tab.url?.startsWith("https://")) throw Error();
       const frame = await chrome.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
       if (!frame?.documentId || frame.url !== tab.url) throw Error();
+      const panel =
+        new URL(tab.url).origin === APPLE_ACCOUNT
+          ? await inspectApplePanel(
+              chrome,
+              tab.id,
+              await chrome.webNavigation.getAllFrames({ tabId: tab.id }),
+            )
+          : null;
       const rows = await chrome.tabs.sendMessage(
         tab.id,
         hide ? "gbb-preview-hide" : "gbb-preview-show",
         {
-          frameId: 0,
-          documentId: frame.documentId,
+          frameId: panel?.frameId ?? 0,
+          documentId: panel?.documentId ?? frame.documentId,
         },
       );
       if (hide) return;

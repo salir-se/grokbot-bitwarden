@@ -366,3 +366,38 @@ test("only explicit owner consent can request a categorized field pattern", () =
     parseHostedTeachingPoint({ role: "username", x: 1, y: 2, review: "owner", share: true }),
   ).toThrow();
 });
+
+test("only the reviewed Apple username can bind a separate sign-in document", () => {
+  // Given: the top-level account page embeds its identity service.
+  const top = "https://account.apple.com";
+  const child = "https://idmsa.apple.com";
+  const found = discovery();
+  const field = {
+    ...found.frames[0]!.fields[0]!,
+    kind: "text",
+    form_handle: null,
+    role_hints: ["username"],
+  };
+  const frame = { ...found.frames[0]!, origin_chain: [top, child], fields: [field] };
+  const target = { tab_id: 3, frame_id: 7, document_id: "actual-panel", origin: child };
+  const candidate = (entry: unknown, dest = target) => ({
+    candidates: [{ target: dest, discovery: { ...found, top_origin: top, frames: [entry] } }],
+  });
+
+  // When: discovery exposes the precise parent and child to the owner and controller.
+  const accepted = candidate(frame);
+  // Then: the browser target stays bound to the child, never the outer origin.
+  expect<unknown>(parseHostedReceiverResult(accepted)).toEqual(accepted);
+  for (const unsafe of [
+    candidate(frame, { ...target, origin: top }),
+    candidate(frame, { ...target, frame_id: 0 }),
+    candidate({ ...frame, origin_chain: [top, top, child] }),
+    candidate({ ...frame, origin_chain: [top, child + ".example.org"] }),
+    candidate({ ...frame, origin_chain: [top, "https://idmsa.apple.com:444"] }),
+    candidate({ ...frame, fields: [{ ...field, role_hints: ["password"] }] }),
+    candidate({ ...frame, fields: [{ ...field, kind: "password" }] }),
+    candidate({ ...frame, fields: [{ ...field, form_handle: id() }] }),
+    candidate({ ...frame, webauthn_autocomplete: true }),
+  ])
+    expect(() => parseHostedReceiverResult(unsafe)).toThrow("HOSTED_MESSAGE_REFUSED");
+});

@@ -1,5 +1,10 @@
 /// <reference lib="dom" />
-import { isCanonicalUuid, normalizeHttpsOrigin, type SecretBytes } from "@salir/gbb-common/browser";
+import {
+  APPLE_ACCOUNT,
+  isCanonicalUuid,
+  normalizeHttpsOrigin,
+  type SecretBytes,
+} from "@salir/gbb-common/browser";
 import type {
   DiscoveredField,
   DiscoveredFrame,
@@ -9,6 +14,7 @@ import type {
   FieldSelection,
 } from "@salir/gbb-common/browser";
 
+import { accountPrompt, appleChild } from "./apple-account.ts";
 import {
   composedParent as parent,
   deepActive as walkDeepActive,
@@ -52,12 +58,14 @@ export interface PreparedFieldSelection extends FieldSelection {
 }
 
 interface Context {
+  apple?: boolean;
   origin: string;
   documents: Document[];
   frames: Element[];
   urls: string[];
 }
 interface Field {
+  prompt?: Element;
   input: HTMLInputElement;
   emailPartner?: HTMLInputElement;
   members: HTMLInputElement[];
@@ -281,6 +289,7 @@ export class TrustedFields {
   constructor(
     private readonly page: Document = document,
     private readonly now = Date.now,
+    private readonly allowPanel = false,
   ) {}
 
   #currentContext(): Context {
@@ -295,6 +304,15 @@ export class TrustedFields {
       )
         refuse();
       const context: Context = { origin: origin.origin, documents: [], frames: [], urls: [] };
+      if (this.allowPanel && appleChild(this.page)) {
+        return {
+          apple: true,
+          origin: origin.origin,
+          documents: [this.page],
+          frames: [],
+          urls: [this.page.location.href],
+        };
+      }
       let current: Window = view;
       for (let depth = 0; ; depth++) {
         if (
@@ -334,6 +352,7 @@ export class TrustedFields {
     const prior = this.#context;
     if (
       !prior ||
+      current.apple !== prior.apple ||
       current.documents.length !== prior.documents.length ||
       current.documents.some(
         (entry, index) =>
@@ -384,6 +403,11 @@ export class TrustedFields {
 
   #checkField(field: Field, context: Context): void {
     if (field.invalid) refuse();
+    if (field.prompt) {
+      const match = accountPrompt(this.page);
+      if (!match || match.input !== field.input || match.label !== field.prompt || field.form)
+        refuse();
+    }
     if (field.members.length > 1) {
       const live = authenticatorSegments(field.input);
       if (
@@ -468,6 +492,14 @@ export class TrustedFields {
     for (const field of this.#fields.values())
       if (
         records.some((record) => {
+          if (
+            field.prompt &&
+            (field.prompt.contains(record.target) ||
+              Array.from(record.removedNodes).some((node) => contains(node, field.prompt!)) ||
+              (record.target === field.input &&
+                ["aria-labelledby", "required"].includes(record.attributeName ?? "")))
+          )
+            return true;
           // A hidden area may become visible and be restored in the same focus handler.
           const deferred =
             field.action && typeof field.action === "object" && field.action.deferredPassword;
@@ -572,6 +604,7 @@ export class TrustedFields {
     const password = reviewPasswordPartner(input);
     if (
       !isCanonicalUuid(id) ||
+      context.apple ||
       context.frames.length ||
       !form ||
       typeof action !== "string" ||
@@ -664,6 +697,7 @@ export class TrustedFields {
       if (field.input === field.action.account) return "username";
       return field.input === field.action.password ? "password" : null;
     }
+    if (field.prompt) return "username";
     if (!field.emailPartner) return loginRole(field.input);
     if (emailPasswordPartner(field.input) !== field.emailPartner) return null;
     try {
@@ -686,8 +720,8 @@ export class TrustedFields {
 
   // Use a separate scan so a local preview cannot replace the agent's discovery
   // or inherit a one-use teaching decision. Never return handles to the popup.
-  static preview(page: Document): FieldPreview[] {
-    const scan = new TrustedFields(page);
+  static preview(page: Document, allowPanel = false): FieldPreview[] {
+    const scan = new TrustedFields(page, Date.now, allowPanel);
     const fields: FieldPreview[] = [];
     try {
       scan.#discover(undefined, fields);
@@ -710,6 +744,11 @@ export class TrustedFields {
     const view = this.page.defaultView! as Window & typeof globalThis;
     this.#observer = new view.MutationObserver((records) => this.#mutations(records));
     const roots: Array<Document | ShadowRoot> = [this.page];
+    const prompt =
+      context.apple ||
+      (this.allowPanel && context.origin === APPLE_ACCOUNT && !context.frames.length)
+        ? accountPrompt(this.page)
+        : null;
     const fields: DiscoveredField[] = [];
     const unavailable = new Set<FieldRole>();
     const grouped = new Set<HTMLInputElement>();
@@ -720,17 +759,24 @@ export class TrustedFields {
       const root = roots[index]!;
       const elements = root.querySelectorAll("*");
       if (elements.length > 4096) refuse();
-      this.#observer.observe(root, { subtree: true, childList: true, attributes: true });
+      this.#observer.observe(root, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: !!prompt,
+      });
       for (const element of elements) {
         if (element.shadowRoot) roots.push(element.shadowRoot);
         if (
           !(element instanceof view.HTMLInputElement) ||
+          (context.apple && element !== prompt?.input) ||
           grouped.has(element) ||
           !["text", "email", "password", "tel"].includes(element.type)
         )
           continue;
         const field: Field = {
           input: element,
+          ...(element === prompt?.input ? { prompt: prompt.label } : {}),
           members: [element],
           form: element.form,
           root,
@@ -802,7 +848,7 @@ export class TrustedFields {
         fields.push(
           Object.freeze({
             field_handle: fieldHandle,
-            form_handle: formHandle,
+            form_handle: context.apple ? null : formHandle,
             ordinal: fields.length + 1,
             kind: element.type as FieldKind,
             role_hints: Object.freeze(role ? [role] : []),
@@ -815,12 +861,16 @@ export class TrustedFields {
     if (!Number.isSafeInteger(now) || now < 0) refuse();
     this.#discovery = Object.freeze({
       discovery_id: crypto.randomUUID(),
-      top_origin: context.origin,
+      top_origin: context.apple ? APPLE_ACCOUNT : context.origin,
       expires_at_ms: now + 30_000,
       frames: Object.freeze([
         Object.freeze({
           frame_handle: crypto.randomUUID(),
-          origin_chain: Object.freeze(context.documents.map(() => context.origin)),
+          origin_chain: Object.freeze(
+            context.apple
+              ? [APPLE_ACCOUNT, context.origin]
+              : context.documents.map(() => context.origin),
+          ),
           fields: Object.freeze(fields),
           ...(webauthn ? { webauthn_autocomplete: true as const } : {}),
           ...(unavailable.size ? { unavailable_roles: Object.freeze([...unavailable]) } : {}),
@@ -963,7 +1013,7 @@ export class TrustedFields {
         )
           refuse();
         const context = this.#checkContext();
-        if (!context.documents.at(-1)!.hasFocus()) refuse();
+        if (!context.apple && !context.documents.at(-1)!.hasFocus()) refuse();
         if (focused && (!this.page.hasFocus() || active(this.page) !== focused)) refuse();
         for (const { field, role } of operation.fields) {
           this.#checkField(field, context);

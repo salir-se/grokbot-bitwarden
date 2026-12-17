@@ -1,4 +1,6 @@
+import { inspectApplePanel } from "../../packages/browser-receiver/src/apple-panel.ts";
 import { HostedBrowser } from "../../packages/browser-receiver/src/hosted-browser.ts";
+import { APPLE_ACCOUNT, APPLE_SIGN_IN } from "../../packages/common/src/apple-sign-in.ts";
 
 declare const chrome: any;
 const browser = new HostedBrowser(chrome);
@@ -45,13 +47,21 @@ Object.defineProperty(globalThis, "__gbbReceiverProof", {
       if (command === "review" || command === "confirm") {
         const frame = await chrome.webNavigation.getFrame({ tabId: tab.id, frameId: 0 });
         if (!frame?.documentId || frame.url !== tab.url) return false;
-        const documentId = frame.documentId;
+        const panel =
+          !httpError && new URL(tab.url).origin === APPLE_ACCOUNT
+            ? await inspectApplePanel(
+                chrome,
+                tab.id,
+                await chrome.webNavigation.getAllFrames({ tabId: tab.id }),
+              )
+            : null;
+        const documentId = panel?.documentId ?? frame.documentId;
         if (command === "review") review = { documentId, code: httpError };
         if (review?.documentId !== documentId || review?.code !== httpError) return false;
         // An HTTP error is evidence of the response only. Never scan its contents.
         if (httpError) return command === "confirm" || { status: "http_error", code: httpError };
         return chrome.tabs
-          .sendMessage(tab.id, command, { frameId: 0, documentId })
+          .sendMessage(tab.id, command, { frameId: panel?.frameId ?? 0, documentId })
           .catch(() => false);
       }
       if (httpError)
@@ -77,8 +87,8 @@ Object.defineProperty(globalThis, "__gbbReceiverProof", {
         const candidates = discovered.candidates.filter(
           ({ target }) =>
             target.tab_id === expectedTab &&
-            target.frame_id === 0 &&
-            target.document_id === top.documentId,
+            ((target.frame_id === 0 && target.document_id === top.documentId) ||
+              (origin === APPLE_ACCOUNT && target.origin === APPLE_SIGN_IN)),
         );
         if (!candidates.length) return { status: "refused", markers, conditions, hints: [] };
         const hints = new Set<string>();

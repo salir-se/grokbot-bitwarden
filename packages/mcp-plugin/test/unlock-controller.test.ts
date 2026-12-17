@@ -405,6 +405,43 @@ describe("selected item delivery", () => {
     }
   });
 
+  test("a host-only login cannot release an Apple username into another host", async () => {
+    // Given: the owner has a host-restricted login and a base-domain login.
+    const website = "https://account.apple.com";
+    const restricted = await loginCipher("Host", website);
+    const shared = await loginCipher("Base", website);
+    (restricted.login as { uris: { match: number }[] }).uris[0]!.match = 1;
+    for (const entry of [restricted, shared])
+      (entry.login as Record<string, unknown>).username = await encryptWithType2(
+        new Uint8Array(64).fill(0x42),
+        new TextEncoder().encode(crypto.randomUUID()),
+      );
+    const h = await harness({
+      syncReply: { status: 200, body: { ciphers: [restricted, shared] } },
+    });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    try {
+      // When: the top-level site and the actual sign-in frame both require a saved URI match.
+      const request = {
+        website,
+        frameOrigin: "https://idmsa.apple.com",
+        recipientPublicKey: recipient.publicKey,
+        binding: new Uint8Array([9, 3]),
+        fields: ["username"] as const,
+      };
+      // Then: the host-only rule cannot be silently extended to the child.
+      await expect(
+        h.controller.sealLoginForReceiver({ ...request, itemId: String(restricted.id) }),
+      ).rejects.toThrow("RELEASE_REFUSED");
+      await expect(
+        h.controller.sealLoginForReceiver({ ...request, itemId: String(shared.id) }),
+      ).resolves.toBeDefined();
+    } finally {
+      h.controller.lock();
+    }
+  });
+
   test("discovers and seals a sibling-domain login under its saved URI policy", async () => {
     // Given: two personal Docker entries, one without any website, and one with a saved sibling URI.
     const absent = await loginCipher("hub.docker.com", "https://hub.docker.com");

@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import { appleChild } from "./apple-account.ts";
 import type { TrustedFieldRuntime } from "./trusted-field-content.ts";
 import { type FieldPreview, TrustedFields } from "./trusted-fields.ts";
 
@@ -111,7 +112,7 @@ export function paintFieldPreview(page: Document, fields: FieldPreview[], onClea
 }
 
 export function installFieldPreview(runtime: TrustedFieldRuntime, page: Document) {
-  if (page.defaultView?.top !== page.defaultView) return;
+  if (page.defaultView?.top !== page.defaultView && !appleChild(page)) return;
   let clear: (() => void) | undefined;
   runtime.onMessage.addListener((message, sender, reply) => {
     if (
@@ -128,7 +129,7 @@ export function installFieldPreview(runtime: TrustedFieldRuntime, page: Document
       return;
     }
     try {
-      const fields = TrustedFields.preview(page);
+      const fields = TrustedFields.preview(page, true);
       if (fields.length > 20) throw Error("PREVIEW_LIMIT");
       clear = paintFieldPreview(page, fields, () => {
         clear = undefined;

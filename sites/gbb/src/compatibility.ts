@@ -34,7 +34,8 @@ interface Review {
   roles?: ("username" | "password")[];
   note: string;
 }
-const reviewDate = "2026-12-16";
+// Re-reviewed against the latest entry screens. Dates for earlier follow-ups appear in the notes.
+const reviewDate = "2026-12-17";
 const reviews: Review[] = [
   {
     site: "Facebook",
@@ -93,7 +94,7 @@ const reviews: Review[] = [
     badge: "Behind Extra Click",
     actions: ["Log in"],
     roles: ["username", "password"],
-    note: "Opening the sign-in page revealed both fields.",
+    note: "Follow-up on 16 Dec 2026. Opening the sign-in page revealed both fields.",
   },
   {
     site: "Salesforce",
@@ -102,14 +103,14 @@ const reviews: Review[] = [
     badge: "Behind Extra Click",
     actions: ["Log in with username"],
     roles: ["username"],
-    note: "The first email form was blocked. The username option exposed a selectable identifier. Later steps were not tested.",
+    note: "Follow-up on 16 Dec 2026. The first email form was blocked. The username option exposed a selectable identifier. Later steps were not tested.",
   },
   {
     site: "AWS",
     url: "https://console.aws.amazon.com/",
     initial: "selectable",
     badge: "Behind Extra Click",
-    note: "The IAM username and password were selectable on the first screen. Account ID or alias stays manual. The separate “Sign in using root user email” choice needs another click and was not rechecked.",
+    note: "Follow-up on 16 Dec 2026. The IAM username and password were selectable on the first screen. Account ID or alias stays manual. The separate “Sign in using root user email” choice needs another click and was not rechecked.",
   },
   {
     site: "JetBrains",
@@ -119,7 +120,7 @@ const reviews: Review[] = [
     actions: ["Continue with email"],
     background: true,
     roles: ["username"],
-    note: "The restricted browser stayed on the sign-in choices. With background requests enabled, Continue with email revealed a selectable email field. Later steps were not tested.",
+    note: "Follow-up on 16 Dec 2026. The restricted browser stayed on the sign-in choices. With background requests enabled, Continue with email revealed a selectable email field. Later steps were not tested.",
   },
   {
     site: "Okta Developer",
@@ -127,14 +128,14 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Behind Extra Click",
     actions: ["Sign In With Email"],
-    note: "The next screen asked for an organization domain. The test stopped before entering a domain.",
+    note: "Follow-up on 16 Dec 2026. The next screen asked for an organization domain. The test stopped before entering a domain.",
   },
   {
     site: "Apple",
     url: "https://account.apple.com/sign-in",
-    initial: "missing",
+    initial: "selectable",
     badge: "Embedded sign-in",
-    note: "The sign-in panel is embedded. The test checked only the main page and could not assess the embedded field.",
+    note: "The embedded Email or Phone Number field was selectable as a username. Your saved Bitwarden login must match both account.apple.com and idmsa.apple.com. The password step was not tested.",
   },
   {
     site: "OneLogin",
@@ -166,7 +167,7 @@ const reviews: Review[] = [
     roles: ["username"],
     blocked: ["password"],
     passkey: true,
-    note: "The restricted browser could not connect. With background requests enabled, the username became selectable. The password was hidden from accessibility tools and stayed blocked.",
+    note: "Follow-up on 16 Dec 2026. The restricted browser could not connect. With background requests enabled, the username became selectable. The password was hidden from accessibility tools and stayed blocked.",
   },
   {
     site: "Nintendo",

@@ -125,6 +125,7 @@ export interface UnlockController {
   ): Promise<MatchedLogin[]>;
   /** Source-only release: the caller separately verifies owner approval and receiver enrollment. */
   sealLoginForReceiver(input: {
+    readonly frameOrigin?: string;
     readonly website: string;
     readonly itemId: string;
     readonly recipientPublicKey: string;
@@ -765,6 +766,7 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
           )
         )
           throw new UnlockError("RELEASE_REFUSED");
+        const frameOrigin = input.frameOrigin;
         const requestedFields: Array<"username" | "password" | "totp"> = [...input.fields];
         const recipientPublicKey = input.recipientPublicKey;
         const binding = input.binding.slice();
@@ -779,6 +781,8 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
         ensureCurrent(expected);
         if (
           session !== active ||
+          (frameOrigin !== undefined &&
+            !fields.uriRules.some((rule) => matchesBitwardenUri(frameOrigin, rule))) ||
           !fields.uriRules.some((rule) => matchesBitwardenUri(origin.origin, rule))
         ) {
           throw new UnlockError("RELEASE_REFUSED");

@@ -22,7 +22,7 @@ export function installTrustedFieldContent(
   page: Document = document,
   workerPath = "background.js",
 ): TrustedFields {
-  const fields = new TrustedFields(page);
+  const fields = new TrustedFields(page, Date.now, true);
   runtime.onMessage.addListener((message, sender, reply) => {
     if (
       sender.id !== runtime.id ||

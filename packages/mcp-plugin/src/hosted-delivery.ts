@@ -1512,7 +1512,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       if (
         parsed.candidates.some(
           (candidate) =>
-            candidate.target.origin !== website ||
+            // The common parser has already bound the target to the final chain entry.
             candidate.discovery.top_origin !== website ||
             candidate.discovery.expires_at_ms <= this.now(),
         )

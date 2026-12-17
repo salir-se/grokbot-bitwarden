@@ -271,3 +271,34 @@ test("cancelled consent releases its slot while permanently refusing the same re
   expect(f.effects()).toBe(0);
   f.source.revoke();
 });
+
+test("approval for Apple covers only the username sent to the direct sign-in destination", async () => {
+  // Given: the owner approves one field on Apple Account.
+  for (const [fields, frame_id, origin, allowed] of [
+    [1, 3, "https://idmsa.apple.com", true],
+    [1, 0, "https://idmsa.apple.com", false],
+    [1, 3, "https://other.apple.com", false],
+    [2, 3, "https://idmsa.apple.com", false],
+  ] as const) {
+    const f = await fixture();
+    f.source.approve(REQUEST, {
+      website: "https://account.apple.com",
+      itemId: "synthetic",
+      fields,
+      expiresAt: NOW + 1000,
+    });
+
+    // When: the receiver asks to seal the chosen item to a particular document.
+    const released = f.source.release({
+      ...f.binding,
+      fields,
+      target: { ...f.binding.target, frame_id, origin },
+    });
+
+    // Then: a changed host, top-level redirect or password cannot trigger sealing.
+    if (allowed) await released;
+    else await expect(released).rejects.toThrow("RELEASE_REFUSED");
+    expect(f.effects()).toBe(allowed ? 1 : 0);
+    f.source.revoke();
+  }
+});

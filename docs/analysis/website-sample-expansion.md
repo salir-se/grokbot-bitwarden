@@ -240,3 +240,11 @@ The [Chrome regression test](../../packages/browser-receiver/test/named-form-pol
 The [52-site survey](../../sites/gbb/compatibility.json) repeated all entry checks in signed-out Chrome with private screenshots. The only change was Ubuntu One, where two fresh profiles showed selectable email and password fields. All five cookie preparation checks also reproduced their expected roles. The other four follow-up results retain their earlier evidence.
 
 **38 of 52** sites have a selectable field and 15 offer both roles. There are 31 immediate results, three after cookie preparation, two after a sign-in choice alone, one after background loading alone and one after both loading and a choice. Six sites had no recognized main-page field and eight returned HTTP 403. No public credentials were entered and no sign-in was verified.
+
+### Apple Account on 17 December 2026
+
+The main document exposed no login field. In the direct sign-in frame the required text field used a floating “Email or Phone Number” label referenced by the input. The label itself was marked as hidden to accessibility tools. The frame container also used a static horizontal translation. The [synthetic Chrome test](../../packages/browser-receiver/test/apple-frame.browser.test.ts) covers these together, including refusal if the label or frame changes. The owner must have a saved login matching both origins.
+
+Two fresh signed-out Chrome profiles independently selected the username and highlighted that field alone. Neither entered data. All 52 entry screens were captured privately and Apple was the only changed result. The five cookie preparation checks repeated successfully. The earlier sign-in choices and isolated background-loading comparisons remain dated 16 December.
+
+The [directory](../../sites/gbb/compatibility.json) now has **39 of 52** sites with selectable fields, 15 with both roles. Of these, 32 qualified immediately, three after cookie setup, two after choosing a sign-in option, one after background loading alone and one after both loading and a choice. Five showed no login field and eight returned HTTP 403. No public sign-in was attempted.

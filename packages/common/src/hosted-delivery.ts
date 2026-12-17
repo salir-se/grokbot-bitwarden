@@ -1,3 +1,5 @@
+import { APPLE_ACCOUNT, APPLE_SIGN_IN, appleUsernameTarget } from "./apple-sign-in.ts";
+export { APPLE_ACCOUNT, APPLE_SIGN_IN, appleUsernameTarget } from "./apple-sign-in.ts";
 import {
   type ExtensionFillBinding,
   extensionReceiverFingerprint,
@@ -591,12 +593,18 @@ export function parseFieldDiscovery(raw: unknown): FieldDiscovery {
       ]);
       if (marked && frame.webauthn_autocomplete !== true) refused();
       const blocked = unavailable ? roles(frame.unavailable_roles) : [];
+      const panel =
+        top === APPLE_ACCOUNT &&
+        Array.isArray(frame.origin_chain) &&
+        frame.origin_chain.length === 2 &&
+        frame.origin_chain[0] === top &&
+        frame.origin_chain[1] === APPLE_SIGN_IN;
       if (unavailable && !blocked.length) refused();
       if (
         !Array.isArray(frame.origin_chain) ||
         frame.origin_chain.length < 1 ||
         frame.origin_chain.length > 32 ||
-        frame.origin_chain.some((entry) => origin(entry) !== top) ||
+        (!panel && frame.origin_chain.some((entry) => origin(entry) !== top)) ||
         !Array.isArray(frame.fields) ||
         frame.fields.length > 64
       )
@@ -617,6 +625,14 @@ export function parseFieldDiscovery(raw: unknown): FieldDiscovery {
         };
       });
       if (
+        (panel &&
+          (marked ||
+            unavailable ||
+            fields.length !== 1 ||
+            fields[0]!.kind !== "text" ||
+            fields[0]!.form_handle !== null ||
+            fields[0]!.role_hints.length !== 1 ||
+            fields[0]!.role_hints[0] !== "username")) ||
         new Set(fields.map((field) => field.field_handle)).size !== fields.length ||
         new Set(fields.map((field) => field.ordinal)).size !== fields.length
       )
@@ -840,7 +856,9 @@ export function parseHostedReceiverResult(raw: unknown): HostedReceiverResult {
         total += discovery.frames[0]!.fields.length;
         if (
           total > 64 ||
-          discovery.top_origin !== target.origin ||
+          discovery.frames[0]!.origin_chain.at(-1) !== target.origin ||
+          (discovery.top_origin !== target.origin &&
+            !appleUsernameTarget(discovery.top_origin, target, 1)) ||
           discoveries.has(discovery.discovery_id) ||
           documents.has(`${target.tab_id}:${target.frame_id}:${target.document_id}`)
         )
@@ -1101,7 +1119,8 @@ export function parseHostedReceiverFrame(raw: unknown): HostedReceiverFrame {
           uuid(ticket.token);
           const binding = parseExtensionFillBinding(value.binding);
           if (
-            origin(ticket.website) !== binding.target.origin ||
+            (origin(ticket.website) !== binding.target.origin &&
+              !appleUsernameTarget(origin(ticket.website), binding.target, binding.fields)) ||
             count(ticket.expiresAt, 1) > binding.issued_at_ms + 86_405_000
           )
             refused();

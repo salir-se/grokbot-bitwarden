@@ -1,4 +1,5 @@
 import {
+  appleUsernameTarget,
   type ExtensionFillBinding,
   extensionReceiverFingerprint,
   type ExtensionReceiverOffer,
@@ -141,7 +142,8 @@ export class OwnerDeliverySession {
         !receiver ||
         this.#consumed.has(binding.request_id) ||
         binding.receiver_epoch !== receiver.receiver_epoch ||
-        binding.target.origin !== item.website ||
+        (binding.target.origin !== item.website &&
+          !appleUsernameTarget(item.website, binding.target, binding.fields)) ||
         binding.fields !== item.fields ||
         (item.operationId !== undefined && binding.operation_id !== item.operationId)
       )
@@ -154,6 +156,7 @@ export class OwnerDeliverySession {
       );
       const sealed: SealedRecipient = await this.vault.sealLoginForReceiver({
         website: item.website,
+        ...(binding.target.origin !== item.website ? { frameOrigin: binding.target.origin } : {}),
         itemId: item.itemId,
         recipientPublicKey: receiver.recipient_public_key,
         binding: metadataBytes(binding),

@@ -481,8 +481,8 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("38 of 52 sites");
-  expect(compatibilityHtml).toContain("31 immediately");
+  expect(compatibilityHtml).toContain("39 of 52 sites");
+  expect(compatibilityHtml).toContain("32 immediately");
   expect(compatibilityHtml.includes("2 after a sign-in choice")).toBe(true);
   expect(compatibilityHtml.includes("3 after cookie setup")).toBe(true);
 
@@ -532,7 +532,7 @@ test("a reviewed second step can show selectable fields while retaining the firs
     status: "observed",
     hints: [],
   };
-  expect(directoryRows([], [page], "2026-12-17")[0]!.state).toBe("missing");
+  expect(directoryRows([], [page], "2026-12-18")[0]!.state).toBe("missing");
   expect(directoryRows([], [{ ...page, status: "http_error" }])[0]!.state).toBe("failed");
   expect(directoryRows([], [{ ...page, url: page.url + "other" }])[0]!.state).toBe("missing");
   expect(directoryRows([], [{ ...page, unavailable: ["username"] }])[0]!.state).toBe("blocked");
@@ -761,7 +761,7 @@ test("preparation and human steps explain a failure without counting another sel
     ["Ubuntu One", "Alternate destination", "password recovery", "selectable"],
     ["Mozilla", "Human check", "verification", "missing"],
     ["Reddit", "Human check", "verification", "missing"],
-    ["Apple", "Embedded sign-in", "embedded", "missing"],
+    ["Apple", "Embedded sign-in", "idmsa.apple.com", "selectable"],
     ["OneLogin", "Company domain", "domain", "missing"],
     ["Nintendo", "Page error", "error", "missing"],
   ]) {
@@ -777,7 +777,7 @@ test("preparation and human steps explain a failure without counting another sel
     expect(description).toContain(detail!);
   }
   // And: a newer check cannot inherit an old preparation or challenge.
-  expect(directoryRows([], undefined, "2026-12-17").some((row) => row.badge)).toBe(false);
+  expect(directoryRows([], undefined, "2026-12-18").some((row) => row.badge)).toBe(false);
 });
 
 test("an isolated browser comparison can distinguish a page loading failure from a field restriction", async () => {
@@ -803,11 +803,24 @@ test("an isolated browser comparison can distinguish a page loading failure from
   expect(row("JetBrains")).toContain("Password </span>Not detected");
   expect(row("JetBrains")).toContain("Continue with email");
   // And: stale observations cannot promote a result or preserve its restrictions.
-  const expired = directoryRows([], undefined, "2026-12-17").filter((r) =>
+  const expired = directoryRows([], undefined, "2026-12-18").filter((r) =>
     ["Fastmail", "JetBrains"].includes(r.site),
   );
   expect(expired.map((r) => [r.state, r.unavailable])).toEqual([
     ["missing", []],
     ["missing", []],
   ]);
+});
+
+test("the embedded Apple check counts only the username at the first step", () => {
+  // Given: the published survey includes an embedded login panel.
+  const apple = directoryRows().find((row) => row.site === "Apple")!;
+
+  // When: a reader filters on available roles.
+  expect(apple.selectable).toEqual(["username"]);
+  expect(apple.step).toBeUndefined();
+
+  // Then: no password step or confirmed session is implied.
+  expect(apple.verified).toHaveLength(0);
+  expect(apple.review?.note).toContain("password");
 });

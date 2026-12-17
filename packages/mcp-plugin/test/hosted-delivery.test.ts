@@ -41,7 +41,10 @@ class Socket implements PairingSocket {
     return this.attachment;
   }
 }
-async function fixture(managed = false) {
+async function fixture(managed = false, apple = false) {
+  const website = apple ? "https://account.apple.com" : "https://example.com";
+  const destination = apple ? "https://idmsa.apple.com" : website;
+  const role = apple ? ("username" as const) : ("password" as const);
   const db = managed ? new Database(":memory:") : null;
   let now = 1_800_000_000_000;
   let revision = 0;
@@ -164,7 +167,12 @@ async function fixture(managed = false) {
     });
   };
   const candidate = (): HostedDiscoveryCandidate => ({
-    target: { tab_id: 7, frame_id: 0, document_id: "actual-document", origin: website },
+    target: {
+      tab_id: 7,
+      frame_id: apple ? 3 : 0,
+      document_id: "actual-document",
+      origin: destination,
+    },
     discovery: {
       discovery_id: crypto.randomUUID(),
       top_origin: website,
@@ -172,14 +180,14 @@ async function fixture(managed = false) {
       frames: [
         {
           frame_handle: crypto.randomUUID(),
-          origin_chain: [website],
+          origin_chain: apple ? [website, destination] : [website],
           fields: [
             {
               field_handle: crypto.randomUUID(),
               form_handle: null,
               ordinal: 1,
-              kind: "password",
-              role_hints: ["password"],
+              kind: apple ? "text" : "password",
+              role_hints: [role],
             },
           ],
         },
@@ -202,14 +210,12 @@ async function fixture(managed = false) {
   const selection = (): FieldSelection => ({
     discovery_id: selected.discovery.discovery_id,
     frame_handle: selected.discovery.frames[0]!.frame_handle,
-    fields: [
-      { field_handle: selected.discovery.frames[0]!.fields[0]!.field_handle, role: "password" },
-    ],
+    fields: [{ field_handle: selected.discovery.frames[0]!.fields[0]!.field_handle, role }],
   });
   const command = (operation = crypto.randomUUID()) => ({
     connection: C,
     website,
-    mode: "password" as const,
+    mode: role,
     idempotency_key: operation,
     reason: "Synthetic request",
   });
@@ -2010,4 +2016,23 @@ test("a separately confirmed application inherits the earliest website deadline"
   ).toBe(false);
   f.lock();
   expect(await f.hub.browserAction(f.owner, manage)).toBe(false);
+});
+
+test("the Apple username travels to the child document while cleanup stays on the approved site", async () => {
+  // Given: a managed browser offers the reviewed embedded account step.
+  const f = await fixture(true, true);
+
+  // When: the owner approves and the user selects the username.
+  const { deliver, prepare } = await delivering(f);
+
+  // Then: the delivery addresses precisely the prepared child and the approved website owns cleanup.
+  expect(prepare.binding.target).toEqual({
+    tab_id: 7,
+    frame_id: 3,
+    document_id: "actual-document",
+    origin: "https://idmsa.apple.com",
+  });
+  expect(deliver.binding.target).toEqual(prepare.binding.target);
+  expect(deliver.binding.fields).toBe(1);
+  expect(deliver.cleanup.website).toBe("https://account.apple.com");
 });

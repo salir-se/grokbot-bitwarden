@@ -1,5 +1,5 @@
 {
-  "checked": "2026-12-16",
+  "checked": "2026-12-17",
   "pages": [
     {
       "site": "Google",
@@ -60,7 +60,7 @@
       "host": "account.apple.com",
       "url": "https://account.apple.com/sign-in",
       "status": "observed",
-      "hints": [],
+      "hints": ["username"],
       "unavailable": [],
       "conditions": ["embedded_panel"]
     },

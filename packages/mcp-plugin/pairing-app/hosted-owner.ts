@@ -1,4 +1,7 @@
 import {
+  APPLE_ACCOUNT,
+  APPLE_SIGN_IN,
+  appleUsernameTarget,
   codeAuthorizedReceiver,
   extensionReceiverFingerprint,
   type FieldRole,
@@ -638,7 +641,8 @@ export function createHostedOwner(options: OwnerOptions) {
         binding.request_id !== intent.request_id ||
         binding.operation_id !== intent.operation_id ||
         binding.fields !== intent.fields ||
-        binding.target.origin !== intent.website ||
+        (binding.target.origin !== intent.website &&
+          !appleUsernameTarget(intent.website, binding.target, binding.fields)) ||
         now() >= consent.expiresAt ||
         (consent.grant && !grantCurrent(consent.grant))
       )
@@ -1041,6 +1045,14 @@ export function wireHostedOwner(
           const heading = document.createElement("h3");
           heading.textContent = intent.website;
           row.appendChild(heading);
+          if (intent.website === APPLE_ACCOUNT && intent.fields === 1) {
+            const destination = document.createElement("p");
+            destination.textContent =
+              "Apple may receive the username in its sign-in panel at " +
+              APPLE_SIGN_IN +
+              ". Both sites must match your Bitwarden login.";
+            row.appendChild(destination);
+          }
           const fields = document.createElement("p");
           fields.textContent = `Requested fields: ${roles(intent.fields)
             .map((role) => (role === "totp" ? "TOTP code" : role))
