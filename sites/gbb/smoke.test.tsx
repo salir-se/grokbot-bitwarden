@@ -797,6 +797,7 @@ test("the directory distinguishes selectable account steps from blocked forms wi
   expect(entry("Travis CI")).toContain("Decline optional cookies");
   expect(entry("Travis CI")).toContain("Sign in with GitHub");
   expect(entry("Travis CI")).toContain("GitHub hosts both fields");
+  expect(entry("Travis CI")).toContain("Some visits timed out");
   expect(entry("Travis CI")).not.toContain("Username </span>Selectable");
   expect(entry("Nintendo")).toContain("account homepage");
   expect(entry("HubSpot")).toContain('data-state="selectable"');

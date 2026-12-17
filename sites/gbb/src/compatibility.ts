@@ -240,7 +240,7 @@ const reviews: Review[] = [
     provider: "GitHub",
     actions: ["Decline optional cookies", "Sign in with GitHub"],
     roles: ["username", "password"],
-    note: "GitHub hosts both fields at github.com. Use a Bitwarden login for GitHub. We stopped before entering credentials or granting Travis CI access.",
+    note: "GitHub hosts both fields at github.com. Use a Bitwarden login for GitHub. Some visits timed out before we could confirm the redirect. We stopped before entering credentials or granting Travis CI access.",
   },
   {
     site: "BrowserStack",
