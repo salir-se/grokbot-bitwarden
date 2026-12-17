@@ -84,6 +84,7 @@ const NEW_PASSWORD =
 
 const AUTHENTICATOR_LABEL =
   /^(?:enter (?:your |the )?)?(?:authenticator(?: app)?(?: code)?|totp(?: code)?)$/i;
+const MARKETING = /newsletter|mailing[-_\s]?list/i;
 const GROUP = 'fieldset,[role="group"]';
 
 // Scope exclusions to the native owner, including external controls. A separate
@@ -91,9 +92,26 @@ const GROUP = 'fieldset,[role="group"]';
 function nonLoginForm(form: HTMLFormElement | null): boolean {
   if (!form) return false;
   if (form.getAttribute("role")?.trim().toLowerCase() === "search") return true;
-  return ["id", "name", "aria-label"].some((attribute) =>
-    /(?:newsletter|mailing[-_\s]?list)/i.test(form.getAttribute(attribute) ?? ""),
+  return ["id", "name", "aria-label", "class", "action"].some((attribute) =>
+    MARKETING.test((form.getAttribute(attribute) ?? "").slice(0, SCAN_LIMIT)),
   );
+}
+
+// A marketing signup box names a mailbox but not an account. Look at the field, the other
+// controls of its form and, through nonLoginForm, the form itself. Bounded and name-only.
+function marketingField(input: HTMLInputElement): boolean {
+  const own = (control: Element) =>
+    ["name", "id", "placeholder", "aria-label", "title"].some((attribute) =>
+      MARKETING.test((control.getAttribute(attribute) ?? "").slice(0, SCAN_LIMIT)),
+    );
+  if (
+    own(input) ||
+    Array.from(input.labels ?? [])
+      .slice(0, 8)
+      .some((label) => MARKETING.test((label.textContent ?? "").slice(0, SCAN_LIMIT)))
+  )
+    return true;
+  return !!input.form && formControls(input.form).slice(0, 64).some(own);
 }
 
 // Read bounded label references in this root only. No page text leaves the receiver.
@@ -384,8 +402,11 @@ function searchField(input: HTMLInputElement): boolean {
 
 // Only a page without any masked password makes a bare code or pin a one-time code.
 function pageHasPassword(input: HTMLInputElement): boolean {
+  // A field inside a shadow root still shares the page with the surrounding document.
   const root = input.getRootNode() as Partial<Document>;
-  return !!root.querySelector?.('input[type="password"]');
+  return [root, input.ownerDocument as Partial<Document> | null].some(
+    (scope) => !!scope?.querySelector?.('input[type="password"]'),
+  );
 }
 
 // A text box directly before the form's password is the account, whatever it is called.
@@ -433,6 +454,7 @@ function passwordRole(input: HTMLInputElement): boolean {
   if (
     purposes.includes("new-password") ||
     purposes.includes("one-time-code") ||
+    purposes.some((token) => token.startsWith("cc-")) ||
     CODE_ID.test(input.name) ||
     CODE_ID.test(input.id) ||
     evidence(input).some((value) => includesAny(value, ACCOUNT_CREATION_WORDS)) ||
@@ -462,6 +484,8 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
   if ((accountPurpose || codePurpose) && (!knownOnly || (accountPurpose && codePurpose)))
     return null;
   if (searchField(input)) return null;
+  // A captcha or helper box is never an account or a code, even right before the password.
+  if ([input.name, input.id].some((value) => includesAny(value, IGNORED_NAMES))) return null;
 
   const text = evidence(input);
   const identifiers = [input.name, input.id];
@@ -516,9 +540,9 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
   // A code-like identifier beside account wording gives two stories. Name neither,
   // unless the page also states the account purpose.
   if (unambiguousUsername && shortCode && !accountPurpose) return null;
-  if (unambiguousUsername) return "username";
+  if (unambiguousUsername) return marketingField(input) ? null : "username";
   if (shortCode) return codeFits() ? "totp" : null;
-  if (looseUsername) return "username";
+  if (looseUsername) return marketingField(input) ? null : "username";
   return weakCode && codeFits() ? "totp" : null;
 }
 

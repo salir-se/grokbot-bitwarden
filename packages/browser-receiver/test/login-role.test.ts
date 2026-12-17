@@ -203,3 +203,17 @@ test("an abbreviation such as otp still counts beside a password", () => {
   // Then: the abbreviation is accepted as the code.
   expect(role).toBe("totp");
 });
+
+test.each(["cc-csc", "cc-number", "cc-exp"])(
+  "a masked field with the card purpose %s never receives the password",
+  (purpose) => {
+    // Given: a masked control that the page declares as payment card data.
+    const input = field("password", "x", { autocomplete: purpose });
+
+    // When: the receiver classifies the field.
+    const role = loginRole(input);
+
+    // Then: no login role is offered.
+    expect(role).toBeNull();
+  },
+);

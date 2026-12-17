@@ -76,6 +76,50 @@ test("a text box directly before the form's password is the account, wherever el
     expect(await roles('<form role="search"><input name="q1"><input type="password"></form>')).toBe(
       "[null,null]",
     );
+
+    // And: marketing wording on the field, a sibling or the form keeps the account away.
+    for (const markup of [
+      '<form><input type="email" placeholder="Newsletter email"></form>',
+      '<form class="newsletter-signup" action="/newsletter"><input type="email" name="email"></form>',
+      '<form action="/join-newsletter"><input type="email" name="email"></form>',
+      '<form><input name="email"><input name="newsletter_optin"></form>',
+      '<input name="email" placeholder="Subscribe to our newsletter">',
+    ])
+      expect(JSON.parse(await roles(markup))[0]).toBeNull();
+
+    // And: a captcha or forgotten-password helper is never the account, even beside the password.
+    expect(
+      await roles('<form><input name="captcha"><input type="password" name="pw"></form>'),
+    ).toBe('[null,"password"]');
+    expect(
+      await roles(
+        '<form><input name="user"><input name="captcha_answer"><input type="password"></form>',
+      ),
+    ).toBe('["username",null,"password"]');
+    expect(await roles('<form><input name="forgot"><input type="password" name="pw"></form>')).toBe(
+      '[null,"password"]',
+    );
+
+    // And: a masked field naming a card purpose never receives the password.
+    expect(await roles('<input type="password" name="x" autocomplete="cc-csc">')).toBe("[null]");
+    expect(await roles('<input type="password" name="x" autocomplete="cc-number">')).toBe("[null]");
+
+    // And: a bare code inside a shadow root still sees the password of the surrounding page.
+    expect(
+      (
+        await browser.call(
+          "Runtime.evaluate",
+          {
+            expression: `document.body.innerHTML='<div id="h"></div><input type="password">';
+              const root=document.getElementById("h").attachShadow({mode:"open"});
+              root.innerHTML='<input name="code">';
+              JSON.stringify([window.__loginRole(root.querySelector("input"))])`,
+            returnByValue: true,
+          },
+          sessionId,
+        )
+      ).result.value,
+    ).toBe("[null]");
   } finally {
     await browser?.stop();
     await lab.stop();
