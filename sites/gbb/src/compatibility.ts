@@ -17,9 +17,10 @@ const reviewedSessions: SessionEvidence[] = [];
 interface Review {
   site: string;
   url: string;
-  initial: "blocked" | "missing" | "selectable";
+  initial: "blocked" | "missing" | "selectable" | "failed";
   badge:
     | "Alternate destination"
+    | "Prepared browser"
     | "Submission risk"
     | "Provider choice"
     | "Cookie setup"
@@ -254,6 +255,21 @@ const reviews: Review[] = [
     note: "The company SSO choice opened a selectable company email field on Snyk. We stopped before entering an address or following a provider link.",
   },
   {
+    site: "HCP Terraform",
+    url: "https://app.terraform.io/login",
+    initial: "failed",
+    badge: "Prepared browser",
+    blocked: ["username"],
+    note: "Standard check failed during the automatic session check. In a separate signed-out browser we allowed that check once. The extension recognized Email or Username and withheld autofill because the form uses an explicit GET that could put the identifier in a URL.",
+  },
+  {
+    site: "Hetzner Cloud",
+    url: "https://console.hetzner.com/",
+    initial: "failed",
+    badge: "Human check",
+    note: "Hetzner displayed “Security check” before sign-in. The test browser blocked the verification request. We could not assess the login fields.",
+  },
+  {
     site: "New Relic",
     url: "https://login.newrelic.com/login",
     initial: "blocked",
@@ -343,23 +359,32 @@ export function directoryRows(
       const hints = page.hints ?? [];
       const initialBlocked = page.unavailable ?? [];
       const firstRoles = hints.filter((role) => role !== "webauthn");
+      // A prepared review only explains a matching navigation failure. Never
+      // carry it over to HTTP errors, another host, a new date or a working page.
+      const initial = observed
+        ? firstRoles.length
+          ? "selectable"
+          : initialBlocked.length
+            ? "blocked"
+            : "missing"
+        : page.status === "no_listener" &&
+            page.code === undefined &&
+            !hints.length &&
+            !initialBlocked.length
+          ? "failed"
+          : undefined;
       const review =
-        observed && surveyDate === reviewDate
+        initial && surveyDate === reviewDate
           ? reviews.find(
               (record) =>
                 record.site === page.site &&
                 record.url === page.url &&
                 new URL(record.url).hostname === page.host &&
-                record.initial ===
-                  (firstRoles.length
-                    ? "selectable"
-                    : initialBlocked.length
-                      ? "blocked"
-                      : "missing"),
+                record.initial === initial,
             )
           : undefined;
       const unavailable = review?.blocked ?? initialBlocked;
-      const step = !firstRoles.length && review?.roles?.length ? review : undefined;
+      const step = observed && !firstRoles.length && review?.roles?.length ? review : undefined;
       const selectable = step?.roles ? [...step.roles] : firstRoles;
       const verified = proofs.filter(
         (record) =>
@@ -374,7 +399,9 @@ export function directoryRows(
           record.issue > 0,
       );
       const state: keyof typeof results = !observed
-        ? "failed"
+        ? review?.blocked?.length
+          ? "blocked"
+          : "failed"
         : verified.length
           ? "verified"
           : selectable.length

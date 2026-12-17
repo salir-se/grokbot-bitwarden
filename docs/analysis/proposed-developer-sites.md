@@ -77,10 +77,10 @@ The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/techn
 | 41 | [Postman](https://identity.getpostman.com/login) | HTTP 403 | Which test collection failed its last run? |
 | 42 | [OpenAI](https://platform.openai.com/login) | HTTP 403 | Which model had the highest test usage? |
 | 43 | [Hugging Face](https://huggingface.co/login) | HTTP 403 | Which demo Spaces are running? |
-| 44 | [HCP Terraform](https://app.terraform.io/login) | Browser navigation failed | Which workspace has a pending plan? |
-| 45 | [Hetzner Cloud](https://console.hetzner.com/) | Browser navigation failed | Which test instances are active? |
+| 44 | [HCP Terraform](https://app.terraform.io/login) | Identifier blocked after session check | Which workspace has a pending plan? |
+| 45 | [Hetzner Cloud](https://console.hetzner.com/) | Security check before login | Which test instances are active? |
 | 46 | [Vultr](https://my.vultr.com/) | HTTP 403 | Which regions have running instances? |
 | 47 | [Airtable](https://airtable.com/login) | HTTP 403 | Which release checklist items are overdue? |
 | 48 | [Canva](https://www.canva.com/login/) | HTTP 403 | Which release illustrations were updated this week? |
 
-Cursor opened a SpaceXSI page branded Grok Build. Perplexity opened a dialog with sign-up wording. Confirm the intended account flow before using either for a demo. On Hetzner Cloud and HCP Terraform, the restricted test browser showed an extension-blocked navigation. We left both checks unresolved. See the [full survey and limitations](website-sample-expansion.md#developer-expansion-on-17-december-2026).
+Cursor opened a SpaceXSI page branded Grok Build. Perplexity opened a dialog with sign-up wording. Confirm the intended account flow before using either for a demo. The [prepared browser comparison](website-sample-expansion.md#prepared-browser-comparison-on-17-december-2026) explains the remaining verification and GET restrictions. See the [full survey and limitations](website-sample-expansion.md#developer-expansion-on-17-december-2026).

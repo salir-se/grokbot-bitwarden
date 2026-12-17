@@ -426,6 +426,7 @@ As a Vault Owner, I open `https://gbb.salir.one` and copy the steps that add the
 
 - AC-30.25 Given the expanded directory, when I compare the 52 existing sites with the 48 developer additions, then I can find all 100 distinct public entries including denials and failed checks. A reviewed email choice that only reveals blocked fields keeps the original screen in the details and contributes nothing to the selectable count.
 - AC-30.26 Given a reviewed cookie setup, when saving preferences is necessary, then the disposable test browser may save only after verifying all six expected optional controls are present and off. Any ambiguous, checked or missing option stops that step. If a separate sign-in choice follows cookie rejection, show both actions in order and count the website only once.
+- AC-30.27 Given a signed-out prepared review, when Terraform starts its automatic session check, then only the reviewed top-level POST may proceed once. A changed destination, different source page, extra field, repeated request, subframe or background POST must stay blocked. Hetzner verification stays blocked. Keep all screenshots private. The public directory may explain an observed refusal for the same entry, date and detector failure without counting another selectable site or changing the standard survey.
 
 ## US-31 Open the access page from a short-lived phone link [M]
 

@@ -767,14 +767,16 @@ test("the directory distinguishes selectable account steps from blocked forms wi
     compatibilityHtml.split('<details data-site="' + site + " ")[1]!.split("</details>")[0]!;
 
   // Then: a selectable field explains the limit of discovery and a blocked result explains the risk.
-  for (const name of ["HCP Terraform", "Hetzner Cloud"]) {
-    expect(entry(name)).toContain('data-state="failed"');
-    expect(entry(name)).toContain("could not reach the field detector");
-    expect(entry(name)).toContain("Username </span>Unknown");
-  }
-  // And: the two remaining policy blocks identify the specific submission risk.
+  expect(entry("Hetzner Cloud")).toContain('data-state="failed"');
+  expect(entry("Hetzner Cloud")).toContain("Security check");
+  expect(entry("Hetzner Cloud")).toContain("Username </span>Unknown");
+  expect(entry("HCP Terraform")).toContain("Prepared browser");
+  expect(entry("HCP Terraform")).toContain("Standard check failed");
+  expect(entry("HCP Terraform")).toContain("Username </span>Blocked");
+  // And: all three policy blocks identify the specific submission risk.
   for (const [name, reason] of [
     ["New Relic", "explicit GET"],
+    ["HCP Terraform", "explicit GET"],
     ["ClickUp", "different origin"],
   ] as const) {
     expect(entry(name)).toContain('data-state="blocked"');
@@ -933,4 +935,32 @@ test("organization instructions never promote a portal to a tested company login
     expect(entry.selectable).toEqual([]);
     expect(entry.state).toBe("missing");
   }
+});
+
+test("a prepared check cannot mask an HTTP denial or carry over to another survey", () => {
+  // Given: the entry survey could not reach the detector before the session check.
+  const page = {
+    site: "HCP Terraform",
+    host: "app.terraform.io",
+    url: "https://app.terraform.io/login",
+    status: "no_listener",
+  };
+  // When: the dated prepared run adds a recognized username.
+  const row = directoryRows([], [page])[0]!;
+  // Then: the raw failure is preserved and no field is offered or sign-in verified.
+  expect(row.status).toBe("no_listener");
+  expect(row.state).toBe("blocked");
+  expect(row.unavailable).toEqual(["username"]);
+  expect(row.selectable).toEqual([]);
+  expect(row.verified).toEqual([]);
+  // And: an error response, changed entry, or new date invalidates the follow-up.
+  for (const changed of [
+    { ...page, status: "http_error", code: 403 },
+    { ...page, url: page.url + "/other" },
+    { ...page, host: "other.example.test" },
+  ]) {
+    expect(directoryRows([], [changed])[0]?.state).toBe("failed");
+    expect(directoryRows([], [changed])[0]?.review).toBeUndefined();
+  }
+  expect(directoryRows([], [page], "2026-12-18")[0]?.state).toBe("failed");
 });

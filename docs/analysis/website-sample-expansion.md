@@ -282,3 +282,14 @@ We repeated all 100 first screens in fresh, signed-out Chrome profiles. The orig
 Of **75 selectable sites**, 27 offered both username and password. Five sites needed cookie preparation, ten needed a sign-in choice, one needed background requests and one needed both a choice and background requests. The earlier dated follow-ups above still apply. The private gallery contains the signed-out checks. No credentials were used on public pages and no sessions were verified.
 
 The [Chrome tests](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) exercise synthetic input on fourteen additional guarded layouts. A [separate focus check](../../packages/browser-receiver/test/trusted-fields.browser.test.ts) covers the Docker Hub floating label. Heroku needed only cookie preparation. The receiver leaves New Relic’s explicit GET and ClickUp’s cross-origin base blocked. Neither the HTTP denials nor the blocked navigations establish whether a field would qualify in an authorized browser.
+
+### Prepared browser comparison on 17 December 2026
+
+We reran Hetzner Cloud and HCP Terraform in separate signed-out profiles with [the opt-in comparison](../../scripts/review-prepared.ts). The standard probe continued to block both automatic POST navigations. We retained the original [entry survey](../../sites/gbb/compatibility.json) and kept screenshots private.
+
+| Site | Prepared result | What the reviewer saw |
+|---|---|---|
+| Hetzner Cloud | Check failed | The accounts page was checking whether the visitor was a robot. The browser blocked the verification request before a login form appeared. |
+| HCP Terraform | Fields blocked | Two fresh runs allowed one automatic session check each. Both displayed Email or Username. The form explicitly uses GET, so the extension withheld autofill to keep the identifier out of a URL. |
+
+The reviewed total remains **75 selectable**, with **3 blocked**, **7 without detected fields** and **15 failed checks**. Only these two sites were rechecked. No account data was entered and no session was verified.
