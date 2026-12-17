@@ -119,6 +119,25 @@ export function destinations(args: string[] = []) {
   throw new Error("DISCOVERY_SAMPLE_INVALID");
 }
 
+/** Survey options. Headed mode is opt-in, may select reviewed sites by exact name and is never imported. */
+export function parseSurvey(args: string[]) {
+  const invalid = () => new Error("DISCOVERY_SAMPLE_INVALID");
+  const headed = args.includes("--headed");
+  const rest = args.filter((arg) => arg !== "--headed");
+  if (args.length - rest.length > 1) throw invalid();
+  const selected = rest.filter((arg) => arg.startsWith("--sites="));
+  if (!selected.length) return { headed, sites: destinations(rest) };
+  if (!headed || rest.length !== 1) throw invalid();
+  const names = selected[0]!.slice("--sites=".length).split(",");
+  const all = destinations();
+  if (
+    names.length !== new Set(names).size ||
+    names.some((name) => !all.some(({ site }) => site === name))
+  )
+    throw invalid();
+  return { headed, sites: names.map((name) => all.find(({ site }) => site === name)!) };
+}
+
 const roles = ["username", "password", "totp", "webauthn"] as const;
 type Signal = (typeof roles)[number];
 const categories = [
@@ -286,6 +305,7 @@ export async function waitForObservation(
   read: () => Promise<unknown>,
   now = Date.now,
   pause: (ms: number) => Promise<void> = Bun.sleep,
+  options: { settle?: boolean } = {},
 ): Promise<Observation> {
   const started = now();
   let last: Observation = { status: "timeout" };
@@ -293,9 +313,12 @@ export async function waitForObservation(
   while (now() - started < 15000) {
     await pause(1250);
     last = validateObservation(await read());
-    if (last.status === "http_error" || last.status === "invalid") return last;
+    if (last.status === "invalid") return last;
+    // Default: the first HTTP error ends the check. Settling: a passive check may replace it.
+    if (last.status === "http_error" && !options.settle) return last;
     if (now() - started < 5000) continue;
     const snapshot = JSON.stringify(last);
+    if (last.status === "http_error" && snapshot === previous) return last;
     if (last.status === "observed" && snapshot === previous) {
       if (
         last.markers.length ||
@@ -321,18 +344,20 @@ export async function observe(
     observation: Observation,
   ) => Promise<void>,
   beforeNavigation?: (browser: ChromiumTransport, worker: string, page: string) => Promise<void>,
+  headed = false,
 ): Promise<Observation> {
   const browser = await launchChromium(
     join(runner.root, "extension"),
     join(runner.root, "profile"),
     runner.env.CHROMIUM_BIN,
     localSpki ? { hosts: ["login.example.test"], spki: localSpki } : undefined,
+    headed,
   );
   try {
     const { sessionId } = await browser.worker();
     const { targetId } = await browser.call("Target.createTarget", { url: "about:blank" });
     await browser.call("Target.activateTarget", { targetId });
-    if ((await browser.dispatch(sessionId, "guard")) !== true)
+    if ((await browser.dispatch(sessionId, headed ? "guard-headed" : "guard")) !== true)
       throw new Error("DISCOVERY_GUARD_MISSING");
     const page = await browser.call("Target.attachToTarget", { targetId, flatten: true });
     await browser.call(
@@ -343,7 +368,12 @@ export async function observe(
     await beforeNavigation?.(browser, sessionId, page.sessionId);
     await browser.call("Page.navigate", { url }, page.sessionId, 15000);
     await browser.call("Target.activateTarget", { targetId });
-    const observation = await waitForObservation(() => browser.dispatch(sessionId, {}));
+    const observation = await waitForObservation(
+      () => browser.dispatch(sessionId, {}),
+      Date.now,
+      Bun.sleep,
+      { settle: headed },
+    );
     await review?.(browser, sessionId, page.sessionId, observation);
     return observation;
   } finally {
@@ -352,21 +382,23 @@ export async function observe(
 }
 
 if (import.meta.main) {
-  const sites = destinations(Bun.argv.slice(2));
-  const runner = await createDockerChromiumRunner({ publicDiscovery: true });
+  const { headed, sites } = parseSurvey(Bun.argv.slice(2));
+  const runner = await createDockerChromiumRunner({ publicDiscovery: true, headed });
+  // Headed rows carry a marker. The importer rejects any row with an extra field.
+  const mark = headed ? { mode: "headed" } : {};
   try {
     await buildProbe(join(runner.root, "extension"));
     const results: (Observation & { site: string })[] = [];
     for (const { site, url } of sites) {
-      const observation = await observe(url, runner).catch((): Observation => ({
-        status: "browser_error",
-      }));
+      const observation = await observe(url, runner, undefined, undefined, undefined, headed).catch(
+        (): Observation => ({ status: "browser_error" }),
+      );
       results.push({ site, ...observation });
-      console.log(JSON.stringify({ site, ...observation }));
+      console.log(JSON.stringify({ site, ...mark, ...observation }));
       if (results.length === 2 && results.every((row) => row.status === "browser_error"))
         throw new Error("DISCOVERY_BROWSER_UNAVAILABLE");
     }
-    console.log(JSON.stringify(summarize(results)));
+    console.log(JSON.stringify({ ...mark, ...summarize(results) }));
     if (!results.some((row) => row.status === "observed")) process.exitCode = 1;
   } finally {
     await runner.stop();
