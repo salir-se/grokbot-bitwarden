@@ -565,6 +565,30 @@ function floatingReview() {
     inspect(floatingLogin.replace("40%", "0")),
     inspect(floatingLogin.replace('for="username"', 'for="other"')),
     inspect(floatingLogin.replace("</form>", '<label for="username">Other</label></form>')),
+    // A wrapping label is one of the field's own labels, even when it covers the centre.
+    inspect(
+      floatingLogin
+        .replace('<label for="username"', "<label")
+        .replace("</label>", "")
+        .replace("<input", "<span><input")
+        .replace(
+          'style="width:100%;height:40px">',
+          'style="width:100%;height:40px"></span></label>',
+        ),
+    ),
+    // A foreign element over the centre still covers the field, even beside a genuine label.
+    inspect(
+      floatingLogin
+        .replace("inset:0 40% 0 0", "inset:0 90% 0 0")
+        .replace(
+          "<input",
+          '<div style="position:absolute;inset:0 40% 0 0;background:white;z-index:2"></div><input',
+        ),
+    ),
+    // A field cut off at the viewport edge stays selectable while its centre is inside.
+    inspect(floatingLogin.replace("position:relative;", "position:relative;margin-left:-100px;")),
+    // A field whose centre lies outside the viewport is still refused.
+    inspect(floatingLogin.replace("position:relative;", "position:relative;margin-left:-400px;")),
   ];
 }
 

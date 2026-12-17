@@ -582,8 +582,12 @@ test("developer sign-in steps require corroborated roles and stable submission c
     expect((await run("floating-review")) as unknown).toEqual([
       "filled",
       "refused",
+      "filled",
       "blocked",
+      "filled",
+      "filled",
       "blocked",
+      "filled",
       "blocked",
     ]);
   });
