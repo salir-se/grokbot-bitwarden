@@ -45,12 +45,43 @@ async function executable(explicit?: string) {
   throw new Error("Chromium is required for receiver integration; set CHROMIUM_BIN");
 }
 
+/** Chrome switches for one launch. Headed mode only omits the headless switch; it adds nothing else. */
+export function chromiumLaunchArguments(
+  extension: string,
+  profile: string,
+  network?: LocalChromiumNetwork,
+  headed = false,
+): string[] {
+  return [
+    ...(headed ? [] : ["--headless=new"]),
+    "--no-sandbox",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--disable-background-networking",
+    "--no-first-run",
+    "--no-default-browser-check",
+    `--user-data-dir=${profile}`,
+    `--disable-extensions-except=${extension}`,
+    `--load-extension=${extension}`,
+    "--remote-debugging-pipe",
+    ...(network
+      ? [
+          `--host-resolver-rules=${network.hosts.map((host) => `MAP ${host} 127.0.0.1`).join(", ")}`,
+          `--ignore-certificate-errors-spki-list=${network.spki}`,
+          "--no-proxy-server",
+        ]
+      : []),
+    "about:blank",
+  ];
+}
+
 /** Privileged host transport: inherited CDP pipes only; never expose this object to the controller. */
 export async function launchChromium(
   extension: string,
   profile: string,
   chromiumBin?: string,
   network?: LocalChromiumNetwork,
+  headed = false,
 ): Promise<ChromiumTransport> {
   if (
     network &&
@@ -63,27 +94,7 @@ export async function launchChromium(
     throw new Error("Chromium unavailable");
   const child = spawn(
     await executable(chromiumBin),
-    [
-      "--headless=new",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-      "--disable-background-networking",
-      "--no-first-run",
-      "--no-default-browser-check",
-      `--user-data-dir=${profile}`,
-      `--disable-extensions-except=${extension}`,
-      `--load-extension=${extension}`,
-      "--remote-debugging-pipe",
-      ...(network
-        ? [
-            `--host-resolver-rules=${network.hosts.map((host) => `MAP ${host} 127.0.0.1`).join(", ")}`,
-            `--ignore-certificate-errors-spki-list=${network.spki}`,
-            "--no-proxy-server",
-          ]
-        : []),
-      "about:blank",
-    ],
+    chromiumLaunchArguments(extension, profile, network, headed),
     { detached: true, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] },
   );
   const input = child.stdio[3] as Writable;

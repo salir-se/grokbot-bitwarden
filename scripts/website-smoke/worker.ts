@@ -1,6 +1,7 @@
 import { inspectApplePanel } from "../../packages/browser-receiver/src/apple-panel.ts";
 import { HostedBrowser } from "../../packages/browser-receiver/src/hosted-browser.ts";
 import { APPLE_ACCOUNT, APPLE_SIGN_IN } from "../../packages/common/src/apple-sign-in.ts";
+import { guardRules } from "./guard.ts";
 
 declare const chrome: any;
 const browser = new HostedBrowser(chrome);
@@ -18,28 +19,21 @@ chrome.webRequest.onCompleted.addListener(
 Object.defineProperty(globalThis, "__gbbReceiverProof", {
   value: {
     async dispatch(command: unknown) {
-      if (command === "guard") {
+      if (command === "guard" || command === "guard-headed") {
         const [blank] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (blank?.url !== "about:blank" || !Number.isInteger(blank.id)) return false;
         expectedTab = blank.id;
         httpError = undefined;
         const resourceTypes = Object.values(chrome.declarativeNetRequest.ResourceType);
+        const addRules = guardRules(
+          command === "guard-headed" ? "headed" : "default",
+          resourceTypes,
+        );
         await chrome.declarativeNetRequest.updateSessionRules({
           removeRuleIds: [1, 2],
-          addRules: [
-            {
-              id: 1,
-              action: { type: "block" },
-              condition: { resourceTypes, excludedRequestMethods: ["get", "head"] },
-            },
-            {
-              id: 2,
-              action: { type: "block" },
-              condition: { resourceTypes, urlFilter: "|http://" },
-            },
-          ],
+          addRules,
         });
-        return (await chrome.declarativeNetRequest.getSessionRules()).length === 2;
+        return (await chrome.declarativeNetRequest.getSessionRules()).length === addRules.length;
       }
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab?.id !== expectedTab || !tab?.url?.startsWith("https://"))

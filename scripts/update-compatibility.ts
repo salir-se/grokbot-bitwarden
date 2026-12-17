@@ -23,6 +23,8 @@ export function snapshot(text: string, checked: string) {
     return reject();
   }
   if (rows.length !== sites.length && rows.length !== sites.length + 1) reject();
+  // Headed survey rows (opt-in, partial or different network guard) are never directory evidence.
+  if (rows.some((row) => row && typeof row === "object" && "mode" in row)) reject();
   const observations = sites.map(({ site }, index) => {
     const row = rows[index];
     if (!row || typeof row !== "object" || !("site" in row) || row.site !== site) reject();

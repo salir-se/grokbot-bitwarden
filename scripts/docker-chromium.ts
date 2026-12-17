@@ -9,10 +9,17 @@ export const DOCKER_CHROMIUM_IMAGE =
 const LABEL = "dev.salir.gbb.docker-chromium";
 const CHROME = "/ms-playwright/chromium-1255/chrome-linux64/chrome";
 const unavailable = () => new Error("Docker Chrome unavailable");
+// Fixed text only. Xvfb has no TCP listener and no access to the CDP pipes (FD 3/4 exist only for Chrome).
+const HEADED_DISPLAY =
+  "Xvfb :99 -screen 0 1440x1000x24 -nolisten tcp </dev/null >/dev/null 2>&1 & " +
+  "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do " +
+  "[ -S /tmp/.X11-unix/X99 ] && break; sleep 0.25; done; export DISPLAY=:99; ";
 const execFileAsync = promisify(execFile);
 
 interface DockerChromiumConfig {
   publicDiscovery?: boolean;
+  /** Opt-in survey mode: Chrome without --headless, drawn on a private virtual display. */
+  headed?: boolean;
   root: string;
   owner: string;
   uid: number;
@@ -72,7 +79,9 @@ export function dockerChromiumArguments(
     !Number.isSafeInteger(config.gid) ||
     config.gid < 0 ||
     chrome.filter((arg) => arg === "--remote-debugging-pipe").length !== 1 ||
-    chrome.some((arg) => /^--remote-debugging-(port|address)(=|$)/.test(arg))
+    chrome.some((arg) => /^--remote-debugging-(port|address)(=|$)/.test(arg)) ||
+    // The wrapper mode and Chrome's switch must agree: headed means no headless switch at all.
+    chrome.some((arg) => arg.startsWith("--headless")) !== !config.headed
   )
     throw unavailable();
   const paths = ["--user-data-dir=", "--disable-extensions-except=", "--load-extension="].map(
@@ -121,7 +130,7 @@ export function dockerChromiumArguments(
     "/bin/sh",
     DOCKER_CHROMIUM_IMAGE,
     "-c",
-    `exec ${CHROME} 3<&0 4>&1 1>/dev/null 2>/dev/null "$@"`,
+    `${config.headed ? HEADED_DISPLAY : ""}exec ${CHROME} 3<&0 4>&1 1>/dev/null 2>/dev/null "$@"`,
     "gbb-docker-chrome",
     ...chrome,
   ];
@@ -152,6 +161,7 @@ export async function createDockerChromiumRunner(
     command?: DockerCommand;
     workspace?: string;
     publicDiscovery?: boolean;
+    headed?: boolean;
   } = {},
 ) {
   if (options.workspace) {
@@ -204,6 +214,7 @@ export async function createDockerChromiumRunner(
     if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw unavailable();
     const config: DockerChromiumConfig = {
       publicDiscovery: options.publicDiscovery === true,
+      ...(options.headed ? { headed: true } : {}),
       root,
       owner,
       docker,
