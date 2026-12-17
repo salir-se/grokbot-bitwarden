@@ -1066,7 +1066,7 @@ function challengeScenario(scenario: string) {
     input.name = "code";
     input.autocomplete = "off";
   }
-  if (scenario === "challenge-reassigned") label.textContent = "SMS code";
+  if (scenario === "challenge-reassigned") label.textContent = "Recovery code";
   const discovery = receiver.discover();
   const frame = discovery.frames[0]!;
   if (scenario === "challenge-reassigned") label.textContent = "Authenticator app";
@@ -1088,15 +1088,15 @@ function challengeScenario(scenario: string) {
       };
     if (scenario === "challenge-labelled-lost")
       input.onfocus = () => {
-        label.firstChild!.textContent = "Code";
+        label.firstChild!.textContent = "Recovery code";
       };
     if (scenario === "challenge-switched")
       input.onfocus = () => {
-        label.firstChild!.textContent = "SMS code";
+        label.firstChild!.textContent = "Recovery code";
       };
     if (scenario === "challenge-changed")
       input.oninput = () => {
-        input.placeholder = "Email code";
+        input.placeholder = "Backup code";
       };
     receiver.fill(operation, SecretBytes.fromUtf8('{"totp":"001234"}'), () => true, deadline);
     return {
