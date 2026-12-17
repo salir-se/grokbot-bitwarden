@@ -1,8 +1,8 @@
 # Additional public sign-in pages
 
-The [survey](../../scripts/website-smoke.ts) adds 20 entry points to the [original 32](public-release-journeys.md#public-identity-provider-survey). The additions cover central account services, developer tools, collaboration, commerce and games. Distinct entry hosts can redirect to a shared identity service. The 52 pages do not establish 52 distinct implementations or a market share.
+The [survey](../../scripts/website-smoke.ts) covers the [original 32](public-release-journeys.md#public-identity-provider-survey), 20 more public sign-in pages and [48 developer tools](proposed-developer-sites.md). The historical results below retain the sample size used on each date. Distinct entry hosts can use a common identity service.
 
-After provisioning [Docker Chrome](../../scripts/docker-chromium.ts), run `bun run smoke:identity --additional` for the 20 new entries, `bun run smoke:identity --baseline` for the original 32, or `bun run smoke:identity` for all 52. The two subsets are fixed. The command rejects other arguments.
+After provisioning [Docker Chrome](../../scripts/docker-chromium.ts), run `bun run smoke:identity --additional` for the 68 additions, `bun run smoke:identity --baseline` for the original 32, or `bun run smoke:identity` for all 100. The command rejects other arguments.
 
 The probe observes the top document after redirects in a fresh profile. It blocks HTTP and requests other than GET and HEAD. It never clicks, enters data or submits a form. A selectable role means the receiver offered a field handle. An unavailable role contributes to recognition only. Neither result proves input or sign-in. Conditions describe a whole page and may apply to unrelated controls.
 
@@ -137,7 +137,7 @@ The [opt-in review command](../../sites/gbb/README.md#refresh-website-compatibil
 - **8 without a recognized main-page field.** Apple embeds sign-in. OneLogin and Okta Developer need an organization domain. Mozilla and Reddit showed human checks. Fastmail and Nintendo showed page errors. JetBrains did not advance to an email field in the test browser.
 - **8 HTTP 403 responses.** Cloudflare, eBay, Etsy, GitLab, npm, PayPal, WordPress.com and X remain unassessed. We stopped on denials and human checks.
 
-The [48 proposed additions](proposed-developer-sites.md) are outside the current check and its denominator.
+The 16 December check excluded the [48 later additions](proposed-developer-sites.md).
 
 ## Email steps and background requests on 16 December 2026
 
@@ -254,3 +254,17 @@ The [directory](../../sites/gbb/compatibility.json) now has **39 of 52** sites w
 Okta Developer’s email link opened an organization URL prompt. OneLogin asked for a company domain. Neither prompt identified a user. The receiver now lets the user open a company site from either portal in a new tab. In a [local HTTPS test](../../packages/browser-receiver/test/organization-sign-in.browser.test.ts), each portal stayed untouched, the popup rejected a lookalike address and the new site exposed username and password. The first highlighted run stopped after one field because removing the preview changed the document during input. Deferring that removal until the synchronous checks finish keeps the mutation guard intact. The receiver entered both generated markers on each local form without submitting. [Separate source tests](../../packages/mcp-plugin/test/unlock-controller.test.ts) verified that a sibling company could neither discover nor receive the saved login under the default policy.
 
 All 52 public entry checks matched the previous snapshot, and the five cookie checks were repeated. The [directory](../../sites/gbb/compatibility.json) remains at **39 of 52** with a selectable field on a reviewed step. The two local journeys are excluded from this total. Testing the next public step requires an authorized organization sign-in address for each provider.
+
+### Developer expansion on 17 December 2026
+
+We repeated all 100 entry checks in disposable, signed-out Chrome profiles with private screenshots. The first 52 [snapshot rows](../../sites/gbb/compatibility.json) were unchanged. We checked the public destinations for aliases and found no duplicate login host among the observed pages. Failed navigations cannot establish which identity service would have handled sign-in.
+
+| Sample | Selectable immediately | Selectable after an extra step | Blocked | No fields found | Check failed |
+|---|---:|---:|---:|---:|---:|
+| Original 52 | 32 | 7 | 0 | 5 | 8 |
+| Developer additions | 15 | 2 | 18 | 5 | 8 |
+| All 100 | 47 | 9 | 18 | 10 | 16 |
+
+In total, **56 sites** offered at least one selectable field and **21** offered both username and password. We repeated the five cookie checks. Three sites needed that preparation to qualify. Four needed only a sign-in choice, one needed background requests and one needed both a choice and background requests. The two background comparisons and the earlier LINE and Salesforce follow-ups retain their 16 December evidence dates. The restricted probe did not repeat those background comparisons.
+
+Two fresh visits each confirmed the email choices on Cursor and Perplexity. Netlify, Railway and Linear also revealed fields twice, but those controls remained blocked. The [ranked demo guide](proposed-developer-sites.md) distinguishes these results from pages where no field appeared. Fourteen checks returned HTTP 403. Chrome showed blocked navigation on Hetzner Cloud and HCP Terraform. We kept both failures and excluded a Terraform password-reset page from the sample. No credentials were entered or sessions verified.

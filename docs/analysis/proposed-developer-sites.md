@@ -1,22 +1,86 @@
-# Proposed additions to the developer compatibility sample
+# 48 developer sites ranked for a Grok Bot Bitwarden demo
 
-Keep the [52 existing sites](website-sample-expansion.md#email-steps-and-background-requests-on-16-december-2026), including failed checks. These 48 candidates would bring the sample to 100. They are proposals only. No entry URLs, field results or support claims have been added to the directory.
+**Start with Supabase.** Give the bot a disposable project with two sample tables and ask which ones have row-level security enabled. The audience can check the answer on screen. For an incident response demo, use Datadog with synthetic traffic and a known error spike. Neon is a good fallback with a short list of preview branches.
 
-The [2026 Stack Overflow Developer Survey](https://survey.stackoverflow.co/2026/technology/data) informed the choice of tools, including its [reported cloud development usage](https://survey.stackoverflow.co/2026/technology/data/cloud-plat). The survey measures technology use. It cannot rank sign-in traffic. The groups below also cover adjacent tasks such as publishing a package, checking a production alert or reviewing a design. The order is a proposed testing priority, with six candidates per group.
+## What we checked on 17 December 2026
 
-| Priority | Workflow | Proposed sites |
-|---|---|---|
-| 1 | Deploy an application | Vercel, Netlify, Render, Railway, Fly.io, Heroku |
-| 2 | Run infrastructure | Docker Hub, Hetzner Cloud, OVHcloud, Vultr, Pulumi, HCP Terraform |
-| 3 | Manage databases | Supabase, MongoDB Atlas, Neon, PlanetScale, Redis Cloud, Aiven |
-| 4 | Build and test software | CircleCI, Buildkite, Travis CI, BrowserStack, Postman, Snyk |
-| 5 | Publish and distribute packages | RubyGems, Packagist, Maven Central, Gradle Plugin Portal, Anaconda, Chocolatey |
-| 6 | Investigate incidents | Sentry, Datadog, Grafana Cloud, New Relic, PagerDuty, Elastic Cloud |
-| 7 | Develop with AI | OpenAI, Anthropic, Hugging Face, Cursor, Perplexity, Mistral AI |
-| 8 | Coordinate a team | Linear, Miro, ClickUp, Airtable, monday.com, Canva |
+All 48 additions had distinct entry hosts. In fresh signed-out Chrome profiles, **15 offered at least one selectable field immediately**. Two more exposed an email field after a sign-in choice. We repeated the six two-field checks in new profiles and got the same selectable roles. Buildkite displayed a verification widget. We stopped before interacting with it.
 
-### How to prioritize the first checks
+The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/technology/data/cloud-plat) helped us choose recognizable tools across deployment, infrastructure, databases, CI, packaging, reliability, AI and collaboration. The order below is our recommendation based on observed fields, extra steps and how easily a viewer could check the result. It does not measure popularity or sign-in success.
 
-Within the deployment group, [reported cloud usage](https://survey.stackoverflow.co/2026/technology/data/cloud-plat) favors Vercel (10.7%) and Netlify (5.6%) before Heroku (3.6%), Fly.io (3.2%), Render (3.0%) and Railway (2.6%). The [testing and reliability question](https://survey.stackoverflow.co/2026/technology/data) also supports prioritizing Postman (grouped with Newman), Sentry and Datadog. Each percentage describes responses to its own question. Tool use is only indirect evidence for a related hosted service such as Docker Hub or MongoDB Atlas. For adjacent workflow choices such as team coordination, validate usage with the intended audience before claiming a ranking.
+**Both** means the receiver offered a username and password. **Username** includes email addresses. No credentials were entered. Each question is a suggested read-only task for an authorized demo account with sample data. Before recording, verify the session separately, confirm the answer in the app and demonstrate clearing that site's browser data at the end.
 
-Before adding a candidate, confirm a stable public entry with no tenant, account or redirect token. Record any shared identity provider and replace pure aliases to avoid counting the same sign-in twice. Preserve sites that require SSO or a human check as such. Once approved, use fresh signed-out profiles, separate cookie preparation from sign-in choices, and keep the screenshots private. Report first-screen, after-setup and after-choice results separately. A verified session needs independent evidence.
+## Rehearse these six first
+
+| Rank | Entry page | Observed in Chrome | Suggested demo question |
+|---:|---|---|---|
+| 1 | [Supabase](https://supabase.com/dashboard/sign-in) | Both | Which demo tables have row-level security enabled? |
+| 2 | [Datadog](https://app.datadoghq.com/account/login) | Both | Which service had the largest error spike during the test release? |
+| 3 | [Neon](https://console.neon.tech/app/login) | Both | Which database branches still exist after the preview deploy? |
+| 4 | [PlanetScale](https://app.planetscale.com/sign-in) | Both | Which schema changes are waiting for review? |
+| 5 | [Packagist](https://packagist.org/login/) | Both | Which maintained packages last synced before the release? |
+| 6 | [Buildkite](https://buildkite.com/login) | Both, verification widget visible | Which pipeline step failed first in the last build? |
+
+## Check the remaining account steps
+
+| Rank | Entry page | Observed in Chrome | Suggested demo question |
+|---:|---|---|---|
+| 7 | [MongoDB Atlas](https://account.mongodb.com/account/login) | Username | Which test clusters have backups enabled? |
+| 8 | [Fly.io](https://fly.io/app/sign-in) | Username | Which regions host running instances of the sample app? |
+| 9 | [PagerDuty](https://identity.pagerduty.com/) | Username | Which simulated incidents are still open? |
+| 10 | [Gradle Plugin Portal](https://plugins.gradle.org/user/login) | Username | Which plugin release is the latest? |
+| 11 | [Miro](https://miro.com/login/) | Username | What blockers are on the sprint board? |
+| 12 | [monday.com](https://auth.monday.com/login) | Username | Which release tasks are overdue? |
+| 13 | [Cursor](https://cursor.com/login) | Email after choice, unexpected branding | Which plan does the demo workspace use? |
+| 14 | [Perplexity](https://www.perplexity.ai/) | Email after choice, sign-up wording | Which research threads mention the migration? |
+| 15 | [RubyGems](https://rubygems.org/sign_in) | Password only | Which gems in the demo account have a recent release? |
+| 16 | [Chocolatey](https://community.chocolatey.org/Users/Account/LogOn) | Password only | Which test packages are awaiting moderation? |
+| 17 | [OVHcloud](https://www.ovh.com/auth/) | Password only | Which region hosts the example server? |
+
+## Resolve blocked fields before a live demo
+
+| Rank | Entry page | Observed in Chrome | Suggested demo question |
+|---:|---|---|---|
+| 18 | [Vercel](https://vercel.com/login) | Email blocked | What changed in the last failed deployment? |
+| 19 | [Sentry](https://sentry.io/auth/login/) | Both blocked | Which new error affected the most test users? |
+| 20 | [Docker Hub](https://hub.docker.com/login) | Identifier covered | Which image tags were updated this week? |
+| 21 | [Netlify](https://app.netlify.com/login) | Both blocked after email choice | Which preview deployment failed? |
+| 22 | [Render](https://dashboard.render.com/login) | Both blocked | Which service failed its health check? |
+| 23 | [Linear](https://linear.app/login) | Email blocked after choice | Which open issues block the next release? |
+| 24 | [Railway](https://railway.com/login) | Email blocked after choice | Which services were redeployed today? |
+| 25 | [Grafana Cloud](https://grafana.com/auth/sign-in) | Identifier blocked | Which alerts fired during the load test? |
+| 26 | [Pulumi](https://app.pulumi.com/signin) | Identifier blocked | Which stack had the most recent failed update? |
+| 27 | [Redis Cloud](https://cloud.redis.io/) | Both blocked | How much memory does the demo database use? |
+| 28 | [Elastic Cloud](https://cloud.elastic.co/login) | Both blocked | Which deployments have a degraded health status? |
+| 29 | [Heroku](https://id.heroku.com/login) | Consent dialog covers both | Which app had the most recent release? |
+| 30 | [Aiven](https://console.aiven.io/login) | Email blocked after cookie setup | Which database services are running? |
+| 31 | [New Relic](https://login.newrelic.com/login) | Explicit GET blocked | Which endpoint has the highest latency? |
+| 32 | [Anthropic](https://platform.claude.com/login) | Identifier blocked | How did daily model usage change this week? |
+| 33 | [Mistral AI](https://console.mistral.ai/) | Identifier blocked | Which model had the most requests? |
+| 34 | [Anaconda](https://anaconda.org/account/login) | Identifier blocked | Which package builds support Linux? |
+| 35 | [ClickUp](https://app.clickup.com/login) | Both blocked | Which sprint tasks are overdue? |
+
+## Review an extra step or provider choice
+
+| Rank | Entry page | Observed in Chrome | Suggested demo question |
+|---:|---|---|---|
+| 36 | [CircleCI](https://app.circleci.com/login) | Cookie dialog over login choices | Which workflow most recently failed? |
+| 37 | [Maven Central](https://central.sonatype.com/) | Separate sign-in action | What is the latest version of the demo artifact? |
+| 38 | [Snyk](https://app.snyk.io/login) | Provider or SSO choice | Which test project has the most open findings? |
+| 39 | [Travis CI](https://app.travis-ci.com/signin) | Provider choice | Which branch last passed its build? |
+| 40 | [BrowserStack](https://www.browserstack.com/users/sign_in) | Browser verification | Which browser failed the last test run? |
+
+## Retry failed checks before assessing fields
+
+| Rank | Entry page | Observed in Chrome | Suggested demo question |
+|---:|---|---|---|
+| 41 | [Postman](https://identity.getpostman.com/login) | HTTP 403 | Which test collection failed its last run? |
+| 42 | [OpenAI](https://platform.openai.com/login) | HTTP 403 | Which model had the highest test usage? |
+| 43 | [Hugging Face](https://huggingface.co/login) | HTTP 403 | Which demo Spaces are running? |
+| 44 | [HCP Terraform](https://app.terraform.io/login) | Browser navigation failed | Which workspace has a pending plan? |
+| 45 | [Hetzner Cloud](https://console.hetzner.com/) | Browser navigation failed | Which test instances are active? |
+| 46 | [Vultr](https://my.vultr.com/) | HTTP 403 | Which regions have running instances? |
+| 47 | [Airtable](https://airtable.com/login) | HTTP 403 | Which release checklist items are overdue? |
+| 48 | [Canva](https://www.canva.com/login/) | HTTP 403 | Which release illustrations were updated this week? |
+
+Cursor opened a SpaceXSI page branded Grok Build. Perplexity opened a dialog with sign-up wording. Confirm the intended account flow before using either for a demo. On Hetzner Cloud and HCP Terraform, the restricted test browser showed an extension-blocked navigation. We left both checks unresolved. See the [full survey and limitations](website-sample-expansion.md#developer-expansion-on-17-december-2026).

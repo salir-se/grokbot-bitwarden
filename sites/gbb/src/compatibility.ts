@@ -20,6 +20,8 @@ interface Review {
   initial: "blocked" | "missing" | "selectable";
   badge:
     | "Alternate destination"
+    | "Cookie dialog"
+    | "Provider choice"
     | "Cookie setup"
     | "Behind Extra Click"
     | "Human check"
@@ -175,6 +177,107 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Page error",
     note: "The entry page showed an error before a sign-in form appeared. Field support is still unknown.",
+  },
+  {
+    site: "Netlify",
+    url: "https://app.netlify.com/login",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    actions: ["Log in with email"],
+    blocked: ["username", "password"],
+    note: "The email option revealed both fields. The extension could not confirm a safe way to submit the named controls and blocked both.",
+  },
+  {
+    site: "Railway",
+    url: "https://railway.com/login",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    actions: ["Log in using email"],
+    blocked: ["username"],
+    note: "The email option revealed a named email field. The extension blocked it because it could not confirm a safe submission method.",
+  },
+  {
+    site: "Heroku",
+    url: "https://id.heroku.com/login",
+    initial: "blocked",
+    badge: "Cookie dialog",
+    note: "The consent dialog covered both fields. We opened Cookie Consent Manager and stopped before saving any preferences.",
+  },
+  {
+    site: "Aiven",
+    url: "https://console.aiven.io/login",
+    initial: "blocked",
+    badge: "Cookie dialog",
+    note: "The dialog covered the email field. After Customize settings and Allow necessary, the extension still blocked the named field because it could not confirm a safe submission method.",
+  },
+  {
+    site: "CircleCI",
+    url: "https://app.circleci.com/login",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    note: "A cookie dialog covered the login choices, including Log in with email. The test stopped before opening that option.",
+  },
+  {
+    site: "Buildkite",
+    url: "https://buildkite.com/login",
+    initial: "selectable",
+    badge: "Human check",
+    note: "Both fields were selectable. A verification widget was also visible. We did not interact with it or try to sign in.",
+  },
+  {
+    site: "Travis CI",
+    url: "https://app.travis-ci.com/signin",
+    initial: "missing",
+    badge: "Provider choice",
+    note: "After declining optional cookies, we saw provider buttons. We stopped before selecting an external provider.",
+  },
+  {
+    site: "BrowserStack",
+    url: "https://www.browserstack.com/users/sign_in",
+    initial: "missing",
+    badge: "Human check",
+    note: "The page was verifying the browser. The check stopped before any sign-in fields appeared.",
+  },
+  {
+    site: "Snyk",
+    url: "https://app.snyk.io/login",
+    initial: "missing",
+    badge: "Provider choice",
+    note: "The page offered external providers and company single sign-on. We did not follow a provider link.",
+  },
+  {
+    site: "Maven Central",
+    url: "https://central.sonatype.com/",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    note: "The text box searches for packages. After rejecting non-essential cookies we stopped before the separate Sign In action.",
+  },
+  {
+    site: "Cursor",
+    url: "https://cursor.com/login",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    actions: ["Login with email"],
+    roles: ["username"],
+    note: "The Cursor link opened a SpaceXSI page branded Grok Build. The email choice revealed a selectable email field. Check the destination before continuing. Later steps were not tested.",
+  },
+  {
+    site: "Perplexity",
+    url: "https://www.perplexity.ai/",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    actions: ["Sign in"],
+    roles: ["username"],
+    note: "Sign in opened a dialog with sign-up wording and a selectable email field. We did not test how it handles existing accounts.",
+  },
+  {
+    site: "Linear",
+    url: "https://linear.app/login",
+    initial: "missing",
+    badge: "Behind Extra Click",
+    actions: ["Continue with email"],
+    blocked: ["username"],
+    note: "The email option revealed a named email field. The extension blocked it because it could not confirm a safe submission method.",
   },
 ];
 

@@ -451,8 +451,15 @@ test("critical fonts are discovered before styles and the displayed logo stays s
 });
 
 test("visitors can see which email sign-in options need another click before expanding a row", async () => {
-  // Given: three reviewed sign-in choices and a separate first-page result for each site.
+  // Given: reviewed sign-in choices and a separate first-page result for each site.
   const choices = [
+    ["CircleCI", "Log in with email", "missing"],
+    ["Maven Central", "Sign In", "missing"],
+    ["Netlify", "Log in with email", "blocked"],
+    ["Railway", "Log in using email", "blocked"],
+    ["Linear", "Continue with email", "blocked"],
+    ["Cursor", "Login with email", "selectable"],
+    ["Perplexity", "Sign in", "selectable"],
     ["AWS", "Sign in using root user email", "selectable"],
     ["JetBrains", "Continue with email", "selectable"],
     ["Okta Developer", "Sign In With Email", "missing"],
@@ -476,14 +483,38 @@ test("visitors can see which email sign-in options need another click before exp
   }
 });
 
+test("revealing blocked fields does not qualify a site for autofill", () => {
+  // Given: the first screen had no login fields and the email choice revealed two blocked controls.
+  const page = {
+    site: "Netlify",
+    host: "app.netlify.com",
+    url: "https://app.netlify.com/login",
+    status: "observed",
+    hints: [],
+  };
+
+  // When: a visitor reads the reviewed result.
+  const result = directoryRows([], [page])[0]!;
+
+  // Then: both fields are blocked without a selectable role or a verified session.
+  expect(result.review?.initial).toBe("missing");
+  expect(result.unavailable).toEqual(["username", "password"]);
+  expect(result.state).toBe("blocked");
+  expect(result.selectable).toEqual([]);
+  expect(result.verified).toEqual([]);
+
+  // And: a later survey cannot inherit that observation.
+  expect(directoryRows([], [page], "2026-12-18")[0]!.state).toBe("missing");
+});
+
 test("a reviewed second step can show selectable fields while retaining the first-screen result", async () => {
   // Given: the receiver needs fresh discovery after browser setup or a sign-in choice.
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("39 of 52 sites");
-  expect(compatibilityHtml).toContain("32 immediately");
-  expect(compatibilityHtml.includes("2 after a sign-in choice")).toBe(true);
+  expect(compatibilityHtml).toContain("56 of 100 sites");
+  expect(compatibilityHtml).toContain("47 immediately");
+  expect(compatibilityHtml.includes("4 after a sign-in choice")).toBe(true);
   expect(compatibilityHtml.includes("3 after cookie setup")).toBe(true);
 
   // When: a visitor checks either website before expanding it.
@@ -498,6 +529,8 @@ test("a reviewed second step can show selectable fields while retaining the firs
       1,
     ],
     ["DigitalOcean", "Decline all", "Fields blocked", "Cookie setup", "After setup", 2],
+    ["Cursor", "Login with email", "No fields found", "Behind Extra Click", "After click", 1],
+    ["Perplexity", "Sign in", "No fields found", "Behind Extra Click", "After click", 1],
     ["LINE", "Log in", "No fields found", "Behind Extra Click", "After click", 2],
     [
       "Salesforce",
@@ -709,6 +742,15 @@ test("the directory distinguishes selectable account steps from blocked forms wi
     compatibilityHtml.split('<details data-site="' + site + " ")[1]!.split("</details>")[0]!;
 
   // Then: a selectable field explains the limit of discovery and a blocked result explains the risk.
+  for (const name of ["HCP Terraform", "Hetzner Cloud"]) {
+    expect(entry(name)).toContain('data-state="failed"');
+    expect(entry(name)).toContain("could not reach the field detector");
+    expect(entry(name)).toContain("Username </span>Unknown");
+  }
+  expect(entry("Buildkite")).toContain("Human check");
+  expect(entry("BrowserStack")).toContain("Human check");
+  expect(entry("Aiven")).toContain("Cookie dialog");
+  expect(entry("Travis CI")).toContain("Provider choice");
   expect(entry("HubSpot")).toContain('data-state="selectable"');
   expect(entry("HubSpot")).toContain("did not enter credentials");
   // And: immediate results describe only the roles selectable on the first screen.
