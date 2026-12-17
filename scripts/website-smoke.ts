@@ -6,6 +6,7 @@ import {
   launchChromium,
 } from "../packages/fill-executor/src/chromium-pipe.ts";
 import { createDockerChromiumRunner } from "./docker-chromium.ts";
+import { type Recipe, recipeFor, type RecipeResult, runRecipe } from "./website-smoke/recipes.ts";
 
 export function destinations(args: string[] = []) {
   const baseline = [
@@ -119,14 +120,23 @@ export function destinations(args: string[] = []) {
   throw new Error("DISCOVERY_SAMPLE_INVALID");
 }
 
-/** Survey options. Headed mode is opt-in, may select reviewed sites by exact name and is never imported. */
+/**
+ * Survey options. Headed mode is opt-in, may select reviewed sites by exact name and is never
+ * imported. --prepare (reviewed click recipes) is valid only together with --headed.
+ */
 export function parseSurvey(args: string[]) {
   const invalid = () => new Error("DISCOVERY_SAMPLE_INVALID");
   const headed = args.includes("--headed");
-  const rest = args.filter((arg) => arg !== "--headed");
-  if (args.length - rest.length > 1) throw invalid();
+  const prepare = args.includes("--prepare");
+  const rest = args.filter((arg) => arg !== "--headed" && arg !== "--prepare");
+  if (
+    args.filter((arg) => arg === "--headed").length > 1 ||
+    args.filter((arg) => arg === "--prepare").length > 1 ||
+    (prepare && !headed)
+  )
+    throw invalid();
   const selected = rest.filter((arg) => arg.startsWith("--sites="));
-  if (!selected.length) return { headed, sites: destinations(rest) };
+  if (!selected.length) return { headed, prepare, sites: destinations(rest) };
   if (!headed || rest.length !== 1) throw invalid();
   const names = selected[0]!.slice("--sites=".length).split(",");
   const all = destinations();
@@ -135,7 +145,7 @@ export function parseSurvey(args: string[]) {
     names.some((name) => !all.some(({ site }) => site === name))
   )
     throw invalid();
-  return { headed, sites: names.map((name) => all.find(({ site }) => site === name)!) };
+  return { headed, prepare, sites: names.map((name) => all.find(({ site }) => site === name)!) };
 }
 
 const roles = ["username", "password", "totp", "webauthn"] as const;
@@ -345,6 +355,8 @@ export async function observe(
   ) => Promise<void>,
   beforeNavigation?: (browser: ChromiumTransport, worker: string, page: string) => Promise<void>,
   headed = false,
+  recipe?: Recipe,
+  outcome?: { recipe?: RecipeResult },
 ): Promise<Observation> {
   const browser = await launchChromium(
     join(runner.root, "extension"),
@@ -374,6 +386,19 @@ export async function observe(
       Bun.sleep,
       { settle: headed },
     );
+    if (headed && recipe) {
+      const result = await runRecipe(browser, page.sessionId, recipe);
+      if (outcome) outcome.recipe = result;
+      // Only a completed recipe is followed by a fresh read of the settled page.
+      if (!("broken" in result))
+        return await waitForObservation(
+          () => browser.dispatch(sessionId, {}),
+          Date.now,
+          Bun.sleep,
+          { settle: true },
+        );
+      return observation;
+    }
     await review?.(browser, sessionId, page.sessionId, observation);
     return observation;
   } finally {
@@ -382,7 +407,7 @@ export async function observe(
 }
 
 if (import.meta.main) {
-  const { headed, sites } = parseSurvey(Bun.argv.slice(2));
+  const { headed, prepare, sites } = parseSurvey(Bun.argv.slice(2));
   const runner = await createDockerChromiumRunner({ publicDiscovery: true, headed });
   // Headed rows carry a marker. The importer rejects any row with an extra field.
   const mark = headed ? { mode: "headed" } : {};
@@ -390,11 +415,30 @@ if (import.meta.main) {
     await buildProbe(join(runner.root, "extension"));
     const results: (Observation & { site: string })[] = [];
     for (const { site, url } of sites) {
-      const observation = await observe(url, runner, undefined, undefined, undefined, headed).catch(
-        (): Observation => ({ status: "browser_error" }),
-      );
-      results.push({ site, ...observation });
-      console.log(JSON.stringify({ site, ...mark, ...observation }));
+      const recipe = prepare ? recipeFor(site, url) : undefined;
+      const outcome: { recipe?: RecipeResult } = {};
+      const observation = await observe(
+        url,
+        runner,
+        undefined,
+        undefined,
+        undefined,
+        headed,
+        recipe,
+        outcome,
+      ).catch((): Observation => ({ status: "browser_error" }));
+      // A stopped recipe is reported with its failed step, never as a silent pass.
+      const broken = outcome.recipe && "broken" in outcome.recipe ? outcome.recipe : undefined;
+      const extra = outcome.recipe ? { steps: outcome.recipe.steps } : {};
+      const row = broken
+        ? { site, ...mark, ...extra, status: "recipe_broken", step: broken.broken }
+        : { site, ...mark, ...extra, ...observation };
+      // Count a stopped recipe under its own status in the summary.
+      results.push({
+        site,
+        ...(broken ? ({ status: "recipe_broken" } as unknown as Observation) : observation),
+      });
+      console.log(JSON.stringify(row));
       if (results.length === 2 && results.every((row) => row.status === "browser_error"))
         throw new Error("DISCOVERY_BROWSER_UNAVAILABLE");
     }
