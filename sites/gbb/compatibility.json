@@ -745,8 +745,8 @@
       "host": "login.newrelic.com",
       "url": "https://login.newrelic.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {

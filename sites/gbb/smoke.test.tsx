@@ -515,8 +515,9 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("75 of 100 sites");
+  expect(compatibilityHtml).toContain("77 of 100 sites");
   expect(compatibilityHtml).toContain("58 immediately");
+  expect(compatibilityHtml).toContain("2 with one-time username approval");
   expect(compatibilityHtml.includes("10 after a sign-in choice")).toBe(true);
   expect(compatibilityHtml.includes("5 after cookie setup")).toBe(true);
 
@@ -772,17 +773,16 @@ test("the directory distinguishes selectable account steps from blocked forms wi
   expect(entry("Hetzner Cloud")).toContain("Username </span>Unknown");
   expect(entry("HCP Terraform")).toContain("Prepared browser");
   expect(entry("HCP Terraform")).toContain("Standard check failed");
-  expect(entry("HCP Terraform")).toContain("Username </span>Blocked");
-  // And: all three policy blocks identify the specific submission risk.
-  for (const [name, reason] of [
-    ["New Relic", "explicit GET"],
-    ["HCP Terraform", "explicit GET"],
-    ["ClickUp", "different origin"],
-  ] as const) {
-    expect(entry(name)).toContain('data-state="blocked"');
-    expect(entry(name)).toContain(reason);
+  // And: GET forms require fresh owner consent and never count as a verified session.
+  for (const name of ["New Relic", "HCP Terraform"]) {
+    expect(entry(name)).toContain('data-state="selectable"');
+    expect(entry(name)).toContain("Owner approval");
+    expect(entry(name)).toContain("Username </span>One-time");
+    expect(entry(name)).toContain("browser history");
     expect(entry(name)).not.toContain("Verified sign-in");
   }
+  expect(entry("ClickUp")).toContain('data-state="blocked"');
+  expect(entry("ClickUp")).toContain("different origin");
   expect(entry("Buildkite")).toContain("Human check");
   expect(entry("BrowserStack")).toContain("Human check");
   expect(entry("Aiven")).toContain("Cookie setup");
@@ -947,11 +947,11 @@ test("a prepared check cannot mask an HTTP denial or carry over to another surve
   };
   // When: the dated prepared run adds a recognized username.
   const row = directoryRows([], [page])[0]!;
-  // Then: the raw failure is preserved and no field is offered or sign-in verified.
+  // Then: the raw failure is preserved and the owner-only result verifies no session.
   expect(row.status).toBe("no_listener");
-  expect(row.state).toBe("blocked");
-  expect(row.unavailable).toEqual(["username"]);
-  expect(row.selectable).toEqual([]);
+  expect(row.state).toBe("selectable");
+  expect(row.unavailable).toEqual([]);
+  expect(row.selectable).toEqual(["username"]);
   expect(row.verified).toEqual([]);
   // And: an error response, changed entry, or new date invalidates the follow-up.
   for (const changed of [

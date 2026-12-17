@@ -1,3 +1,4 @@
+import { ownerGetAction } from "../../../packages/common/src/owner-get.ts";
 import survey from "../compatibility.json";
 
 // Only add after a maintainer checks the signed-in application state on the
@@ -259,8 +260,8 @@ const reviews: Review[] = [
     url: "https://app.terraform.io/login",
     initial: "failed",
     badge: "Prepared browser",
-    blocked: ["username"],
-    note: "Standard check failed during the automatic session check. In a separate signed-out browser we allowed that check once. The extension recognized Email or Username and withheld autofill because the form uses an explicit GET that could put the identifier in a URL.",
+    roles: ["username"],
+    note: "Standard check failed during the automatic session check. After allowing that check once in a signed-out browser, we could select Email or Username.",
   },
   {
     site: "Hetzner Cloud",
@@ -268,13 +269,6 @@ const reviews: Review[] = [
     initial: "failed",
     badge: "Human check",
     note: "Hetzner displayed “Security check” before sign-in. The test browser blocked the verification request. We could not assess the login fields.",
-  },
-  {
-    site: "New Relic",
-    url: "https://login.newrelic.com/login",
-    initial: "blocked",
-    badge: "Submission risk",
-    note: "The email field was recognizable. The form requests an explicit GET, which could put the address in a URL. The extension withheld autofill.",
   },
   {
     site: "ClickUp",
@@ -384,11 +378,21 @@ export function directoryRows(
             )
           : undefined;
       const unavailable = review?.blocked ?? initialBlocked;
-      const step = observed && !firstRoles.length && review?.roles?.length ? review : undefined;
+      const step =
+        (observed || review?.badge === "Prepared browser") &&
+        !firstRoles.length &&
+        review?.roles?.length
+          ? review
+          : undefined;
       const selectable = step?.roles ? [...step.roles] : firstRoles;
+      const ownerGet =
+        selectable.length === 1 &&
+        selectable[0] === "username" &&
+        !!ownerGetAction("https://" + page.host);
       const verified = proofs.filter(
         (record) =>
           observed &&
+          !ownerGet &&
           firstRoles.length > 0 &&
           record.host === page.host &&
           record.checked === surveyDate &&
@@ -398,23 +402,23 @@ export function directoryRows(
           Number.isSafeInteger(record.issue) &&
           record.issue > 0,
       );
-      const state: keyof typeof results = !observed
-        ? review?.blocked?.length
-          ? "blocked"
-          : "failed"
-        : verified.length
-          ? "verified"
-          : selectable.length
-            ? "selectable"
-            : unavailable.length
-              ? "blocked"
-              : "missing";
+      const state: keyof typeof results =
+        !observed && !step
+          ? "failed"
+          : verified.length
+            ? "verified"
+            : selectable.length
+              ? "selectable"
+              : unavailable.length
+                ? "blocked"
+                : "missing";
       return {
         ...page,
         state,
         review,
         badge: review?.badge,
         step,
+        ownerGet,
         verified,
         selectable,
         unavailable,

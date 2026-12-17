@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import {
   createRecipientKey,
   extensionReceiverFingerprint,
+  parseExtensionFillBinding,
   publicSigningKey,
   SecretBytes,
   signMetadata,
@@ -41,10 +42,10 @@ class Socket implements PairingSocket {
     return this.attachment;
   }
 }
-async function fixture(managed = false, apple = false) {
-  const website = apple ? "https://account.apple.com" : "https://example.com";
+async function fixture(managed = false, apple = false, getSite?: string) {
+  const website = getSite ?? (apple ? "https://account.apple.com" : "https://example.com");
   const destination = apple ? "https://idmsa.apple.com" : website;
-  const role = apple ? ("username" as const) : ("password" as const);
+  const role = apple || getSite ? ("username" as const) : ("password" as const);
   const db = managed ? new Database(":memory:") : null;
   let now = 1_800_000_000_000;
   let revision = 0;
@@ -186,7 +187,7 @@ async function fixture(managed = false, apple = false) {
               field_handle: crypto.randomUUID(),
               form_handle: null,
               ordinal: 1,
-              kind: apple ? "text" : "password",
+              kind: apple || getSite ? "text" : "password",
               role_hints: [role],
             },
           ],
@@ -2035,4 +2036,77 @@ test("the Apple username travels to the child document while cleanup stays on th
   expect(deliver.binding.target).toEqual(prepare.binding.target);
   expect(deliver.binding.fields).toBe(1);
   expect(deliver.cleanup.website).toBe("https://account.apple.com");
+});
+
+test("username GET requests stay manual through allowance changes and require a signed owner scope", async () => {
+  // Given: a live allowance, either before discovery or while the owner is deciding.
+  for (const site of ["https://app.terraform.io", "https://login.newrelic.com"]) {
+    const f = await fixture(false, false, site);
+    const grant = { revision: 12, expires_at_ms: null };
+    if (site.includes("terraform")) f.setAllowance(grant);
+    const p = await f.pending();
+    f.setAllowance(grant);
+    await f.hub.policyChanged(C);
+
+    // When: an automatic decision arrives, it cannot advance the request.
+    const ready = { kind: "fill.ready", operation_id: p.command.idempotency_key };
+    expect(
+      f.owner.frames.findLast((frame) => frame.kind === "context").requests[0].allowance_revision,
+    ).toBeUndefined();
+    await f.ownerCommand({ ...ready, allowance_revision: 12 });
+    expect((await f.hub.fill(p.command)).state).toBe("pending");
+
+    // Then: only a manual decision can prepare this exact top-level username.
+    await f.ownerCommand(ready);
+    expect((await f.hub.fill({ ...p.command, selection: f.selection() })).state).toBe("preparing");
+    const { binding } = f.last("prepare");
+    expect(binding).toMatchObject({
+      fields: 1,
+      owner_get: true,
+      target: { origin: site, frame_id: 0 },
+    });
+    const { owner_get, ...legacy } = binding;
+    expect(() => parseExtensionFillBinding(legacy)).toThrow();
+    // And: metadata omitted by serialization cannot authorize a legacy binding.
+    const hidden = Object.defineProperty({ ...legacy }, "owner_get", { value: true });
+    expect(() => parseExtensionFillBinding(hidden)).toThrow();
+    for (const changes of [
+      { fields: 3 },
+      { fields: 4 },
+      { owner_get: false },
+      { target: { ...binding.target, frame_id: 1 } },
+      { target: { ...binding.target, origin: "https://other.example.com" } },
+    ])
+      expect(() => parseExtensionFillBinding({ ...binding, ...changes })).toThrow();
+  }
+});
+
+test("owner-approved username scope survives signed delivery and site cleanup without a second fill", async () => {
+  for (const site of ["https://app.terraform.io", "https://login.newrelic.com"]) {
+    // Given: a managed session with the owner and receiver connected.
+    const f = await fixture(true, false, site);
+    f.setAllowance({ revision: 7, expires_at_ms: null });
+
+    // When: the owner approves one username and the receiver confirms input.
+    const p = await delivering(f);
+    expect(p.deliver.delivery.body.binding).toMatchObject({
+      fields: 1,
+      owner_get: true,
+      target: { origin: site },
+    });
+    expect(p.deliver.cleanup.website).toBe(site);
+    await f.reply(p.deliver.id, { state: "filled", fields_filled: ["username"] });
+
+    // Then: a retry returns only the original receipt and another operation waits for consent.
+    expect(await f.hub.fill(p.command)).toMatchObject({
+      state: "filled",
+      fields_filled: ["username"],
+    });
+    expect(f.receiver.frames.filter((frame) => frame.kind === "deliver")).toHaveLength(1);
+    expect((await f.hub.fill(f.command())).state).toBe("pending");
+    expect(
+      f.owner.frames.findLast((frame) => frame.kind === "context").requests.at(-1)
+        .allowance_revision,
+    ).toBeUndefined();
+  }
 });

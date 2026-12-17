@@ -9,8 +9,11 @@ import {
 } from "./bootstrap.ts";
 import { type FillTarget, parseFillTarget } from "./fill.ts";
 import { isCanonicalUuid, isConnectionHandle, isRequestHandle } from "./ids.ts";
+import { needsGetConsent } from "./owner-get.ts";
 import { SecretBytes } from "./secret.ts";
 import { requireExactFields } from "./validators.ts";
+
+export { needsGetConsent, ownerGetAction } from "./owner-get.ts";
 
 export const MAX_EXTENSION_DELIVERY_MS = 5_000;
 export const MAX_EXTENSION_ITEM_BYTES = 8_192;
@@ -62,6 +65,7 @@ export interface ExtensionFillBinding {
   readonly request_id: string;
   readonly target: FillTarget;
   readonly fields: number;
+  readonly owner_get?: true;
   readonly issued_at_ms: number;
   readonly expires_at_ms: number;
 }
@@ -131,6 +135,7 @@ export function parseExtensionFillBinding(raw: unknown): ExtensionFillBinding {
       "request_id",
       "target",
       "fields",
+      ...(raw && typeof raw === "object" && Object.hasOwn(raw, "owner_get") ? ["owner_get"] : []),
       "issued_at_ms",
       "expires_at_ms",
     ]);
@@ -152,7 +157,17 @@ export function parseExtensionFillBinding(raw: unknown): ExtensionFillBinding {
       Number(value.expires_at_ms) - Number(value.issued_at_ms) > MAX_EXTENSION_DELIVERY_MS
     )
       refused();
-    return { ...value, target: parseFillTarget(value.target) } as unknown as ExtensionFillBinding;
+    const target = parseFillTarget(value.target);
+    // Signed into the binding so a legacy approval cannot authorize GET input.
+    if (
+      needsGetConsent(target.origin, Number(value.fields))
+        ? !Object.prototype.propertyIsEnumerable.call(value, "owner_get") ||
+          value.owner_get !== true ||
+          target.frame_id !== 0
+        : Object.hasOwn(value, "owner_get")
+    )
+      refused();
+    return { ...value, target } as unknown as ExtensionFillBinding;
   } catch {
     return refused();
   }

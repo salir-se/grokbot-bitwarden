@@ -35,6 +35,7 @@ import {
   reviewPasswordPartner,
   type ScriptLogin,
 } from "./login-role.ts";
+import { reviewedGetLogin } from "./owner-get.ts";
 import {
   guardRecovery,
   type RecoveryBinding,
@@ -96,6 +97,7 @@ export interface FieldPreview {
   role: FieldRole;
   state:
     | "selectable"
+    | "owner_get"
     | "non_post"
     | "explicit_get"
     | "named_control"
@@ -136,12 +138,19 @@ function protectFormData(event: FormDataEvent) {
   for (const key of new Set(event.formData.keys())) event.formData.delete(key);
 }
 
-function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | ScriptLogin {
+function inspectNonPost(
+  form: HTMLFormElement,
+  hosted = false,
+): FieldPreview["state"] | ScriptLogin {
   const method = form.getAttribute("method");
-  if (method?.toLowerCase() === "get") return "explicit_get";
+  const get = method?.toLowerCase() === "get";
+  if (get && !hosted) return "explicit_get";
   const controls = formControls(form);
   if (controls.some(overridesSubmission)) return "override";
-  if ((method !== null && method !== "dialog") || (guardedForms.has(form) && method !== "dialog"))
+  if (
+    (!get && method !== null && method !== "dialog") ||
+    (guardedForms.has(form) && method !== "dialog")
+  )
     return "non_post";
   const dialog = method === "dialog" && guardedForms.get(form) !== "absent";
   const doc = form.ownerDocument;
@@ -158,6 +167,7 @@ function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | ScriptLo
   for (const image of doc.querySelectorAll<HTMLInputElement>('input[type="image" i]'))
     if (image.form === form) return "non_post";
   const base = doc.querySelector("base[href]");
+  if (get) return (!base && reviewedGetLogin(form, controls)) || "explicit_get";
   const reviewed = guardedLogin(form, controls, dialog, base);
   if (reviewed) return reviewed;
   if (dialog) return "non_post";
@@ -295,7 +305,7 @@ export class TrustedFields {
   constructor(
     private readonly page: Document = document,
     private readonly now = Date.now,
-    private readonly allowPanel = false,
+    private readonly hosted = false,
   ) {}
 
   #currentContext(): Context {
@@ -310,7 +320,7 @@ export class TrustedFields {
       )
         refuse();
       const context: Context = { origin: origin.origin, documents: [], frames: [], urls: [] };
-      if (this.allowPanel && appleChild(this.page)) {
+      if (this.hosted && appleChild(this.page)) {
         return {
           apple: true,
           origin: origin.origin,
@@ -375,7 +385,7 @@ export class TrustedFields {
     if (!form) return null;
     try {
       if (guardedForms.has(form) || form.getAttribute("method")?.toLowerCase() !== "post") {
-        const login = inspectNonPost(form);
+        const login = inspectNonPost(form, this.hosted);
         return typeof login === "string" ? UNAVAILABLE : login;
       }
       const target = (
@@ -443,6 +453,7 @@ export class TrustedFields {
         !action ||
         typeof action !== "object" ||
         !sameRecovery(action.recovery, bound.recovery) ||
+        action.ownerGet !== bound.ownerGet ||
         action.account !== bound.account ||
         action.password !== bound.password ||
         action.nextButton !== bound.nextButton ||
@@ -540,6 +551,13 @@ export class TrustedFields {
           )
             return true;
           if (field.action && typeof field.action === "object") {
+            if (
+              field.action.ownerGet &&
+              field.form &&
+              (contains(field.form, record.target as Element) ||
+                Array.from(record.removedNodes).some((node) => contains(node, field.form!)))
+            )
+              return true;
             if (field.action.base && record.target === field.action.base) return true;
             // A disabled login button can become available as the user types.
             // Every check still revalidates the same button and all overrides.
@@ -758,8 +776,8 @@ export class TrustedFields {
 
   // Use a separate scan so a local preview cannot replace the agent's discovery
   // or inherit a one-use teaching decision. Never return handles to the popup.
-  static preview(page: Document, allowPanel = false): FieldPreview[] {
-    const scan = new TrustedFields(page, Date.now, allowPanel);
+  static preview(page: Document, hosted = false): FieldPreview[] {
+    const scan = new TrustedFields(page, Date.now, hosted);
     const fields: FieldPreview[] = [];
     try {
       scan.#discover(undefined, fields);
@@ -783,8 +801,7 @@ export class TrustedFields {
     this.#observer = new view.MutationObserver((records) => this.#mutations(records));
     const roots: Array<Document | ShadowRoot> = [this.page];
     const prompt =
-      context.apple ||
-      (this.allowPanel && context.origin === APPLE_ACCOUNT && !context.frames.length)
+      context.apple || (this.hosted && context.origin === APPLE_ACCOUNT && !context.frames.length)
         ? accountPrompt(this.page)
         : null;
     const fields: DiscoveredField[] = [];
@@ -882,7 +899,15 @@ export class TrustedFields {
           field.members.length > 1
             ? "totp"
             : (this.#liveRole(field, context) ?? this.#retryRole(element, reviewId));
-        if (role) preview?.push({ members: field.members, role, state: "selectable" });
+        if (role)
+          preview?.push({
+            members: field.members,
+            role,
+            state:
+              field.action && typeof field.action === "object" && field.action.ownerGet
+                ? "owner_get"
+                : "selectable",
+          });
         fields.push(
           Object.freeze({
             field_handle: fieldHandle,

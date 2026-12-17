@@ -4,7 +4,7 @@
 
 ## What we checked on 17 December 2026
 
-All 48 additions had distinct entry hosts. In fresh signed-out Chrome profiles, **26 offered at least one selectable field immediately**. Eight more qualified after a sign-in choice and two after cookie setup. Of these 36 sites, 12 exposed both roles. We kept the original ranking and updated the observations after the [follow-up checks](website-sample-expansion.md#developer-login-follow-up-on-17-december-2026). Buildkite displayed a verification widget. We stopped before interacting with it.
+All 48 additions had distinct entry hosts. In fresh signed-out Chrome profiles, **26 offered at least one selectable field immediately**. Eight more qualified after a sign-in choice and two after cookie setup. New Relic and HCP Terraform additionally offered a username with one-time owner approval. Of these 38 sites, 12 exposed both roles. We kept the original ranking and updated the observations after the [follow-up checks](website-sample-expansion.md#developer-login-follow-up-on-17-december-2026). Buildkite displayed a verification widget. We stopped before interacting with it.
 
 The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/technology/data/cloud-plat) helped us choose recognizable tools across deployment, infrastructure, databases, CI, packaging, reliability, AI and collaboration. The order below is our recommendation based on observed fields, extra steps and how easily a viewer could check the result. It does not measure popularity or sign-in success.
 
@@ -37,7 +37,7 @@ The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/techn
 | 16 | [Chocolatey](https://community.chocolatey.org/Users/Account/LogOn) | Password only | Which test packages are awaiting moderation? |
 | 17 | [OVHcloud](https://www.ovh.com/auth/) | Password only | Which region hosts the example server? |
 
-## Rehearse newly selectable forms and check the two remaining blocks
+## Rehearse newly selectable forms and check the remaining block
 
 | Rank | Entry page | Observed in Chrome | Suggested demo question |
 |---:|---|---|---|
@@ -54,7 +54,7 @@ The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/techn
 | 28 | [Elastic Cloud](https://cloud.elastic.co/login) | Both fields | Which deployments have a degraded health status? |
 | 29 | [Heroku](https://id.heroku.com/login) | Both after cookie setup | Which app had the most recent release? |
 | 30 | [Aiven](https://console.aiven.io/login) | Email after cookie setup | Which database services are running? |
-| 31 | [New Relic](https://login.newrelic.com/login) | Explicit GET blocked | Which endpoint has the highest latency? |
+| 31 | [New Relic](https://login.newrelic.com/login) | Email with one-time owner approval | Which endpoint has the highest latency? |
 | 32 | [Anthropic](https://platform.claude.com/login) | Email | How did daily model usage change this week? |
 | 33 | [Mistral AI](https://console.mistral.ai/) | Email | Which model had the most requests? |
 | 34 | [Anaconda](https://anaconda.org/account/login) | Email | Which package builds support Linux? |
@@ -70,14 +70,14 @@ The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/techn
 | 39 | [Travis CI](https://app.travis-ci.com/signin) | Provider choice | Which branch last passed its build? |
 | 40 | [BrowserStack](https://www.browserstack.com/users/sign_in) | Browser verification | Which browser failed the last test run? |
 
-## Retry failed checks before assessing fields
+## Review browser setup and failed checks
 
 | Rank | Entry page | Observed in Chrome | Suggested demo question |
 |---:|---|---|---|
 | 41 | [Postman](https://identity.getpostman.com/login) | HTTP 403 | Which test collection failed its last run? |
 | 42 | [OpenAI](https://platform.openai.com/login) | HTTP 403 | Which model had the highest test usage? |
 | 43 | [Hugging Face](https://huggingface.co/login) | HTTP 403 | Which demo Spaces are running? |
-| 44 | [HCP Terraform](https://app.terraform.io/login) | Identifier blocked after session check | Which workspace has a pending plan? |
+| 44 | [HCP Terraform](https://app.terraform.io/login) | Username with one-time owner approval after the session check | Which workspace has a pending plan? |
 | 45 | [Hetzner Cloud](https://console.hetzner.com/) | Security check before login | Which test instances are active? |
 | 46 | [Vultr](https://my.vultr.com/) | HTTP 403 | Which regions have running instances? |
 | 47 | [Airtable](https://airtable.com/login) | HTTP 403 | Which release checklist items are overdue? |

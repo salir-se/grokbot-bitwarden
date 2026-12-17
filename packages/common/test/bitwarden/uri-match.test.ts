@@ -142,3 +142,20 @@ test("organization logins stay on their saved host and port even under Base doma
     matchesBitwardenUri("https://a.notokta.com", { uri: "https://b.notokta.com", match: 0 }),
   ).toBe(true);
 });
+
+test("GET login sites require the exact HTTPS origin even under Base domain matching", () => {
+  // Given: an owner saved a login for a similar hostname or another port.
+  for (const site of ["https://app.terraform.io", "https://login.newrelic.com"]) {
+    // When: the login is considered for a reviewed GET destination.
+    for (const uri of [
+      site.replace(/^https:\/\/\w+\./, "https://other."),
+      site + ":8443",
+      site.replace("https:", "http:"),
+    ]) {
+      // Then: only the exact HTTPS login may match.
+      expect(matchesBitwardenUri(site, { uri, match: null })).toBe(false);
+    }
+    expect(matchesBitwardenUri(site, { uri: site + "/login", match: 0 })).toBe(true);
+    expect(matchesBitwardenUri(site, { uri: site, match: 5 })).toBe(false);
+  }
+});

@@ -190,3 +190,5 @@ Chrome checks signed releases automatically. A download event pauses new operati
 ### Public receiver privacy policy
 
 The install page links directly to `/privacy`. Both variants render the [reviewed policy](../../docs/receiver-privacy.md) into `privacy.html` at build time with Bun's Markdown renderer. The site uses the same clean URL handling as the compatibility directory. Keep the public text and store disclosures aligned with the actual manifest and data flows. Run `bun test sites/gbb/smoke.test.tsx` to check the static artifact and footer. Before submitting a store listing, confirm the deployed URL serves this policy without authentication.
+
+The directory counts HCP Terraform and New Relic separately as **Owner approval** for a username. Continuing can expose the identifier in the GET URL. Terraform retains its standard failure and a dated prepared result. A new date, HTTP denial or changed entry invalidates that follow-up. Neither result verifies sign-in.

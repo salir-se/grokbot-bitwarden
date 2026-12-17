@@ -327,6 +327,7 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
 // A missing method can fall back to GET. The caller must first rule out
 // destination attributes, image submitters and submission overrides.
 export interface ScriptLogin {
+  ownerGet?: true;
   account: HTMLInputElement;
   password?: HTMLInputElement;
   pairedLabel: boolean;

@@ -92,7 +92,7 @@ async function compare(folder: string, site: string, url: string) {
               if (shot.code) row.code = shot.code;
               else if (o.status === "observed") {
                 const roles = shot.fields
-                  .filter((f) => f.state === "selectable")
+                  .filter((f) => f.state === "selectable" || f.state === "owner_get")
                   .map((f) => f.role);
                 if (
                   o.hints
