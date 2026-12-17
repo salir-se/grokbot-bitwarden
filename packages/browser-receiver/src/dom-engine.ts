@@ -150,11 +150,16 @@ export class ReceiverDomEngine {
       Number(style.opacity) === 0 ||
       rect.width < 2 ||
       rect.height < 2 ||
-      rect.left < 0 ||
-      rect.top < 0 ||
-      rect.right > this.#view.innerWidth ||
-      rect.bottom > this.#view.innerHeight ||
-      deepHit(this.page, rect.left + rect.width / 2, rect.top + rect.height / 2) !== input
+      rect.left + rect.width / 2 < 0 ||
+      rect.top + rect.height / 2 < 0 ||
+      rect.left + rect.width / 2 > this.#view.innerWidth ||
+      rect.top + rect.height / 2 > this.#view.innerHeight
+    )
+      fail("UNSUPPORTED_PAGE");
+    const covering = deepHit(this.page, rect.left + rect.width / 2, rect.top + rect.height / 2);
+    if (
+      covering !== input &&
+      !(covering && Array.from(input.labels ?? []).some((label) => label.contains(covering)))
     )
       fail("UNSUPPORTED_PAGE");
     this.#ancestors(rect.left + rect.width / 2, rect.top + rect.height / 2, origin, requireFocus);
