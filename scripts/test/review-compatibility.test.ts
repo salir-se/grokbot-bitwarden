@@ -163,6 +163,11 @@ test("the review waits for a new GitHub document and refuses mismatched field ev
       const browser: ChromiumTransport = {
         async call(method) {
           if (method === "Page.getFrameTree") {
+            // A renderer swap can time out one frame read after the only provider click.
+            if (actions === 2 && remaining === 2 && mode === "success") {
+              remaining--;
+              throw Error("Chromium command deadline (Page.getFrameTree)");
+            }
             if (actions === 2 && remaining-- === 0)
               url = mode === "permission" ? "https://github.com/login/oauth/authorize" : github;
             return {

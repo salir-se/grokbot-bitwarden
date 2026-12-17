@@ -178,10 +178,29 @@ export async function captureSteps(
     failure = "Could not open the provider choice";
     if (!(await chooseGitHub(browser, page))) throw Error("PROVIDER_CHOICE_UNAVAILABLE");
     failure = "Could not confirm the provider destination";
-    // The picker can remain visible during the first provider redirect.
-    for (let i = 0; i < 40 && (await frame(browser, page)).url === travis; i++) await pause(250);
-    const destination = await frame(browser, page);
-    if (!isGitHubLogin(destination.url)) throw Error("UNEXPECTED_PAGE");
+    // A renderer swap may interrupt a frame read. Only retry observation,
+    // never the provider click. Reject any other committed destination.
+    let destination,
+      retried = false;
+    for (let i = 0; i < 40; i++) {
+      await pause(250);
+      const current = await frame(browser, page).catch((error: unknown) => {
+        if (
+          !retried &&
+          error instanceof Error &&
+          error.message === "Chromium command deadline (Page.getFrameTree)"
+        ) {
+          retried = true;
+          return;
+        }
+        throw error;
+      });
+      if (!current || current.url === travis) continue;
+      if (!isGitHubLogin(current.url) || !current.loaderId) throw Error("UNEXPECTED_PAGE");
+      destination = current;
+      break;
+    }
+    if (!destination) throw Error("UNEXPECTED_PAGE");
     failure = "Could not read the provider fields";
     const next = await readStable(() => browser.dispatch(worker, {}));
     if ((await frame(browser, page)).loaderId !== destination.loaderId) throw Error("PAGE_CHANGED");
