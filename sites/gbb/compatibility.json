@@ -458,8 +458,8 @@
       "host": "vercel.com",
       "url": "https://vercel.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -476,8 +476,8 @@
       "host": "dashboard.render.com",
       "url": "https://dashboard.render.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -512,8 +512,8 @@
       "host": "hub.docker.com",
       "url": "https://hub.docker.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["not_hit"]
     },
     {
@@ -543,8 +543,8 @@
       "host": "app.pulumi.com",
       "url": "https://app.pulumi.com/signin",
       "status": "observed",
-      "hints": ["webauthn"],
-      "unavailable": ["username"],
+      "hints": ["webauthn", "username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -594,8 +594,8 @@
       "host": "cloud.redis.io",
       "url": "https://cloud.redis.io/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -700,8 +700,8 @@
       "host": "anaconda.org",
       "url": "https://anaconda.org/account/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -718,8 +718,8 @@
       "host": "sentry.io",
       "url": "https://sentry.io/auth/login/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -736,8 +736,8 @@
       "host": "grafana.com",
       "url": "https://grafana.com/auth/sign-in",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post", "text_control"]
     },
     {
@@ -763,8 +763,8 @@
       "host": "cloud.elastic.co",
       "url": "https://cloud.elastic.co/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post", "disabled", "transformed"]
     },
     {
@@ -779,8 +779,8 @@
       "host": "platform.claude.com",
       "url": "https://platform.claude.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -813,8 +813,8 @@
       "host": "console.mistral.ai",
       "url": "https://console.mistral.ai/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {

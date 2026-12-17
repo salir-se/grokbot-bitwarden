@@ -4,7 +4,7 @@
 
 ## What we checked on 17 December 2026
 
-All 48 additions had distinct entry hosts. In fresh signed-out Chrome profiles, **15 offered at least one selectable field immediately**. Two more exposed an email field after a sign-in choice. We repeated the six two-field checks in new profiles and got the same selectable roles. Buildkite displayed a verification widget. We stopped before interacting with it.
+All 48 additions had distinct entry hosts. In fresh signed-out Chrome profiles, **26 offered at least one selectable field immediately**. Eight more qualified after a sign-in choice and two after cookie setup. Of these 36 sites, 12 exposed both roles. We kept the original ranking and updated the observations after the [follow-up checks](website-sample-expansion.md#developer-login-follow-up-on-17-december-2026). Buildkite displayed a verification widget. We stopped before interacting with it.
 
 The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/technology/data/cloud-plat) helped us choose recognizable tools across deployment, infrastructure, databases, CI, packaging, reliability, AI and collaboration. The order below is our recommendation based on observed fields, extra steps and how easily a viewer could check the result. It does not measure popularity or sign-in success.
 
@@ -37,36 +37,36 @@ The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/techn
 | 16 | [Chocolatey](https://community.chocolatey.org/Users/Account/LogOn) | Password only | Which test packages are awaiting moderation? |
 | 17 | [OVHcloud](https://www.ovh.com/auth/) | Password only | Which region hosts the example server? |
 
-## Resolve blocked fields before a live demo
+## Rehearse newly selectable forms and check the two remaining blocks
 
 | Rank | Entry page | Observed in Chrome | Suggested demo question |
 |---:|---|---|---|
-| 18 | [Vercel](https://vercel.com/login) | Email blocked | What changed in the last failed deployment? |
-| 19 | [Sentry](https://sentry.io/auth/login/) | Both blocked | Which new error affected the most test users? |
-| 20 | [Docker Hub](https://hub.docker.com/login) | Identifier covered | Which image tags were updated this week? |
-| 21 | [Netlify](https://app.netlify.com/login) | Both blocked after email choice | Which preview deployment failed? |
-| 22 | [Render](https://dashboard.render.com/login) | Both blocked | Which service failed its health check? |
-| 23 | [Linear](https://linear.app/login) | Email blocked after choice | Which open issues block the next release? |
-| 24 | [Railway](https://railway.com/login) | Email blocked after choice | Which services were redeployed today? |
-| 25 | [Grafana Cloud](https://grafana.com/auth/sign-in) | Identifier blocked | Which alerts fired during the load test? |
-| 26 | [Pulumi](https://app.pulumi.com/signin) | Identifier blocked | Which stack had the most recent failed update? |
-| 27 | [Redis Cloud](https://cloud.redis.io/) | Both blocked | How much memory does the demo database use? |
-| 28 | [Elastic Cloud](https://cloud.elastic.co/login) | Both blocked | Which deployments have a degraded health status? |
-| 29 | [Heroku](https://id.heroku.com/login) | Consent dialog covers both | Which app had the most recent release? |
-| 30 | [Aiven](https://console.aiven.io/login) | Email blocked after cookie setup | Which database services are running? |
+| 18 | [Vercel](https://vercel.com/login) | Email | What changed in the last failed deployment? |
+| 19 | [Sentry](https://sentry.io/auth/login/) | Both fields | Which new error affected the most test users? |
+| 20 | [Docker Hub](https://hub.docker.com/login) | Username or email | Which image tags were updated this week? |
+| 21 | [Netlify](https://app.netlify.com/login) | Both after email choice | Which preview deployment failed? |
+| 22 | [Render](https://dashboard.render.com/login) | Both fields | Which service failed its health check? |
+| 23 | [Linear](https://linear.app/login) | Email after choice | Which open issues block the next release? |
+| 24 | [Railway](https://railway.com/login) | Email after choice | Which services were redeployed today? |
+| 25 | [Grafana Cloud](https://grafana.com/auth/sign-in) | Username or email | Which alerts fired during the load test? |
+| 26 | [Pulumi](https://app.pulumi.com/signin) | Username or email | Which stack had the most recent failed update? |
+| 27 | [Redis Cloud](https://cloud.redis.io/) | Both fields | How much memory does the demo database use? |
+| 28 | [Elastic Cloud](https://cloud.elastic.co/login) | Both fields | Which deployments have a degraded health status? |
+| 29 | [Heroku](https://id.heroku.com/login) | Both after cookie setup | Which app had the most recent release? |
+| 30 | [Aiven](https://console.aiven.io/login) | Email after cookie setup | Which database services are running? |
 | 31 | [New Relic](https://login.newrelic.com/login) | Explicit GET blocked | Which endpoint has the highest latency? |
-| 32 | [Anthropic](https://platform.claude.com/login) | Identifier blocked | How did daily model usage change this week? |
-| 33 | [Mistral AI](https://console.mistral.ai/) | Identifier blocked | Which model had the most requests? |
-| 34 | [Anaconda](https://anaconda.org/account/login) | Identifier blocked | Which package builds support Linux? |
-| 35 | [ClickUp](https://app.clickup.com/login) | Both blocked | Which sprint tasks are overdue? |
+| 32 | [Anthropic](https://platform.claude.com/login) | Email | How did daily model usage change this week? |
+| 33 | [Mistral AI](https://console.mistral.ai/) | Email | Which model had the most requests? |
+| 34 | [Anaconda](https://anaconda.org/account/login) | Email | Which package builds support Linux? |
+| 35 | [ClickUp](https://app.clickup.com/login) | Cross-origin base blocked | Which sprint tasks are overdue? |
 
 ## Review an extra step or provider choice
 
 | Rank | Entry page | Observed in Chrome | Suggested demo question |
 |---:|---|---|---|
-| 36 | [CircleCI](https://app.circleci.com/login) | Cookie dialog over login choices | Which workflow most recently failed? |
-| 37 | [Maven Central](https://central.sonatype.com/) | Separate sign-in action | What is the latest version of the demo artifact? |
-| 38 | [Snyk](https://app.snyk.io/login) | Provider or SSO choice | Which test project has the most open findings? |
+| 36 | [CircleCI](https://app.circleci.com/login) | Email after cookie rejection and login choice, human check visible | Which workflow most recently failed? |
+| 37 | [Maven Central](https://central.sonatype.com/) | Identifier after cookie rejection and Sign In | What is the latest version of the demo artifact? |
+| 38 | [Snyk](https://app.snyk.io/login) | Company email after SSO choice | Which test project has the most open findings? |
 | 39 | [Travis CI](https://app.travis-ci.com/signin) | Provider choice | Which branch last passed its build? |
 | 40 | [BrowserStack](https://www.browserstack.com/users/sign_in) | Browser verification | Which browser failed the last test run? |
 

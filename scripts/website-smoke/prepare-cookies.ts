@@ -5,6 +5,19 @@ import type { ChromiumTransport } from "../../packages/fill-executor/src/chromiu
 // general-purpose selector or page data crosses this boundary.
 async function choose(origin: string, labels: string[]) {
   let consent: ShadowRoot | undefined;
+  const shadowPlan = labels[1] === "Close";
+  const preferences = labels[0] === "Cookie Consent Manager.";
+  const necessary = labels[0] === "Customize settings";
+  const cookieContext = "[id*=cookie i],[class*=cookie i],[id*=onetrust i],[class*=onetrust i]";
+  function preferenceChoice(element: HTMLElement, label: string) {
+    if (necessary) return element.matches("button") && !!element.closest(cookieContext);
+    if (label === "Cookie Consent Manager.")
+      return (
+        element instanceof HTMLAnchorElement &&
+        /^javascript:\s*void\s*\(\s*0\s*\)\s*;?$/i.test(element.getAttribute("href") ?? "")
+      );
+    return element.matches("button") && document.body.innerText.includes("Cookie Consent Manager");
+  }
   function find(label: string) {
     if (
       top !== window ||
@@ -21,22 +34,24 @@ async function choose(origin: string, labels: string[]) {
       for (const element of elements) {
         if (!consent && element.shadowRoot) roots.push(element.shadowRoot);
         const candidate =
-          label === "Decline Cookies"
-            ? element.matches("button:not([type])") &&
-              element.closest("[id*=cookie i],[class*=cookie i],[id*=onetrust i]")
-            : label === "Reject all"
-              ? element.matches('a[role="button"]:not([href])') &&
-                /\bcookies?\b/i.test(element.closest('[role="dialog"]')?.textContent ?? "")
-              : element.matches(
-                  'button[type="button"],div[role="button"],a[role="button"][href="#"]',
-                );
+          preferences || necessary
+            ? root === document && preferenceChoice(element, label)
+            : label === "Decline Cookies"
+              ? element.matches("button:not([type])") &&
+                element.closest("[id*=cookie i],[class*=cookie i],[id*=onetrust i]")
+              : label === "Reject all"
+                ? element.matches('a[role="button"]:not([href])') &&
+                  /\bcookies?\b/i.test(element.closest('[role="dialog"]')?.textContent ?? "")
+                : element.matches(
+                    'button[type="button"],div[role="button"],a[role="button"][href="#"]',
+                  );
         if (
           !candidate ||
           element.closest(
             "form,[form],:disabled,[aria-disabled=true],[inert],[hidden],[aria-hidden=true],[formaction],[formmethod],[formtarget],[formenctype],[target],[download]",
           ) ||
           element.parentElement?.closest('a,button,[role="button"]') ||
-          (labels.length > 1 && root === document) ||
+          (shadowPlan && root === document) ||
           !element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
         )
           continue;
@@ -65,12 +80,30 @@ async function choose(origin: string, labels: string[]) {
   for (const label of labels) {
     let target = find(label);
     // A follow-up may animate into view inside the same consent component.
-    for (let i = 0; consent && target === undefined && i < 10; i++) {
+    for (let i = 0; label !== labels[0] && target === undefined && i < 10; i++) {
       await new Promise((resolve) => setTimeout(resolve, 200));
       target = find(label);
     }
     if (!target) return false;
-    if (labels.length > 1) consent = target.getRootNode() as ShadowRoot;
+    if (shadowPlan) consent = target.getRootNode() as ShadowRoot;
+    if (preferences && label === "Save Settings") {
+      // Never persist an opt-in. The reviewed manager has six unchecked controls.
+      const options = document.querySelectorAll(
+        "input[type=checkbox],input[type=radio],[role=switch]",
+      );
+      if (
+        options.length !== 6 ||
+        Array.from(options).some(
+          (option) =>
+            !(option instanceof HTMLInputElement) ||
+            option.type !== "checkbox" ||
+            option.checked ||
+            option.indeterminate ||
+            option.matches("[aria-checked=true],:disabled"),
+        )
+      )
+        return false;
+    }
     target.click();
   }
   return true;
@@ -90,6 +123,8 @@ export async function prepareCookies(
       ["Proceed with required cookies only"],
       ["Decline all"],
       ["Decline all", "Close"],
+      ["Cookie Consent Manager.", "Save Settings"],
+      ["Customize settings", "Allow necessary"],
     ].some((plan) => JSON.stringify(plan) === JSON.stringify(actions))
   )
     return false;

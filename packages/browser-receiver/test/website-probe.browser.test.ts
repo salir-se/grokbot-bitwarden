@@ -127,6 +127,38 @@ test("the public website probe can observe visible roles but cannot submit even 
     );
     expect(await confirm()).toBe(2);
 
+    // Given: the test browser can decline optional cookies through a preference manager.
+    const save = ["Cookie Consent Manager.", "Save Settings"];
+    const choices = '<input type="checkbox">'.repeat(6);
+    const manager =
+      '<div id="cookie-notice"><a href="javascript:void(0);">Cookie Consent Manager.</a>';
+    const saveButton = "<button>Save Settings</button></div>";
+    // When: a default opts in, a control disappears or saving could submit a form.
+    // Then: the test never saves preferences or sends a form.
+    for (const html of [
+      choices.replace('type="checkbox"', 'type="checkbox" checked'),
+      choices.slice(0, choices.lastIndexOf("<")),
+      choices + "<form>",
+    ]) {
+      await setup(manager + html + saveButton);
+      expect(await prepareCookies(browser, sessionId, lab.origin, save)).toBe(false);
+      expect(await confirm()).toBeLessThanOrEqual(1);
+    }
+    // And: only a complete set of unchecked controls or an explicit necessary-only action qualifies.
+    await setup(manager + choices + saveButton);
+    expect(await prepareCookies(browser, sessionId, lab.origin, save)).toBe(true);
+    expect(await confirm()).toBe(2);
+    await setup(
+      '<div id="onetrust-banner-sdk"><button>Customize settings</button><button>Allow necessary</button></div>',
+    );
+    expect(
+      await prepareCookies(browser, sessionId, lab.origin, [
+        "Customize settings",
+        "Allow necessary",
+      ]),
+    ).toBe(true);
+    expect(await confirm()).toBe(2);
+
     // When: a reviewer requests evidence of a recognized but blocked form.
     await browser.call(
       "Runtime.evaluate",

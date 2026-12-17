@@ -99,7 +99,7 @@ function labelledAccount(input: HTMLInputElement): boolean {
   return matchesLabel(input, label, expected);
 }
 
-function conflictingField(input: HTMLInputElement, role: FieldRole): boolean {
+export function conflictingField(input: HTMLInputElement, role: FieldRole): boolean {
   if (role === "totp" && input.inputMode === "email") return true;
   const conflict = (value: string | null) =>
     !!value &&
@@ -331,6 +331,9 @@ export interface ScriptLogin {
   password?: HTMLInputElement;
   pairedLabel: boolean;
   nextButton?: HTMLButtonElement;
+  base?: Element;
+  baseURI?: string;
+  submit?: HTMLButtonElement;
   deferredPassword?: HTMLInputElement;
   namedControls?: { element: Element; name: string | null }[];
   emailStep?: {

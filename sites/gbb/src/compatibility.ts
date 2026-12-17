@@ -20,7 +20,7 @@ interface Review {
   initial: "blocked" | "missing" | "selectable";
   badge:
     | "Alternate destination"
-    | "Cookie dialog"
+    | "Submission risk"
     | "Provider choice"
     | "Cookie setup"
     | "Behind Extra Click"
@@ -184,8 +184,8 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Behind Extra Click",
     actions: ["Log in with email"],
-    blocked: ["username", "password"],
-    note: "The email option revealed both fields. The extension could not confirm a safe way to submit the named controls and blocked both.",
+    roles: ["username", "password"],
+    note: "The email choice revealed selectable email and password fields.",
   },
   {
     site: "Railway",
@@ -193,29 +193,35 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Behind Extra Click",
     actions: ["Log in using email"],
-    blocked: ["username"],
-    note: "The email option revealed a named email field. The extension blocked it because it could not confirm a safe submission method.",
+    roles: ["username"],
+    note: "The email choice revealed a selectable email field.",
   },
   {
     site: "Heroku",
     url: "https://id.heroku.com/login",
     initial: "blocked",
-    badge: "Cookie dialog",
-    note: "The consent dialog covered both fields. We opened Cookie Consent Manager and stopped before saving any preferences.",
+    badge: "Cookie setup",
+    actions: ["Cookie Consent Manager.", "Save Settings"],
+    roles: ["username", "password"],
+    note: "We confirmed all six optional choices were off before saving. Both login fields became selectable.",
   },
   {
     site: "Aiven",
     url: "https://console.aiven.io/login",
     initial: "blocked",
-    badge: "Cookie dialog",
-    note: "The dialog covered the email field. After Customize settings and Allow necessary, the extension still blocked the named field because it could not confirm a safe submission method.",
+    badge: "Cookie setup",
+    actions: ["Customize settings", "Allow necessary"],
+    roles: ["username"],
+    note: "Allowing only necessary cookies revealed a selectable email field.",
   },
   {
     site: "CircleCI",
     url: "https://app.circleci.com/login",
     initial: "missing",
     badge: "Behind Extra Click",
-    note: "A cookie dialog covered the login choices, including Log in with email. The test stopped before opening that option.",
+    actions: ["Decline all cookies", "Log in with email"],
+    roles: ["username"],
+    note: "The email choice opened auth.circleci.com. The email field was selectable. We left the human check untouched.",
   },
   {
     site: "Buildkite",
@@ -242,15 +248,33 @@ const reviews: Review[] = [
     site: "Snyk",
     url: "https://app.snyk.io/login",
     initial: "missing",
-    badge: "Provider choice",
-    note: "The page offered external providers and company single sign-on. We did not follow a provider link.",
+    badge: "Behind Extra Click",
+    actions: ["Log in with your company SSO"],
+    roles: ["username"],
+    note: "The company SSO choice opened a selectable company email field on Snyk. We stopped before entering an address or following a provider link.",
+  },
+  {
+    site: "New Relic",
+    url: "https://login.newrelic.com/login",
+    initial: "blocked",
+    badge: "Submission risk",
+    note: "The email field was recognizable. The form requests an explicit GET, which could put the address in a URL. The extension withheld autofill.",
+  },
+  {
+    site: "ClickUp",
+    url: "https://app.clickup.com/login",
+    initial: "blocked",
+    badge: "Submission risk",
+    note: "The extension recognized email and password. The document sets a base URL on a different origin, so the extension could not establish a trusted destination for this form.",
   },
   {
     site: "Maven Central",
     url: "https://central.sonatype.com/",
     initial: "missing",
     badge: "Behind Extra Click",
-    note: "The text box searches for packages. After rejecting non-essential cookies we stopped before the separate Sign In action.",
+    actions: ["Reject Non-Essential", "Sign In"],
+    roles: ["username"],
+    note: "Sign In opened identity.sonatype.com with a selectable username or email field. The initial text box searches for packages.",
   },
   {
     site: "Cursor",
@@ -276,8 +300,8 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Behind Extra Click",
     actions: ["Continue with email"],
-    blocked: ["username"],
-    note: "The email option revealed a named email field. The extension blocked it because it could not confirm a safe submission method.",
+    roles: ["username"],
+    note: "The email choice revealed a selectable email field.",
   },
 ];
 

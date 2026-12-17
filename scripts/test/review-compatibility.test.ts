@@ -75,8 +75,10 @@ test("preparation selects only reviewed cookie dialogs and reports the extra ste
 
   // Then: it includes successful and still-blocked cookie cases without visiting other pages.
   expect(sites.map((r) => r.site).sort()).toEqual([
+    "Aiven",
     "DigitalOcean",
     "Facebook",
+    "Heroku",
     "Red Hat",
     "Stripe",
     "Zoom",

@@ -453,11 +453,12 @@ test("critical fonts are discovered before styles and the displayed logo stays s
 test("visitors can see which email sign-in options need another click before expanding a row", async () => {
   // Given: reviewed sign-in choices and a separate first-page result for each site.
   const choices = [
-    ["CircleCI", "Log in with email", "missing"],
-    ["Maven Central", "Sign In", "missing"],
-    ["Netlify", "Log in with email", "blocked"],
-    ["Railway", "Log in using email", "blocked"],
-    ["Linear", "Continue with email", "blocked"],
+    ["CircleCI", "Log in with email", "selectable"],
+    ["Maven Central", "Sign In", "selectable"],
+    ["Netlify", "Log in with email", "selectable"],
+    ["Railway", "Log in using email", "selectable"],
+    ["Snyk", "Log in with your company SSO", "selectable"],
+    ["Linear", "Continue with email", "selectable"],
     ["Cursor", "Login with email", "selectable"],
     ["Perplexity", "Sign in", "selectable"],
     ["AWS", "Sign in using root user email", "selectable"],
@@ -483,8 +484,8 @@ test("visitors can see which email sign-in options need another click before exp
   }
 });
 
-test("revealing blocked fields does not qualify a site for autofill", () => {
-  // Given: the first screen had no login fields and the email choice revealed two blocked controls.
+test("an email choice qualifies only the reviewed screen and date", () => {
+  // Given: the first screen had no login fields and the email choice revealed two selectable controls.
   const page = {
     site: "Netlify",
     host: "app.netlify.com",
@@ -496,14 +497,16 @@ test("revealing blocked fields does not qualify a site for autofill", () => {
   // When: a visitor reads the reviewed result.
   const result = directoryRows([], [page])[0]!;
 
-  // Then: both fields are blocked without a selectable role or a verified session.
+  // Then: both roles are selectable after the choice without a verified session.
   expect(result.review?.initial).toBe("missing");
-  expect(result.unavailable).toEqual(["username", "password"]);
-  expect(result.state).toBe("blocked");
-  expect(result.selectable).toEqual([]);
+  expect(result.unavailable).toEqual([]);
+  expect(result.state).toBe("selectable");
+  expect(result.selectable).toEqual(["username", "password"]);
   expect(result.verified).toEqual([]);
 
-  // And: a later survey cannot inherit that observation.
+  // And: an error, a changed URL or a later survey cannot inherit that observation.
+  expect(directoryRows([], [{ ...page, status: "http_error" }])[0]!.state).toBe("failed");
+  expect(directoryRows([], [{ ...page, url: page.url + "/other" }])[0]!.state).toBe("missing");
   expect(directoryRows([], [page], "2026-12-18")[0]!.state).toBe("missing");
 });
 
@@ -512,13 +515,35 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("56 of 100 sites");
-  expect(compatibilityHtml).toContain("47 immediately");
-  expect(compatibilityHtml.includes("4 after a sign-in choice")).toBe(true);
-  expect(compatibilityHtml.includes("3 after cookie setup")).toBe(true);
+  expect(compatibilityHtml).toContain("75 of 100 sites");
+  expect(compatibilityHtml).toContain("58 immediately");
+  expect(compatibilityHtml.includes("10 after a sign-in choice")).toBe(true);
+  expect(compatibilityHtml.includes("5 after cookie setup")).toBe(true);
 
   // When: a visitor checks either website before expanding it.
   for (const [site, action, original, badge, label, count] of [
+    ["Heroku", "Save Settings", "Fields blocked", "Cookie setup", "After setup", 2],
+    ["Aiven", "Allow necessary", "Fields blocked", "Cookie setup", "After setup", 1],
+    [
+      "Snyk",
+      "Log in with your company SSO",
+      "No fields found",
+      "Behind Extra Click",
+      "After click",
+      1,
+    ],
+    ["Netlify", "Log in with email", "No fields found", "Behind Extra Click", "After click", 2],
+    ["Railway", "Log in using email", "No fields found", "Behind Extra Click", "After click", 1],
+    ["Linear", "Continue with email", "No fields found", "Behind Extra Click", "After click", 1],
+    ["CircleCI", "auth.circleci.com", "No fields found", "Behind Extra Click", "After click", 1],
+    [
+      "Maven Central",
+      "identity.sonatype.com",
+      "No fields found",
+      "Behind Extra Click",
+      "After click",
+      1,
+    ],
     ["Facebook", "Decline optional cookies", "Fields blocked", "Cookie setup", "After setup", 2],
     [
       "Red Hat",
@@ -747,14 +772,34 @@ test("the directory distinguishes selectable account steps from blocked forms wi
     expect(entry(name)).toContain("could not reach the field detector");
     expect(entry(name)).toContain("Username </span>Unknown");
   }
+  // And: the two remaining policy blocks identify the specific submission risk.
+  for (const [name, reason] of [
+    ["New Relic", "explicit GET"],
+    ["ClickUp", "different origin"],
+  ] as const) {
+    expect(entry(name)).toContain('data-state="blocked"');
+    expect(entry(name)).toContain(reason);
+    expect(entry(name)).not.toContain("Verified sign-in");
+  }
   expect(entry("Buildkite")).toContain("Human check");
   expect(entry("BrowserStack")).toContain("Human check");
-  expect(entry("Aiven")).toContain("Cookie dialog");
+  expect(entry("Aiven")).toContain("Cookie setup");
   expect(entry("Travis CI")).toContain("Provider choice");
   expect(entry("HubSpot")).toContain('data-state="selectable"');
   expect(entry("HubSpot")).toContain("did not enter credentials");
   // And: immediate results describe only the roles selectable on the first screen.
   for (const name of [
+    "Vercel",
+    "Docker Hub",
+    "Pulumi",
+    "Grafana Cloud",
+    "Anthropic",
+    "Anaconda",
+    "Mistral AI",
+    "Render",
+    "Sentry",
+    "Redis Cloud",
+    "Elastic Cloud",
     "Asana",
     "Box",
     "Slack",
@@ -770,7 +815,17 @@ test("the directory distinguishes selectable account steps from blocked forms wi
     expect(entry(name)).toContain('data-state="selectable"');
     expect(entry(name)).toContain("Username </span>Selectable");
     expect(entry(name)).toContain(
-      ["Discord", "Figma", "AWS", "Kakao", "Stripe"].includes(name)
+      [
+        "Render",
+        "Sentry",
+        "Redis Cloud",
+        "Elastic Cloud",
+        "Discord",
+        "Figma",
+        "AWS",
+        "Kakao",
+        "Stripe",
+      ].includes(name)
         ? "Password </span>Selectable"
         : "Password </span>Not detected",
     );
