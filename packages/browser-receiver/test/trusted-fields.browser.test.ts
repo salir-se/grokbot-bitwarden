@@ -471,6 +471,9 @@ test("the owner can distinguish an unnamed login from similar forms with other s
     };
     const blocked = { states: ["non_post"], nativeEntries: 0 };
     const named = { states: ["named_control"], nativeEntries: 1 };
+    // A hidden named parameter alone no longer withholds an account step without method
+    // or action: the general rule binds it under the native navigation guard.
+    const guarded = { states: ["selectable"], nativeEntries: 1, accepted: ["username"] };
     const destination = { states: ["destination"], nativeEntries: 0 };
     expect(results).toEqual({
       email: single,
@@ -487,7 +490,7 @@ test("the owner can distinguish an unnamed login from similar forms with other s
       weak: { states: ["non_post", "non_post"], nativeEntries: 0 },
       unrelated: blocked,
       unsupported: { states: ["non_post", "non_post"], nativeEntries: 0 },
-      other: named,
+      other: guarded,
       external: named,
       image: blocked,
       explicit: { states: ["explicit_get"], nativeEntries: 0 },
@@ -582,6 +585,19 @@ test("named script logins require an unambiguous top-level form and a stable nat
         Zoom: ["username"],
       },
       rejected: [],
+      // And: lookalikes the exact layouts refuse now qualify by the general rule for a form
+      // without method or action, on the same role evidence as a POST form and behind the
+      // native navigation guard. A password kept hidden for the next step stays excluded.
+      generalized: [
+        ...[["username"], ["username"], ["username"], ["username", "password"], ["username"]],
+        ...[
+          ["username", "password"],
+          ["username", "password"],
+        ],
+        ...[["username"], ["username"], ["username"], ["username"]],
+        ...Array.from({ length: 4 }, () => ["username", "password"]),
+        ...Array.from({ length: 4 }, () => ["username"]),
+      ],
     });
     // When: the same login is embedded or mixed with competing submission paths.
     const review = await run("named-review");
@@ -600,9 +616,19 @@ test("named script logins require an unambiguous top-level form and a stable nat
       required: ["username", "password"],
       explicit: ["username"],
       rejected: [],
+      // And: lookalikes outside the exact layouts qualify by the general rule for a form
+      // without method or action, still behind the native navigation guard.
+      generalized: [
+        ["username"],
+        ...Array.from({ length: 3 }, () => ["username", "password"]),
+        ...Array.from({ length: 3 }, () => ["username"]),
+        ["username", "password"],
+        ["username", "password"],
+      ],
     });
     expect(child.eligible).toEqual([]);
     expect(child.fragments).toEqual([[], []]);
+    expect((child.generalized as string[][]).flat()).toEqual([]);
     // When: approval is withheld or a handler changes the form before or during input.
     const operations = await run("named-operations");
     // Then: no unapproved changes occur, partial delivery stops and native fallback cannot include credentials.
@@ -660,8 +686,13 @@ test("developer sign-in steps require corroborated roles and stable submission c
         Elastic: pair,
       },
       rejected: [],
+      // And: lookalikes outside the exact layouts still qualify by the general rule for a
+      // form without method or action. The role evidence matches a POST form and input
+      // still happens behind the native navigation guard.
+      generalized: [pair, account, account, account, account, account],
     });
     expect(Object.values(child.selected as Record<string, string[]>).flat()).toEqual([]);
+    expect((child.generalized as string[][]).flat()).toEqual([]);
     // And: a uniquely linked label permits input only with an exposed point and unchanged focus.
     expect((await run("floating-review")) as unknown).toEqual([
       "filled",
@@ -676,3 +707,75 @@ test("developer sign-in steps require corroborated roles and stable submission c
     ]);
   });
 }, 30000);
+
+test("ordinary script-driven sign-ins without method or action fill under the native navigation guard", async () => {
+  // Given: four reduced sign-in shapes that a site submits with its own requests.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: the owner previews each page and an agent offers every role.
+    const { shapes, rejected } = await run("scripted-review");
+
+    // Then: the account and any rendered current password are selectable.
+    // And: a password kept for the next step stays excluded by visibility.
+    const pair = {
+      states: ["username:selectable", "password:selectable"],
+      accepted: [["username"], ["password"]],
+    };
+    const single = { states: ["username:selectable"], accepted: [["username"]] };
+    expect(shapes).toEqual({ Postman: pair, X: single, Vultr: pair, "Mistral AI": single });
+
+    // And: the identical shapes inside a same-origin child document never receive handles.
+    const child = await run("scripted-review", "/same-frame");
+    for (const shape of Object.values(child.shapes as Record<string, { accepted: string[][] }>))
+      expect(shape.accepted.flat()).toEqual([]);
+
+    // And: registration, explicit GET, foreign destinations, external or associated
+    // controls, overrides, image submitters and ambiguous structures stay withheld.
+    const withheld = (state: string, roles = ["username", "password"]) => ({
+      states: roles.map((role) => role + ":" + state),
+      accepted: [],
+    });
+    expect(rejected).toEqual({
+      registration: withheld("named_control"),
+      newPassword: withheld("named_control", ["username"]),
+      signUp: withheld("named_control"),
+      explicitGet: withheld("explicit_get"),
+      otherOrigin: withheld("destination"),
+      external: withheld("named_control"),
+      associated: withheld("named_control"),
+      formaction: withheld("override"),
+      image: withheld("non_post"),
+      baseTarget: withheld("destination"),
+      dialog: withheld("named_control"),
+      secondAccount: withheld("named_control", ["username", "username", "password"]),
+      duplicateName: withheld("named_control"),
+      shadowing: withheld("named_control"),
+      namedButton: withheld("named_control"),
+      twoSubmitters: withheld("named_control"),
+      textarea: withheld("named_control"),
+    });
+
+    // When: approved input completes and the page later changes how the form submits.
+    const operations = await run("scripted-operations");
+
+    // Then: every shape is filled behind method="dialog", scripts still read the form,
+    // and a reset method, a foreign POST action or a submitter override leaves native
+    // submission without a single entry.
+    const guarded = (stable: boolean | number) => ({
+      result: "filled",
+      guard: "dialog",
+      entries: stable,
+    });
+    const expected = {
+      stable: guarded(true),
+      method: guarded(0),
+      action: guarded(0),
+      override: guarded(0),
+    };
+    expect(operations).toEqual({
+      Postman: expected,
+      X: expected,
+      Vultr: expected,
+      "Mistral AI": expected,
+    });
+  });
+}, 30_000);

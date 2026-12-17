@@ -67,16 +67,14 @@ const intended = {
   unrelated: ["totp", null, null], // a bare code box on a page with no password is a code
 } satisfies Record<TechnologyScenario, Controls>;
 
+// Forms without a method or action that still get no input. A lone named account
+// step (Logto, Authentik and ZITADEL identifiers) now fills behind the native
+// navigation guard. Read-only, password-only and code-only steps stay withheld.
 const defaultGet = new Set<TechnologyScenario>([
-  "logtoIdentifier",
-  "logtoConditional",
   "logtoPassword",
   "autheliaDefaultGet",
-  "authentikIdentifier",
-  "authentikEmail",
   "authentikPassword",
   "authentikCode",
-  "zitadelV2Login",
   "zitadelV2Password",
   "zitadelV2Totp",
 ]);
@@ -135,7 +133,7 @@ test("hosted discovery and input respect versioned login shapes and refusal boun
     }
     // And: distinguish a recognized but unavailable role from a successful input.
     expect(stats).toEqual({
-      username: [31, 25, 31],
+      username: [31, 30, 31],
       password: [35, 31, 35],
       totp: [10, 8, 10],
       unrelated: [0, 0, 18],
@@ -158,8 +156,9 @@ test("a passkey hint needs independent login evidence before a username can be f
     // Then: the paired email and login identifiers allow input on a safe sign-in form.
     expect(login).toMatchObject({ hints: ["username"], received: ["username"], webauthn: true });
 
-    // And: default GET gets no input.
-    expect(get).toMatchObject({ handleCount: 0, unavailable: ["username"], received: [null] });
+    // And: the same account step in a form without method or action fills behind the
+    // native navigation guard instead of defaulting to GET.
+    expect(get).toMatchObject({ handleCount: 1, unavailable: [], received: ["username"] });
 
     // And: an email-named field is an account like the Bitwarden extension, even beside code
     // wording or a repeated passkey token.

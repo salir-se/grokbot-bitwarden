@@ -43,6 +43,7 @@ import {
   recoveryLogin,
   sameRecovery,
 } from "./recovery-login.ts";
+import { scriptedLogin } from "./scripted-login.ts";
 export type {
   FieldRole,
   FieldKind,
@@ -179,13 +180,20 @@ function inspectNonPost(
   if (dialog) return "non_post";
   if (base) return "destination";
   // An explicit fragment still defaults to GET. Only the two strictly
-  // identified named layouts qualify for the native navigation guard.
+  // identified fragment layouts qualify for the native navigation guard.
   if (form.hasAttribute("action"))
     return form.getAttribute("action") === "#"
       ? (namedLogin(form, controls) ?? "destination")
       : "destination";
   if (controls.some((control) => control.hasAttribute("name")))
-    return linkedEmailLogin(form, controls) ?? namedLogin(form, controls) ?? "named_control";
+    // Reviewed layouts keep their exact bindings. Any other ordinary sign-in
+    // without method or action qualifies for the same guard by structure alone.
+    return (
+      linkedEmailLogin(form, controls) ??
+      namedLogin(form, controls) ??
+      scriptedLogin(form, controls) ??
+      "named_control"
+    );
   if (controls.some((control) => control.hasAttribute("form") || !form.contains(control)))
     return "non_post";
   return labelledLogin(controls) ?? "non_post";

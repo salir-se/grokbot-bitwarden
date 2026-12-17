@@ -12,6 +12,7 @@ import {
   fragmentLogins,
   nextButton,
   reviewedLogins,
+  scriptedLogins,
 } from "./fixtures/reviewed-logins.ts";
 
 // Only input types and counts from the reviewed public checks. No site code,
@@ -48,11 +49,21 @@ const developerTypes = {
   Elastic: ["text", "password"],
 } as const satisfies Record<keyof typeof developerLogins, readonly string[]>;
 
+// Ordinary script-driven sign-ins that qualify by structure, not by an exact layout.
+const scriptedTypes = {
+  Postman: ["text", "password"],
+  X: ["text"],
+  Vultr: ["email", "password"],
+  "Mistral AI": ["text"],
+} as const satisfies Record<keyof typeof scriptedLogins, readonly string[]>;
+const replicas: Record<string, string> = { ...developerLogins, ...scriptedLogins };
+
 const layouts = [
   ...examples,
   ["JetBrains", ["text"], 0],
   ["DigitalOcean", ["email", "password"], 0],
   ...Object.entries(developerTypes).map(([name, types]) => [name, types, 0] as const),
+  ...Object.entries(scriptedTypes).map(([name, types]) => [name, types, 0] as const),
 ] as const;
 
 // Observed variations on the reviewed steps. The original
@@ -203,9 +214,7 @@ test("approved input on named login layouts prevents native navigation before UR
       const changed = mode === "reset" || mode === "override";
       const approved = mode === "protected" || changed;
       const [site, types] = layouts[index]!;
-      const developer = Object.hasOwn(developerLogins, site)
-        ? (site as keyof typeof developerLogins)
-        : undefined;
+      const developer = Object.hasOwn(replicas, site) ? site : undefined;
       const path = "/case-" + index;
       const entry = lab.origin + path;
       markers = types.map(() => crypto.randomUUID());
@@ -222,9 +231,7 @@ test("approved input on named login layouts prevents native navigation before UR
         );
       }
       if (developer)
-        await read(
-          `document.forms[0].outerHTML=${JSON.stringify(developerLogins[developer])};true`,
-        );
+        await read(`document.forms[0].outerHTML=${JSON.stringify(replicas[developer])};true`);
       if (variant) await read(`document.forms[0].innerHTML=${JSON.stringify(variant)};true`);
       if (variant && site === "Zoom")
         await read(`document.body.insertAdjacentHTML("beforeend",${JSON.stringify(nextButton)})`);
@@ -232,7 +239,7 @@ test("approved input on named login layouts prevents native navigation before UR
       const discovery = await browser.dispatch(worker, {});
       const hints = types.some((t) => t === "password") ? ["username", "password"] : ["username"];
       if (variant && ["Discord", "Adobe", "Kakao"].includes(site)) hints.unshift("webauthn");
-      if (developer === "Pulumi") hints.unshift("webauthn");
+      if (developer === "Pulumi" || developer === "X") hints.unshift("webauthn");
       expect(discovery, site).toMatchObject({ status: "observed", hints, unavailable: [] });
       const seen = {
         network: markers.map(() => false),
@@ -313,7 +320,7 @@ test("approved input on named login layouts prevents native navigation before UR
             trigger === "submit" ||
               (developer &&
                 trigger === "enter" &&
-                ["Railway", "Aiven", "Redis", "Elastic"].includes(developer)) ||
+                ["Railway", "Aiven", "Redis", "Elastic", "X"].includes(developer)) ||
               (variant && trigger === "enter" && ["Stripe", "Zoom"].includes(site))
               ? 0
               : 1,
@@ -373,8 +380,20 @@ test("approved input on named login layouts prevents native navigation before UR
     // Given: reviewed developer layouts have one account step or a complete login pair.
     // When: Chrome receives approved synthetic input and the site attempts native submission.
     // Then: no marker may reach the URL, history, diagnostics or the server, even after a method change.
-    const firstDeveloper = layouts.length - Object.keys(developerTypes).length;
-    for (let index = firstDeveloper; index < layouts.length; index++) {
+    const firstScripted = layouts.length - Object.keys(scriptedTypes).length;
+    const firstDeveloper = firstScripted - Object.keys(developerTypes).length;
+    // Given: ordinary script-driven sign-ins qualify by structure alone, including a
+    // dialog-like container, a pending password, hidden parameters and a textless button.
+    // When: approved input lands and the page submits natively or resets the method first.
+    // Then: no marker reaches the URL, history, diagnostics or the server.
+    for (let index = firstScripted; index < layouts.length; index++) {
+      for (const trigger of ["requestSubmit", "submit", "enter"] as const)
+        await check(index, "protected", trigger);
+      await check(index, "reset", "submit");
+      // And: the unguarded control proves the same shape would otherwise put every marker in the URL.
+      await check(index, "baseline", "submit");
+    }
+    for (let index = firstDeveloper; index < firstScripted; index++) {
       for (const trigger of ["requestSubmit", "submit", "enter"] as const)
         await check(index, "protected", trigger);
       await check(index, "reset", "submit");
