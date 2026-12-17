@@ -16,14 +16,13 @@ import {
 const link: Candidate = {
   tag: "a",
   type: "",
-  typeAttribute: false,
   role: "",
   hasHref: true,
   download: false,
   inForm: false,
   formaction: false,
 };
-const button: Candidate = { ...link, tag: "button", type: "button", typeAttribute: true };
+const button: Candidate = { ...link, tag: "button", type: "button" };
 
 test("the reviewed recipe table is well formed and keyed by exact site and entry", () => {
   // Given: the shipped recipes and the reviewed sample.
@@ -53,6 +52,9 @@ test("recipe validation rejects unknown kinds, accept wording and loose origins"
   );
   expect(
     validateRecipes(make({ kind: "decline-cookies", text: "Accept all" }) as never, sample),
+  ).toBe("STEP_ACCEPT");
+  expect(
+    validateRecipes(make({ kind: "decline-cookies", text: "Continue" }) as never, sample),
   ).toBe("STEP_NOT_REFUSAL");
   expect(
     validateRecipes(
@@ -63,6 +65,9 @@ test("recipe validation rejects unknown kinds, accept wording and loose origins"
   expect(validateRecipes([{ site: "B", url: "https://b.example/", steps: [] }], sample)).toBe(
     "UNKNOWN_ENTRY",
   );
+  expect(
+    validateRecipes(make({ kind: "choose", text: "Accept all cookies" }) as never, sample),
+  ).toBe("STEP_ACCEPT");
   expect(validateRecipes([], sample)).toBeUndefined();
 });
 
@@ -87,13 +92,16 @@ test("a step stops unless exactly one non-submitting control matches", () => {
 test("a step refuses form submitters and formaction controls", () => {
   // Given: controls that could submit a form.
   const submit = { ...button, type: "submit", inForm: true };
-  const implicit = { ...button, type: "", typeAttribute: false, inForm: true };
+  const implicit = { ...button, type: "submit", inForm: true };
   const image = { ...button, tag: "input", type: "image", inForm: true };
 
   // When / Then: none are clicked, while a typed button in a form is allowed.
   expect(judgeStep("choose", "Next", [submit])).toBe(-1);
   expect(judgeStep("choose", "Next", [implicit])).toBe(-1);
   expect(judgeStep("choose", "Next", [image])).toBe(-1);
+  // A missing, empty or unknown type attribute resolves to submit, so it is refused in a form.
+  for (const type of ["", "foo", "submit "])
+    expect(judgeStep("choose", "Next", [{ ...button, type, inForm: true }])).toBe(-1);
   expect(judgeStep("choose", "Next", [{ ...button, formaction: true }])).toBe(-1);
   expect(judgeStep("choose", "Next", [{ ...button, inForm: true }])).toBe(0);
   expect(judgeStep("choose", "Next", [{ ...link, download: true }])).toBe(-1);
@@ -106,6 +114,8 @@ test("the page refuses an accept pattern even if a recipe asks for it", () => {
   expect(judgeStep("decline-cookies", "Accept all cookies", [button])).toBe(-1);
   expect(judgeStep("decline-cookies", "Reject all cookies", [button])).toBe(0);
   expect(judgeStep("type", "Reject all", [button])).toBe(-1);
+  // And: a plain choose step with accept wording is refused as well.
+  expect(judgeStep("choose", "Accept all cookies", [button])).toBe(-1);
 });
 
 test("survey flags: prepare needs headed and nothing else changes", () => {
@@ -234,6 +244,7 @@ function control(text: string, attributes: Record<string, string> = {}, tag = "B
     checkVisibility: () => true,
     getBoundingClientRect: () => ({ x: 0, y: 0, width: 40, height: 20 }),
     contains: () => true,
+    type: ["button", "reset"].includes(attributes.type ?? "") ? attributes.type : "submit",
     getAttribute: (name: string) => attributes[name] ?? null,
     hasAttribute: (name: string) => name in attributes,
     click: () => void clicks.count++,
@@ -264,5 +275,12 @@ test("the in-page step clicks one visible control on the reviewed origin only", 
   expect(await run([control("Next", {}, "BUTTON"), control("Next", {})])).toBe(false);
   const submit = control("Next", { type: "submit", "in-form": "" });
   expect(await run([submit])).toBe(false);
-  expect(submit.clicks.count + other.clicks.count).toBe(0);
+  // And: a form button with an empty or unknown type resolves to submit and is never clicked.
+  const empty = control("Next", { type: "", "in-form": "" });
+  const unknown = control("Next", { type: "foo", "in-form": "" });
+  expect(await run([empty])).toBe(false);
+  expect(await run([unknown])).toBe(false);
+  expect(submit.clicks.count + other.clicks.count + empty.clicks.count + unknown.clicks.count).toBe(
+    0,
+  );
 });

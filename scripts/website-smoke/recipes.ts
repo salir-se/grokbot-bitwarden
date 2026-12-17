@@ -74,6 +74,7 @@ export function validateRecipes(
       if (keys !== "kind,text" && keys !== "kind,origins,text") return "STEP_SHAPE";
       if (step.kind !== "decline-cookies" && step.kind !== "choose") return "STEP_KIND";
       if (!step.text || step.text !== step.text.trim() || step.text.length > 60) return "STEP_TEXT";
+      if (acceptPattern.test(step.text)) return "STEP_ACCEPT";
       if (step.kind === "decline-cookies" && !isRefusal(step.text)) return "STEP_NOT_REFUSAL";
       for (const origin of step.origins ?? [])
         if (!/^https:\/\/[a-z0-9.-]+$/.test(origin) || new URL(origin).origin !== origin)
@@ -86,8 +87,8 @@ export function validateRecipes(
 /** What the page reports about one visible, enabled control whose exact text matched. */
 export interface Candidate {
   tag: string;
+  /** The type the browser resolved (missing, empty or unknown button types report "submit"). */
   type: string;
-  typeAttribute: boolean;
   role: string;
   hasHref: boolean;
   download: boolean;
@@ -103,16 +104,14 @@ export function judgeStep(kind: string, text: string, candidates: Candidate[]) {
   const accept = /accept|allow|agree|consent|got it|\bok\b|enable|opt[ -]?in|yes/i;
   const refuse =
     /^(reject|decline|refuse|deny)\b|\b(necessary|essential|required)\b.*\bonly\b|\bonly\b.*\b(necessary|essential|required)\b/i;
-  if (kind === "decline-cookies" && (!refuse.test(text) || accept.test(text))) return -1;
+  if (accept.test(text) || (kind === "decline-cookies" && !refuse.test(text))) return -1;
   if (kind !== "decline-cookies" && kind !== "choose") return -1;
   if (candidates.length !== 1) return -1;
   const c = candidates[0]!;
   if (c.formaction) return -1;
   if (c.tag === "button") {
-    // A button defaults to submit, and submitters inside a form are never clicked.
-    const submits = c.type === "submit" || c.type === "image" || !c.typeAttribute;
-    if (c.inForm && submits) return -1;
-    return 0;
+    // Only an explicit non-submitting resolved type may be clicked inside a form.
+    return c.inForm && c.type !== "button" && c.type !== "reset" ? -1 : 0;
   }
   if (c.tag === "input") return (c.type === "button" || c.type === "reset") && !c.inForm ? 0 : -1;
   if (c.tag === "a") return c.hasHref && !c.download && !c.inForm ? 0 : -1;
@@ -164,8 +163,7 @@ export async function runStep(
         element,
         candidate: {
           tag: element.tagName.toLowerCase(),
-          type: (element.getAttribute("type") ?? "").toLowerCase(),
-          typeAttribute: element.hasAttribute("type"),
+          type: String(input.type ?? "").toLowerCase(),
           role: element.getAttribute("role") ?? "",
           hasHref: element.hasAttribute("href"),
           download: element.hasAttribute("download"),
