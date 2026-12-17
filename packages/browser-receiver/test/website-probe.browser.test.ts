@@ -303,3 +303,79 @@ test("the public website probe can observe visible roles but cannot submit even 
     await rm(scratch, { recursive: true, force: true });
   }
 }, 20000);
+
+test("the signed-out provider review only opens the unique GitHub choice at the Travis CI entry", async () => {
+  // Given: Chrome serves a synthetic provider screen locally even for the public entry URL.
+  const { chooseGitHub } = await import("../../../scripts/review-entries.ts");
+  const scratch = await mkdtemp(join(tmpdir(), "gbb-provider-"));
+  let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
+  try {
+    const extension = join(scratch, "extension");
+    await buildProbe(extension);
+    const chrome = (browser = await launchChromium(extension, join(scratch, "profile")));
+    const worker = await chrome.worker();
+    const { targetId } = await chrome.call("Target.createTarget", { url: "about:blank" });
+    await chrome.call("Target.activateTarget", { targetId });
+    const { sessionId: page } = await chrome.call("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    expect(await chrome.dispatch(worker.sessionId, "guard")).toBe(true);
+    chrome.onEvent!(({ method, sessionId, params }) => {
+      if (sessionId === page && method === "Fetch.requestPaused")
+        void chrome.call(
+          "Fetch.fulfillRequest",
+          {
+            requestId: params!.requestId,
+            responseCode: 200,
+            responseHeaders: [{ name: "content-type", value: "text/html" }],
+            body: Buffer.from('<!doctype html><link rel="icon" href="data:,"><body>Ready').toString(
+              "base64",
+            ),
+          },
+          page,
+        );
+    });
+    await chrome.call("Fetch.enable", {}, page);
+    await chrome.call("Page.navigate", { url: "https://app.travis-ci.com/signin" }, page);
+    const evaluate = async (expression: string) =>
+      (await chrome.call("Runtime.evaluate", { expression }, page)).result.value;
+    for (let i = 0; i < 60 && !(await evaluate("document.body?.innerText==='Ready'")); i++)
+      await Bun.sleep(50);
+    expect(await evaluate("document.body?.innerText")).toBe("Ready");
+    const button = '<button type="button">Sign in with GitHub</button>';
+    for (const html of [
+      button + button,
+      "<form>" + button + "</form>",
+      button.replace('button"', 'submit"'),
+      button.replace('button"', 'button" aria-label="Authorize"'),
+      button + '<div style="position:fixed;inset:0"></div>',
+      button + "Verify you are human",
+      button + "<iframe></iframe>",
+      button + "<input>",
+      button + '<div role="dialog">Continue</div>',
+    ]) {
+      await evaluate(
+        `document.body.innerHTML=${JSON.stringify(html)}; window.actions=0;document.body.onclick=()=>window.actions++`,
+      );
+      // When: a provider choice is ambiguous, obscured or appears alongside a human check.
+      // Then: the browser leaves all controls untouched.
+      expect(await chooseGitHub(chrome, page)).toBe(false);
+      expect(await evaluate("window.actions")).toBe(0);
+    }
+    // And: the same non-submit control on another route cannot authorize a click.
+    await evaluate(
+      `document.body.innerHTML=${JSON.stringify(button)}; history.replaceState(null,"","/other")`,
+    );
+    expect(await chooseGitHub(chrome, page)).toBe(false);
+    expect(await evaluate("window.actions")).toBe(0);
+    await evaluate(
+      'history.replaceState(null,"","/signin"); document.body.insertAdjacentHTML("beforeend", \'<div role="dialog">Cookie settings</div>\')',
+    );
+    expect(await chooseGitHub(chrome, page)).toBe(true);
+    expect(await evaluate("window.actions")).toBe(1);
+  } finally {
+    await browser?.stop();
+    await rm(scratch, { recursive: true, force: true });
+  }
+}, 20000);
