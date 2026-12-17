@@ -27,7 +27,7 @@ Object.defineProperty(globalThis, "__gbbReceiverProof", {
         const resourceTypes = Object.values(chrome.declarativeNetRequest.ResourceType);
         const addRules = guardRules(
           command === "guard-headed" ? "headed" : "default",
-          resourceTypes,
+          resourceTypes as string[],
         );
         await chrome.declarativeNetRequest.updateSessionRules({
           removeRuleIds: [1, 2],
