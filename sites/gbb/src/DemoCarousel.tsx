@@ -15,7 +15,10 @@ export function Carousel({ children }: { children: ReactNode }) {
         <p className="eyebrow">Sign-in demos</p>
         <div className="demo-controls">
           <button type="button" data-slot="carousel-toggle" aria-label="Pause slideshow">
-            <span aria-hidden="true">Ⅱ</span>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
+              <path className="pause-icon" d="M4 3h4v14H4zM12 3h4v14h-4z" />
+              <path className="play-icon" d="M5 2l13 8-13 8z" />
+            </svg>
           </button>
           <CarouselPrevious />
           <span role="status" aria-live="off" className="demo-count" />
@@ -55,7 +58,15 @@ export function CarouselItem({ title, children }: { title: string; children: Rea
 function CarouselPrevious() {
   return (
     <button type="button" data-slot="carousel-previous" aria-label="Previous video">
-      <span aria-hidden="true">←</span>
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none">
+        <path
+          d="M17 10H3m6-6-6 6 6 6"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
     </button>
   );
 }
@@ -63,7 +74,15 @@ function CarouselPrevious() {
 function CarouselNext() {
   return (
     <button type="button" data-slot="carousel-next" aria-label="Next video">
-      <span aria-hidden="true">→</span>
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none">
+        <path
+          d="M3 10h14m-6-6 6 6-6 6"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
     </button>
   );
 }

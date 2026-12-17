@@ -343,12 +343,12 @@ button {
   border-color: var(--line);
   background: var(--paper);
   color: var(--accent);
-  font-size: 1.3rem;
   width: 2.75rem;
   min-height: 2.75rem;
 }
-.demo-controls button:first-child {
-  font-size: 0.9rem;
+.demo-controls button[data-paused] .pause-icon,
+.demo-controls button:not([data-paused]) .play-icon {
+  display: none;
 }
 .demo-controls button:disabled {
   opacity: 0.5;

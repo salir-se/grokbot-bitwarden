@@ -696,6 +696,11 @@ test("visitors can choose either sign-in demo without contacting YouTube on entr
       expect(demo).toContain('aria-label="Pause slideshow"');
       expect(demo).toContain('aria-label="Previous video"');
       expect(demo).toContain('aria-label="Next video"');
+      // Then: each control shows a scalable icon even when the page fonts are unavailable.
+      for (const slot of ["toggle", "previous", "next"]) {
+        const button = demo.split(`data-slot="carousel-${slot}"`)[1]?.split("</button>")[0];
+        expect(button).toContain('<svg aria-hidden="true"');
+      }
       const stories = demo.split("<article").slice(1);
       expect(stories).toHaveLength(2);
 
