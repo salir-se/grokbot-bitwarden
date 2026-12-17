@@ -7,7 +7,12 @@ import { buildProbe } from "../../../scripts/website-smoke.ts";
 import type { ChromiumTransport } from "../../fill-executor/src/chromium-pipe.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
 import { launchChromium } from "./chromium.ts";
-import { fragmentLogins, nextButton, reviewedLogins } from "./fixtures/reviewed-logins.ts";
+import {
+  developerLogins,
+  fragmentLogins,
+  nextButton,
+  reviewedLogins,
+} from "./fixtures/reviewed-logins.ts";
 
 // Only input types and counts from the reviewed public checks. No site code,
 // real control names, account data or provider endpoints enter the lab.
@@ -26,10 +31,28 @@ const examples = [
   ["Zoom", ["text"], 1],
 ] as const;
 
+const developerTypes = {
+  Vercel: ["email"],
+  Netlify: ["email", "password"],
+  Render: ["email", "password"],
+  Sentry: ["email", "password"],
+  Anaconda: ["text"],
+  Grafana: ["text"],
+  Anthropic: ["email"],
+  Railway: ["email"],
+  Aiven: ["email"],
+  Mistral: ["text"],
+  Linear: ["email"],
+  Pulumi: ["text"],
+  Redis: ["email", "password"],
+  Elastic: ["text", "password"],
+} as const satisfies Record<keyof typeof developerLogins, readonly string[]>;
+
 const layouts = [
   ...examples,
   ["JetBrains", ["text"], 0],
   ["DigitalOcean", ["email", "password"], 0],
+  ...Object.entries(developerTypes).map(([name, types]) => [name, types, 0] as const),
 ] as const;
 
 // Observed variations on the reviewed steps. The original
@@ -143,7 +166,7 @@ test("approved input on named login layouts prevents native navigation before UR
   const lab = await startHttpsLoginLab({
     providerPage(request) {
       const url = new URL(request.url);
-      const match = /^\/case-(\d+)$/.exec(url.pathname);
+      const match = /^\/case-(\d+)$/.exec(url.pathname === "/" ? "/case-0" : url.pathname);
       if (!match || !layouts[Number(match[1])]) return new Response(null, { status: 404 });
       if (url.search) received = markers.map((value) => url.search.includes(value));
       return new Response(fixture(Number(match[1])), {
@@ -180,6 +203,9 @@ test("approved input on named login layouts prevents native navigation before UR
       const changed = mode === "reset" || mode === "override";
       const approved = mode === "protected" || changed;
       const [site, types] = layouts[index]!;
+      const developer = Object.hasOwn(developerLogins, site)
+        ? (site as keyof typeof developerLogins)
+        : undefined;
       const path = "/case-" + index;
       const entry = lab.origin + path;
       markers = types.map(() => crypto.randomUUID());
@@ -195,6 +221,10 @@ test("approved input on named login layouts prevents native navigation before UR
           `document.forms[0].setAttribute("action","#");document.forms[0].innerHTML=${JSON.stringify(fragmentLogins[site])};true`,
         );
       }
+      if (developer)
+        await read(
+          `document.forms[0].outerHTML=${JSON.stringify(developerLogins[developer])};true`,
+        );
       if (variant) await read(`document.forms[0].innerHTML=${JSON.stringify(variant)};true`);
       if (variant && site === "Zoom")
         await read(`document.body.insertAdjacentHTML("beforeend",${JSON.stringify(nextButton)})`);
@@ -202,6 +232,7 @@ test("approved input on named login layouts prevents native navigation before UR
       const discovery = await browser.dispatch(worker, {});
       const hints = types.some((t) => t === "password") ? ["username", "password"] : ["username"];
       if (variant && ["Discord", "Adobe", "Kakao"].includes(site)) hints.unshift("webauthn");
+      if (developer === "Pulumi") hints.unshift("webauthn");
       expect(discovery, site).toMatchObject({ status: "observed", hints, unavailable: [] });
       const seen = {
         network: markers.map(() => false),
@@ -240,7 +271,7 @@ test("approved input on named login layouts prevents native navigation before UR
           await read(`(()=>{
           window.markers=${JSON.stringify(markers)};
           const form=document.forms[0];
-          const all=[...form.querySelectorAll("input:not([type=checkbox])")];
+          const all=[...form.querySelectorAll("input:not([type=checkbox],[type=hidden])")];
           const inputs=all.slice(0,${types.length});
           if(all.slice(inputs.length).some(input=>input.value || input.type!=="password"))return false;
           for(const [i,input] of inputs.entries()){
@@ -253,11 +284,11 @@ test("approved input on named login layouts prevents native navigation before UR
           const data=new FormData(form);
           window.serialized=0;
           inputs[0].focus();
-          return form.checkValidity() && inputs.length===${types.length} && inputs.every(input=>data.get(input.name)===input.value);
+          return form.checkValidity() && inputs.length===${types.length} && inputs.every(input=>input.name?data.get(input.name)===input.value:!Array.from(data.values()).includes(input.value));
         })()`),
           site,
         ).toBe(true);
-        // When: the same omitted-method form submits an otherwise valid identifier.
+        // When: the page attempts to submit a valid synthetic identifier.
         if (mode === "reset") await read('document.forms[0].removeAttribute("method")');
         if (mode === "override") await read('document.querySelector("button").formMethod="get"');
         if (trigger === "enter") {
@@ -270,7 +301,7 @@ test("approved input on named login layouts prevents native navigation before UR
           await browser.call("Input.dispatchKeyEvent", { ...key, type: "keyUp" }, page);
         } else if (mode === "override")
           await read('document.forms[0].requestSubmit(document.querySelector("button"))');
-        else await read("document.forms[0]." + trigger + "()");
+        else await read("HTMLFormElement.prototype." + trigger + ".call(document.forms[0])");
         if (mode === "protected") {
           // Then: JavaScript still receives Enter and requestSubmit. Even direct
           // native submission must stop before Chrome constructs a URL.
@@ -280,6 +311,9 @@ test("approved input on named login layouts prevents native navigation before UR
           expect(await read("window.serialized")).toBe(0);
           expect(await read("window.submits")).toBe(
             trigger === "submit" ||
+              (developer &&
+                trigger === "enter" &&
+                ["Railway", "Aiven", "Redis", "Elastic"].includes(developer)) ||
               (variant && trigger === "enter" && ["Stripe", "Zoom"].includes(site))
               ? 0
               : 1,
@@ -336,10 +370,19 @@ test("approved input on named login layouts prevents native navigation before UR
         unsubscribe();
       }
     }
+    // Given: reviewed developer layouts have one account step or a complete login pair.
+    // When: Chrome receives approved synthetic input and the site attempts native submission.
+    // Then: no marker may reach the URL, history, diagnostics or the server, even after a method change.
+    const firstDeveloper = layouts.length - Object.keys(developerTypes).length;
+    for (let index = firstDeveloper; index < layouts.length; index++) {
+      for (const trigger of ["requestSubmit", "submit", "enter"] as const)
+        await check(index, "protected", trigger);
+      await check(index, "reset", "submit");
+    }
     // Given: hash-only destinations still serialize named fields without the guard.
     // When: Chrome submits each layout normally or after a late change.
     // Then: only the unprotected controls expose markers to the local witnesses.
-    for (let index = examples.length; index < layouts.length; index++) {
+    for (let index = examples.length; index < firstDeveloper; index++) {
       for (const trigger of ["requestSubmit", "submit", "enter"] as const) {
         await check(index, "protected", trigger);
         await check(index, "baseline", trigger);

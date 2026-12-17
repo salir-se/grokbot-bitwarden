@@ -268,3 +268,36 @@ We repeated all 100 entry checks in disposable, signed-out Chrome profiles with 
 In total, **56 sites** offered at least one selectable field and **21** offered both username and password. We repeated the five cookie checks. Three sites needed that preparation to qualify. Four needed only a sign-in choice, one needed background requests and one needed both a choice and background requests. The two background comparisons and the earlier LINE and Salesforce follow-ups retain their 16 December evidence dates. The restricted probe did not repeat those background comparisons.
 
 Two fresh visits each confirmed the email choices on Cursor and Perplexity. Netlify, Railway and Linear also revealed fields twice, but those controls remained blocked. The [ranked demo guide](proposed-developer-sites.md) distinguishes these results from pages where no field appeared. Fourteen checks returned HTTP 403. Chrome showed blocked navigation on Hetzner Cloud and HCP Terraform. We kept both failures and excluded a Terraform password-reset page from the sample. No credentials were entered or sessions verified.
+
+### Developer login follow-up on 17 December 2026
+
+We repeated all 100 first screens in fresh, signed-out Chrome profiles. The original 52 kept their results. Eleven additional sites exposed a selectable field immediately. Netlify, Railway and Linear qualified after the email choice. Aiven and Heroku qualified after cookie setup. These changes resolved 16 of the 18 blocked developer layouts. Two more sites, CircleCI and Maven Central, offered an identifier on a separate login host after cookie rejection and a sign-in choice. Snyk’s company SSO option revealed a selectable email address on the same host. We checked each new follow-up twice. CircleCI still showed a human check.
+
+| Sample | Selectable immediately | Selectable after an extra step | Blocked | No fields found | Check failed |
+|---|---:|---:|---:|---:|---:|
+| Original 52 | 32 | 7 | 0 | 5 | 8 |
+| Developer additions | 26 | 10 | 2 | 2 | 8 |
+| All 100 | 58 | 17 | 2 | 7 | 16 |
+
+Of **75 selectable sites**, 27 offered both username and password. Five sites needed cookie preparation, ten needed a sign-in choice, one needed background requests and one needed both a choice and background requests. The earlier dated follow-ups above still apply. The private gallery contains the signed-out checks. No credentials were used on public pages and no sessions were verified.
+
+The [Chrome tests](../../packages/browser-receiver/test/named-form-policy.browser.test.ts) exercise synthetic input on fourteen additional guarded layouts. A [separate focus check](../../packages/browser-receiver/test/trusted-fields.browser.test.ts) covers the Docker Hub floating label. Heroku needed only cookie preparation. The receiver leaves New Relic’s explicit GET and ClickUp’s cross-origin base blocked. Neither the HTTP denials nor the blocked navigations establish whether a field would qualify in an authorized browser.
+
+### Prepared browser comparison on 17 December 2026
+
+We reran Hetzner Cloud and HCP Terraform in separate signed-out profiles with [the opt-in comparison](../../scripts/review-prepared.ts). The standard probe continued to block both automatic POST navigations. We retained the original [entry survey](../../sites/gbb/compatibility.json) and kept screenshots private.
+
+| Site | Prepared result | What the reviewer saw |
+|---|---|---|
+| Hetzner Cloud | Check failed | The accounts page was checking whether the visitor was a robot. The browser blocked the verification request before a login form appeared. |
+| HCP Terraform | Fields blocked | Two fresh runs allowed one automatic session check each. Both displayed Email or Username. The form explicitly uses GET, so the extension withheld autofill to keep the identifier out of a URL. |
+
+The reviewed total remains **75 selectable**, with **3 blocked**, **7 without detected fields** and **15 failed checks**. Only these two sites were rechecked. No account data was entered and no session was verified.
+
+## Owner-approved username checks on 17 December 2026
+
+On local replicas, Bitwarden filled the username without submitting. Continuing via Enter, the submit button or native submission exposed the synthetic identifier in URLs, history and requests. Suppressing native navigation prevented that exposure but also stopped the next step. The [Chrome regression tests](../../packages/browser-receiver/test/owner-get.browser.test.ts) exercise GBB with intercepted requests and synthetic values. Only the exact top-level form can receive a username after approval. The extension leaves submission to the user.
+
+Two new signed-out visits per site showed a single username with the GET warning. New Relic exposed the email field directly. HCP Terraform needed the isolated automatic session check once per profile. Its standard check still failed. Neither site received account data or a login submission. Screenshots remain private.
+
+The directory now counts **77 selectable** including **2 requiring fresh username approval**, **1 blocked** (ClickUp), **7 without detected fields** and **15 failed checks**. The other 98 entries retain their earlier observations. These checks do not verify a session.

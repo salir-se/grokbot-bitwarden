@@ -533,6 +533,10 @@ test("named script logins require an unambiguous top-level form and a stable nat
       remove: "uncertain-1",
       move: "uncertain-1",
       "guard-css": "refused-0",
+      "base-focus": "refused-0",
+      "base-enable": "ok-2",
+      "base-override": "uncertain-1",
+      "dialog-denied": "refused-0",
       "fragment-focus": "refused-0",
       "fragment-input": "uncertain-1",
       "fragment-denied": "refused-0",
@@ -542,5 +546,45 @@ test("named script logins require an unambiguous top-level form and a stable nat
       "swap-next": "refused-0",
       after: "uncertain-2",
     });
+  });
+}, 30000);
+
+test("developer sign-in steps require corroborated roles and stable submission controls", async () => {
+  // Given: signed-out login steps include named fields, script-driven forms and a label over the username.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: the same forms are examined in a top-level page and a child frame.
+    const top = await run("developer-review");
+    const child = await run("developer-review", "/same-frame");
+    // Then: only the exact account steps qualify, with no unsafe alternatives or frame access.
+    const pair = ["username", "password"],
+      account = ["username"];
+    expect(top).toEqual({
+      selected: {
+        Vercel: account,
+        Netlify: pair,
+        Render: pair,
+        Sentry: pair,
+        Anaconda: account,
+        Grafana: account,
+        Anthropic: account,
+        Railway: account,
+        Aiven: account,
+        Mistral: account,
+        Linear: account,
+        Pulumi: account,
+        Redis: pair,
+        Elastic: pair,
+      },
+      rejected: [],
+    });
+    expect(Object.values(child.selected as Record<string, string[]>).flat()).toEqual([]);
+    // And: a uniquely linked label permits input only with an exposed point and unchanged focus.
+    expect((await run("floating-review")) as unknown).toEqual([
+      "filled",
+      "refused",
+      "blocked",
+      "blocked",
+      "blocked",
+    ]);
   });
 }, 30000);

@@ -1,3 +1,4 @@
+import { ownerGetAction } from "../../../packages/common/src/owner-get.ts";
 import survey from "../compatibility.json";
 
 // Only add after a maintainer checks the signed-in application state on the
@@ -17,10 +18,11 @@ const reviewedSessions: SessionEvidence[] = [];
 interface Review {
   site: string;
   url: string;
-  initial: "blocked" | "missing" | "selectable";
+  initial: "blocked" | "missing" | "selectable" | "failed";
   badge:
     | "Alternate destination"
-    | "Cookie dialog"
+    | "Prepared browser"
+    | "Submission risk"
     | "Provider choice"
     | "Cookie setup"
     | "Behind Extra Click"
@@ -184,8 +186,8 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Behind Extra Click",
     actions: ["Log in with email"],
-    blocked: ["username", "password"],
-    note: "The email option revealed both fields. The extension could not confirm a safe way to submit the named controls and blocked both.",
+    roles: ["username", "password"],
+    note: "The email choice revealed selectable email and password fields.",
   },
   {
     site: "Railway",
@@ -193,29 +195,35 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Behind Extra Click",
     actions: ["Log in using email"],
-    blocked: ["username"],
-    note: "The email option revealed a named email field. The extension blocked it because it could not confirm a safe submission method.",
+    roles: ["username"],
+    note: "The email choice revealed a selectable email field.",
   },
   {
     site: "Heroku",
     url: "https://id.heroku.com/login",
     initial: "blocked",
-    badge: "Cookie dialog",
-    note: "The consent dialog covered both fields. We opened Cookie Consent Manager and stopped before saving any preferences.",
+    badge: "Cookie setup",
+    actions: ["Cookie Consent Manager.", "Save Settings"],
+    roles: ["username", "password"],
+    note: "We confirmed all six optional choices were off before saving. Both login fields became selectable.",
   },
   {
     site: "Aiven",
     url: "https://console.aiven.io/login",
     initial: "blocked",
-    badge: "Cookie dialog",
-    note: "The dialog covered the email field. After Customize settings and Allow necessary, the extension still blocked the named field because it could not confirm a safe submission method.",
+    badge: "Cookie setup",
+    actions: ["Customize settings", "Allow necessary"],
+    roles: ["username"],
+    note: "Allowing only necessary cookies revealed a selectable email field.",
   },
   {
     site: "CircleCI",
     url: "https://app.circleci.com/login",
     initial: "missing",
     badge: "Behind Extra Click",
-    note: "A cookie dialog covered the login choices, including Log in with email. The test stopped before opening that option.",
+    actions: ["Decline all cookies", "Log in with email"],
+    roles: ["username"],
+    note: "The email choice opened auth.circleci.com. The email field was selectable. We left the human check untouched.",
   },
   {
     site: "Buildkite",
@@ -242,15 +250,41 @@ const reviews: Review[] = [
     site: "Snyk",
     url: "https://app.snyk.io/login",
     initial: "missing",
-    badge: "Provider choice",
-    note: "The page offered external providers and company single sign-on. We did not follow a provider link.",
+    badge: "Behind Extra Click",
+    actions: ["Log in with your company SSO"],
+    roles: ["username"],
+    note: "The company SSO choice opened a selectable company email field on Snyk. We stopped before entering an address or following a provider link.",
+  },
+  {
+    site: "HCP Terraform",
+    url: "https://app.terraform.io/login",
+    initial: "failed",
+    badge: "Prepared browser",
+    roles: ["username"],
+    note: "Standard check failed during the automatic session check. After allowing that check once in a signed-out browser, we could select Email or Username.",
+  },
+  {
+    site: "Hetzner Cloud",
+    url: "https://console.hetzner.com/",
+    initial: "failed",
+    badge: "Human check",
+    note: "Hetzner displayed “Security check” before sign-in. The test browser blocked the verification request. We could not assess the login fields.",
+  },
+  {
+    site: "ClickUp",
+    url: "https://app.clickup.com/login",
+    initial: "blocked",
+    badge: "Submission risk",
+    note: "The extension recognized email and password. The document sets a base URL on a different origin, so the extension could not establish a trusted destination for this form.",
   },
   {
     site: "Maven Central",
     url: "https://central.sonatype.com/",
     initial: "missing",
     badge: "Behind Extra Click",
-    note: "The text box searches for packages. After rejecting non-essential cookies we stopped before the separate Sign In action.",
+    actions: ["Reject Non-Essential", "Sign In"],
+    roles: ["username"],
+    note: "Sign In opened identity.sonatype.com with a selectable username or email field. The initial text box searches for packages.",
   },
   {
     site: "Cursor",
@@ -276,8 +310,8 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Behind Extra Click",
     actions: ["Continue with email"],
-    blocked: ["username"],
-    note: "The email option revealed a named email field. The extension blocked it because it could not confirm a safe submission method.",
+    roles: ["username"],
+    note: "The email choice revealed a selectable email field.",
   },
 ];
 
@@ -319,27 +353,46 @@ export function directoryRows(
       const hints = page.hints ?? [];
       const initialBlocked = page.unavailable ?? [];
       const firstRoles = hints.filter((role) => role !== "webauthn");
+      // A prepared review only explains a matching navigation failure. Never
+      // carry it over to HTTP errors, another host, a new date or a working page.
+      const initial = observed
+        ? firstRoles.length
+          ? "selectable"
+          : initialBlocked.length
+            ? "blocked"
+            : "missing"
+        : page.status === "no_listener" &&
+            page.code === undefined &&
+            !hints.length &&
+            !initialBlocked.length
+          ? "failed"
+          : undefined;
       const review =
-        observed && surveyDate === reviewDate
+        initial && surveyDate === reviewDate
           ? reviews.find(
               (record) =>
                 record.site === page.site &&
                 record.url === page.url &&
                 new URL(record.url).hostname === page.host &&
-                record.initial ===
-                  (firstRoles.length
-                    ? "selectable"
-                    : initialBlocked.length
-                      ? "blocked"
-                      : "missing"),
+                record.initial === initial,
             )
           : undefined;
       const unavailable = review?.blocked ?? initialBlocked;
-      const step = !firstRoles.length && review?.roles?.length ? review : undefined;
+      const step =
+        (observed || review?.badge === "Prepared browser") &&
+        !firstRoles.length &&
+        review?.roles?.length
+          ? review
+          : undefined;
       const selectable = step?.roles ? [...step.roles] : firstRoles;
+      const ownerGet =
+        selectable.length === 1 &&
+        selectable[0] === "username" &&
+        !!ownerGetAction("https://" + page.host);
       const verified = proofs.filter(
         (record) =>
           observed &&
+          !ownerGet &&
           firstRoles.length > 0 &&
           record.host === page.host &&
           record.checked === surveyDate &&
@@ -349,21 +402,23 @@ export function directoryRows(
           Number.isSafeInteger(record.issue) &&
           record.issue > 0,
       );
-      const state: keyof typeof results = !observed
-        ? "failed"
-        : verified.length
-          ? "verified"
-          : selectable.length
-            ? "selectable"
-            : unavailable.length
-              ? "blocked"
-              : "missing";
+      const state: keyof typeof results =
+        !observed && !step
+          ? "failed"
+          : verified.length
+            ? "verified"
+            : selectable.length
+              ? "selectable"
+              : unavailable.length
+                ? "blocked"
+                : "missing";
       return {
         ...page,
         state,
         review,
         badge: review?.badge,
         step,
+        ownerGet,
         verified,
         selectable,
         unavailable,

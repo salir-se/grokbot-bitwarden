@@ -71,9 +71,11 @@ function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames
     <span className={available ? "available" : "neutral"}>
       <span className="small-label">{fieldNames[role]} </span>
       {available
-        ? row.step
-          ? selectedLabel
-          : "Selectable"
+        ? row.ownerGet
+          ? "One-time"
+          : row.step
+            ? selectedLabel
+            : "Selectable"
         : blocked
           ? "Blocked"
           : row.state === "failed"
@@ -109,7 +111,8 @@ function checkDetails(row: DirectoryRow) {
 function Entry({ row }: { row: DirectoryRow }) {
   const { site, host, state } = row;
   const { badge, review } = row;
-  const badges = badge ? [badge] : [];
+  const badges: string[] = badge ? [badge] : [];
+  if (row.ownerGet) badges.push("Owner approval");
   if (review?.background && badge !== "Background requests") badges.push("Background requests");
   const explanation =
     review?.note ??
@@ -179,6 +182,13 @@ function Entry({ row }: { row: DirectoryRow }) {
       </summary>
       <div className="detail">
         <time dateTime={checked}>Checked {checkDate}</time>
+        {row.ownerGet && (
+          <p>
+            Each username fill needs your approval, even with an active allowance. Continuing on
+            this GET form can put your username or email in the URL, browser history and server
+            logs. The extension leaves submission to you.
+          </p>
+        )}
         {review && (review.actions || review.background) && (
           <div className="tested-steps">
             <strong>
@@ -231,7 +241,11 @@ function Entry({ row }: { row: DirectoryRow }) {
 
 export function compatibilityMarkup(staging: boolean, version: string) {
   const rows = directoryRows();
-  const firstScreen = rows.filter((row) => row.selectable.length && !row.step).length;
+  const total = rows.filter((row) => row.selectable.length).length;
+  const manual = rows.filter((row) => row.ownerGet).length;
+  const firstScreen = rows.filter(
+    (row) => row.selectable.length && !row.step && !row.ownerGet,
+  ).length;
   const prepared = rows.filter((row) => row.step && row.badge === "Cookie setup").length;
   const choices = rows.filter((row) => row.step && row.badge === "Behind Extra Click");
   const combined = choices.filter((row) => row.step?.background).length;
@@ -283,13 +297,14 @@ export function compatibilityMarkup(staging: boolean, version: string) {
             </strong>{" "}
             {verified
               ? "Check the client listed under each verified result."
-              : `The extension could select fields on ${firstScreen + prepared + choices.length + loaded} of ${rows.length} sites. ${firstScreen} immediately` +
+              : `The extension could select fields on ${total} of ${rows.length} sites. ${firstScreen} immediately` +
                 (afterClick ? ` · ${afterClick} after a sign-in choice` : "") +
                 (loaded ? ` · ${loaded} with background requests alone` : "") +
                 (combined
                   ? ` · ${combined} with both background requests and a sign-in choice`
                   : "") +
                 (prepared ? ` · ${prepared} after cookie setup` : "") +
+                (manual ? ` · ${manual} with one-time username approval` : "") +
                 ". We checked without entering credentials."}{" "}
             {staging ? "Staging preview only." : "Website autofill is unavailable in this build."}
           </div>

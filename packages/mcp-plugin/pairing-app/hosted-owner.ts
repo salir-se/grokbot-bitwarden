@@ -14,6 +14,7 @@ import {
   type HostedOwnerCommand,
   type HostedOwnerContext,
   type HostedOwnerFrame,
+  needsGetConsent,
   parseExtensionFillBinding,
 } from "@salir/gbb-common/browser";
 
@@ -276,6 +277,8 @@ export function createHostedOwner(options: OwnerOptions) {
     grant?: HostedFillAllowance,
     accountDeadline?: number,
   ): void {
+    const ownerGet = needsGetConsent(intent.website, intent.fields);
+    if (ownerGet && (grant || intent.allowance_revision !== undefined)) return;
     const item = selected.get(intent.operation_id)?.[index];
     const fixed = accountChoice(intent);
     if (
@@ -302,6 +305,7 @@ export function createHostedOwner(options: OwnerOptions) {
       session.approve(intent.request_id, {
         website: intent.website,
         itemId: item.id,
+        ...(ownerGet ? { ownerGet: true as const } : {}),
         fields: intent.fields,
         expiresAt,
         operationId: intent.operation_id,
@@ -338,6 +342,7 @@ export function createHostedOwner(options: OwnerOptions) {
       matches = selected.get(intent.operation_id);
     if (
       !grant ||
+      needsGetConsent(intent.website, intent.fields) ||
       intent.allowance_revision === undefined ||
       !matches ||
       !current() ||
@@ -562,7 +567,7 @@ export function createHostedOwner(options: OwnerOptions) {
       ackTimer = null;
       cancelAllowanceConsents();
       message = allowance()
-        ? "Your fill allowance is active. Requests here show progress only; Stop allowing ends automatic access."
+        ? "Your fill allowance is active. Some requests still need your approval. Stop allowing ends automatic access."
         : "Browser verified. Every fill needs your approval on this device.";
       for (const intent of context!.requests) {
         if (intent.allowance_revision !== undefined) automatic.add(intent.operation_id);
@@ -1105,7 +1110,14 @@ export function wireHostedOwner(
           if (!request.readOnly && pendingStates.has(intent.state)) {
             const allow = document.createElement("button");
             allow.type = "button";
-            allow.textContent = "Allow fill";
+            const ownerGet = needsGetConsent(intent.website, intent.fields);
+            if (ownerGet) {
+              const warning = document.createElement("p");
+              warning.textContent =
+                "This site can use GET. Continuing can put your username or email in the URL, browser history and server logs. Site scripts can read it immediately. Grok Bot will only fill the username and will not submit. You must approve each time.";
+              row.appendChild(warning);
+            }
+            allow.textContent = ownerGet ? "Allow username once" : "Allow fill";
             allow.disabled =
               !request.canAllow ||
               (request.selectedIndex === null && request.names.length > 1 && chooser.value === "");

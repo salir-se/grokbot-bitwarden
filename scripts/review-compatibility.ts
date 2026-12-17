@@ -15,7 +15,9 @@ import {
 import { prepareCookies } from "./website-smoke/prepare-cookies.ts";
 
 type Field = { role: keyof typeof previewRoles; state: keyof typeof previewStates };
-interface Review {
+export interface Review {
+  navigation?: "Standard" | "Prepared";
+  handoff?: boolean;
   site: string;
   state: keyof typeof results;
   fields: Field[];
@@ -154,6 +156,7 @@ function caption(row: Review) {
 }
 
 export function gallery(rows: Review[], date = new Date()) {
+  const comparison = rows.some((r) => r.navigation);
   const groups = (["selectable", "blocked", "missing", "failed"] as const)
     .map((state) => ({
       state,
@@ -168,11 +171,12 @@ export function gallery(rows: Review[], date = new Date()) {
     <h2>${results[state]} <small>${entries.length}</small></h2>
     <div class="grid">${entries
       .map((row) => {
-        const name = Bun.escapeHTML(row.site);
+        const name = Bun.escapeHTML(row.site + (row.navigation ? " · " + row.navigation : ""));
         const file = row.file && Bun.escapeHTML(row.file);
         return `<article><h3>${name}${row.code ? ` <span class="gray">HTTP ${row.code}</span>` : ""}</h3>
         ${file ? `<a href="${file}" aria-label="View ${name} at full size"><img src="${file}" width="1440" height="1000" alt="${name} sign-in check"></a>` : ""}
         ${row.preparation && row.before ? `<footer><a href="${Bun.escapeHTML(row.before)}">Before setup</a> · ${Bun.escapeHTML(row.preparation.join(" → "))}</footer>` : ""}
+        ${row.handoff ? "<footer>Session check allowed once</footer>" : ""}
         <footer>${caption(row)}</footer></article>`;
       })
       .join("")}</div><a href="#top">Back to overview ↑</a>
@@ -210,9 +214,9 @@ span{display:inline-block;padding:3px 8px;border-radius:5px;font-weight:600;font
 </style></head>
 <body id="top"><header><strong>PRIVATE REVIEW · ${date.toISOString().slice(0, 10)} UTC</strong>
 <h1>Sign-in field review</h1>
-<p>${rows.filter((r) => r.file).length} of ${rows.length} screenshots captured. Sections follow the ${rows.some((r) => r.preparation) ? "first screen" : "directory result"}. Each caption reports the new check. Open any screenshot for the full view.</p>
-<p><span class="amber">Blocked</span> <span class="blue">Selectable</span> <span class="gray">Covered or inaccessible</span> Only visible, unobstructed fields get outlines.</p>
-<p>Signed-out entry pages only. ${rows.some((r) => r.preparation) ? "Cookie setup only. No credentials or sign-in attempts." : "No clicks, credentials or sign-in attempts."} Keep these images private.</p>
+<p>${rows.filter((r) => r.file).length} of ${rows.length} screenshots captured. Sections follow the ${comparison ? "observed result" : rows.some((r) => r.preparation) ? "first screen" : "directory result"}. Each caption reports the new check. Open any screenshot for the full view.</p>
+<p><span class="amber">Blocked or owner approval required</span> <span class="blue">Selectable</span> <span class="gray">Covered or inaccessible</span> Only visible, unobstructed fields get outlines.</p>
+<p>Signed-out entry pages only. ${comparison ? "Prepared mode allows one Terraform session check. Hetzner verification stays blocked. No account data entered." : rows.some((r) => r.preparation) ? "Cookie setup only. No credentials or sign-in attempts." : "No clicks, credentials or sign-in attempts."} Keep these images private.</p>
 <nav>${links.join("")}</nav></header>${sections.join("")}</body></html>`;
 }
 

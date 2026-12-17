@@ -2,7 +2,13 @@ import { SecretBytes } from "@salir/gbb-common/browser";
 
 import { installTrustedFieldContent } from "../../src/trusted-field-content.ts";
 import { TrustedFields } from "../../src/trusted-fields.ts";
-import { fragmentLogins, nextButton, reviewedLogins } from "./reviewed-logins.ts";
+import {
+  developerLogins,
+  floatingLogin,
+  fragmentLogins,
+  nextButton,
+  reviewedLogins,
+} from "./reviewed-logins.ts";
 
 declare const chrome: any;
 installTrustedFieldContent(chrome.runtime, document, "worker.js");
@@ -450,6 +456,118 @@ function reviewedSteps() {
   return { selected, rejected };
 }
 
+function developerReview() {
+  const inspect = (markup: string) => {
+    document.body.innerHTML = markup;
+    return new TrustedFields(document).discover().frames[0]!.fields.map((f) => f.role_hints[0]);
+  };
+  const selected = Object.fromEntries(
+    Object.entries(developerLogins).map(([name, html]) => [name, inspect(html)]),
+  );
+  const {
+    Netlify,
+    Render,
+    Sentry,
+    Vercel,
+    Linear,
+    Redis,
+    Pulumi,
+    Railway,
+    Anthropic,
+    Anaconda,
+    Elastic,
+    Mistral,
+    Aiven,
+    Grafana,
+  } = developerLogins;
+  const rejected = [
+    ...Object.values(developerLogins).flatMap((html) => [
+      html.replace(/<form[^>]*>/, '<form method="get">'),
+      html.replace("<form", '<form target="_blank"'),
+      html.replace("</form>", '<button formmethod="get">Other</button></form>'),
+      html.replace("</form>", '<input name="other" type="email"></form>'),
+      html.replace("<input", "<input readonly"),
+    ]),
+    Sentry.replace('aria-label="Email"', 'aria-label="Billing"'),
+    Netlify.replace("Enter your password", "Enter your new password"),
+    Render.replace("current-password", "new-password"),
+    "<dialog open>" + Render + "</dialog>",
+    Render.replace('method="dialog"', 'method="get"'),
+    Vercel.replace("Continue with Email", "Sign up"),
+    Vercel.replace('name="email"', 'name="delivery"'),
+    Linear.replace('type="hidden"', 'type="text"'),
+    Railway.replace('name="extra"', 'name="method"'),
+    Aiven.replace("Remember me", "Receive updates"),
+    Anaconda.replace("<fieldset>", "<fieldset><legend>Recovery</legend>"),
+    Mistral.replace("Email", "Billing address"),
+    Grafana.replace('aria-label="Email or username"', 'aria-label="Account number"'),
+    Pulumi.replace('href="/"', 'href="https://other.example.test/"'),
+    Grafana.replace('id="submit"', 'id="method"'),
+    Grafana.replace('id="submit"', 'name="submit"'),
+    Mistral.replace("Forgot password?", "Create account"),
+    Redis.replace('href="./"', 'href="//other.example.test/"'),
+    Redis.replace('action="#"', 'action="/other"'),
+    Elastic.replace('href="/"', 'target="_blank"'),
+    Linear.replace('<input type="email"', '<input aria-labelledby="unknown" type="email"'),
+    Vercel.replace("<button>", '<button id="submit">'),
+    Elastic.replace('<button type="button">Show</button>', "<fieldset></fieldset>"),
+    Render.replace('method="dialog"', 'method="DIALOG"'),
+    Anthropic.replace('action=""', 'action="#"'),
+  ].flatMap(inspect);
+  return { selected, rejected };
+}
+
+function floatingReview() {
+  const inspect = (markup: string, change = false) => {
+    document.body.innerHTML = markup;
+    const receiver = new TrustedFields(document);
+    const discovery = receiver.discover();
+    const frame = discovery.frames[0]!;
+    if (!frame.fields.length) return "blocked";
+    const input = document.querySelector("input")!;
+    const op = crypto.randomUUID();
+    let filled = false;
+    if (change)
+      input.onfocus = () => {
+        document.querySelector("label")!.htmlFor = "other";
+      };
+    try {
+      receiver.prepare(
+        {
+          discovery_id: discovery.discovery_id,
+          frame_handle: frame.frame_handle,
+          fields: [{ field_handle: frame.fields[0]!.field_handle, role: "username" }],
+        },
+        op,
+        Date.now() + 5000,
+      );
+      receiver.fill(
+        op,
+        SecretBytes.fromUtf8(JSON.stringify({ username: crypto.randomUUID() + "@example.test" })),
+        () => true,
+      );
+      filled = true;
+    } catch {}
+    if (
+      frame.fields.length !== 1 ||
+      document.querySelector<HTMLInputElement>('input[type="password"]')!.value
+    )
+      return "unsafe";
+    return filled && input.value && document.activeElement === input
+      ? "filled"
+      : input.value
+        ? "unsafe"
+        : "refused";
+  };
+  return [
+    inspect(floatingLogin),
+    inspect(floatingLogin, true),
+    inspect(floatingLogin.replace("40%", "0")),
+    inspect(floatingLogin.replace('for="username"', 'for="other"')),
+    inspect(floatingLogin.replace("</form>", '<label for="username">Other</label></form>')),
+  ];
+}
+
 function namedReview() {
   const inspect = (markup: string) => {
     document.body.innerHTML = markup;
@@ -578,6 +696,10 @@ function namedOperations() {
       "after",
       "move",
       "guard-css",
+      "base-focus",
+      "base-enable",
+      "base-override",
+      "dialog-denied",
       "fragment-focus",
       "fragment-input",
       "fragment-denied",
@@ -591,6 +713,9 @@ function namedOperations() {
         : scenario === "swap-next"
           ? "<form>" + reviewedLogins.Zoom + "</form>" + nextButton
           : namedPair;
+      if (scenario.startsWith("base-")) document.body.innerHTML = developerLogins.Redis;
+      const preset = scenario === "dialog-denied";
+      if (preset) document.body.innerHTML = developerLogins.Render;
       if (scenario.startsWith("fragment-"))
         document.body.innerHTML = '<form action="#">' + fragmentLogins.DigitalOcean + "</form>";
       if (scenario === "guard-css")
@@ -616,6 +741,11 @@ function namedOperations() {
           pass.style.visibility = "visible";
           pass.style.visibility = "hidden";
         }
+        if (scenario === "base-focus") {
+          const base = document.querySelector("base")!;
+          base.href = "https://other.example.test/";
+          base.setAttribute("href", "./");
+        }
         if (scenario === "fragment-focus") {
           form.setAttribute("action", "/other");
           form.setAttribute("action", "#");
@@ -630,6 +760,8 @@ function namedOperations() {
       form.oninput = () => {
         events++;
         if (form.method !== "dialog") unsafe = true;
+        if (scenario === "base-enable" || scenario === "base-override") button.disabled = false;
+        if (scenario === "base-override") button.formMethod = "get";
         if (scenario === "fragment-input") form.setAttribute("action", "/other");
         if (scenario === "reveal-input") pass.style.visibility = "visible";
         if (scenario === "rename") pass.name = "changed";
@@ -658,7 +790,7 @@ function namedOperations() {
           operation,
           Date.now() + 5000,
         );
-        if (form.hasAttribute("method")) unsafe = true;
+        if (form.hasAttribute("method") !== preset) unsafe = true;
         fields.fill(
           operation,
           SecretBytes.fromUtf8(
@@ -667,7 +799,7 @@ function namedOperations() {
               ...(frame.fields.length === 2 ? { password: crypto.randomUUID() } : {}),
             }),
           ),
-          () => scenario !== "denied" && scenario !== "fragment-denied",
+          () => !preset && scenario !== "denied" && scenario !== "fragment-denied",
         );
       } catch (error) {
         result =
@@ -683,7 +815,11 @@ function namedOperations() {
         (data.get("user") !== account.value || data.get("pass") !== pass.value)
       )
         unsafe = true;
-      if (!events && (form.hasAttribute("method") || account.value || pass.value)) unsafe = true;
+      if (
+        !events &&
+        (form.getAttribute("method") !== (preset ? "dialog" : null) || account.value || pass.value)
+      )
+        unsafe = true;
       if (events === 1 && pass.value) unsafe = true;
       return [scenario, unsafe ? "unsafe" : result + "-" + events];
     }),
@@ -1128,6 +1264,8 @@ chrome.runtime.onMessage.addListener(
     if (message.scenario === "email-step-operations") return reply(emailStepOperations());
     if (message.scenario === "reviewed-steps") return reply(reviewedSteps());
     if (message.scenario === "named-operations") return reply(namedOperations());
+    if (message.scenario === "developer-review") return reply(developerReview());
+    if (message.scenario === "floating-review") return reply(floatingReview());
     if (message.scenario === "named-review") return reply(namedReview());
     if (message.scenario === "unnamed-operations") return reply(unnamedOperations());
     if (message.scenario === "unnamed-review") return reply(unnamedReview());

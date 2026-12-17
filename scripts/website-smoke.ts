@@ -320,6 +320,7 @@ export async function observe(
     page: string,
     observation: Observation,
   ) => Promise<void>,
+  beforeNavigation?: (browser: ChromiumTransport, worker: string, page: string) => Promise<void>,
 ): Promise<Observation> {
   const browser = await launchChromium(
     join(runner.root, "extension"),
@@ -339,6 +340,7 @@ export async function observe(
       { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false },
       page.sessionId,
     );
+    await beforeNavigation?.(browser, sessionId, page.sessionId);
     await browser.call("Page.navigate", { url }, page.sessionId, 15000);
     await browser.call("Target.activateTarget", { targetId });
     const observation = await waitForObservation(() => browser.dispatch(sessionId, {}));

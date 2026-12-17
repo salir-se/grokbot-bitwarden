@@ -22,6 +22,7 @@ import {
   formControls,
   hasDisallowedTransform,
 } from "./dom-controls.ts";
+import { guardedLogin } from "./guarded-login.ts";
 import {
   advertisesPasskey,
   authenticatorSegments,
@@ -34,6 +35,7 @@ import {
   reviewPasswordPartner,
   type ScriptLogin,
 } from "./login-role.ts";
+import { reviewedGetLogin } from "./owner-get.ts";
 import {
   guardRecovery,
   type RecoveryBinding,
@@ -95,6 +97,7 @@ export interface FieldPreview {
   role: FieldRole;
   state:
     | "selectable"
+    | "owner_get"
     | "non_post"
     | "explicit_get"
     | "named_control"
@@ -108,10 +111,9 @@ function overridesSubmission(control: Element) {
   return control.matches("[formaction],[formmethod],[formtarget],[formenctype]");
 }
 
-// Native dialog submission outside a dialog ends without navigation. Only
-// trust a method set by this isolated receiver after authorization. Leave it
-// installed while the page owns the entered values, even after partial input.
-const guardedForms = new WeakSet<HTMLFormElement>();
+// Retain the original method for revalidation. A pre-existing dialog method
+// still needs the form-data listener and an independently qualified layout.
+const guardedForms = new WeakMap<HTMLFormElement, "dialog" | "absent">();
 
 const guardedInputs = new WeakSet<Element>();
 
@@ -136,15 +138,23 @@ function protectFormData(event: FormDataEvent) {
   for (const key of new Set(event.formData.keys())) event.formData.delete(key);
 }
 
-function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | ScriptLogin {
-  const method = form.getAttribute("method")?.toLowerCase();
-  if (method === "get") return "explicit_get";
+function inspectNonPost(
+  form: HTMLFormElement,
+  hosted = false,
+): FieldPreview["state"] | ScriptLogin {
+  const method = form.getAttribute("method");
+  const get = method?.toLowerCase() === "get";
+  if (get && !hosted) return "explicit_get";
   const controls = formControls(form);
   if (controls.some(overridesSubmission)) return "override";
-  if (guardedForms.has(form) ? method !== "dialog" : method !== undefined) return "non_post";
+  if (
+    (!get && method !== null && method !== "dialog") ||
+    (guardedForms.has(form) && method !== "dialog")
+  )
+    return "non_post";
+  const dialog = method === "dialog" && guardedForms.get(form) !== "absent";
   const doc = form.ownerDocument;
-  if (form.matches("[target],[enctype]") || doc.querySelector("base[target],base[href]"))
-    return "destination";
+  if (form.matches("[target],[enctype]") || doc.querySelector("base[target]")) return "destination";
   if (
     !form.isConnected ||
     form.getRootNode() !== doc ||
@@ -156,6 +166,12 @@ function inspectNonPost(form: HTMLFormElement): FieldPreview["state"] | ScriptLo
   // Image submitters are absent from HTMLFormElement.elements and can be external.
   for (const image of doc.querySelectorAll<HTMLInputElement>('input[type="image" i]'))
     if (image.form === form) return "non_post";
+  const base = doc.querySelector("base[href]");
+  if (get) return (!base && reviewedGetLogin(form, controls)) || "explicit_get";
+  const reviewed = guardedLogin(form, controls, dialog, base);
+  if (reviewed) return reviewed;
+  if (dialog) return "non_post";
+  if (base) return "destination";
   // An explicit fragment still defaults to GET. Only the two strictly
   // identified named layouts qualify for the native navigation guard.
   if (form.hasAttribute("action"))
@@ -289,7 +305,7 @@ export class TrustedFields {
   constructor(
     private readonly page: Document = document,
     private readonly now = Date.now,
-    private readonly allowPanel = false,
+    private readonly hosted = false,
   ) {}
 
   #currentContext(): Context {
@@ -304,7 +320,7 @@ export class TrustedFields {
       )
         refuse();
       const context: Context = { origin: origin.origin, documents: [], frames: [], urls: [] };
-      if (this.allowPanel && appleChild(this.page)) {
+      if (this.hosted && appleChild(this.page)) {
         return {
           apple: true,
           origin: origin.origin,
@@ -369,7 +385,7 @@ export class TrustedFields {
     if (!form) return null;
     try {
       if (guardedForms.has(form) || form.getAttribute("method")?.toLowerCase() !== "post") {
-        const login = inspectNonPost(form);
+        const login = inspectNonPost(form, this.hosted);
         return typeof login === "string" ? UNAVAILABLE : login;
       }
       const target = (
@@ -437,9 +453,13 @@ export class TrustedFields {
         !action ||
         typeof action !== "object" ||
         !sameRecovery(action.recovery, bound.recovery) ||
+        action.ownerGet !== bound.ownerGet ||
         action.account !== bound.account ||
         action.password !== bound.password ||
         action.nextButton !== bound.nextButton ||
+        action.submit !== bound.submit ||
+        action.base !== bound.base ||
+        action.baseURI !== bound.baseURI ||
         action.deferredPassword !== bound.deferredPassword ||
         action.pairedLabel !== bound.pairedLabel ||
         action.namedControls?.length !== bound.namedControls?.length ||
@@ -476,6 +496,24 @@ export class TrustedFields {
       y = rect.top + rect.height / 2;
     const target = hit(this.page, x, y);
     if (target !== input) {
+      // A linked floating label can occupy the center of a visible username.
+      // Require a direct hit on the input as well. Focus is checked again before writing.
+      if (
+        !context.frames.length &&
+        target instanceof HTMLLabelElement &&
+        input.form?.getAttribute("method")?.toLowerCase() === "post" &&
+        input.type === "text" &&
+        input.name === "username" &&
+        input.autocomplete === "email" &&
+        input.required &&
+        input.labels?.length === 1 &&
+        target.control === input &&
+        target.htmlFor === input.id &&
+        !!input.id &&
+        /^username or email address\s*\*?$/i.test(target.textContent.trim()) &&
+        hit(this.page, rect.left + rect.width * 0.75, y) === input
+      )
+        return;
       if (target && !context.frames.length) throw new ObstructedInput("covered");
       refuse();
     }
@@ -512,6 +550,24 @@ export class TrustedFields {
             contains(record.target, deferred)
           )
             return true;
+          if (field.action && typeof field.action === "object") {
+            if (
+              field.action.ownerGet &&
+              field.form &&
+              (contains(field.form, record.target as Element) ||
+                Array.from(record.removedNodes).some((node) => contains(node, field.form!)))
+            )
+              return true;
+            if (field.action.base && record.target === field.action.base) return true;
+            // A disabled login button can become available as the user types.
+            // Every check still revalidates the same button and all overrides.
+            if (
+              record.attributeName === "disabled" &&
+              field.action.submit === record.target &&
+              !field.action.submit.disabled
+            )
+              return false;
+          }
           const recovery =
             field.action && typeof field.action === "object" && field.action.recovery;
           if (
@@ -720,8 +776,8 @@ export class TrustedFields {
 
   // Use a separate scan so a local preview cannot replace the agent's discovery
   // or inherit a one-use teaching decision. Never return handles to the popup.
-  static preview(page: Document, allowPanel = false): FieldPreview[] {
-    const scan = new TrustedFields(page, Date.now, allowPanel);
+  static preview(page: Document, hosted = false): FieldPreview[] {
+    const scan = new TrustedFields(page, Date.now, hosted);
     const fields: FieldPreview[] = [];
     try {
       scan.#discover(undefined, fields);
@@ -745,8 +801,7 @@ export class TrustedFields {
     this.#observer = new view.MutationObserver((records) => this.#mutations(records));
     const roots: Array<Document | ShadowRoot> = [this.page];
     const prompt =
-      context.apple ||
-      (this.allowPanel && context.origin === APPLE_ACCOUNT && !context.frames.length)
+      context.apple || (this.hosted && context.origin === APPLE_ACCOUNT && !context.frames.length)
         ? accountPrompt(this.page)
         : null;
     const fields: DiscoveredField[] = [];
@@ -844,7 +899,15 @@ export class TrustedFields {
           field.members.length > 1
             ? "totp"
             : (this.#liveRole(field, context) ?? this.#retryRole(element, reviewId));
-        if (role) preview?.push({ members: field.members, role, state: "selectable" });
+        if (role)
+          preview?.push({
+            members: field.members,
+            role,
+            state:
+              field.action && typeof field.action === "object" && field.action.ownerGet
+                ? "owner_get"
+                : "selectable",
+          });
         fields.push(
           Object.freeze({
             field_handle: fieldHandle,
@@ -1054,16 +1117,19 @@ export class TrustedFields {
             const form = field.form;
             view.addEventListener("formdata", protectFormData, true);
             form.addEventListener("formdata", protectFormData, true);
-            form.setAttribute("method", "dialog");
+            const existing = form.getAttribute("method") === "dialog";
+            if (!existing) form.setAttribute("method", "dialog");
             installed = form;
-            guardedForms.add(form);
+            guardedForms.set(form, existing ? "dialog" : "absent");
             // The preflight check just flushed the observer. Only the single
             // receiver-authored change may be consumed here.
             const records = this.#observer!.takeRecords();
             if (
-              records.length !== 1 ||
-              records[0]!.target !== form ||
-              records[0]!.attributeName !== "method" ||
+              (existing
+                ? records.length !== 0
+                : records.length !== 1 ||
+                  records[0]!.target !== form ||
+                  records[0]!.attributeName !== "method") ||
               form.method !== "dialog"
             )
               refuse();
@@ -1100,9 +1166,11 @@ export class TrustedFields {
       // A CSS or approval change at the last preflight must not leave the
       // website modified when no credential could have reached the controls.
       if (installed && !possibleInput) {
+        const original = guardedForms.get(installed);
         guardedForms.delete(installed);
         installed.removeEventListener("formdata", protectFormData, true);
-        if (installed.getAttribute("method") === "dialog") installed.removeAttribute("method");
+        if (original === "absent" && installed.getAttribute("method") === "dialog")
+          installed.removeAttribute("method");
       }
     }
   }

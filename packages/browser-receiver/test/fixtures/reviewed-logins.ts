@@ -31,3 +31,38 @@ export const fragmentLogins = {
   DigitalOcean: `<label>email*<input required type="email" id="email" name="email" autocomplete="none" placeholder="Enter your email address"></label>
     <label>Password*<input required type="password" id="password" name="password" autocomplete="none" placeholder="Enter your password"></label><button>Log In</button>`,
 };
+
+// Structural replicas of public developer sign-ins. The form controls and
+// their relationships matter. No site code, values or external URLs.
+export const developerLogins = {
+  Vercel:
+    '<form><input type="email" name="email" autocomplete="email" placeholder="Email Address" aria-label="Email Address" required><button>Continue with Email</button></form>',
+  Netlify:
+    '<form><label>Enter your email address<input name="email" autocomplete="email" type="email" placeholder="Email" required></label><label>Enter your password<input name="password" type="password" autocomplete="current-password" placeholder="Password" required></label><button>Log in</button></form>',
+  Render:
+    '<form method="dialog"><label>Email<input type="email" name="email" autocomplete="email" placeholder="you@example.com"></label><label>Password<input type="password" name="password" autocomplete="current-password"></label><button type="button" aria-label="Show password"></button><button>Sign in</button></form>',
+  Sentry:
+    '<form><input type="email" name="email" autocomplete="email" placeholder="Email" aria-label="Email" required><input type="password" name="password" autocomplete="current-password" placeholder="Password" aria-label="Password" required><button type="button">Show</button><button hidden>Log in to Sentry</button></form>',
+  Anaconda:
+    '<form><fieldset><input type="text" name="email" autocomplete="username"></fieldset><button>Sign In</button></form>',
+  Grafana:
+    '<form><input name="login" placeholder="Email or username" aria-label="Email or username"><button id="submit" aria-label="Sign In">Sign In</button></form>',
+  Anthropic:
+    '<form method="dialog" action=""><input type="email" id="email" autocomplete="email" placeholder="Enter your email" aria-label="Email" required><button>Continue with email</button><button type="button" hidden>Other</button></form>',
+  Railway:
+    '<form><input type="hidden" name="extra"><label>Email<input type="email" name="email" placeholder="hello@example.test"></label><button disabled>Continue</button></form>',
+  Aiven:
+    '<form><label>Email<input type="email" name="email" autocomplete="on" placeholder="name@example.test"></label><label>Remember me<input type="checkbox"></label><button disabled>Log in</button></form>',
+  Mistral:
+    '<form><label>Email<a href="/recovery">Forgot password?</a><input type="text" name="email" autocomplete="username" placeholder="you@example.com"></label><button hidden></button></form>',
+  Linear:
+    '<form><input type="email" autocomplete="off" placeholder="Enter your email address…"><input type="hidden" name="extra"><button>Continue with email</button></form>',
+  Pulumi:
+    '<base href="/"><form><input name="emailOrUsername" autocomplete="username webauthn" aria-label="Email or username" placeholder="Email or username"></form>',
+  Redis:
+    '<base href="./"><form action="#"><label>Email:<input type="email" name="email" autocomplete="email"></label><label>Password:<input type="password" name="password" autocomplete="password"></label><button disabled>Login</button></form>',
+  Elastic:
+    '<base href="/"><form><input name="email" aria-label="Email" placeholder="Email"><input type="password" name="password" aria-label="Password" placeholder="Password"><button type="button">Show</button><button disabled>Log in</button><button type="button">Provider</button><button type="button">Provider</button><button type="button">Provider</button></form>',
+};
+export const floatingLogin =
+  '<form method="post"><div style="position:relative;width:300px"><label for="username" style="position:absolute;inset:0 40% 0 0;background:white">Username or email address *</label><input id="username" name="username" autocomplete="email" required style="width:100%;height:40px"></div><input type="password" hidden aria-hidden="true"><button>Continue</button></form>';

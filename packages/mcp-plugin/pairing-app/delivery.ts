@@ -5,6 +5,7 @@ import {
   type ExtensionReceiverOffer,
   isCanonicalUuid,
   metadataBytes,
+  needsGetConsent,
   normalizeHttpsOrigin,
   parseExtensionFillBinding,
   parseExtensionReceiverOffer,
@@ -23,6 +24,7 @@ interface ApprovedItem {
   readonly website: string;
   readonly itemId: string;
   readonly fields: number;
+  readonly ownerGet?: true;
   readonly expiresAt: number;
   readonly operationId?: string;
 }
@@ -94,6 +96,7 @@ export class OwnerDeliverySession {
       this.#approved.has(requestId) ||
       this.#approved.size >= 3 ||
       this.#consumed.size >= 512 ||
+      needsGetConsent(item.website, item.fields) !== (item.ownerGet === true) ||
       !Number.isInteger(item.fields) ||
       item.fields < 1 ||
       item.fields > 7 ||
@@ -145,6 +148,7 @@ export class OwnerDeliverySession {
         (binding.target.origin !== item.website &&
           !appleUsernameTarget(item.website, binding.target, binding.fields)) ||
         binding.fields !== item.fields ||
+        binding.owner_get !== item.ownerGet ||
         (item.operationId !== undefined && binding.operation_id !== item.operationId)
       )
         throw new Error("RELEASE_REFUSED");

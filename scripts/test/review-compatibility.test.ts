@@ -75,8 +75,10 @@ test("preparation selects only reviewed cookie dialogs and reports the extra ste
 
   // Then: it includes successful and still-blocked cookie cases without visiting other pages.
   expect(sites.map((r) => r.site).sort()).toEqual([
+    "Aiven",
     "DigitalOcean",
     "Facebook",
+    "Heroku",
     "Red Hat",
     "Stripe",
     "Zoom",
@@ -85,4 +87,16 @@ test("preparation selects only reviewed cookie dialogs and reports the extra ste
   expect(html).toContain("before.jpg");
   expect(html).toContain("zoom.jpg");
   expect(html).not.toContain("No clicks");
+});
+
+test("the private review distinguishes owner-only username approval from a block", () => {
+  // Given: the reviewer captured a selectable username on a GET form.
+  const fields = reviewFields([{ role: "username", state: "owner_get" }]);
+
+  // When: the reviewer opens the private screenshot gallery.
+  const html = gallery([{ site: "Example", state: "selectable", fields, file: "01.jpg" }]);
+
+  // Then: the legend and the field caption both explain the extra decision.
+  expect(html).toContain("Blocked or owner approval required");
+  expect(html).toContain("Owner approval · GET may expose username in URL");
 });

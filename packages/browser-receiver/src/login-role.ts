@@ -99,7 +99,7 @@ function labelledAccount(input: HTMLInputElement): boolean {
   return matchesLabel(input, label, expected);
 }
 
-function conflictingField(input: HTMLInputElement, role: FieldRole): boolean {
+export function conflictingField(input: HTMLInputElement, role: FieldRole): boolean {
   if (role === "totp" && input.inputMode === "email") return true;
   const conflict = (value: string | null) =>
     !!value &&
@@ -327,10 +327,14 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
 // A missing method can fall back to GET. The caller must first rule out
 // destination attributes, image submitters and submission overrides.
 export interface ScriptLogin {
+  ownerGet?: true;
   account: HTMLInputElement;
   password?: HTMLInputElement;
   pairedLabel: boolean;
   nextButton?: HTMLButtonElement;
+  base?: Element;
+  baseURI?: string;
+  submit?: HTMLButtonElement;
   deferredPassword?: HTMLInputElement;
   namedControls?: { element: Element; name: string | null }[];
   emailStep?: {

@@ -41,6 +41,7 @@ async function fixture(count = 1, browser?: Window) {
   const stored = new Map<string, string>();
   const pendingSeals: Promise<unknown>[] = [];
   const sealedItems: string[] = [];
+  const sealedRoles: string[][] = [];
   let phase = "unlocked",
     releases = 0;
   let state: HostedOwnerViewState;
@@ -89,7 +90,12 @@ async function fixture(count = 1, browser?: Window) {
     async sealLoginForReceiver(input: any) {
       releases++;
       sealedItems.push(input.itemId);
-      const secret = SecretBytes.fromUtf8('{"password":"synthetic-value"}');
+      sealedRoles.push(input.fields);
+      const secret = SecretBytes.fromUtf8(
+        JSON.stringify(
+          Object.fromEntries(input.fields.map((role: string) => [role, "synthetic-value"])),
+        ),
+      );
       try {
         const seal = sealRecipient(input.recipientPublicKey, secret, input.binding);
         pendingSeals.push(seal);
@@ -203,6 +209,7 @@ async function fixture(count = 1, browser?: Window) {
     view: () => state!,
     releases: () => releases,
     sealedItems,
+    sealedRoles,
     stored,
     vault,
     lock() {
@@ -703,8 +710,7 @@ class OwnerElement {
   }
 }
 
-test("automatic activity renders progress and the chosen account without a question or decision controls", async () => {
-  // Given: actual owner DOM wiring receives an active allowance and one eligible account.
+function ownerPage() {
   const elements = new Map(
     [
       "hosted-owner",
@@ -728,6 +734,36 @@ test("automatic activity renders progress and the chosen account without a quest
     setTimeout: () => 1,
     clearTimeout() {},
   } as unknown as Window;
+  return { elements, browser };
+}
+
+test("owner sees the risk before authorizing a GET username", async () => {
+  // Given: an active allowance and a manual username request.
+  const { browser, elements } = ownerPage();
+  const f = await fixture(1, browser);
+  Object.assign(f.intent, { website: "https://login.newrelic.com", mode: "username", fields: 1 });
+  f.context.fill_allowance = { revision: 8, expires_at_ms: null };
+  await f.enrolled();
+
+  // When: the owner reviews the pending request.
+  const row = elements.get("hosted-fill-list")!.children[0]!;
+  const warning = row.children.findIndex((c) =>
+    c.textContent.includes("URL, browser history and server logs"),
+  );
+  const button = row.children.findIndex((c) => c.textContent === "Allow username once");
+
+  // Then: the warning precedes the choice and only the click authorizes it.
+  expect(warning).toBeGreaterThanOrEqual(0);
+  expect(button).toBeGreaterThan(warning);
+  expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+  row.children[button]!.listeners.get("click")!();
+  expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
+  f.flow.stop();
+});
+
+test("automatic activity renders progress and the chosen account without a question or decision controls", async () => {
+  // Given: actual owner DOM wiring receives an active allowance and one eligible account.
+  const { browser, elements } = ownerPage();
   const f = await fixture(1, browser);
   f.grant(8, null);
   await f.enrolled();
@@ -1053,4 +1089,36 @@ test("declining a username suggestion overrides a checked sharing option", async
   expect(f.commands.some((command) => command.kind === "fill.ready")).toBe(false);
   expect(f.releases()).toBe(0);
   f.flow.stop();
+});
+
+test("a GET username needs a fresh manual choice even with one login and an active allowance", async () => {
+  for (const website of ["https://app.terraform.io", "https://login.newrelic.com"]) {
+    // Given: a stale relay presents a GET username as eligible for automatic fill.
+    const stale = await fixture();
+    Object.assign(stale.intent, { website, mode: "username", fields: 1 });
+    stale.grant(3, null);
+    await stale.enrolled();
+    expect(stale.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+    stale.flow.stop();
+
+    // When: the owner explicitly approves the username on a current request.
+    const f = await fixture();
+    Object.assign(f.intent, { website, mode: "username", fields: 1 });
+    f.context.fill_allowance = { revision: 3, expires_at_ms: null };
+    const source = await f.enrolled();
+    expect(f.view().requests[0]?.canAllow).toBe(true);
+    expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+    await f.flow.allow(f.intent.operation_id, 0);
+    const binding = { ...f.binding(source), fields: 1, owner_get: true };
+    f.release(binding);
+    await f.settle();
+    f.release(binding);
+    await f.settle();
+
+    // Then: one approval permits one release, and no retry can reuse it.
+    expect(f.sealedRoles).toEqual([["username"]]);
+    expect(f.releases()).toBe(1);
+    expect(f.commands.filter((c) => c.kind === "source.delivery")).toHaveLength(1);
+    f.flow.stop();
+  }
 });
