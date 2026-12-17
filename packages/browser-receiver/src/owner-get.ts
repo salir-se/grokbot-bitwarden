@@ -47,5 +47,5 @@ export function reviewedGetLogin(form: HTMLFormElement, controls: Element[]): Sc
         submit.innerText.trim() !== "Next"
   )
     return null;
-  return { account, submit, pairedLabel: false, ownerGet: true };
+  return { account, submit, pairedLabel: false, ownerScope: "owner_get" };
 }

@@ -4,8 +4,8 @@ import {
   extensionReceiverFingerprint,
   type ExtensionReceiverOffer,
   isCanonicalUuid,
+  manualFillScope,
   metadataBytes,
-  needsGetConsent,
   normalizeHttpsOrigin,
   parseExtensionFillBinding,
   parseExtensionReceiverOffer,
@@ -24,7 +24,7 @@ interface ApprovedItem {
   readonly website: string;
   readonly itemId: string;
   readonly fields: number;
-  readonly ownerGet?: true;
+  readonly ownerScope?: ReturnType<typeof manualFillScope>;
   readonly expiresAt: number;
   readonly operationId?: string;
 }
@@ -96,7 +96,7 @@ export class OwnerDeliverySession {
       this.#approved.has(requestId) ||
       this.#approved.size >= 3 ||
       this.#consumed.size >= 512 ||
-      needsGetConsent(item.website, item.fields) !== (item.ownerGet === true) ||
+      manualFillScope(item.website, item.fields) !== item.ownerScope ||
       !Number.isInteger(item.fields) ||
       item.fields < 1 ||
       item.fields > 7 ||
@@ -148,7 +148,7 @@ export class OwnerDeliverySession {
         (binding.target.origin !== item.website &&
           !appleUsernameTarget(item.website, binding.target, binding.fields)) ||
         binding.fields !== item.fields ||
-        binding.owner_get !== item.ownerGet ||
+        (item.ownerScope !== undefined && binding[item.ownerScope] !== true) ||
         (item.operationId !== undefined && binding.operation_id !== item.operationId)
       )
         throw new Error("RELEASE_REFUSED");

@@ -515,7 +515,7 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("77 of 100 sites");
+  expect(compatibilityHtml).toContain("78 of 100 sites");
   expect(compatibilityHtml).toContain("58 immediately");
   expect(compatibilityHtml).toContain("2 with one-time username approval");
   expect(compatibilityHtml.includes("10 after a sign-in choice")).toBe(true);
@@ -781,8 +781,13 @@ test("the directory distinguishes selectable account steps from blocked forms wi
     expect(entry(name)).toContain("browser history");
     expect(entry(name)).not.toContain("Verified sign-in");
   }
-  expect(entry("ClickUp")).toContain('data-state="blocked"');
-  expect(entry("ClickUp")).toContain("different origin");
+  expect(entry("ClickUp")).toContain('data-state="selectable"');
+  expect(entry("ClickUp")).toContain("Owner approval");
+  expect(entry("ClickUp")).toContain("Username </span>One-time");
+  expect(entry("ClickUp")).toContain("Password </span>One-time");
+  expect(entry("ClickUp")).toContain("does not submit");
+  expect(entry("ClickUp")).not.toContain("Verified sign-in");
+  expect(compatibilityHtml).toContain("1 with one-time login approval");
   expect(entry("Buildkite")).toContain("Human check");
   expect(entry("BrowserStack")).toContain("Human check");
   expect(entry("Aiven")).toContain("Cookie setup");

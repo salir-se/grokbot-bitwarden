@@ -9,11 +9,11 @@ import {
 } from "./bootstrap.ts";
 import { type FillTarget, parseFillTarget } from "./fill.ts";
 import { isCanonicalUuid, isConnectionHandle, isRequestHandle } from "./ids.ts";
-import { needsGetConsent } from "./owner-get.ts";
+import { manualFillScope } from "./owner-consent.ts";
 import { SecretBytes } from "./secret.ts";
 import { requireExactFields } from "./validators.ts";
 
-export { needsGetConsent, ownerGetAction } from "./owner-get.ts";
+export { CLICKUP_ORIGIN, manualFillScope, ownerGetAction } from "./owner-consent.ts";
 
 export const MAX_EXTENSION_DELIVERY_MS = 5_000;
 export const MAX_EXTENSION_ITEM_BYTES = 8_192;
@@ -66,6 +66,7 @@ export interface ExtensionFillBinding {
   readonly target: FillTarget;
   readonly fields: number;
   readonly owner_get?: true;
+  readonly owner_clickup?: true;
   readonly issued_at_ms: number;
   readonly expires_at_ms: number;
 }
@@ -125,6 +126,9 @@ function record(raw: unknown, fields: readonly string[]): Record<string, unknown
 /** Parse a frozen operation description, independently of any model-supplied field hints. */
 export function parseExtensionFillBinding(raw: unknown): ExtensionFillBinding {
   try {
+    const scopes = ["owner_get", "owner_clickup"].filter(
+      (key) => raw && typeof raw === "object" && Object.hasOwn(raw, key),
+    );
     const value = record(raw, [
       "version",
       "purpose",
@@ -135,7 +139,7 @@ export function parseExtensionFillBinding(raw: unknown): ExtensionFillBinding {
       "request_id",
       "target",
       "fields",
-      ...(raw && typeof raw === "object" && Object.hasOwn(raw, "owner_get") ? ["owner_get"] : []),
+      ...scopes,
       "issued_at_ms",
       "expires_at_ms",
     ]);
@@ -158,13 +162,16 @@ export function parseExtensionFillBinding(raw: unknown): ExtensionFillBinding {
     )
       refused();
     const target = parseFillTarget(value.target);
-    // Signed into the binding so a legacy approval cannot authorize GET input.
+    // Legacy, mixed and non-serializable approvals cannot authorize manual-only input.
+    const scope = manualFillScope(target.origin, Number(value.fields));
     if (
-      needsGetConsent(target.origin, Number(value.fields))
-        ? !Object.prototype.propertyIsEnumerable.call(value, "owner_get") ||
-          value.owner_get !== true ||
+      scope
+        ? scopes.length !== 1 ||
+          scopes[0] !== scope ||
+          !Object.prototype.propertyIsEnumerable.call(value, scope) ||
+          value[scope] !== true ||
           target.frame_id !== 0
-        : Object.hasOwn(value, "owner_get")
+        : scopes.length !== 0
     )
       refused();
     return { ...value, target } as unknown as ExtensionFillBinding;

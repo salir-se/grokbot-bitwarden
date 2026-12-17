@@ -4,7 +4,7 @@
 
 ## What we checked on 17 December 2026
 
-All 48 additions had distinct entry hosts. In fresh signed-out Chrome profiles, **26 offered at least one selectable field immediately**. Eight more qualified after a sign-in choice and two after cookie setup. New Relic and HCP Terraform additionally offered a username with one-time owner approval. Of these 38 sites, 12 exposed both roles. We kept the original ranking and updated the observations after the [follow-up checks](website-sample-expansion.md#developer-login-follow-up-on-17-december-2026). Buildkite displayed a verification widget. We stopped before interacting with it.
+All 48 additions had distinct entry hosts. In fresh signed-out Chrome profiles, **26 offered at least one selectable field immediately**. Eight more qualified after a sign-in choice and two after cookie setup. New Relic and HCP Terraform additionally offered a username with one-time owner approval. ClickUp offered both fields with one-time owner approval. Of these 39 sites, 13 exposed both roles. We kept the original ranking and updated the observations after the [follow-up checks](website-sample-expansion.md#developer-login-follow-up-on-17-december-2026). Buildkite displayed a verification widget. We stopped before interacting with it.
 
 The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/technology/data/cloud-plat) helped us choose recognizable tools across deployment, infrastructure, databases, CI, packaging, reliability, AI and collaboration. The order below is our recommendation based on observed fields, extra steps and how easily a viewer could check the result. It does not measure popularity or sign-in success.
 
@@ -37,7 +37,7 @@ The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/techn
 | 16 | [Chocolatey](https://community.chocolatey.org/Users/Account/LogOn) | Password only | Which test packages are awaiting moderation? |
 | 17 | [OVHcloud](https://www.ovh.com/auth/) | Password only | Which region hosts the example server? |
 
-## Rehearse newly selectable forms and check the remaining block
+## Rehearse newly selectable forms
 
 | Rank | Entry page | Observed in Chrome | Suggested demo question |
 |---:|---|---|---|
@@ -58,7 +58,7 @@ The [Stack Overflow developer survey](https://survey.stackoverflow.co/2026/techn
 | 32 | [Anthropic](https://platform.claude.com/login) | Email | How did daily model usage change this week? |
 | 33 | [Mistral AI](https://console.mistral.ai/) | Email | Which model had the most requests? |
 | 34 | [Anaconda](https://anaconda.org/account/login) | Email | Which package builds support Linux? |
-| 35 | [ClickUp](https://app.clickup.com/login) | Cross-origin base blocked | Which sprint tasks are overdue? |
+| 35 | [ClickUp](https://app.clickup.com/login) | Both with one-time owner approval | Which sprint tasks are overdue? |
 
 ## Review an extra step or provider choice
 

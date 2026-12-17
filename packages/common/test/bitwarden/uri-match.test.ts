@@ -159,3 +159,28 @@ test("GET login sites require the exact HTTPS origin even under Base domain matc
     expect(matchesBitwardenUri(site, { uri: site, match: 5 })).toBe(false);
   }
 });
+
+test("ClickUp requires its own HTTPS login even when the page loads assets from a sibling", () => {
+  // Given: a Base domain rule that could otherwise include the provider or the CDN.
+  const site = "https://app.clickup.com";
+
+  // When: a login is discovered or sealed for the reviewed origin.
+  // Then: reject unrelated hosts, insecure schemes and other ports.
+  for (const uri of [
+    "https://clickup.com",
+    "https://app-cdn.clickup.com",
+    "http://app.clickup.com",
+    site + ":8443",
+  ])
+    expect(matchesBitwardenUri(site, { uri, match: null })).toBe(false);
+  expect(matchesBitwardenUri(site, { uri: site + "/login", match: 0 })).toBe(true);
+});
+
+test("the ClickUp assets host cannot reuse a login saved for the application", () => {
+  // Given: a Base domain rule for the exact application.
+  const login = { uri: "https://app.clickup.com/login", match: null };
+  // When: another host or port requests this application login.
+  // Then: domain similarity alone cannot transfer the approval to the asset host.
+  for (const target of ["https://app-cdn.clickup.com", "https://app.clickup.com:8443"])
+    expect(matchesBitwardenUri(target, login)).toBe(false);
+});

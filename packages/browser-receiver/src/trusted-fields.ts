@@ -15,6 +15,7 @@ import type {
 } from "@salir/gbb-common/browser";
 
 import { accountPrompt, appleChild } from "./apple-account.ts";
+import { clickUpLogin } from "./clickup-login.ts";
 import {
   composedParent as parent,
   deepActive as walkDeepActive,
@@ -98,6 +99,7 @@ export interface FieldPreview {
   state:
     | "selectable"
     | "owner_get"
+    | "owner_clickup"
     | "non_post"
     | "explicit_get"
     | "named_control"
@@ -168,6 +170,10 @@ function inspectNonPost(
     if (image.form === form) return "non_post";
   const base = doc.querySelector("base[href]");
   if (get) return (!base && reviewedGetLogin(form, controls)) || "explicit_get";
+  if (hosted && base && !dialog) {
+    const clickUp = clickUpLogin(form, controls, base);
+    if (clickUp) return clickUp;
+  }
   const reviewed = guardedLogin(form, controls, dialog, base);
   if (reviewed) return reviewed;
   if (dialog) return "non_post";
@@ -453,7 +459,7 @@ export class TrustedFields {
         !action ||
         typeof action !== "object" ||
         !sameRecovery(action.recovery, bound.recovery) ||
-        action.ownerGet !== bound.ownerGet ||
+        action.ownerScope !== bound.ownerScope ||
         action.account !== bound.account ||
         action.password !== bound.password ||
         action.nextButton !== bound.nextButton ||
@@ -462,10 +468,10 @@ export class TrustedFields {
         action.baseURI !== bound.baseURI ||
         action.deferredPassword !== bound.deferredPassword ||
         action.pairedLabel !== bound.pairedLabel ||
-        action.namedControls?.length !== bound.namedControls?.length ||
-        bound.namedControls?.some(
+        action.guardedControls?.length !== bound.guardedControls?.length ||
+        bound.guardedControls?.some(
           ({ element, name }, index) =>
-            element !== action.namedControls?.[index]?.element ||
+            element !== action.guardedControls?.[index]?.element ||
             name !== element.getAttribute("name"),
         ) ||
         action.emailStep?.submit !== bound.emailStep?.submit ||
@@ -481,7 +487,7 @@ export class TrustedFields {
       if (
         bound.recovery ||
         bound.pairedLabel ||
-        (bound.namedControls && bound.password) ||
+        (bound.guardedControls && bound.password) ||
         field.input === bound.password
       ) {
         this.#checkVisibility(bound.account, context);
@@ -552,7 +558,7 @@ export class TrustedFields {
             return true;
           if (field.action && typeof field.action === "object") {
             if (
-              field.action.ownerGet &&
+              field.action.ownerScope === "owner_get" &&
               field.form &&
               (contains(field.form, record.target as Element) ||
                 Array.from(record.removedNodes).some((node) => contains(node, field.form!)))
@@ -618,7 +624,7 @@ export class TrustedFields {
             record.target === field.form ||
             (field.action &&
               typeof field.action === "object" &&
-              field.action.namedControls?.some(
+              field.action.guardedControls?.some(
                 ({ element }) =>
                   element === record.target ||
                   Array.from(record.removedNodes).some((node) => contains(node, element)),
@@ -904,8 +910,8 @@ export class TrustedFields {
             members: field.members,
             role,
             state:
-              field.action && typeof field.action === "object" && field.action.ownerGet
-                ? "owner_get"
+              field.action && typeof field.action === "object"
+                ? (field.action.ownerScope ?? "selectable")
                 : "selectable",
           });
         fields.push(
@@ -1111,7 +1117,7 @@ export class TrustedFields {
             field.form &&
             field.action &&
             typeof field.action === "object" &&
-            field.action.namedControls &&
+            field.action.guardedControls &&
             !guardedForms.has(field.form)
           ) {
             const form = field.form;

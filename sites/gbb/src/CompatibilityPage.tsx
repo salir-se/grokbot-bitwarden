@@ -71,7 +71,7 @@ function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames
     <span className={available ? "available" : "neutral"}>
       <span className="small-label">{fieldNames[role]} </span>
       {available
-        ? row.ownerGet
+        ? row.ownerScope
           ? "One-time"
           : row.step
             ? selectedLabel
@@ -112,7 +112,7 @@ function Entry({ row }: { row: DirectoryRow }) {
   const { site, host, state } = row;
   const { badge, review } = row;
   const badges: string[] = badge ? [badge] : [];
-  if (row.ownerGet) badges.push("Owner approval");
+  if (row.ownerScope) badges.push("Owner approval");
   if (review?.background && badge !== "Background requests") badges.push("Background requests");
   const explanation =
     review?.note ??
@@ -182,7 +182,14 @@ function Entry({ row }: { row: DirectoryRow }) {
       </summary>
       <div className="detail">
         <time dateTime={checked}>Checked {checkDate}</time>
-        {row.ownerGet && (
+        {row.ownerScope === "owner_clickup" && (
+          <p>
+            ClickUp loads assets from a different host. The extension requires a Bitwarden login for
+            https://app.clickup.com and your approval for each fill. It guards the form against
+            native navigation and does not submit. Site scripts can read the fields.
+          </p>
+        )}
+        {row.ownerScope === "owner_get" && (
           <p>
             Each username fill needs your approval, even with an active allowance. Continuing on
             this GET form can put your username or email in the URL, browser history and server
@@ -242,9 +249,10 @@ function Entry({ row }: { row: DirectoryRow }) {
 export function compatibilityMarkup(staging: boolean, version: string) {
   const rows = directoryRows();
   const total = rows.filter((row) => row.selectable.length).length;
-  const manual = rows.filter((row) => row.ownerGet).length;
+  const manual = rows.filter((row) => row.ownerScope === "owner_get").length;
+  const manualLogin = rows.filter((row) => row.ownerScope === "owner_clickup").length;
   const firstScreen = rows.filter(
-    (row) => row.selectable.length && !row.step && !row.ownerGet,
+    (row) => row.selectable.length && !row.step && !row.ownerScope,
   ).length;
   const prepared = rows.filter((row) => row.step && row.badge === "Cookie setup").length;
   const choices = rows.filter((row) => row.step && row.badge === "Behind Extra Click");
@@ -305,6 +313,7 @@ export function compatibilityMarkup(staging: boolean, version: string) {
                   : "") +
                 (prepared ? ` · ${prepared} after cookie setup` : "") +
                 (manual ? ` · ${manual} with one-time username approval` : "") +
+                (manualLogin ? ` · ${manualLogin} with one-time login approval` : "") +
                 ". We checked without entering credentials."}{" "}
             {staging ? "Staging preview only." : "Website autofill is unavailable in this build."}
           </div>

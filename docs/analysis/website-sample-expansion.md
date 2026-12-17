@@ -301,3 +301,11 @@ On local replicas, Bitwarden filled the username without submitting. Continuing 
 Two new signed-out visits per site showed a single username with the GET warning. New Relic exposed the email field directly. HCP Terraform needed the isolated automatic session check once per profile. Its standard check still failed. Neither site received account data or a login submission. Screenshots remain private.
 
 The directory now counts **77 selectable** including **2 requiring fresh username approval**, **1 blocked** (ClickUp), **7 without detected fields** and **15 failed checks**. The other 98 entries retain their earlier observations. These checks do not verify a session.
+
+## ClickUp and the remaining 23 checks on 17 December 2026
+
+We repeated all 23 unresolved checks in fresh signed-out Chrome profiles. The earlier Bitwarden comparison selected the two ClickUp controls on a synthetic replica. GBB recognized them but rejected the document's asset base. The real form has no action or method. Chrome resolved the form action to the application document even with the separate asset base. Neither input has a name, and removing the base alone did not satisfy the existing label rules.
+
+The [new rule](../../packages/browser-receiver/src/clickup-login.ts) pins the page, the asset base, the resolved form destination and all four controls. An active allowance cannot approve the release. Intercepted Chrome fixtures confirmed the navigation guard before input, no automatic submission and refusal on a lookalike origin. After a change during the first edit, the receiver stopped before writing the second field. Site scripts can still read input. Two independent public rechecks identified both roles with the owner approval warning. We entered no account data and did not submit the form.
+
+This raises field selection to **78 of 100**, including three sites requiring a fresh owner decision. No entry remains in the blocked category. Seven had no eligible fields. BrowserStack, Mozilla and Reddit showed verification, Nintendo showed an error, Okta and OneLogin required an organization and Travis CI offered provider choices. Fourteen pages returned HTTP 403. The prepared Hetzner check confirmed a verification page after the restricted probe could not capture it. We left the verification steps untouched. These checks do not verify a session.

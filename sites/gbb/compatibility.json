@@ -840,8 +840,8 @@
       "host": "app.clickup.com",
       "url": "https://app.clickup.com/login",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username", "password"],
+      "hints": ["username", "password"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {

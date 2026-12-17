@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import { clickUpLogin } from "../src/clickup-login.ts";
 import { guardedLogin } from "../src/guarded-login.ts";
 
 // Public metadata only. Chrome tests exercise the real DOM, visibility, focus and navigation.
@@ -86,30 +87,37 @@ class Form extends Control {
   }
 }
 
-function identify(controls: Control[], base = "", action: string | null = null, dialog = false) {
-  // Bun has no browser constructors. Install the four synchronous type checks only for this call.
+function withControls<T>(identify: () => T) {
+  // Bun has no browser constructors. Install the synchronous checks only for this call.
   const constructors = {
     HTMLInputElement: Input,
     HTMLButtonElement: Button,
     HTMLFieldSetElement: Group,
     HTMLFormElement: Form,
+    getComputedStyle: () => ({ visibility: "visible" }),
   };
   const globals = globalThis as Record<string, unknown>;
   const prior = Object.getOwnPropertyDescriptors(globalThis);
   try {
     Object.assign(globals, constructors);
-    return guardedLogin(
-      new Form(base, action) as unknown as HTMLFormElement,
-      controls as unknown as Element[],
-      dialog,
-      base ? ({ getAttribute: () => base } as unknown as Element) : null,
-    );
+    return identify();
   } finally {
     for (const key of Object.keys(constructors)) {
       if (prior[key]) Object.defineProperty(globals, key, prior[key]);
       else delete globals[key];
     }
   }
+}
+
+function identify(controls: Control[], base = "", action: string | null = null, dialog = false) {
+  return withControls(() =>
+    guardedLogin(
+      new Form(base, action) as unknown as HTMLFormElement,
+      controls as unknown as Element[],
+      dialog,
+      base ? ({ getAttribute: () => base } as unknown as Element) : null,
+    ),
+  );
 }
 
 test("only the account control is identified when the page mixes it with other fields", () => {
@@ -146,7 +154,7 @@ test("only the account control is identified when the page mixes it with other f
     // Then: it binds the original controls in order and selects only the account.
     expect(match?.account).toBe(account as unknown as HTMLInputElement);
     expect(match?.password).toBeUndefined();
-    expect(match?.namedControls?.map((c) => c.element)).toEqual(controls as unknown as Element[]);
+    expect(match?.guardedControls?.map((c) => c.element)).toEqual(controls as unknown as Element[]);
 
     // And: a competing purpose, even on an otherwise unchanged step, invalidates the match.
     account.id = "recovery_code";
@@ -219,4 +227,56 @@ test("a sign-in pair cannot be reused for a password reset", () => {
   expect(identify(pair, "", null, true)?.password).toBe(secret as unknown as HTMLInputElement);
   email.labels.push({ textContent: "Billing" });
   expect(identify(pair, "", null, true)).toBeNull();
+});
+
+test("the ClickUp asset base never becomes the destination and discovery never reads either value", () => {
+  // Given: the canonical document, a single CDN base and the four reviewed controls.
+  const href = "https://app.clickup.com/login";
+  const base = "https://app-cdn.clickup.com/";
+  const doc = { location: { href }, baseURI: base, querySelectorAll: () => [{}] };
+  const form = {
+    ownerDocument: doc,
+    action: href,
+    matches: () => false,
+    closest: () => null,
+    contains: () => true,
+  };
+  const email = Object.assign(new Input("email", "", "", "", "Work email"), {
+    id: "login-email-input",
+    required: true,
+  });
+  const password = Object.assign(new Input("password", "", "", "", "Password"), {
+    id: "password-input",
+    required: true,
+  });
+  const toggle = Object.assign(new Button("", "button"), {
+    getClientRects: () => [{}],
+    getAttribute: (key: string) => (key === "aria-label" ? "Reveal" : null),
+  });
+  const submit = Object.assign(new Button("Log In"), { getClientRects: () => [{}] });
+  const controls = [email, password, toggle, submit];
+  const check = () =>
+    withControls(() =>
+      clickUpLogin(
+        form as unknown as HTMLFormElement,
+        controls as unknown as Element[],
+        { getAttribute: () => base } as unknown as Element,
+      ),
+    );
+
+  // When: the form resolves to the current document without any page data reads.
+  const result = check();
+
+  // Then: the identity of every control and the asset base are pinned to this one manual decision.
+  expect(result?.ownerScope).toBe("owner_clickup");
+  expect(result?.baseURI).toBe(base);
+  expect(result?.guardedControls?.map((c) => c.element)).toEqual(controls as unknown as Element[]);
+  form.action = base;
+  expect(check()).toBeNull();
+  form.action = href;
+  doc.baseURI = href;
+  expect(check()).toBeNull();
+  doc.baseURI = base;
+  password.required = false;
+  expect(check()).toBeNull();
 });
