@@ -87,6 +87,8 @@ function checkDetails(row: DirectoryRow) {
   const conditions = row.conditions ?? [];
   if (row.state === "failed" && row.code)
     return "The entry page returned HTTP " + row.code + ". We could not check its fields.";
+  if (row.status === "no_listener")
+    return "The test browser could not reach the field detector on this page. Field support is unknown.";
   if (row.state === "blocked") {
     if (conditions.includes("override"))
       return "A button on this page could change where or how the form submits. The extension withheld access.";

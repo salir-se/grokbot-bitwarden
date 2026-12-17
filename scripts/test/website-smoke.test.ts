@@ -13,7 +13,7 @@ test("the identity provider sample has a fixed HTTPS entry point per sign-in exp
   const sites = destinations();
   // When: the entire sample is scheduled.
   // Then: only reviewed account pages can run, without tenant or OAuth query parameters.
-  expect(sites.length).toBeGreaterThanOrEqual(52);
+  expect(sites).toHaveLength(100);
   expect(directory.pages.map(({ site, host, url }) => [site, host, url])).toEqual(
     sites.map(({ site, url }) => [site, new URL(url).hostname, url]),
   );
@@ -26,6 +26,17 @@ test("the identity provider sample has a fixed HTTPS entry point per sign-in exp
   for (const { url } of sites) {
     expect(url).toMatch(/^https:\/\/[a-z0-9.-]+(\/[a-zA-Z0-9_./-]*)?$/);
   }
+});
+
+test("developer links avoid recovery forms and retired login paths", () => {
+  // Given: three providers whose old links showed a reset form or an error.
+  const entries = new Map(destinations().map(({ site, url }) => [site, url]));
+
+  // When: visitors open the reviewed sign-in entry points.
+  // Then: each destination starts at its public account page.
+  expect(entries.get("HCP Terraform")).toBe("https://app.terraform.io/login");
+  expect(entries.get("PagerDuty")).toBe("https://identity.pagerduty.com/");
+  expect(entries.get("Chocolatey")).toBe("https://community.chocolatey.org/Users/Account/LogOn");
 });
 
 test("AWS visitors can start sign-in without an existing console redirect", () => {
@@ -58,7 +69,9 @@ test("the public survey preserves the historical sample and can repeat only the 
   // Then: the historical denominator stays fixed and the expansion adds independent providers.
   expect(baseline).toHaveLength(32);
   expect(baseline.at(-1)?.site).toBe("LINE");
-  expect(additional.length).toBeGreaterThanOrEqual(20);
+  expect(additional).toHaveLength(68);
+  expect(additional[19]?.site).toBe("Vimeo");
+  expect(additional[20]?.site).toBe("Vercel");
   for (const provider of ["Mozilla", "Ubuntu One", "Red Hat", "JetBrains", "Kakao", "Nintendo"])
     expect(additional.some(({ site }) => site === provider)).toBe(true);
 
