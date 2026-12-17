@@ -212,7 +212,7 @@ test("a failed step stops the recipe and reports its index", async () => {
 function withPage(
   origin: string,
   elements: object[],
-  extra: { hidden?: boolean; top?: boolean } = {},
+  extra: { hidden?: boolean; top?: boolean; choices?: object[] | undefined } = {},
 ) {
   const g = globalThis as Record<string, unknown>;
   const saved = ["top", "window", "location", "document", "HTMLInputElement"].map(
@@ -225,7 +225,8 @@ function withPage(
   g.HTMLInputElement = class {};
   g.document = {
     hidden: extra.hidden ?? false,
-    querySelectorAll: () => elements,
+    querySelectorAll: (selector: string) =>
+      selector.startsWith("input[type=checkbox]") ? (extra.choices ?? []) : elements,
     elementFromPoint: () => elements[0],
   };
   return () => {
@@ -283,4 +284,90 @@ test("the in-page step clicks one visible control on the reviewed origin only", 
   expect(submit.clicks.count + other.clicks.count + empty.clicks.count + unknown.clicks.count).toBe(
     0,
   );
+});
+
+function choice(state: { checked?: boolean; aria?: string; disabled?: boolean } = {}) {
+  return {
+    checked: state.checked ?? false,
+    indeterminate: false,
+    getAttribute: (name: string) => (name === "aria-checked" ? (state.aria ?? null) : null),
+    matches: () => state.disabled ?? false,
+  };
+}
+
+test("saving cookie choices needs every optional choice switched off", async () => {
+  // Given: a consent panel that only closes when its reviewed save button is pressed.
+  const origin = "https://a.example";
+  const save = (choices: object[] | undefined) => {
+    const target = control("Confirm");
+    const restore = withPage(origin, [target], { choices });
+    return runStep([origin], "Confirm", "save-choices", false, judgeStep)
+      .finally(restore)
+      .then((clicked) => [clicked, target.clicks.count]);
+  };
+
+  // When / Then: optional choices are off and the required one is locked on, so it saves.
+  expect(await save([choice(), choice({ checked: true, aria: "true", disabled: true })])).toEqual([
+    true,
+    1,
+  ]);
+
+  // And: any enabled choice that is on, or a panel whose choices cannot be read, stops the step.
+  expect(await save([choice(), choice({ checked: true })])).toEqual([false, 0]);
+  expect(await save([choice({ aria: "true" })])).toEqual([false, 0]);
+  expect(await save([choice({ aria: "mixed" })])).toEqual([false, 0]);
+  expect(await save([])).toEqual([false, 0]);
+  expect(await save(undefined)).toEqual([false, 0]);
+
+  // And: the decision itself refuses without a verified count, for a submitter, or accept wording.
+  expect(judgeStep("save-choices", "Confirm", [button], 0)).toBe(0);
+  expect(judgeStep("save-choices", "Confirm", [button])).toBe(-1);
+  expect(judgeStep("save-choices", "Confirm", [button], 1)).toBe(-1);
+  expect(
+    judgeStep("save-choices", "Confirm", [{ ...button, type: "submit", inForm: true }], 0),
+  ).toBe(-1);
+  expect(judgeStep("save-choices", "Accept and save", [button], 0)).toBe(-1);
+});
+
+test("a save step is only valid directly after a refusal", () => {
+  // Given: recipe tables that end with saving the consent panel.
+  const sample = [{ site: "A", url: "https://a.example/" }];
+  const table = (steps: Parameters<typeof validateRecipes>[0][number]["steps"]) => [
+    { site: "A", url: "https://a.example/", steps },
+  ];
+
+  // When / Then: saving right after a refusal is well formed.
+  expect(
+    validateRecipes(
+      table([
+        { kind: "decline-cookies", text: "Reject All" },
+        { kind: "save-choices", text: "Confirm" },
+      ]),
+      sample,
+    ),
+  ).toBeUndefined();
+
+  // And: saving first, after another choice, or with accept wording is rejected.
+  expect(validateRecipes(table([{ kind: "save-choices", text: "Confirm" }]), sample)).toBe(
+    "STEP_SAVE_ORDER",
+  );
+  expect(
+    validateRecipes(
+      table([
+        { kind: "decline-cookies", text: "Reject All" },
+        { kind: "choose", text: "Next" },
+        { kind: "save-choices", text: "Confirm" },
+      ]),
+      sample,
+    ),
+  ).toBe("STEP_SAVE_ORDER");
+  expect(
+    validateRecipes(
+      table([
+        { kind: "decline-cookies", text: "Reject All" },
+        { kind: "save-choices", text: "Accept and save" },
+      ]),
+      sample,
+    ),
+  ).toBe("STEP_ACCEPT");
 });

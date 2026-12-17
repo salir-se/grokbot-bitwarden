@@ -7,7 +7,11 @@ import type { ChromiumTransport } from "../../packages/fill-executor/src/chromiu
  * cookies or touches a challenge. Anything ambiguous, missing or changed stops the recipe.
  */
 export type RecipeStep = {
-  kind: "decline-cookies" | "choose";
+  /**
+   * "save-choices" presses a consent panel's save button directly after a refusal. The page
+   * allows it only when every optional choice it can read is switched off.
+   */
+  kind: "decline-cookies" | "choose" | "save-choices";
   text: string;
   /** Extra exact HTTPS origins where this step may run, besides the reviewed entry origin. */
   origins?: string[];
@@ -41,6 +45,8 @@ export const recipes: Recipe[] = [
         text: "Reject All",
         origins: ["https://console.vultr.com"],
       },
+      // The panel stays open after the refusal until its choices are saved.
+      { kind: "save-choices", text: "Confirm", origins: ["https://console.vultr.com"] },
     ],
   },
 ];
@@ -69,13 +75,15 @@ export function validateRecipes(
     if (seen.has(site)) return "DUPLICATE_RECIPE";
     seen.add(site);
     if (!Array.isArray(steps) || !steps.length || steps.length > 6) return "STEP_COUNT";
-    for (const step of steps) {
+    for (const [index, step] of steps.entries()) {
       const keys = Object.keys(step).sort().join();
       if (keys !== "kind,text" && keys !== "kind,origins,text") return "STEP_SHAPE";
-      if (step.kind !== "decline-cookies" && step.kind !== "choose") return "STEP_KIND";
+      if (!["decline-cookies", "choose", "save-choices"].includes(step.kind)) return "STEP_KIND";
       if (!step.text || step.text !== step.text.trim() || step.text.length > 60) return "STEP_TEXT";
       if (acceptPattern.test(step.text)) return "STEP_ACCEPT";
       if (step.kind === "decline-cookies" && !isRefusal(step.text)) return "STEP_NOT_REFUSAL";
+      if (step.kind === "save-choices" && steps[index - 1]?.kind !== "decline-cookies")
+        return "STEP_SAVE_ORDER";
       for (const origin of step.origins ?? [])
         if (!/^https:\/\/[a-z0-9.-]+$/.test(origin) || new URL(origin).origin !== origin)
           return "STEP_ORIGIN";
@@ -98,14 +106,21 @@ export interface Candidate {
 
 /**
  * Decides whether the page may click. Self-contained because the page evaluates its source.
- * Exactly one candidate must exist and it must not be able to submit a form.
+ * Exactly one candidate must exist and it must not be able to submit a form. Saving consent
+ * choices also needs the page's count of enabled choices that are switched on to be zero.
  */
-export function judgeStep(kind: string, text: string, candidates: Candidate[]) {
+export function judgeStep(
+  kind: string,
+  text: string,
+  candidates: Candidate[],
+  optionalOn?: number | null,
+) {
   const accept = /accept|allow|agree|consent|got it|\bok\b|enable|opt[ -]?in|yes/i;
   const refuse =
     /^(reject|decline|refuse|deny)\b|\b(necessary|essential|required)\b.*\bonly\b|\bonly\b.*\b(necessary|essential|required)\b/i;
   if (accept.test(text) || (kind === "decline-cookies" && !refuse.test(text))) return -1;
-  if (kind !== "decline-cookies" && kind !== "choose") return -1;
+  if (kind !== "decline-cookies" && kind !== "choose" && kind !== "save-choices") return -1;
+  if (kind === "save-choices" && optionalOn !== 0) return -1;
   if (candidates.length !== 1) return -1;
   const c = candidates[0]!;
   if (c.formaction) return -1;
@@ -184,11 +199,30 @@ export async function runStep(
     await new Promise((resolve) => setTimeout(resolve, 200));
     found = candidates();
   }
+  // Never persist an opt-in. Unreadable or absent choices cannot be verified, so they stop the step.
+  let optionalOn: number | null = null;
+  if (kind === "save-choices") {
+    const choices = document.querySelectorAll<HTMLInputElement>(
+      "input[type=checkbox],input[type=radio],[role=switch],[role=checkbox]",
+    );
+    if (choices.length && choices.length <= 200) {
+      optionalOn = 0;
+      for (const choice of choices) {
+        const state = choice.getAttribute("aria-checked");
+        const on =
+          choice.checked === true ||
+          choice.indeterminate === true ||
+          (state !== null && state !== "false");
+        if (on && !choice.matches(":disabled,[aria-disabled=true]")) optionalOn++;
+      }
+    }
+  }
   if (
     judge(
       kind,
       text,
       found.map((entry) => entry.candidate),
+      optionalOn,
     ) !== 0
   )
     return false;
