@@ -29,7 +29,10 @@ interface Review {
     | "Company domain"
     | "Embedded sign-in"
     | "Page error"
-    | "Background requests";
+    | "Background requests"
+    | "Standard browser";
+  // Only for "Standard browser": the HTTP status the restricted test browser received.
+  code?: number;
   provider?: "GitHub";
   background?: true;
   blocked?: ("username" | "password")[];
@@ -184,8 +187,9 @@ const reviews: Review[] = [
     site: "Nintendo",
     url: "https://accounts.nintendo.com/login",
     initial: "missing",
-    badge: "Page error",
-    note: "Both the Nintendo account homepage and its direct sign-in link showed an error before any fields appeared. Field support is still unknown.",
+    badge: "Standard browser",
+    roles: ["username", "password"],
+    note: "The restricted test browser showed an error page before any fields appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, the username and password fields were selectable. We stopped before entering anything.",
   },
   {
     site: "Netlify",
@@ -253,8 +257,9 @@ const reviews: Review[] = [
     site: "BrowserStack",
     url: "https://www.browserstack.com/users/sign_in",
     initial: "missing",
-    badge: "Human check",
-    note: "The page was verifying the browser. The check stopped before any sign-in fields appeared.",
+    badge: "Standard browser",
+    roles: ["username", "password"],
+    note: "The restricted test browser stopped at a browser verification screen. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, the username and password fields were selectable. We stopped before entering anything.",
   },
   {
     site: "Snyk",
@@ -316,6 +321,98 @@ const reviews: Review[] = [
     roles: ["username"],
     note: "The email choice revealed a selectable email field.",
   },
+  {
+    site: "Airtable",
+    url: "https://airtable.com/login",
+    initial: "failed",
+    badge: "Standard browser",
+    code: 403,
+    roles: ["username"],
+    note: "The restricted test browser was refused before any sign-in form appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, the account field was selectable. We stopped before entering anything, so later steps were not tested.",
+  },
+  {
+    site: "Cloudflare",
+    url: "https://dash.cloudflare.com/login",
+    initial: "failed",
+    badge: "Standard browser",
+    code: 403,
+    roles: ["username", "password"],
+    note: "The restricted test browser was refused before any sign-in form appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, the username and password fields were selectable. We stopped before entering anything.",
+  },
+  {
+    site: "Hugging Face",
+    url: "https://huggingface.co/login",
+    initial: "failed",
+    badge: "Standard browser",
+    code: 403,
+    roles: ["username", "password"],
+    note: "The restricted test browser was refused before any sign-in form appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, the username and password fields were selectable. We stopped before entering anything.",
+  },
+  {
+    site: "npm",
+    url: "https://www.npmjs.com/login",
+    initial: "failed",
+    badge: "Standard browser",
+    code: 403,
+    roles: ["username", "password"],
+    note: "The restricted test browser was refused before any sign-in form appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, the username and password fields were selectable. We stopped before entering anything.",
+  },
+  {
+    site: "OpenAI",
+    url: "https://platform.openai.com/login",
+    initial: "failed",
+    badge: "Standard browser",
+    code: 403,
+    roles: ["username"],
+    note: "The restricted test browser was refused before any sign-in form appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, the account field was selectable. We stopped before entering anything, so later steps were not tested.",
+  },
+  {
+    site: "Postman",
+    url: "https://identity.getpostman.com/login",
+    initial: "failed",
+    badge: "Standard browser",
+    code: 403,
+    roles: ["username", "password"],
+    note: "The restricted test browser was refused before any sign-in form appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, the username and password fields were selectable. We stopped before entering anything.",
+  },
+  {
+    site: "WordPress.com",
+    url: "https://wordpress.com/log-in",
+    initial: "failed",
+    badge: "Standard browser",
+    code: 403,
+    roles: ["username"],
+    note: "The restricted test browser was refused before any sign-in form appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, the account field was selectable. We stopped before entering anything, so later steps were not tested.",
+  },
+  {
+    site: "X",
+    url: "https://x.com/i/flow/login",
+    initial: "failed",
+    badge: "Standard browser",
+    code: 403,
+    roles: ["username"],
+    note: "The restricted test browser was refused before any sign-in form appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, the account field was selectable. We stopped before entering anything, so later steps were not tested.",
+  },
+  {
+    site: "Canva",
+    url: "https://www.canva.com/login/",
+    initial: "failed",
+    badge: "Standard browser",
+    code: 403,
+    actions: ["Reject all cookies", "Continue with email"],
+    roles: ["username"],
+    note: "The restricted test browser was refused before any sign-in form appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, and after rejecting optional cookies and choosing Continue with email, the email field was selectable. We stopped before entering anything, so later steps were not tested.",
+  },
+  {
+    site: "Vultr",
+    url: "https://my.vultr.com/",
+    initial: "failed",
+    badge: "Standard browser",
+    code: 403,
+    actions: ["Reject All", "Confirm"],
+    roles: ["username", "password"],
+    note: "The restricted test browser was refused before any sign-in form appeared. In an ordinary browser window with normal page requests, checked twice in fresh signed-out profiles, and after rejecting optional cookies and confirming that choice, the username and password fields were selectable. We stopped before entering anything.",
+  },
 ];
 
 export const results = {
@@ -348,19 +445,9 @@ interface CheckedPage {
 
 // A screenshot describes where the check stopped. It never grants a field role.
 const denialScreens = [
-  ["Airtable", "https://airtable.com/login", "Verification"],
-  ["Cloudflare", "https://dash.cloudflare.com/login", "Verification"],
   ["GitLab", "https://gitlab.com/users/sign_in", "Verification"],
-  ["npm", "https://www.npmjs.com/login", "Verification"],
-  ["Postman", "https://identity.getpostman.com/login", "Verification"],
-  ["Vultr", "https://my.vultr.com/", "Verification"],
-  ["WordPress.com", "https://wordpress.com/log-in", "Verification"],
-  ["Canva", "https://www.canva.com/login/", "Page error"],
   ["eBay", "https://signin.ebay.com/", "Page error"],
-  ["Hugging Face", "https://huggingface.co/login", "Access denied"],
-  ["X", "https://x.com/i/flow/login", "Access denied"],
   ["Etsy", "https://www.etsy.com/signin", "No form shown"],
-  ["OpenAI", "https://platform.openai.com/login", "No form shown"],
   ["PayPal", "https://www.paypal.com/signin", "No form shown"],
 ] as const;
 
@@ -375,7 +462,6 @@ function reviewedDenial(page: CheckedPage, date: string) {
     Verification:
       "The site asked the browser or visitor to complete a security check. We stopped there.",
     "Page error": "The site displayed an error before a sign-in form appeared.",
-    "Access denied": "The site displayed an access denial before sign-in.",
     "No form shown":
       "The captured screen was blank or still loading. The reason for the denial is unknown.",
   }[badge];
@@ -414,12 +500,30 @@ export function directoryRows(
                 record.site === page.site &&
                 record.url === page.url &&
                 new URL(record.url).hostname === page.host &&
+                record.code === undefined &&
                 record.initial === initial,
             )
-          : undefined;
+          : // An ordinary browser comparison explains only the exact refusal it was reviewed for.
+            surveyDate === reviewDate &&
+              page.status === "http_error" &&
+              page.code !== undefined &&
+              !hints.length &&
+              !initialBlocked.length
+            ? reviews.find(
+                (record) =>
+                  record.badge === "Standard browser" &&
+                  record.initial === "failed" &&
+                  record.code === page.code &&
+                  record.site === page.site &&
+                  record.url === page.url &&
+                  new URL(record.url).hostname === page.host,
+              )
+            : undefined;
       const unavailable = review?.blocked ?? initialBlocked;
       const step =
-        (observed || review?.badge === "Prepared browser") &&
+        (observed ||
+          review?.badge === "Prepared browser" ||
+          review?.badge === "Standard browser") &&
         !firstRoles.length &&
         review?.roles?.length
           ? review

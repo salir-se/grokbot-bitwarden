@@ -9,6 +9,7 @@ import { PAGE_FONTS } from "../../packages/mcp-plugin/src/page-fonts.ts";
 import { destinations } from "../../scripts/website-smoke.ts";
 import LANDING_FONTS from "./assets/fonts.json";
 import { buildSite, writeSite } from "./build.ts";
+import survey from "./compatibility.json";
 import { checked, directoryRows } from "./src/compatibility.ts";
 import {
   CLI_COMMANDS,
@@ -515,7 +516,7 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("79 of 100 sites");
+  expect(compatibilityHtml).toContain("91 of 100 sites");
   expect(compatibilityHtml).toContain("1 via an external provider");
   expect(compatibilityHtml).toContain("58 immediately");
   expect(compatibilityHtml).toContain("2 with one-time username approval");
@@ -796,7 +797,7 @@ test("the directory distinguishes selectable account steps from blocked forms wi
   expect(entry("ClickUp")).not.toContain("Verified sign-in");
   expect(compatibilityHtml).toContain("1 with one-time login approval");
   expect(entry("Buildkite")).toContain("Human check");
-  expect(entry("BrowserStack")).toContain("Human check");
+  expect(entry("BrowserStack")).toContain("Standard browser");
   expect(entry("Aiven")).toContain("Cookie setup");
   expect(entry("Travis CI")).toContain("Provider choice");
   expect(entry("Travis CI")).toContain("Decline optional cookies");
@@ -804,7 +805,7 @@ test("the directory distinguishes selectable account steps from blocked forms wi
   expect(entry("Travis CI")).toContain("GitHub hosts both fields");
   expect(entry("Travis CI")).toContain("Some visits timed out");
   expect(entry("Travis CI")).not.toContain("Username </span>Selectable");
-  expect(entry("Nintendo")).toContain("account homepage");
+  expect(entry("Nintendo")).toContain("ordinary browser window");
   expect(entry("HubSpot")).toContain('data-state="selectable"');
   expect(entry("HubSpot")).toContain("did not enter credentials");
   // And: immediate results describe only the roles selectable on the first screen.
@@ -880,7 +881,7 @@ test("preparation and human steps explain a failure without counting another sel
     ["Reddit", "Human check", "verification", "missing"],
     ["Apple", "Embedded sign-in", "idmsa.apple.com", "selectable"],
     ["OneLogin", "Company domain", "domain", "account"],
-    ["Nintendo", "Page error", "error", "missing"],
+    ["Nintendo", "Standard browser", "ordinary browser window", "selectable"],
   ]) {
     const row = compatibilityHtml
       .split('<details data-site="' + site + " ")[1]!
@@ -895,6 +896,63 @@ test("preparation and human steps explain a failure without counting another sel
   }
   // And: a newer check cannot inherit an old preparation or challenge.
   expect(directoryRows([], undefined, "2026-12-18").some((row) => row.badge)).toBe(false);
+});
+
+test("an ordinary browser window can resolve a refusal seen only by the restricted test browser", async () => {
+  // Given: the restricted survey was refused, and two fresh ordinary windows showed the fields.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+  const rows = directoryRows();
+  const expected = [
+    ["Airtable", ["username"], []],
+    ["BrowserStack", ["username", "password"], []],
+    ["Canva", ["username"], ["Reject all cookies", "Continue with email"]],
+    ["Cloudflare", ["username", "password"], []],
+    ["Hugging Face", ["username", "password"], []],
+    ["Nintendo", ["username", "password"], []],
+    ["npm", ["username", "password"], []],
+    ["OpenAI", ["username"], []],
+    ["Postman", ["username", "password"], []],
+    ["Vultr", ["username", "password"], ["Reject All", "Confirm"]],
+    ["WordPress.com", ["username"], []],
+    ["X", ["username"], []],
+  ] as const;
+
+  // When: a visitor reads each of those entries.
+  for (const [site, roles, actions] of expected) {
+    const entry = rows.find((row) => row.site === site)!;
+    const row = compatibilityHtml
+      .split('<details data-site="' + site + " ")[1]!
+      .split("</details>")[0]!;
+    const [summary, description] = row.split("</summary>");
+
+    // Then: the fields count as selectable, labelled with how they were reached.
+    expect(entry.state).toBe("selectable");
+    expect(entry.badge).toBe("Standard browser");
+    expect([...entry.selectable].sort()).toEqual([...roles].sort());
+    expect(summary).toContain("Standard browser");
+    expect(summary).toContain("Username </span>Standard browser");
+    expect(summary).not.toContain("HTTP 403");
+    expect(description).toContain("Standard browser comparison");
+    expect(description).toContain("ordinary browser window");
+    for (const action of actions) expect(description).toContain("<strong>" + action + "</strong>");
+    expect(description).not.toContain("Verified sign-in");
+  }
+  expect(compatibilityHtml).toContain("91 of 100 sites");
+  expect(compatibilityHtml).toContain("12 in a standard browser window");
+
+  // And: the first-screen result stays visible and sites that still refuse stay unassessed.
+  expect(
+    compatibilityHtml.split('<details data-site="Airtable ')[1]!.split("</details>")[0]!,
+  ).toContain("First screen · Check failed");
+  for (const site of ["GitLab", "Etsy", "PayPal", "eBay", "Hetzner Cloud"])
+    expect(rows.find((row) => row.site === site)!.state).toBe("failed");
+
+  // And: another response code, entry or survey day cannot inherit the comparison.
+  const page = survey.pages.find((entry) => entry.site === "Airtable")!;
+  expect(directoryRows([], [page])[0]!.state).toBe("selectable");
+  expect(directoryRows([], [{ ...page, code: 429 }])[0]!.state).toBe("failed");
+  expect(directoryRows([], [{ ...page, url: page.url + "/other" }])[0]!.state).toBe("failed");
+  expect(directoryRows([], [page], "2026-12-18")[0]!.state).toBe("failed");
 });
 
 test("a sign-in that needs the owner's organization is set aside as account required", async () => {
@@ -1023,13 +1081,9 @@ test("failed entry screens explain the stop without implying the extension rejec
   // Given: different public entry screens all returned the same denial status.
   const { compatibilityHtml } = await buildSite("e".repeat(40));
   const groups = [
-    [
-      "Verification",
-      ["Airtable", "Cloudflare", "GitLab", "npm", "Postman", "Vultr", "WordPress.com"],
-    ],
-    ["Page error", ["Canva", "eBay"]],
-    ["Access denied", ["Hugging Face", "X"]],
-    ["No form shown", ["Etsy", "OpenAI", "PayPal"]],
+    ["Verification", ["GitLab"]],
+    ["Page error", ["eBay"]],
+    ["No form shown", ["Etsy", "PayPal"]],
   ] as const;
 
   // When: a visitor looks at each unexpanded row, or filters by its HTTP code.
