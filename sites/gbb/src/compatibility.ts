@@ -30,6 +30,7 @@ interface Review {
     | "Embedded sign-in"
     | "Page error"
     | "Background requests";
+  provider?: "GitHub";
   background?: true;
   blocked?: ("username" | "password")[];
   passkey?: true;
@@ -177,7 +178,7 @@ const reviews: Review[] = [
     url: "https://accounts.nintendo.com/login",
     initial: "missing",
     badge: "Page error",
-    note: "The entry page showed an error before a sign-in form appeared. Field support is still unknown.",
+    note: "Both the Nintendo account homepage and its direct sign-in link showed an error before any fields appeared. Field support is still unknown.",
   },
   {
     site: "Netlify",
@@ -236,7 +237,10 @@ const reviews: Review[] = [
     url: "https://app.travis-ci.com/signin",
     initial: "missing",
     badge: "Provider choice",
-    note: "After declining optional cookies, we saw provider buttons. We stopped before selecting an external provider.",
+    provider: "GitHub",
+    actions: ["Decline optional cookies", "Sign in with GitHub"],
+    roles: ["username", "password"],
+    note: "GitHub hosts both fields at github.com. Use a Bitwarden login for GitHub. We stopped before entering credentials or granting Travis CI access.",
   },
   {
     site: "BrowserStack",

@@ -515,7 +515,8 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("78 of 100 sites");
+  expect(compatibilityHtml).toContain("79 of 100 sites");
+  expect(compatibilityHtml).toContain("1 via an external provider");
   expect(compatibilityHtml).toContain("58 immediately");
   expect(compatibilityHtml).toContain("2 with one-time username approval");
   expect(compatibilityHtml.includes("10 after a sign-in choice")).toBe(true);
@@ -533,6 +534,7 @@ test("a reviewed second step can show selectable fields while retaining the firs
       "After click",
       1,
     ],
+    ["Travis CI", "github.com", "No fields found", "Provider choice", "Via GitHub", 2],
     ["Netlify", "Log in with email", "No fields found", "Behind Extra Click", "After click", 2],
     ["Railway", "Log in using email", "No fields found", "Behind Extra Click", "After click", 1],
     ["Linear", "Continue with email", "No fields found", "Behind Extra Click", "After click", 1],
@@ -792,6 +794,11 @@ test("the directory distinguishes selectable account steps from blocked forms wi
   expect(entry("BrowserStack")).toContain("Human check");
   expect(entry("Aiven")).toContain("Cookie setup");
   expect(entry("Travis CI")).toContain("Provider choice");
+  expect(entry("Travis CI")).toContain("Decline optional cookies");
+  expect(entry("Travis CI")).toContain("Sign in with GitHub");
+  expect(entry("Travis CI")).toContain("GitHub hosts both fields");
+  expect(entry("Travis CI")).not.toContain("Username </span>Selectable");
+  expect(entry("Nintendo")).toContain("account homepage");
   expect(entry("HubSpot")).toContain('data-state="selectable"');
   expect(entry("HubSpot")).toContain("did not enter credentials");
   // And: immediate results describe only the roles selectable on the first screen.

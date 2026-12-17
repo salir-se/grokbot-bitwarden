@@ -61,8 +61,9 @@ function BrowserArt() {
 function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames }) {
   const available = row.selectable.includes(role);
   const blocked = row.unavailable.includes(role);
-  const selectedLabel =
-    row.badge === "Background requests"
+  const selectedLabel = row.step?.provider
+    ? "Via " + row.step.provider
+    : row.badge === "Background requests"
       ? "After loading"
       : row.badge === "Cookie setup"
         ? "After setup"
@@ -256,6 +257,7 @@ export function compatibilityMarkup(staging: boolean, version: string) {
   ).length;
   const prepared = rows.filter((row) => row.step && row.badge === "Cookie setup").length;
   const choices = rows.filter((row) => row.step && row.badge === "Behind Extra Click");
+  const providers = rows.filter((row) => row.step?.provider).length;
   const combined = choices.filter((row) => row.step?.background).length;
   const afterClick = choices.length - combined;
   const loaded = rows.filter((row) => row.step && row.badge === "Background requests").length;
@@ -305,8 +307,9 @@ export function compatibilityMarkup(staging: boolean, version: string) {
             </strong>{" "}
             {verified
               ? "Check the client listed under each verified result."
-              : `The extension could select fields on ${total} of ${rows.length} sites. ${firstScreen} immediately` +
+              : `The extension could select fields in the sign-in flow for ${total} of ${rows.length} sites. ${firstScreen} immediately` +
                 (afterClick ? ` · ${afterClick} after a sign-in choice` : "") +
+                (providers ? ` · ${providers} via an external provider` : "") +
                 (loaded ? ` · ${loaded} with background requests alone` : "") +
                 (combined
                   ? ` · ${combined} with both background requests and a sign-in choice`

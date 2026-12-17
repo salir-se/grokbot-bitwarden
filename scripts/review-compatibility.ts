@@ -155,7 +155,7 @@ function caption(row: Review) {
     .join(" ");
 }
 
-export function gallery(rows: Review[], date = new Date()) {
+export function gallery(rows: Review[], date = new Date(), mode?: "entries") {
   const comparison = rows.some((r) => r.navigation);
   const groups = (["selectable", "blocked", "missing", "failed"] as const)
     .map((state) => ({
@@ -214,9 +214,9 @@ span{display:inline-block;padding:3px 8px;border-radius:5px;font-weight:600;font
 </style></head>
 <body id="top"><header><strong>PRIVATE REVIEW · ${date.toISOString().slice(0, 10)} UTC</strong>
 <h1>Sign-in field review</h1>
-<p>${rows.filter((r) => r.file).length} of ${rows.length} screenshots captured. Sections follow the ${comparison ? "observed result" : rows.some((r) => r.preparation) ? "first screen" : "directory result"}. Each caption reports the new check. Open any screenshot for the full view.</p>
+<p>${rows.filter((r) => r.file).length} of ${rows.length} screenshots captured. Sections follow the ${comparison || mode === "entries" ? "observed result" : rows.some((r) => r.preparation) ? "first screen" : "directory result"}. Each caption reports the new check. Open any screenshot for the full view.</p>
 <p><span class="amber">Blocked or owner approval required</span> <span class="blue">Selectable</span> <span class="gray">Covered or inaccessible</span> Only visible, unobstructed fields get outlines.</p>
-<p>Signed-out entry pages only. ${comparison ? "Prepared mode allows one Terraform session check. Hetzner verification stays blocked. No account data entered." : rows.some((r) => r.preparation) ? "Cookie setup only. No credentials or sign-in attempts." : "No clicks, credentials or sign-in attempts."} Keep these images private.</p>
+<p>Signed-out entry pages only. ${mode === "entries" ? "The Travis CI review may decline optional cookies and choose GitHub. GitHub hosts the provider fields. No credentials entered or permissions granted." : comparison ? "Prepared mode allows one Terraform session check. Hetzner verification stays blocked. No account data entered." : rows.some((r) => r.preparation) ? "Cookie setup only. No credentials or sign-in attempts." : "No clicks, credentials or sign-in attempts."} Keep these images private.</p>
 <nav>${links.join("")}</nav></header>${sections.join("")}</body></html>`;
 }
 

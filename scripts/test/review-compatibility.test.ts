@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+import type { ChromiumTransport } from "../../packages/fill-executor/src/chromium-pipe.ts";
 import { directoryRows } from "../../sites/gbb/src/compatibility.ts";
 import { gallery, reviewFields, reviewSites } from "../review-compatibility.ts";
+import { validateObservation } from "../website-smoke.ts";
 
 test("the private review includes every unresolved directory row at its fixed public entry point", () => {
   // Given: reviewed extra steps can resolve an initially empty entry page.
@@ -99,4 +104,139 @@ test("the private review distinguishes owner-only username approval from a block
   // Then: the legend and the field caption both explain the extra decision.
   expect(html).toContain("Blocked or owner approval required");
   expect(html).toContain("Owner approval · GET may expose username in URL");
+});
+
+test("private entry reviews distinguish provider fields from the starting site", async () => {
+  // Given: a provider can show its login page, an authorization screen or an unrelated redirect.
+  const { isGitHubLogin } = await import("../review-entries.ts");
+  // When: the reviewer asks for screenshots after the provider choice.
+  // Then: only the exact HTTPS login screen qualifies and no redirect parameters appear in the report.
+  expect(isGitHubLogin("https://github.com/login?return_to=fixture")).toBe(true);
+  for (const url of [
+    "https://github.com/login/oauth/authorize",
+    "https://github.com.example/login",
+    "https://github.com:444/login",
+    "http://github.com/login",
+    "https://example@github.com/login",
+  ])
+    expect(isGitHubLogin(url)).toBe(false);
+  const html = gallery(
+    [
+      {
+        site: "Travis CI via GitHub",
+        state: "selectable",
+        fields: [{ role: "username", state: "selectable" }],
+        file: "github.jpg",
+      },
+    ],
+    new Date(),
+    "entries",
+  );
+  expect(html).toContain("Travis CI via GitHub");
+  expect(html).toContain("No credentials entered");
+  expect(html).not.toContain("No clicks");
+});
+
+test("the review waits for a new GitHub document and refuses mismatched field evidence", async () => {
+  // Given: Chrome still shows the provider picker for the first poll after the click.
+  const { captureSteps } = await import("../review-entries.ts");
+  const entry = "https://app.travis-ci.com/signin";
+  const github = "https://github.com/login?return_to=fixture";
+  const empty = { status: "observed", hints: [], markers: [] } as const;
+  const folder = await mkdtemp(join(tmpdir(), "entry-test-"));
+  try {
+    let run = 0;
+    for (const mode of [
+      "success",
+      "changed",
+      "permission",
+      "renderer",
+      "decline",
+      "denial",
+      "nintendo",
+    ] as const) {
+      const start = mode === "nintendo" ? "https://accounts.nintendo.com/" : entry;
+      let url = start,
+        actions = 0,
+        reads = 0,
+        remaining = 2;
+      const browser: ChromiumTransport = {
+        async call(method) {
+          if (method === "Page.getFrameTree") {
+            if (actions === 2 && remaining-- === 0)
+              url = mode === "permission" ? "https://github.com/login/oauth/authorize" : github;
+            return {
+              frameTree: { frame: { id: "top", url, loaderId: url === start ? "one" : "two" } },
+            };
+          }
+          if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+          if (method === "Runtime.evaluate") {
+            actions++;
+            return { result: { value: mode !== "decline" } };
+          }
+          if (method === "Page.captureScreenshot")
+            return { data: Buffer.from([255, 216, 255, 217]).toString("base64") };
+          throw Error("Unexpected call");
+        },
+        async dispatch(_, command) {
+          if (command === "confirm") return true;
+          if (command === "review")
+            return mode === "denial"
+              ? { status: "http_error", code: 403 }
+              : url === github
+                ? [{ role: "username", state: "selectable" }]
+                : [];
+          reads++;
+          if (actions === 2 && mode === "renderer") throw Error("Chromium command rejected");
+          if (actions === 2 && url !== github) throw Error("Read before arrival");
+          return url === github && mode !== "changed" ? { ...empty, hints: ["username"] } : empty;
+        },
+        async worker() {
+          throw Error("unexpected worker");
+        },
+        async stop() {},
+      };
+      // When: a fresh observation is compared to the preview at each step.
+      const rows = await captureSteps(
+        folder,
+        start,
+        ++run,
+        browser,
+        "worker",
+        "page",
+        mode === "denial"
+          ? { status: "http_error", code: 403 }
+          : { status: "observed", hints: [], markers: [] },
+        async () => {},
+        async (read) => validateObservation(await read()),
+      );
+      // Then: only matching fields at the exact provider count. No redirect URL leaves the browser.
+      expect(rows.map((r) => r.state)).toEqual(
+        mode === "denial"
+          ? ["failed"]
+          : mode === "nintendo"
+            ? ["missing"]
+            : mode === "decline"
+              ? ["missing", "failed"]
+              : ["missing", "missing", mode === "success" ? "selectable" : "failed"],
+      );
+      expect(actions).toBe(
+        mode === "denial" || mode === "nintendo" ? 0 : mode === "decline" ? 1 : 2,
+      );
+      expect(reads).toBe(
+        mode === "success" || mode === "changed" || mode === "renderer"
+          ? 2
+          : mode === "permission"
+            ? 1
+            : 0,
+      );
+      expect(JSON.stringify(rows)).not.toContain("return_to");
+      if (mode === "success")
+        expect(rows[2]?.fields).toEqual([{ role: "username", state: "selectable" }]);
+      if (mode === "renderer") expect(rows[2]?.detail).toBe("Could not read the provider fields");
+      if (mode === "changed" || mode === "permission") expect(rows[2]?.file).toBeUndefined();
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });
