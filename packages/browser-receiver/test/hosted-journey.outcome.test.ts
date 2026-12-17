@@ -17,6 +17,7 @@ import {
 } from "../../mcp-plugin/test/fixtures/vault-account.ts";
 import { buildHostedReceiver } from "../build-hosted.ts";
 import { launchChromium } from "./chromium.ts";
+import { DistributionFailure, downloadReceiver } from "./fixtures/staging-distribution.ts";
 
 type Browser = Awaited<ReturnType<typeof launchChromium>>;
 const enabled = process.env.GBB_DOCKER_VAULT_JOURNEY === "1" && !!process.env.E2E_VAULTWARDEN_URL;
@@ -102,42 +103,35 @@ test.skipIf(!enabled)(
       let distribution: any;
       if (deployed) {
         phase = "verify-deployed-distribution";
-        const [archive, receipt] = await Promise.all([
-          fetch(deployed + "/downloads/gbb-trusted-receiver.zip"),
-          fetch(deployed + "/downloads/gbb-trusted-receiver.receipt.json"),
-        ]);
-        if (!archive.ok || !receipt.ok) throw new Error("STAGING_DISTRIBUTION_UNAVAILABLE");
-        distribution = await receipt.json();
-        const bytes = new Uint8Array(await archive.arrayBuffer());
-        if (
-          distribution.service_origin !== deployed ||
-          distribution.source_sha !== process.env.GBB_VERIFY_SHA ||
-          distribution.zip_sha256 !== hashBytes(bytes)
-        )
-          throw new Error("STAGING_DISTRIBUTION_REFUSED");
+        const download = await downloadReceiver(process.env.GBB_VERIFY_SHA ?? "");
+        distribution = download.distribution;
+        phase = "extract-deployed-receiver";
         extension = join(scratch, "receiver");
         const archivePath = join(scratch, "receiver.zip");
-        await writeFile(archivePath, bytes);
+        await writeFile(archivePath, download.bytes);
         const extracted = Bun.spawn(["unzip", "-qq", archivePath, "-d", extension], {
           stdout: "ignore",
           stderr: "ignore",
         });
-        if (await extracted.exited) throw new Error("STAGING_DISTRIBUTION_REFUSED");
+        if (await extracted.exited) throw new DistributionFailure("EXTRACTION");
+        phase = "verify-embedded-receipt";
         const embedded = await Bun.file(join(extension, "build-receipt.json")).arrayBuffer();
         if (hashBytes(new Uint8Array(embedded)) !== distribution.receipt_sha256)
-          throw new Error("STAGING_DISTRIBUTION_REFUSED");
+          throw new DistributionFailure("EMBEDDED_HASH");
+        phase = "verify-deployed-resources";
         for (const [name, digest] of Object.entries(distribution.resources)) {
           if (
             !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) ||
             hashBytes(new Uint8Array(await Bun.file(join(extension, name)).arrayBuffer())) !==
               digest
           )
-            throw new Error("STAGING_DISTRIBUTION_REFUSED");
+            throw new DistributionFailure("RESOURCE_HASH");
         }
       } else
         extension = await buildHostedReceiver(join(scratch, "receiver"), {
           serviceOrigin: worker.url,
         });
+      phase = "setup-owner-and-vault";
       const ownerExtension = join(scratch, "owner-extension");
       await mkdir(ownerExtension);
       await writeFile(
@@ -1539,8 +1533,9 @@ test.skipIf(!enabled)(
       }
     } catch (error) {
       const safe =
-        error instanceof Error &&
-        /^(?:SAFE_OWNER_UNLOCK|HOSTED_JOURNEY_DELIVERY|OIDC)_[A-Z_a-z]+$/.test(error.message)
+        error instanceof DistributionFailure ||
+        (error instanceof Error &&
+          /^(?:SAFE_OWNER_UNLOCK|HOSTED_JOURNEY_DELIVERY|OIDC)_[A-Z_a-z]+$/.test(error.message))
           ? error.message
           : "";
       throw new Error(
