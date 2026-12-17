@@ -1,57 +1,11 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { ChromiumTransport } from "../packages/fill-executor/src/chromium-pipe.ts";
 import { createDockerChromiumRunner } from "./docker-chromium.ts";
 import { gallery, type Review, reviewScreenshot } from "./review-compatibility.ts";
 import { buildProbe, destinations, observe } from "./website-smoke.ts";
 import { preparationFor, prepareNavigation } from "./website-smoke/prepared-navigation.ts";
-
-async function frame(browser: ChromiumTransport, page: string) {
-  return (await browser.call("Page.getFrameTree", {}, page)).frameTree.frame;
-}
-
-// Only the browser-owned error page or the reviewed verification interstitial
-// may be captured without the extension's normal review/confirm handshake.
-async function stoppedPage(
-  browser: ChromiumTransport,
-  page: string,
-  origin: string,
-  verification = false,
-) {
-  const first = await frame(browser, page);
-  if (verification) {
-    if (new URL(first.url).origin !== "https://accounts.hetzner.com") return;
-    const { executionContextId } = await browser.call(
-      "Page.createIsolatedWorld",
-      { frameId: first.id, worldName: "review-verification" },
-      page,
-    );
-    const check = await browser.call(
-      "Runtime.evaluate",
-      {
-        contextId: executionContextId,
-        expression: `/security check/i.test(document.title+" "+document.body?.innerText) && !document.querySelector("input:not([type=hidden]),textarea")`,
-        returnByValue: true,
-      },
-      page,
-    );
-    if (check.result?.value !== true) return;
-  } else if (
-    first.url !== "chrome-error://chromewebdata/" ||
-    !first.unreachableUrl ||
-    new URL(first.unreachableUrl).origin !== origin
-  )
-    return;
-  const { data } = await browser.call(
-    "Page.captureScreenshot",
-    { format: "jpeg", quality: 88, fromSurface: true },
-    page,
-  );
-  const last = await frame(browser, page);
-  if (first.loaderId && first.loaderId === last.loaderId && first.url === last.url)
-    return Buffer.from(data, "base64");
-}
+import { frame, stoppedPage, watchVerification } from "./website-smoke/verification.ts";
 
 async function compare(folder: string, site: string, url: string) {
   const mode = preparationFor(url);
@@ -64,7 +18,7 @@ async function compare(folder: string, site: string, url: string) {
       const row: Review = { site, navigation, state: "failed", fields: [] };
       const file = mode + "-" + navigation.toLowerCase() + ".jpg";
       let state = { allowed: false };
-      let verification: Promise<Buffer | undefined> | undefined;
+      let verification: Awaited<ReturnType<typeof watchVerification>> | undefined;
       const prepared = navigation === "Prepared";
       try {
         await observe(
@@ -72,7 +26,7 @@ async function compare(folder: string, site: string, url: string) {
           runner,
           undefined,
           async (browser, worker, page, o) => {
-            let image = await verification;
+            let image = await verification?.();
             if (image) row.detail = "Security check. No verification attempted.";
             else if (o.status === "no_listener") {
               image = await stoppedPage(browser, page, origin);
@@ -116,18 +70,7 @@ async function compare(folder: string, site: string, url: string) {
           prepared
             ? async (browser, worker, page) => {
                 state = await prepareNavigation(browser, worker, page, url, mode);
-                if (mode === "verification") {
-                  browser.onEvent?.(({ sessionId, method }) => {
-                    if (sessionId === page && method === "Page.domContentEventFired") {
-                      // The error document can load before the earlier capture resolves.
-                      const earlier = verification;
-                      verification = stoppedPage(browser, page, origin, true)
-                        .catch(() => undefined)
-                        .then((image) => image ?? earlier);
-                    }
-                  });
-                  await browser.call("Page.enable", {}, page);
-                }
+                if (mode === "verification") verification = await watchVerification(browser, page);
               }
             : undefined,
         );

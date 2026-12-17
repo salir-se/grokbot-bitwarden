@@ -13,6 +13,7 @@ import {
   waitForObservation,
 } from "./website-smoke.ts";
 import { prepareCookies } from "./website-smoke/prepare-cookies.ts";
+import { hetznerEntry, watchVerification } from "./website-smoke/verification.ts";
 
 type Field = { role: keyof typeof previewRoles; state: keyof typeof previewStates };
 export interface Review {
@@ -94,45 +95,67 @@ async function capture(
   initiallySelectable = false,
 ) {
   let evidence: Pick<Review, "fields" | "code" | "detail"> | undefined;
-  await observe(url, runner, undefined, async (browser, worker, page, observation) => {
-    if (observation.status === "http_error" && observation.code) await Bun.sleep(1250);
-    else if (observation.status !== "observed") throw Error("REVIEW_UNAVAILABLE");
-    if (preparation) {
-      if (observation.status !== "observed") throw Error("SETUP_UNAVAILABLE");
-      const before = await reviewScreenshot(browser, worker, page);
-      if (
-        !before.fields.some((field) =>
-          initiallySelectable
-            ? field.state === "selectable"
-            : field.state === "covered" || field.state === "inaccessible",
+  let verification: Awaited<ReturnType<typeof watchVerification>> | undefined;
+  const watch = url === hetznerEntry && !preparation;
+  await observe(
+    url,
+    runner,
+    undefined,
+    async (browser, worker, page, observation) => {
+      if (observation.status === "no_listener" && verification) {
+        const image = await verification();
+        if (!image) throw Error("REVIEW_UNAVAILABLE");
+        await writeFile(path, image, { mode: 0o600, flag: "wx" });
+        evidence = {
+          fields: [],
+          detail: "Security check. Field discovery was unavailable. No verification attempted.",
+        };
+        return;
+      }
+      if (observation.status === "http_error" && observation.code) await Bun.sleep(1250);
+      else if (observation.status !== "observed") throw Error("REVIEW_UNAVAILABLE");
+      if (preparation) {
+        if (observation.status !== "observed") throw Error("SETUP_UNAVAILABLE");
+        const before = await reviewScreenshot(browser, worker, page);
+        if (
+          !before.fields.some((field) =>
+            initiallySelectable
+              ? field.state === "selectable"
+              : field.state === "covered" || field.state === "inaccessible",
+          )
         )
-      )
-        throw Error("SETUP_UNAVAILABLE");
-      await writeFile(path + ".before.jpg", before.image, { mode: 0o600, flag: "wx" });
-      if (!(await prepareCookies(browser, page, new URL(url).origin, preparation)))
-        throw Error("SETUP_UNAVAILABLE");
-      observation = await waitForObservation(() => browser.dispatch(worker, {}));
-      if (observation.status !== "observed") throw Error("SETUP_UNAVAILABLE");
-    }
-    const { image, fields, code } = await reviewScreenshot(
-      browser,
-      worker,
-      page,
-      observation.status === "http_error" ? observation.code : undefined,
-    );
-    await writeFile(path, image, { mode: 0o600, flag: "wx" });
-    const conditions = observation.status === "observed" ? observation.conditions : [];
-    const detail = conditions?.includes("embedded_panel")
-      ? "An embedded panel was visible. Only the main page was checked."
-      : conditions?.includes("text_control")
-        ? "A text box was visible without a recognized sign-in role."
-        : undefined;
-    evidence = {
-      fields,
-      ...(code ? { code } : {}),
-      ...(detail && !fields.length && !code ? { detail } : {}),
-    };
-  });
+          throw Error("SETUP_UNAVAILABLE");
+        await writeFile(path + ".before.jpg", before.image, { mode: 0o600, flag: "wx" });
+        if (!(await prepareCookies(browser, page, new URL(url).origin, preparation)))
+          throw Error("SETUP_UNAVAILABLE");
+        observation = await waitForObservation(() => browser.dispatch(worker, {}));
+        if (observation.status !== "observed") throw Error("SETUP_UNAVAILABLE");
+      }
+      const { image, fields, code } = await reviewScreenshot(
+        browser,
+        worker,
+        page,
+        observation.status === "http_error" ? observation.code : undefined,
+      );
+      await writeFile(path, image, { mode: 0o600, flag: "wx" });
+      const conditions = observation.status === "observed" ? observation.conditions : [];
+      const detail = conditions?.includes("embedded_panel")
+        ? "An embedded panel was visible. Only the main page was checked."
+        : conditions?.includes("text_control")
+          ? "A text box was visible without a recognized sign-in role."
+          : undefined;
+      evidence = {
+        fields,
+        ...(code ? { code } : {}),
+        ...(detail && !fields.length && !code ? { detail } : {}),
+      };
+    },
+    watch
+      ? async (browser, _worker, page) => {
+          verification = await watchVerification(browser, page);
+        }
+      : undefined,
+  );
   if (!evidence) throw Error("PREVIEW_CHANGED");
   return evidence;
 }
@@ -249,7 +272,7 @@ if (import.meta.main) {
           const run = () =>
             capture(runner, url, join(folder, file), preparation, state === "selectable");
           const shot = await run()
-            .catch(() => (prepare ? undefined : run()))
+            .catch(() => (prepare || url === hetznerEntry ? undefined : run()))
             .catch(() => undefined);
           const before = file + ".before.jpg";
           const capturedBefore = preparation && (await Bun.file(join(folder, before)).exists());

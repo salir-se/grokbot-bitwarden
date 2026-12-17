@@ -977,3 +977,73 @@ test("a prepared check cannot mask an HTTP denial or carry over to another surve
   }
   expect(directoryRows([], [page], "2026-12-18")[0]?.state).toBe("failed");
 });
+
+test("failed entry screens explain the stop without implying the extension rejected a login", async () => {
+  // Given: different public entry screens all returned the same denial status.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+  const groups = [
+    [
+      "Verification",
+      ["Airtable", "Cloudflare", "GitLab", "npm", "Postman", "Vultr", "WordPress.com"],
+    ],
+    ["Page error", ["Canva", "eBay"]],
+    ["Access denied", ["Hugging Face", "X"]],
+    ["No form shown", ["Etsy", "OpenAI", "PayPal"]],
+  ] as const;
+
+  // When: a visitor looks at each unexpanded row, or filters by its HTTP code.
+  for (const [reason, sites] of groups)
+    for (const site of sites) {
+      const row = compatibilityHtml
+        .split('<details data-site="' + site + " ")[1]!
+        .split("</details>")[0]!;
+      const summary = row.split("</summary>")[0]!;
+      // Then: the observed reason is searchable and the site remains unassessed.
+      expect(summary).toContain('data-state="failed"');
+      expect(summary).toContain('data-badge="HTTP 403 ' + reason + '"');
+      expect(summary).toContain(">HTTP 403<");
+      expect(summary).toContain(">" + reason + "<");
+      expect(summary).toContain("Username </span>Unknown");
+      expect(summary).toContain("Password </span>Unknown");
+      expect(row).toContain("We could not check its fields.");
+      expect(row).not.toContain("Fields selectable");
+    }
+
+  // And: both organization prompts remain outside account discovery.
+  for (const site of ["Okta Developer", "OneLogin"]) {
+    const row = compatibilityHtml
+      .split('<details data-site="' + site + " ")[1]!
+      .split("</details>")[0]!;
+    expect(row).toContain("Company domain");
+    expect(row).toContain('data-state="missing"');
+    expect(row).toContain("Username </span>Unknown");
+    expect(row).toContain("Passkey hint: Unknown");
+  }
+});
+
+test("a denial explanation is only valid for the reviewed failed entry and day", () => {
+  // Given: the GitLab screen was a browser verification step during this survey.
+  const entry = {
+    site: "GitLab",
+    host: "gitlab.com",
+    url: "https://gitlab.com/users/sign_in",
+    status: "http_error",
+    code: 403,
+  };
+  // When: any part of that observation changes.
+  // Then: no stale explanation, field or verified session carries over.
+  expect(directoryRows([], [entry])[0]?.denial?.badge).toBe("Verification");
+  for (const change of [
+    { code: 429 },
+    { site: "Other" },
+    { host: "example.org" },
+    { url: entry.url + "/other" },
+    { status: "observed" },
+  ]) {
+    const row = directoryRows([], [{ ...entry, ...change }])[0]!;
+    expect(row.denial).toBeUndefined();
+    expect(row.selectable).toEqual([]);
+    expect(row.verified).toEqual([]);
+  }
+  expect(directoryRows([], [entry], "2026-12-18")[0]?.denial).toBeUndefined();
+});

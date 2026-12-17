@@ -28,6 +28,119 @@ test("the private review includes every unresolved directory row at its fixed pu
   expect(() => reviewSites([{ ...sites[0]!, url: "https://other.example/" }])).toThrow();
 });
 
+test("an interrupted Hetzner check keeps only the stable verification screen without field discovery", async () => {
+  // Given: the security page disappears before the normal extension preview handshake.
+  const { watchVerification } = await import("../website-smoke/verification.ts");
+  for (const mode of [
+    "security",
+    "unrelated",
+    "form",
+    "new form",
+    "changed",
+    "other tab",
+    "broken image",
+  ]) {
+    let shots = 0,
+      eligible = true;
+    let emit: ((event: ChromiumEvent) => void) | undefined;
+    const browser: ChromiumTransport = {
+      onEvent(listener) {
+        emit = listener;
+        return () => {
+          emit = undefined;
+        };
+      },
+      async call(method) {
+        if (method === "Page.enable") return {};
+        if (method === "Page.getFrameTree")
+          return {
+            frameTree: {
+              frame: {
+                id: "page",
+                loaderId: shots && mode === "changed" ? "new" : "first",
+                url:
+                  eligible && mode !== "unrelated"
+                    ? "https://accounts.hetzner.com/login"
+                    : "chrome-error://chromewebdata/",
+              },
+            },
+          };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+        if (method === "Runtime.evaluate")
+          return { result: { value: mode !== "form" && !(mode === "new form" && shots) } };
+        if (method === "Page.captureScreenshot") {
+          shots++;
+          return {
+            data: Buffer.from(mode === "broken image" ? [1, 2] : [255, 216, 255, 217]).toString(
+              "base64",
+            ),
+          };
+        }
+        throw Error("Unexpected command");
+      },
+      async dispatch() {
+        throw Error("No field scan");
+      },
+      async worker() {
+        throw Error("No worker");
+      },
+      async stop() {},
+    };
+    // When: the first document finishes loading and Chrome later replaces it with an error.
+    const finish = await watchVerification(browser, "tab");
+    emit?.({
+      method: "Page.domContentEventFired",
+      sessionId: mode === "other tab" ? "other" : "tab",
+    });
+    await Bun.sleep(0);
+    eligible = false;
+    emit?.({ method: "Page.domContentEventFired", sessionId: "tab" });
+    const image = await finish();
+    // Then: a changed, unrelated or potentially sensitive page cannot become login evidence.
+    expect(!!image).toBe(mode === "security");
+    expect(shots).toBe(["security", "new form", "changed", "broken image"].includes(mode) ? 1 : 0);
+    expect(emit).toBeUndefined();
+  }
+});
+
+test("ordinary HTTP denials still require matching status and a confirmed preview", async () => {
+  // Given: a navigation races a review and the first matching preview becomes stale.
+  const { reviewScreenshot } = await import("../review-compatibility.ts");
+  const calls: string[] = [];
+  let previews = 0;
+  let shots = 0;
+  const browser: ChromiumTransport = {
+    async dispatch(_worker, action) {
+      calls.push(String(action));
+      if (action === "review") return { status: "http_error", code: ++previews === 1 ? 404 : 403 };
+      return action === "confirm" && shots === 2;
+    },
+    async call(method) {
+      calls.push(method);
+      return { data: Buffer.from([255, 216, ++shots, 255, 217]).toString("base64") };
+    },
+    async worker() {
+      throw Error("Unexpected worker");
+    },
+    async stop() {},
+  };
+
+  // When: the reviewer captures the denied entry.
+  const result = await reviewScreenshot(browser, "worker", "page", 403);
+
+  // Then: only the confirmed denial survives, without fields or any other browser action.
+  expect(result).toEqual({ code: 403, fields: [], image: Buffer.from([255, 216, 2, 255, 217]) });
+  expect(calls).toEqual([
+    "review",
+    "review",
+    "Page.captureScreenshot",
+    "confirm",
+    "review",
+    "Page.captureScreenshot",
+    "confirm",
+  ]);
+});
+
 test("private screenshots have closed field reasons and no arbitrary diagnostic data", () => {
   // Given: a recognized field with an unsafe form and a failed page.
   const fields = reviewFields([{ role: "username", state: "non_post" }]);

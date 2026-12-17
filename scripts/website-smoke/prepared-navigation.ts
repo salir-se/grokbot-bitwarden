@@ -1,10 +1,11 @@
 import type { ChromiumTransport } from "../../packages/fill-executor/src/chromium-pipe.ts";
+import { hetznerEntry } from "./verification.ts";
 
 const terraform = "https://app.terraform.io/login";
 const handoff = "/users/auth/hcp?silent_auth=true";
 export function preparationFor(entry: string) {
   if (entry === terraform) return "terraform";
-  if (entry === "https://console.hetzner.com/") return "verification";
+  if (entry === hetznerEntry) return "verification";
   throw Error("UNREVIEWED_ENTRY");
 }
 
