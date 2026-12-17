@@ -128,7 +128,7 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Behind Extra Click",
     actions: ["Sign In With Email"],
-    note: "Follow-up on 16 Dec 2026. The next screen asked for an organization domain. The test stopped before entering a domain.",
+    note: "Sign In With Email leads to an organization URL prompt. In the receiver popup, enter your organization website from Bitwarden and choose Open sign-in in a new tab. Your saved login must match the exact host and port. The public check stopped at the prompt.",
   },
   {
     site: "Apple",
@@ -142,7 +142,7 @@ const reviews: Review[] = [
     url: "https://app.onelogin.com/login",
     initial: "missing",
     badge: "Company domain",
-    note: "The first step asks for a company domain. A domain cannot be filled as a username. Check fields again after choosing your organization.",
+    note: "This page needs your company domain. In the receiver popup, enter your organization website from Bitwarden and choose Open sign-in in a new tab. Your saved login must match the exact host and port. The public check stopped at the prompt.",
   },
   {
     site: "Mozilla",

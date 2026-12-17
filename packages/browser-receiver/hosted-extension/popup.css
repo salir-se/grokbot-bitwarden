@@ -220,6 +220,7 @@ input {
   background: #175ddc;
   color: #fff;
 }
+#organization-open,
 .preview button,
 .teaching button {
   margin-top: 10px;
@@ -264,4 +265,7 @@ input {
   width: auto;
   margin: 6px 0 12px;
   padding: 6px 10px;
+}
+#organization:not([hidden]) {
+  margin: 0 0 16px;
 }

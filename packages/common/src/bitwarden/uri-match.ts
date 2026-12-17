@@ -9,6 +9,15 @@ export interface BitwardenUriRule {
   readonly match: BitwardenUriMatch;
 }
 
+// Separate organizations share these provider domains. Even a Base domain
+// policy must not make a login available to the provider portal or siblings.
+const oktaDomains = ["okta.com", "okta-emea.com", "okta-gov.com", "okta.mil", "oktapreview.com"];
+export function organizationProvider(hostname: string): "Okta" | "OneLogin" | null {
+  const matches = (domain: string) => hostname === domain || hostname.endsWith("." + domain);
+  if (matches("onelogin.com")) return "OneLogin";
+  return oktaDomains.some(matches) ? "Okta" : null;
+}
+
 /** The receiver attests only an origin, so path-dependent policies cannot be evaluated safely. */
 export function matchesBitwardenUri(targetOrigin: string, rule: BitwardenUriRule): boolean {
   const target = normalizeHttpsOrigin(targetOrigin);
@@ -29,6 +38,7 @@ export function matchesBitwardenUri(targetOrigin: string, rule: BitwardenUriRule
   // Reuse the authority, userinfo, control-character, DNS, IP and localhost guards for saved URIs.
   const validated = normalizeHttpsOrigin(candidate.replace(/^http:/i, "https:"));
   if (!validated.ok) return false;
-  if (rule.match === 1) return saved.host === new URL(target.origin).host;
+  if (rule.match === 1 || organizationProvider(target.host))
+    return saved.host === new URL(target.origin).host;
   return validated.registrableDomain === target.registrableDomain;
 }

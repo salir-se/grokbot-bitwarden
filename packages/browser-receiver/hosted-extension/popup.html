@@ -23,6 +23,25 @@
           A public identity for this browser. Your vault stays on your own device.
         </p>
       </header>
+      <section class="identity" id="organization" aria-labelledby="organization-title" hidden>
+        <h2 id="organization-title"></h2>
+        <p>
+          Use your company’s sign-in address from Bitwarden. Only logins saved for the exact host
+          and port can be used there.
+        </p>
+        <label for="organization-url">Organization website</label>
+        <input
+          id="organization-url"
+          type="text"
+          maxlength="160"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          aria-describedby="organization-status"
+        />
+        <p class="hint" id="organization-status" role="status"></p>
+        <button id="organization-open" type="button">Open sign-in in a new tab</button>
+      </section>
       <section class="status" aria-labelledby="status-title">
         <span class="status-dot" aria-hidden="true"></span>
         <div>
@@ -40,9 +59,7 @@
           <button id="preview-hide" type="button" hidden>Hide</button>
         </div>
         <div id="preview-status" role="status" aria-live="polite"></div>
-        <p class="hint">
-          Main page only. This check stays in your browser and never fills a field.
-        </p>
+        <p class="hint">This check stays in your browser and never fills a field.</p>
       </section>
       <section
         class="identity"

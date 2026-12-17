@@ -96,12 +96,14 @@ export function paintFieldPreview(page: Document, fields: FieldPreview[], onClea
         characterData: true,
       });
   }
+  // Removing the host changes the document tree. Wait for the synchronous fill
+  // and its per-field mutation checks to finish, still before the next paint.
+  view.addEventListener("input", () => queueMicrotask(clear), { ...options, once: true });
   for (const event of [
     "pagehide",
     "resize",
     "scroll",
     "pointerdown",
-    "input",
     "keydown",
     "visibilitychange",
     "popstate",

@@ -169,6 +169,14 @@ flowchart LR
 
 The receiving browser's private key remains transient. Pairing is distinct from current source authority: the hosted control plane supplies the source identity, and source generation/receiver epoch fences prevent old deliveries from reviving access. The owner remembers only public receipt/pin metadata for the exact key and epoch. The trusted control plane retains the raw invitation solely for retry until use, expiry or reset; retries do not renew it. Receiver replacement cannot enroll from a standing unlocked vault. For this trusted hosted profile, local Allow fill or an active owner-granted allowance authorizes input while Bitwarden remains unlocked. Earlier decision-only allowances require the owner to enable them again once after upgrading. Automatic-use requests and their informational notifications do not grant or extend access. The browser discovers bounded metadata without values, selectors, labels, item names or vault IDs; the agent commits explicit handles instead of passing arbitrary selectors. Same-origin nested frames and open shadow roots are supported; unsupported cross-origin/opaque targets and changed document/form/element/type/action refuse.
 
+### Open an Okta or OneLogin organization
+
+Open the receiver popup at `developer.okta.com`, `login.okta.com` or `app.onelogin.com`. Enter the company host from the login’s Website URLs in Bitwarden. Choose **Open sign-in in a new tab**, then **Highlight fields** on the new page. The shortcut accepts one organization label on the same provider, with an optional HTTPS prefix and either the root or `/login` path. It rejects nondefault ports, queries, fragments and other paths. For a different sign-in path, open the trusted address yourself.
+
+The receiver does not persist this address or write to the company prompt. Normal browser history applies. The owner source checks the actual destination against the saved host and port before account selection and again before release. If an organization redirects to another host, rediscover the fields there and use a login that matches that destination. Other custom domains follow their existing saved match policy. Opening a website grants no fill permission.
+
+Run `bun test packages/browser-receiver/test/organization-sign-in.browser.test.ts` for two local HTTPS journeys with fictional organizations and generated markers.
+
 ### Which fields the hosted receiver can fill
 
 The receiver refuses rather than guesses. These limits are deliberate safety checks, but they decide which real login pages work, so an agent that gets no candidates or a refusal should expect them:

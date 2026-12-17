@@ -1,6 +1,7 @@
 import { APPLE_ACCOUNT } from "@salir/gbb-common/browser";
 
 import { inspectApplePanel } from "../src/apple-panel.ts";
+import { organizationPortal, organizationSignIn } from "../src/organization-sign-in.ts";
 import "./cleanup.js";
 import { readExamples, withExample } from "../src/teaching-example.ts";
 
@@ -246,6 +247,52 @@ async function showUpdate(manual) {
 }
 checkUpdates.addEventListener("click", () => void showUpdate(true));
 void showUpdate(false);
+
+async function showOrganizationSignIn() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || !tab.url?.startsWith("https://")) return;
+  const origin = new URL(tab.url).origin;
+  const provider = organizationPortal(origin);
+  if (!provider) return;
+  const entry = document.getElementById("organization-url");
+  const status = document.getElementById("organization-status");
+  const open = document.getElementById("organization-open");
+  document.getElementById("organization-title").textContent = provider + " organization sign-in";
+  entry.placeholder = provider === "Okta" ? "your-company.okta.com" : "your-company.onelogin.com";
+  entry.addEventListener("input", () => {
+    status.textContent = "";
+  });
+  open.addEventListener("click", async (event) => {
+    if (!event.isTrusted || !document.hasFocus() || open.disabled) return;
+    const url = organizationSignIn(origin, entry.value);
+    if (!url) {
+      status.textContent =
+        "Enter your " +
+        provider +
+        " company host or HTTPS address ending in /login. Leave out extra paths and parameters.";
+      entry.focus();
+      return;
+    }
+    open.disabled = true;
+    try {
+      const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (
+        active?.id !== tab.id ||
+        active.url !== tab.url ||
+        active.pendingUrl ||
+        !document.hasFocus()
+      )
+        throw Error();
+      await chrome.tabs.create({ url, active: true });
+    } catch {
+      status.textContent =
+        "Could not open sign-in. Return to the provider page and reopen the extension.";
+      open.disabled = false;
+    }
+  });
+  document.getElementById("organization").hidden = false;
+}
+if (ownPopup) void showOrganizationSignIn().catch(() => {});
 
 const preview = document.getElementById("preview-fields");
 const previewStatus = document.getElementById("preview-status");

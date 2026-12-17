@@ -824,3 +824,16 @@ test("the embedded Apple check counts only the username at the first step", () =
   expect(apple.verified).toHaveLength(0);
   expect(apple.review?.note).toContain("password");
 });
+
+test("organization instructions never promote a portal to a tested company login", () => {
+  // Given: both providers need the owner's organization.
+  for (const site of ["Okta Developer", "OneLogin"]) {
+    // When: a visitor reads the public results.
+    const entry = directoryRows().find((row) => row.site === site)!;
+    // Then: they learn how to continue without being promised field or session coverage.
+    expect(entry.review?.note).toContain("Open sign-in in a new tab");
+    expect(entry.review?.note).toContain("exact host and port");
+    expect(entry.selectable).toEqual([]);
+    expect(entry.state).toBe("missing");
+  }
+});

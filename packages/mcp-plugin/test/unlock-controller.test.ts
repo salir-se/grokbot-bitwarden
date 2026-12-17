@@ -1152,3 +1152,41 @@ test("account labels reveal bounded nonoverlapping name fragments", () => {
   for (const [email, label] of cases) expect(maskEmail(email!)).toBe(label!);
   expect(maskEmail("name@" + "a".repeat(100) + ".com").length).toBeLessThanOrEqual(80);
 });
+
+test("only the chosen organization's saved login is offered and can be sealed", async () => {
+  // Given: personal vault entries for two tenants at each provider, with the default URI policy.
+  for (const provider of ["okta.com", "onelogin.com"]) {
+    const site = "https://one." + provider;
+    const sibling = "https://two." + provider;
+    const one = await loginCipher("One", site + "/login");
+    const two = await loginCipher("Two", sibling);
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [one, two] } } });
+    await unlocked(h.controller);
+    const recipient = await createRecipientKey();
+    try {
+      // When: a paired browser is on the first organization's sign-in screen.
+      const matches = await h.controller.findLogins(site);
+      expect(matches.map((item) => item.name)).toEqual(["One"]);
+      expect(
+        await h.controller.findLogins(
+          provider === "okta.com" ? "https://login.okta.com" : "https://app.onelogin.com",
+        ),
+      ).toHaveLength(0);
+
+      // Then: reusing the choice after a host change cannot release it.
+      const input = {
+        website: site,
+        itemId: String(one.id),
+        recipientPublicKey: recipient.publicKey,
+        binding: new Uint8Array([9, 3]),
+        fields: ["password"] as const,
+      };
+      await expect(
+        h.controller.sealLoginForReceiver({ ...input, website: sibling }),
+      ).rejects.toThrow("RELEASE_REFUSED");
+      await expect(h.controller.sealLoginForReceiver(input)).resolves.toBeDefined();
+    } finally {
+      h.controller.lock();
+    }
+  }
+});
