@@ -68,7 +68,7 @@ export const audited = [
   known(
     "browser-receipt",
     pair(browser, "trusted-extension-fill"),
-    "fields.length !== requested.length ||\n            [...fields].sort().join() !== [...requested].sort().join()",
+    "fields.length !== requested.length ||\n                [...fields].sort().join() !== [...requested].sort().join()",
     "false",
     "a receipt for a different field",
   ),
