@@ -22,7 +22,7 @@ Continue improving field selection across the same 100 public sign-in paths. Sta
 | Check failed | HTTP 403 with a blank or loading screen | 3 | Etsy, OpenAI, PayPal |
 | Check failed | Security check before field discovery | 1 | Hetzner Cloud |
 | No fields found | Verification screen | 3 | BrowserStack, Mozilla, Reddit |
-| No fields found | Organization required | 2 | Okta Developer, OneLogin |
+| Account required | Organization required | 2 | Okta Developer, OneLogin |
 | No fields found | Account page error | 1 | Nintendo |
 
 These are observations in a restricted test browser. A blank screen cannot establish why a site returned HTTP 403. The Hetzner reviewer can retain a stable security screen before Chrome replaces it with an error. It grants no field roles.

@@ -37,6 +37,9 @@ interface Review {
   actions?: string[];
   roles?: ("username" | "password")[];
   companyDomain?: true;
+  // The public entry has no credential field until the owner supplies their own
+  // organization. Set it aside. Never credit a role or guess a tenant.
+  account?: true;
   note: string;
 }
 // Re-reviewed against the latest entry screens. Dates for earlier follow-ups appear in the notes.
@@ -133,8 +136,9 @@ const reviews: Review[] = [
     initial: "missing",
     badge: "Behind Extra Click",
     companyDomain: true,
+    account: true,
     actions: ["Sign In With Email"],
-    note: "Sign In With Email leads to an organization URL prompt. In the receiver popup, enter your organization website from Bitwarden and choose Open sign-in in a new tab. Your saved login must match the exact host and port. The public check stopped at the prompt.",
+    note: "Testing this sign-in needs a real organization account, so the public check skipped it. Sign In With Email leads to an organization URL prompt. In the receiver popup, enter your organization website from Bitwarden and choose Open sign-in in a new tab. Your saved login must match the exact host and port. The public check stopped at the prompt.",
   },
   {
     site: "Apple",
@@ -148,7 +152,8 @@ const reviews: Review[] = [
     url: "https://app.onelogin.com/login",
     initial: "missing",
     badge: "Company domain",
-    note: "This page needs your company domain. In the receiver popup, enter your organization website from Bitwarden and choose Open sign-in in a new tab. Your saved login must match the exact host and port. The public check stopped at the prompt.",
+    account: true,
+    note: "Testing this sign-in needs a real organization account, so the public check skipped it. This page needs your company domain. In the receiver popup, enter your organization website from Bitwarden and choose Open sign-in in a new tab. Your saved login must match the exact host and port. The public check stopped at the prompt.",
   },
   {
     site: "Mozilla",
@@ -317,6 +322,7 @@ export const results = {
   verified: "Verified sign-in",
   selectable: "Fields selectable",
   blocked: "Fields blocked",
+  account: "Account required",
   missing: "No fields found",
   failed: "Check failed",
 };
@@ -447,7 +453,9 @@ export function directoryRows(
               ? "selectable"
               : unavailable.length
                 ? "blocked"
-                : "missing";
+                : review?.account
+                  ? "account"
+                  : "missing";
       return {
         ...page,
         denial: reviewedDenial(page, surveyDate),

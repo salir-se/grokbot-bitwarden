@@ -20,9 +20,16 @@ test("the private review includes every unresolved directory row at its fixed pu
 
   // Then: only unresolved pages run, including failed HTTP checks.
   expect(sites.map((r) => r.site)).toEqual(
-    rows.filter((r) => !["selectable", "verified"].includes(r.state)).map((r) => r.site),
+    rows.filter((r) => !["selectable", "verified", "account"].includes(r.state)).map((r) => r.site),
   );
   expect(sites.some((r) => r.state === "failed")).toBe(true);
+
+  // And: entries set aside as needing a real account are skipped, never opened.
+  expect(rows.filter((r) => r.state === "account").map((r) => r.site)).toEqual([
+    "Okta Developer",
+    "OneLogin",
+  ]);
+  expect(sites.some((r) => r.state === "account")).toBe(false);
 
   // And: a changed link cannot redirect the probe to a custom destination.
   expect(() => reviewSites([{ ...sites[0]!, url: "https://other.example/" }])).toThrow();

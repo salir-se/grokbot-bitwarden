@@ -463,7 +463,7 @@ test("visitors can see which email sign-in options need another click before exp
     ["Perplexity", "Sign in", "selectable"],
     ["AWS", "Sign in using root user email", "selectable"],
     ["JetBrains", "Continue with email", "selectable"],
-    ["Okta Developer", "Sign In With Email", "missing"],
+    ["Okta Developer", "Sign In With Email", "account"],
   ] as const;
 
   // When: a visitor reads either version of the directory without JavaScript.
@@ -879,7 +879,7 @@ test("preparation and human steps explain a failure without counting another sel
     ["Mozilla", "Human check", "verification", "missing"],
     ["Reddit", "Human check", "verification", "missing"],
     ["Apple", "Embedded sign-in", "idmsa.apple.com", "selectable"],
-    ["OneLogin", "Company domain", "domain", "missing"],
+    ["OneLogin", "Company domain", "domain", "account"],
     ["Nintendo", "Page error", "error", "missing"],
   ]) {
     const row = compatibilityHtml
@@ -895,6 +895,41 @@ test("preparation and human steps explain a failure without counting another sel
   }
   // And: a newer check cannot inherit an old preparation or challenge.
   expect(directoryRows([], undefined, "2026-12-18").some((row) => row.badge)).toBe(false);
+});
+
+test("a sign-in that needs the owner's organization is set aside as account required", async () => {
+  // Given: two public entries only ask for an organization before any credential field exists.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+  const rows = directoryRows();
+
+  // When: a visitor reads those entries and the totals.
+  for (const site of ["Okta Developer", "OneLogin"]) {
+    const row = compatibilityHtml
+      .split('<details data-site="' + site + " ")[1]!
+      .split("</details>")[0]!;
+    const [summary, description] = row.split("</summary>");
+
+    // Then: the entry is skipped with its own result and badge, never counted as a miss.
+    expect(summary).toContain('data-state="account"');
+    expect(summary).toContain("Account required");
+    expect(summary).toContain("Company domain");
+    expect(description).toContain("needs a real organization account");
+    expect(description).toContain("Unknown");
+  }
+  expect(rows.filter((row) => row.state === "account").map((row) => row.site)).toEqual([
+    "Okta Developer",
+    "OneLogin",
+  ]);
+  expect(compatibilityHtml).toContain("2 need a real account and were not tested");
+  expect(compatibilityHtml).toContain('data-filter="account">Account required <span>2</span>');
+
+  // And: no credential role is credited and a newer survey must review the entry again.
+  expect(rows.filter((row) => row.state === "account").every((row) => !row.selectable.length)).toBe(
+    true,
+  );
+  expect(directoryRows([], undefined, "2026-12-18").some((row) => row.state === "account")).toBe(
+    false,
+  );
 });
 
 test("an isolated browser comparison can distinguish a page loading failure from a field restriction", async () => {
@@ -951,7 +986,8 @@ test("organization instructions never promote a portal to a tested company login
     expect(entry.review?.note).toContain("Open sign-in in a new tab");
     expect(entry.review?.note).toContain("exact host and port");
     expect(entry.selectable).toEqual([]);
-    expect(entry.state).toBe("missing");
+    // Set aside as needing a real account: skipped, never credited as tested.
+    expect(entry.state).toBe("account");
   }
 });
 
@@ -1020,7 +1056,7 @@ test("failed entry screens explain the stop without implying the extension rejec
       .split('<details data-site="' + site + " ")[1]!
       .split("</details>")[0]!;
     expect(row).toContain("Company domain");
-    expect(row).toContain('data-state="missing"');
+    expect(row).toContain('data-state="account"');
     expect(row).toContain("Username </span>Unknown");
     expect(row).toContain("Passkey hint: Unknown");
   }

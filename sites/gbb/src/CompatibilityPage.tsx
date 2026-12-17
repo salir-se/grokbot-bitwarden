@@ -61,6 +61,7 @@ function BrowserArt() {
 function unknownFields(row: DirectoryRow) {
   return (
     row.state === "failed" ||
+    row.state === "account" ||
     (row.state === "missing" &&
       (row.review?.companyDomain ||
         row.badge === "Company domain" ||
@@ -131,6 +132,7 @@ function Entry({ row }: { row: DirectoryRow }) {
   const { badge, review } = row;
   const badges: string[] = badge ? [badge] : [];
   if (review?.companyDomain) badges.push("Company domain");
+  if (state === "account") badges.push("Account required");
   if (row.state === "failed" && row.code) badges.push("HTTP " + row.code);
   if (row.denial) badges.push(row.denial.badge);
   if (row.ownerScope) badges.push("Owner approval");
@@ -144,6 +146,8 @@ function Entry({ row }: { row: DirectoryRow }) {
         "The extension could select the indicated fields. We did not enter credentials or test a complete sign-in.",
       blocked:
         "The extension recognized fields but withheld access. A covered field or a form that could put credentials in the URL can cause this.",
+      account:
+        "This sign-in needs a real organization account before any login field appears. The public check skipped it.",
       missing:
         "The extension found no usable login fields on the first page. Other steps may appear after you interact with the site.",
       failed: "We could not assess this sign-in page. Its compatibility is still unknown.",
@@ -282,6 +286,7 @@ export function compatibilityMarkup(staging: boolean, version: string) {
   const afterClick = choices.length - combined;
   const loaded = rows.filter((row) => row.step && row.badge === "Background requests").length;
   const verified = rows.filter((row) => row.state === "verified").length;
+  const account = rows.filter((row) => row.state === "account").length;
   return renderToStaticMarkup(
     <>
       <a className="skip" href="#results">
@@ -337,6 +342,7 @@ export function compatibilityMarkup(staging: boolean, version: string) {
                 (prepared ? ` · ${prepared} after cookie setup` : "") +
                 (manual ? ` · ${manual} with one-time username approval` : "") +
                 (manualLogin ? ` · ${manualLogin} with one-time login approval` : "") +
+                (account ? ` · ${account} need a real account and were not tested` : "") +
                 ". We checked without entering credentials."}{" "}
             {staging ? "Staging preview only." : "Website autofill is unavailable in this build."}
           </div>
