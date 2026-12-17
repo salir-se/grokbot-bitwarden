@@ -3,7 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { ChromiumTransport } from "../../packages/fill-executor/src/chromium-pipe.ts";
+import type {
+  ChromiumEvent,
+  ChromiumTransport,
+} from "../../packages/fill-executor/src/chromium-pipe.ts";
 import { directoryRows } from "../../sites/gbb/src/compatibility.ts";
 import { gallery, reviewFields, reviewSites } from "../review-compatibility.ts";
 import { validateObservation } from "../website-smoke.ts";
@@ -158,18 +161,20 @@ test("the review waits for a new GitHub document and refuses mismatched field ev
       const start = mode === "nintendo" ? "https://accounts.nintendo.com/" : entry;
       let url = start,
         actions = 0,
-        reads = 0,
-        remaining = 2;
+        reads = 0;
+      let notify: ((event: ChromiumEvent) => void) | undefined;
       const browser: ChromiumTransport = {
+        onEvent(listener) {
+          notify = listener;
+          return () => {
+            notify = undefined;
+          };
+        },
         async call(method) {
+          if (method === "Page.enable") return {};
           if (method === "Page.getFrameTree") {
-            // A renderer swap can time out one frame read after the only provider click.
-            if (actions === 2 && remaining === 2 && mode === "success") {
-              remaining--;
+            if (actions === 2 && url === start)
               throw Error("Chromium command deadline (Page.getFrameTree)");
-            }
-            if (actions === 2 && remaining-- === 0)
-              url = mode === "permission" ? "https://github.com/login/oauth/authorize" : github;
             return {
               frameTree: { frame: { id: "top", url, loaderId: url === start ? "one" : "two" } },
             };
@@ -212,7 +217,14 @@ test("the review waits for a new GitHub document and refuses mismatched field ev
         mode === "denial"
           ? { status: "http_error", code: 403 }
           : { status: "observed", hints: [], markers: [] },
-        async () => {},
+        async () => {
+          if (actions !== 2 || url !== start || !notify) return;
+          url = mode === "permission" ? "https://github.com/login/oauth/authorize" : github;
+          const navigated = (frame: object) =>
+            notify?.({ method: "Page.frameNavigated", sessionId: "page", params: { frame } });
+          navigated({ parentId: "top", url: "https://other.invalid", loaderId: "child" });
+          navigated({ id: "top", url, loaderId: "two" });
+        },
         async (read) => validateObservation(await read()),
       );
       // Then: only matching fields at the exact provider count. No redirect URL leaves the browser.
@@ -235,6 +247,7 @@ test("the review waits for a new GitHub document and refuses mismatched field ev
             ? 1
             : 0,
       );
+      expect(notify).toBeUndefined();
       expect(JSON.stringify(rows)).not.toContain("return_to");
       if (mode === "success")
         expect(rows[2]?.fields).toEqual([{ role: "username", state: "selectable" }]);

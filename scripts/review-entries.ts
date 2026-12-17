@@ -176,31 +176,38 @@ export async function captureSteps(
     if (!(await record(await readStable(() => browser.dispatch(worker, {})), entry))) return rows;
     stage = "Travis CI via GitHub";
     failure = "Could not open the provider choice";
-    if (!(await chooseGitHub(browser, page))) throw Error("PROVIDER_CHOICE_UNAVAILABLE");
-    failure = "Could not confirm the provider destination";
-    // A renderer swap may interrupt a frame read. Only retry observation,
-    // never the provider click. Reject any other committed destination.
-    let destination,
-      retried = false;
-    for (let i = 0; i < 40; i++) {
-      await pause(250);
-      const current = await frame(browser, page).catch((error: unknown) => {
-        if (
-          !retried &&
-          error instanceof Error &&
-          error.message === "Chromium command deadline (Page.getFrameTree)"
-        ) {
-          retried = true;
-          return;
-        }
-        throw error;
-      });
-      if (!current || current.url === travis) continue;
-      if (!isGitHubLogin(current.url) || !current.loaderId) throw Error("UNEXPECTED_PAGE");
-      destination = current;
-      break;
+    // Reading the frame tree during a cross-origin renderer swap can stall.
+    // Wait for Chrome to report the committed top document in this tab.
+    await browser.call("Page.enable", {}, page);
+    const top = await frame(browser, page);
+    let destination: { url: string; loaderId: string } | undefined;
+    const detach = browser.onEvent?.(({ sessionId, method, params }) => {
+      const next = params?.frame;
+      if (
+        sessionId === page &&
+        method === "Page.frameNavigated" &&
+        next &&
+        !next.parentId &&
+        next.id === top.id &&
+        !destination
+      ) {
+        destination = { url: next.url, loaderId: next.loaderId };
+      }
+    });
+    if (!detach) throw Error("CAPTURE_UNAVAILABLE");
+    try {
+      if (!(await chooseGitHub(browser, page))) throw Error("PROVIDER_CHOICE_UNAVAILABLE");
+      failure = "Could not confirm the provider destination";
+      for (let i = 0; i < 60 && !destination; i++) await pause(250);
+    } finally {
+      detach();
     }
-    if (!destination) throw Error("UNEXPECTED_PAGE");
+    if (
+      !destination?.loaderId ||
+      destination.loaderId === top.loaderId ||
+      !isGitHubLogin(destination.url)
+    )
+      throw Error("UNEXPECTED_PAGE");
     failure = "Could not read the provider fields";
     const next = await readStable(() => browser.dispatch(worker, {}));
     if ((await frame(browser, page)).loaderId !== destination.loaderId) throw Error("PAGE_CHANGED");
