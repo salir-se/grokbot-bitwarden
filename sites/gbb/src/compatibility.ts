@@ -35,6 +35,7 @@ interface Review {
   passkey?: true;
   actions?: string[];
   roles?: ("username" | "password")[];
+  companyDomain?: true;
   note: string;
 }
 // Re-reviewed against the latest entry screens. Dates for earlier follow-ups appear in the notes.
@@ -130,6 +131,7 @@ const reviews: Review[] = [
     url: "https://developer.okta.com/login/",
     initial: "missing",
     badge: "Behind Extra Click",
+    companyDomain: true,
     actions: ["Sign In With Email"],
     note: "Sign In With Email leads to an organization URL prompt. In the receiver popup, enter your organization website from Bitwarden and choose Open sign-in in a new tab. Your saved login must match the exact host and port. The public check stopped at the prompt.",
   },
@@ -334,6 +336,42 @@ interface CheckedPage {
   unavailable?: string[];
 }
 
+// A screenshot describes where the check stopped. It never grants a field role.
+const denialScreens = [
+  ["Airtable", "https://airtable.com/login", "Verification"],
+  ["Cloudflare", "https://dash.cloudflare.com/login", "Verification"],
+  ["GitLab", "https://gitlab.com/users/sign_in", "Verification"],
+  ["npm", "https://www.npmjs.com/login", "Verification"],
+  ["Postman", "https://identity.getpostman.com/login", "Verification"],
+  ["Vultr", "https://my.vultr.com/", "Verification"],
+  ["WordPress.com", "https://wordpress.com/log-in", "Verification"],
+  ["Canva", "https://www.canva.com/login/", "Page error"],
+  ["eBay", "https://signin.ebay.com/", "Page error"],
+  ["Hugging Face", "https://huggingface.co/login", "Access denied"],
+  ["X", "https://x.com/i/flow/login", "Access denied"],
+  ["Etsy", "https://www.etsy.com/signin", "No form shown"],
+  ["OpenAI", "https://platform.openai.com/login", "No form shown"],
+  ["PayPal", "https://www.paypal.com/signin", "No form shown"],
+] as const;
+
+function reviewedDenial(page: CheckedPage, date: string) {
+  if (date !== reviewDate || page.status !== "http_error" || page.code !== 403) return;
+  const screen = denialScreens.find(
+    ([site, url]) => site === page.site && url === page.url && new URL(url).hostname === page.host,
+  );
+  if (!screen) return;
+  const badge = screen[2];
+  const note = {
+    Verification:
+      "The site asked the browser or visitor to complete a security check. We stopped there.",
+    "Page error": "The site displayed an error before a sign-in form appeared.",
+    "Access denied": "The site displayed an access denial before sign-in.",
+    "No form shown":
+      "The captured screen was blank or still loading. The reason for the denial is unknown.",
+  }[badge];
+  return { badge, note };
+}
+
 export function directoryRows(
   proofs = reviewedSessions,
   pages: CheckedPage[] = survey.pages,
@@ -408,6 +446,7 @@ export function directoryRows(
                 : "missing";
       return {
         ...page,
+        denial: reviewedDenial(page, surveyDate),
         state,
         review,
         badge: review?.badge,

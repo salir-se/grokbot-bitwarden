@@ -58,6 +58,17 @@ function BrowserArt() {
   );
 }
 
+function unknownFields(row: DirectoryRow) {
+  return (
+    row.state === "failed" ||
+    (row.state === "missing" &&
+      (row.review?.companyDomain ||
+        row.badge === "Company domain" ||
+        row.badge === "Human check" ||
+        row.badge === "Page error"))
+  );
+}
+
 function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames }) {
   const available = row.selectable.includes(role);
   const blocked = row.unavailable.includes(role);
@@ -78,7 +89,7 @@ function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames
             : "Selectable"
         : blocked
           ? "Blocked"
-          : row.state === "failed"
+          : unknownFields(row)
             ? "Unknown"
             : "Not detected"}
     </span>
@@ -88,7 +99,13 @@ function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames
 function checkDetails(row: DirectoryRow) {
   const conditions = row.conditions ?? [];
   if (row.state === "failed" && row.code)
-    return "The entry page returned HTTP " + row.code + ". We could not check its fields.";
+    return [
+      "The entry page returned HTTP " + row.code + ".",
+      row.denial?.note,
+      "We could not check its fields.",
+    ]
+      .filter(Boolean)
+      .join(" ");
   if (row.status === "no_listener")
     return "The test browser could not reach the field detector on this page. Field support is unknown.";
   if (row.state === "blocked") {
@@ -112,6 +129,9 @@ function Entry({ row }: { row: DirectoryRow }) {
   const { site, host, state } = row;
   const { badge, review } = row;
   const badges: string[] = badge ? [badge] : [];
+  if (review?.companyDomain) badges.push("Company domain");
+  if (row.state === "failed" && row.code) badges.push("HTTP " + row.code);
+  if (row.denial) badges.push(row.denial.badge);
   if (row.ownerScope) badges.push("Owner approval");
   if (review?.background && badge !== "Background requests") badges.push("Background requests");
   const explanation =
@@ -238,7 +258,7 @@ function Entry({ row }: { row: DirectoryRow }) {
         ))}
         <p>
           One-time code: <Field row={row} role="totp" /> · Passkey hint:{" "}
-          {row.passkey ? "Present" : state === "failed" ? "Unknown" : "Not detected"}
+          {row.passkey ? "Present" : unknownFields(row) ? "Unknown" : "Not detected"}
         </p>
         <a href={report}>Report a change on GitHub ↗</a>
       </div>
