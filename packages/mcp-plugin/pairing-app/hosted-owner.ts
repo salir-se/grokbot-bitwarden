@@ -14,7 +14,7 @@ import {
   type HostedOwnerCommand,
   type HostedOwnerContext,
   type HostedOwnerFrame,
-  needsGetConsent,
+  manualFillScope,
   parseExtensionFillBinding,
 } from "@salir/gbb-common/browser";
 
@@ -277,8 +277,8 @@ export function createHostedOwner(options: OwnerOptions) {
     grant?: HostedFillAllowance,
     accountDeadline?: number,
   ): void {
-    const ownerGet = needsGetConsent(intent.website, intent.fields);
-    if (ownerGet && (grant || intent.allowance_revision !== undefined)) return;
+    const ownerScope = manualFillScope(intent.website, intent.fields);
+    if (ownerScope && (grant || intent.allowance_revision !== undefined)) return;
     const item = selected.get(intent.operation_id)?.[index];
     const fixed = accountChoice(intent);
     if (
@@ -305,7 +305,7 @@ export function createHostedOwner(options: OwnerOptions) {
       session.approve(intent.request_id, {
         website: intent.website,
         itemId: item.id,
-        ...(ownerGet ? { ownerGet: true as const } : {}),
+        ...(ownerScope ? { ownerScope } : {}),
         fields: intent.fields,
         expiresAt,
         operationId: intent.operation_id,
@@ -342,7 +342,7 @@ export function createHostedOwner(options: OwnerOptions) {
       matches = selected.get(intent.operation_id);
     if (
       !grant ||
-      needsGetConsent(intent.website, intent.fields) ||
+      manualFillScope(intent.website, intent.fields) ||
       intent.allowance_revision === undefined ||
       !matches ||
       !current() ||
@@ -1110,14 +1110,21 @@ export function wireHostedOwner(
           if (!request.readOnly && pendingStates.has(intent.state)) {
             const allow = document.createElement("button");
             allow.type = "button";
-            const ownerGet = needsGetConsent(intent.website, intent.fields);
-            if (ownerGet) {
+            const ownerScope = manualFillScope(intent.website, intent.fields);
+            if (ownerScope) {
               const warning = document.createElement("p");
               warning.textContent =
-                "This site can use GET. Continuing can put your username or email in the URL, browser history and server logs. Site scripts can read it immediately. Grok Bot will only fill the username and will not submit. You must approve each time.";
+                ownerScope === "owner_clickup"
+                  ? "ClickUp loads assets from a different host. Only allow this fill if you trust app.clickup.com. Site scripts can read the selected fields. Grok Bot will not submit. You must approve each time."
+                  : "This site can use GET. Continuing can put your username or email in the URL, browser history and server logs. Site scripts can read it immediately. Grok Bot will only fill the username and will not submit. You must approve each time.";
               row.appendChild(warning);
             }
-            allow.textContent = ownerGet ? "Allow username once" : "Allow fill";
+            allow.textContent =
+              ownerScope === "owner_clickup"
+                ? "Allow ClickUp once"
+                : ownerScope
+                  ? "Allow username once"
+                  : "Allow fill";
             allow.disabled =
               !request.canAllow ||
               (request.selectedIndex === null && request.names.length > 1 && chooser.value === "");

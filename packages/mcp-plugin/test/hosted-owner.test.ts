@@ -1122,3 +1122,41 @@ test("a GET username needs a fresh manual choice even with one login and an acti
     f.flow.stop();
   }
 });
+
+test("ClickUp requests show a fresh owner decision for the pair or either individual field", async () => {
+  for (const [mode, fields, roles] of [
+    ["login", 3, ["username", "password"]],
+    ["password", 2, ["password"]],
+    ["username", 1, ["username"]],
+  ] as const) {
+    // Given: an active allowance must not silently release even one field.
+    const intent = { website: "https://app.clickup.com", mode, fields };
+    const stale = await fixture();
+    Object.assign(stale.intent, intent);
+    stale.grant(3, null);
+    await stale.enrolled();
+    expect(stale.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+    stale.flow.stop();
+
+    // When: the owner reviews the origin, approves once and receives a signed request.
+    const { elements, browser } = ownerPage();
+    const f = await fixture(1, browser);
+    Object.assign(f.intent, intent);
+    f.context.fill_allowance = { revision: 3, expires_at_ms: null };
+    const source = await f.enrolled();
+    const row = elements.get("hosted-fill-list")!.children[0]!;
+    expect(row.children.some((c) => c.textContent.includes("Site scripts can read"))).toBe(true);
+    expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+    row.children.find((c) => c.textContent === "Allow ClickUp once")!.listeners.get("click")!();
+    const binding = { ...f.binding(source), fields, owner_clickup: true };
+    f.release(binding);
+    await f.settle();
+    f.release(binding);
+    await f.settle();
+
+    // Then: the source seals only the approved roles and never replays input.
+    expect(f.sealedRoles).toEqual([[...roles]]);
+    expect(f.commands.filter((c) => c.kind === "source.delivery")).toHaveLength(1);
+    f.flow.stop();
+  }
+});

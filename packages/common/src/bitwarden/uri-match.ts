@@ -1,5 +1,5 @@
 import { normalizeHttpsOrigin } from "../origin.ts";
-import { ownerGetAction } from "../owner-get.ts";
+import { CLICKUP_ORIGIN, ownerGetAction } from "../owner-consent.ts";
 
 /** Bitwarden's saved URI match values. Null uses this companion's Base domain default. */
 export type BitwardenUriMatch = 0 | 1 | 2 | 3 | 4 | 5 | null;
@@ -39,7 +39,12 @@ export function matchesBitwardenUri(targetOrigin: string, rule: BitwardenUriRule
   // Reuse the authority, userinfo, control-character, DNS, IP and localhost guards for saved URIs.
   const validated = normalizeHttpsOrigin(candidate.replace(/^http:/i, "https:"));
   if (!validated.ok) return false;
-  if (ownerGetAction(target.origin)) return saved.origin === target.origin;
+  if (
+    ownerGetAction(target.origin) ||
+    target.origin === CLICKUP_ORIGIN ||
+    validated.origin === CLICKUP_ORIGIN
+  )
+    return saved.origin === target.origin;
   if (rule.match === 1 || organizationProvider(target.host))
     return saved.host === new URL(target.origin).host;
   return validated.registrableDomain === target.registrableDomain;

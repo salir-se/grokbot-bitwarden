@@ -292,7 +292,7 @@ export function guardedLogin(
     account,
     ...(secret ? { password: secret } : {}),
     pairedLabel: false,
-    namedControls: controls.map((element) => ({ element, name: element.getAttribute("name") })),
+    guardedControls: controls.map((element) => ({ element, name: element.getAttribute("name") })),
     ...(base ? { base, baseURI: form.ownerDocument.baseURI } : {}),
     ...(submit ? { submit } : {}),
   };

@@ -6,8 +6,8 @@ import {
   isCanonicalUuid,
   isConnectionHandle,
   isRequestHandle,
+  manualFillScope,
   metadataBytes,
-  needsGetConsent,
   normalizeHttpsOrigin,
   parseExtensionFillBinding,
   parseExtensionReceiverOffer,
@@ -244,8 +244,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       return null;
     }
   }
-  #manualUsername(operation: Pick<Operation, "website" | "mode">): boolean {
-    return needsGetConsent(operation.website, HOSTED_FIELD_MASKS[operation.mode]);
+  #manualScope(operation: Pick<Operation, "website" | "mode">) {
+    return manualFillScope(operation.website, HOSTED_FIELD_MASKS[operation.mode]);
   }
   #allowed(record: RecordState, operation: Operation): boolean {
     const access = this.#sessions?.access(record, operation.website);
@@ -254,7 +254,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       receiverSupported(this.#version(record)) &&
       (operation.allowanceRevision === null ||
         (access !== "manual" &&
-          !this.#manualUsername(operation) &&
+          !this.#manualScope(operation) &&
           this.#allowance(record)?.revision === operation.allowanceRevision))
     );
   }
@@ -269,7 +269,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
             operation.state === "pending" &&
             !operation.creating &&
             operation.allowanceRevision === null &&
-            !this.#manualUsername(operation) &&
+            !this.#manualScope(operation) &&
             (!this.#sessions || this.#sessions.access(record, operation.website) === "allowed") &&
             this.now() < operation.expiresAt,
         );
@@ -1629,6 +1629,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         if (!selected)
           return { ...this.#outcome(operation), state: "needs_fields", fields_filled: [] };
         const now = this.now();
+        const scope = this.#manualScope(operation);
         operation.binding = parseExtensionFillBinding({
           version: 1,
           purpose: "extension_fill",
@@ -1638,7 +1639,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           operation_id: id,
           request_id: operation.requestId,
           target: selected.target,
-          ...(this.#manualUsername(operation) ? { owner_get: true } : {}),
+          ...(scope ? { [scope]: true } : {}),
           fields: HOSTED_FIELD_MASKS[operation.mode],
           issued_at_ms: now,
           expires_at_ms: Math.min(
@@ -1693,7 +1694,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       )
         return this.#failure(id, "refused");
       const allowance =
-        access === "manual" || this.#manualUsername(command) ? null : this.#allowance(record);
+        access === "manual" || this.#manualScope(command) ? null : this.#allowance(record);
       if (allowance && !this.#sourceSocket(record)) return this.#failure(id, "unavailable");
       operation = {
         id,

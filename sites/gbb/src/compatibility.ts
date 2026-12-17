@@ -1,4 +1,4 @@
-import { ownerGetAction } from "../../../packages/common/src/owner-get.ts";
+import { manualFillScope } from "../../../packages/common/src/owner-consent.ts";
 import survey from "../compatibility.json";
 
 // Only add after a maintainer checks the signed-in application state on the
@@ -22,7 +22,6 @@ interface Review {
   badge:
     | "Alternate destination"
     | "Prepared browser"
-    | "Submission risk"
     | "Provider choice"
     | "Cookie setup"
     | "Behind Extra Click"
@@ -271,13 +270,6 @@ const reviews: Review[] = [
     note: "Hetzner displayed “Security check” before sign-in. The test browser blocked the verification request. We could not assess the login fields.",
   },
   {
-    site: "ClickUp",
-    url: "https://app.clickup.com/login",
-    initial: "blocked",
-    badge: "Submission risk",
-    note: "The extension recognized email and password. The document sets a base URL on a different origin, so the extension could not establish a trusted destination for this form.",
-  },
-  {
     site: "Maven Central",
     url: "https://central.sonatype.com/",
     initial: "missing",
@@ -385,14 +377,16 @@ export function directoryRows(
           ? review
           : undefined;
       const selectable = step?.roles ? [...step.roles] : firstRoles;
-      const ownerGet =
-        selectable.length === 1 &&
-        selectable[0] === "username" &&
-        !!ownerGetAction("https://" + page.host);
+      const ownerScope = manualFillScope(
+        "https://" + page.host,
+        (selectable.includes("username") ? 1 : 0) |
+          (selectable.includes("password") ? 2 : 0) |
+          (selectable.includes("totp") ? 4 : 0),
+      );
       const verified = proofs.filter(
         (record) =>
           observed &&
-          !ownerGet &&
+          !ownerScope &&
           firstRoles.length > 0 &&
           record.host === page.host &&
           record.checked === surveyDate &&
@@ -418,7 +412,7 @@ export function directoryRows(
         review,
         badge: review?.badge,
         step,
-        ownerGet,
+        ownerScope,
         verified,
         selectable,
         unavailable,

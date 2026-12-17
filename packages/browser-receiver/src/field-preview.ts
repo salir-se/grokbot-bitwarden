@@ -6,6 +6,7 @@ import { type FieldPreview, TrustedFields } from "./trusted-fields.ts";
 export const previewRoles = { username: "Username", password: "Password", totp: "One-time code" };
 export const previewStates = {
   selectable: "Selectable",
+  owner_clickup: "Owner approval · No automatic submission",
   owner_get: "Owner approval · GET may expose username in URL",
   non_post: "Form lacks POST",
   explicit_get: "Explicit GET submission",
@@ -49,7 +50,7 @@ export function paintFieldPreview(page: Document, fields: FieldPreview[], onClea
     outline.style.cssText = `position:absolute;left:${left - 2}px;top:${top - 2}px;width:${right - left + 4}px;height:${bottom - top + 4}px;box-sizing:border-box;border:2px solid ${color};border-radius:6px;box-shadow:0 0 0 2px white`;
     const tag = page.createElement("div");
     tag.textContent =
-      field.state === "owner_get"
+      field.state === "owner_get" || field.state === "owner_clickup"
         ? label(field)
         : previewRoles[field.role] +
           (field.state === "selectable" ? " · Selectable" : " · Blocked");

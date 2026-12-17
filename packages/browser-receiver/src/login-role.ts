@@ -327,7 +327,7 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
 // A missing method can fall back to GET. The caller must first rule out
 // destination attributes, image submitters and submission overrides.
 export interface ScriptLogin {
-  ownerGet?: true;
+  ownerScope?: "owner_get" | "owner_clickup";
   account: HTMLInputElement;
   password?: HTMLInputElement;
   pairedLabel: boolean;
@@ -336,7 +336,7 @@ export interface ScriptLogin {
   baseURI?: string;
   submit?: HTMLButtonElement;
   deferredPassword?: HTMLInputElement;
-  namedControls?: { element: Element; name: string | null }[];
+  guardedControls?: { element: Element; name: string | null }[];
   emailStep?: {
     submit: HTMLButtonElement;
     formId: string;
@@ -765,7 +765,7 @@ export function namedLogin(form: HTMLFormElement, controls: Element[]): ScriptLo
     new Set(names).size !== names.length
   )
     return null;
-  const namedControls = controls.map((element) => ({
+  const guardedControls = controls.map((element) => ({
     element,
     name: element.getAttribute("name"),
   }));
@@ -781,10 +781,10 @@ export function namedLogin(form: HTMLFormElement, controls: Element[]): ScriptLo
     )
       return null;
     const login = fragmentLogin(fields, submit);
-    return login && { ...login, namedControls };
+    return login && { ...login, guardedControls };
   }
   const corroborated = corroboratedLogin(fields, checks, buttons, submit);
-  if (corroborated) return { ...corroborated, namedControls };
+  if (corroborated) return { ...corroborated, guardedControls };
   if (checks.some((c) => !c.name) || buttons.some((b) => b.matches("[aria-disabled=true]")))
     return null;
   // Some sign-ins ask for a tenant first. Never choose that extra text box.
@@ -841,7 +841,7 @@ export function namedLogin(form: HTMLFormElement, controls: Element[]): ScriptLo
   }
   return {
     ...login,
-    namedControls,
+    guardedControls,
   };
 }
 

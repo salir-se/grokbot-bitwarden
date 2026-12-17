@@ -2110,3 +2110,36 @@ test("owner-approved username scope survives signed delivery and site cleanup wi
     ).toBeUndefined();
   }
 });
+
+test("ClickUp cannot use an allowance, a legacy approval or an approval for another scope", async () => {
+  // Given: a connected owner with automatic access enabled.
+  const site = "https://app.clickup.com";
+  const f = await fixture(true, false, site);
+  f.setAllowance({ revision: 7, expires_at_ms: null });
+  const p = await f.pending();
+  await f.hub.policyChanged(C);
+
+  // When: a username is requested and the owner allows it manually.
+  expect(
+    f.owner.frames.findLast((frame) => frame.kind === "context").requests[0].allowance_revision,
+  ).toBeUndefined();
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+  expect((await f.hub.fill({ ...p.command, selection: f.selection() })).state).toBe("preparing");
+  const { binding } = f.last("prepare");
+  const { owner_clickup, ...legacy } = binding;
+  expect(owner_clickup).toBe(true);
+
+  // Then: only reviewed roles at the exact top-level site can use this scope.
+  for (const fields of [1, 2, 3]) {
+    expect(parseExtensionFillBinding({ ...binding, fields }).owner_clickup).toBe(true);
+    expect(() => parseExtensionFillBinding({ ...legacy, fields })).toThrow();
+  }
+  for (const changed of [
+    { fields: 4 },
+    { owner_get: true },
+    { owner_clickup: false },
+    { target: { ...binding.target, frame_id: 1 } },
+    { target: { ...binding.target, origin: "https://app-cdn.clickup.com" } },
+  ])
+    expect(() => parseExtensionFillBinding({ ...binding, ...changed })).toThrow();
+});
