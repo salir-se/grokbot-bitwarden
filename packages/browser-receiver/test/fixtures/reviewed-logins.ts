@@ -66,3 +66,15 @@ export const developerLogins = {
 };
 export const floatingLogin =
   '<form method="post"><div style="position:relative;width:300px"><label for="username" style="position:absolute;inset:0 40% 0 0;background:white">Username or email address *</label><input id="username" name="username" autocomplete="email" required style="width:100%;height:40px"></div><input type="password" hidden aria-hidden="true"><button>Continue</button></form>';
+
+// Ordinary script-driven sign-ins with neither method nor action. Structure
+// only, reduced from private diagnostics of signed-out public pages.
+export const scriptedLogins = {
+  Postman:
+    '<form id="sign-in-form"><label for="username">Email or username</label><input type="text" name="username" id="username" autocomplete="off"><label for="password">Password</label><input type="password" name="password" id="password"><input type="hidden" name="state"><label><input type="checkbox" name="remember">Stay signed in</label><button type="button" aria-label="Show password"></button><button type="submit">Sign In</button></form>',
+  X: '<div role="dialog"><form><label>Email or username<span>Email or username</span><input type="text" name="username_or_email" autocomplete="username webauthn"></label><input type="password" name="password" inert style="opacity:0"><button type="button">Next</button><button type="button">Forgot password?</button></form></div>',
+  Vultr:
+    '<form><label for=":r0:-form-item">Email address</label><input type="email" name="email" id=":r0:-form-item" autocomplete="username" placeholder="Enter email address"><label>Password<input type="password" name="password" autocomplete="current-password" maxlength="72"></label><button type="button" aria-label="Show password"></button><button type="submit">Continue</button></form>',
+  "Mistral AI":
+    '<form><label>Email<input type="text" name="email" autocomplete="username" placeholder="you@example.com"></label><button type="submit"><svg width="16" height="16" aria-hidden="true"></svg></button></form>',
+};

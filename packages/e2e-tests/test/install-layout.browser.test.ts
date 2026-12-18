@@ -631,6 +631,8 @@ if (!deployed)
         const before=performance.getEntriesByType('resource').length;
         lookup('HTTP 403');
         const denials=list().filter(row=>row.dataset.state==='failed').length;
+        lookup('standard browser');
+        const standard=list().filter(row=>row.dataset.state==='selectable').length;
         lookup('company domain');
         const organization=list().map(r=>r.querySelector('summary strong').textContent).sort();
         lookup('Background requests');
@@ -648,12 +650,14 @@ if (!deployed)
         document.querySelector('[data-filter='+ (row.dataset.state==='failed'?'selectable':'failed') +']').click();
         const empty=!document.getElementById('no-results').hidden && !list().length;
         document.getElementById('clear-filters').click();
-        return {denials,organization,comparison,preparation,count,open,link,fits,empty,reset:search.value==='' && document.activeElement===search && list().length===document.querySelectorAll('details').length,local:location.search===''&&performance.getEntriesByType('resource').length===before};
+        return {denials,standard,organization,comparison,preparation,count,open,link,fits,empty,reset:search.value==='' && document.activeElement===search && list().length===document.querySelectorAll('details').length,local:location.search===''&&performance.getEntriesByType('resource').length===before};
       })()`,
         );
         // Then: the matching page is readable, an empty view is recoverable and no request carried their search.
         expect(result).toEqual({
-          denials: 14,
+          // Twelve earlier refusals are resolved by reviewed ordinary-browser comparisons.
+          denials: 4,
+          standard: 12,
           organization: ["Okta Developer", "OneLogin"],
           comparison: ["Fastmail", "JetBrains"],
           preparation: ["Aiven", "DigitalOcean", "Facebook", "Heroku", "Red Hat", "Stripe", "Zoom"],

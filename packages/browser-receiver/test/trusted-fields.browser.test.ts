@@ -59,11 +59,16 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
 
     // Given: a provider uses nonstandard passkey and identifier markup alongside a zero-size helper.
     // When: Chrome discards the autocomplete list or the list contains a conflicting purpose.
-    // Then: only the exact, corroborated identifier gets a login role and markup hint.
+    // Then: only the exact, corroborated identifier gets the passkey markup hint. Lists that
+    // mix a code or card purpose with the account stay unassigned. A list that names only the
+    // account still gets the username role like the Bitwarden extension, even beside an
+    // unrelated name, but never the passkey marker.
     expect(await run("provider-hints")).toEqual({
       results: [
         { roles: [["username"]], marker: true },
-        ...Array.from({ length: 3 }, () => ({ roles: [[]], marker: false })),
+        { roles: [[]], marker: false },
+        { roles: [[]], marker: false },
+        { roles: [["username"]], marker: false },
       ],
     });
 
@@ -83,7 +88,7 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
       [], // numeric postal code
       [], // payment card security code
       [], // split one-character OTP
-      [], // unrelated login_history
+      ["username"], // unrelated login_history; a whole-word login name is an account like the Bitwarden extension
       [], // one-time-code on a password control
       ["username"], // identifier with autocomplete off
       [], // conflicting username and code aliases
@@ -101,22 +106,22 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
       [], // masked CVV
       [], // nested Rails confirmation
       [], // nested new password
-      [], // SMS label
+      ["password"], // SMS label; only one-time-code names veto a masked field, not an SMS label
       [], // payment placeholder contradicts the login hint
       [], // confirmation label
       [], // masked card CVC
       ["password"], // nested current password
       [], // a stand-alone digit cannot receive a username
       [], // a masked digit cannot receive a password
-      [], // a PIN conflicts with a generic code purpose
-      [], // a nested password alias conflicts with a generic code purpose
-      [], // CAS authenticator token
-      [], // masked verification token
-      [], // token label contradicts a password name
+      ["totp"], // a PIN conflicts with a generic code purpose; an explicit one-time-code purpose outranks a pin name
+      ["totp"], // a nested password alias conflicts with a generic code purpose; an explicit one-time-code purpose outranks the password name
+      ["password"], // CAS authenticator token; a masked token is not a one-time-code name
+      ["password"], // masked verification token; a verification token is not a one-time-code name
+      ["password"], // token label contradicts a password name; the label no longer contradicts the password name
       ["password"], // ZITADEL password token and matching password name
-      [], // unrelated masked token
+      ["password"], // unrelated masked token; a masked token is still a masked password
       ["username"], // Duende model-bound field
-      [], // a partial model name does not qualify
+      ["username"], // a partial model name does not qualify; a username keyword inside the name qualifies
       [], // a masked one-time password is not an account password
       [], // the associated label can contradict a current-password hint
       [], // a password hint cannot override a model-bound OTP
@@ -127,13 +132,31 @@ test("trusted Chrome field handles bind actual fields and refuse stale or unsafe
     // When: the caller requests even the fields marked for other delivery methods.
     const challenge = await run("mfa");
 
-    // Then: authenticator identifiers and one-time password labels remain candidates.
-    // And: numeric input alone and explicit SMS, phone, email and recovery prompts do not qualify.
-    // And: masking an alternate code or PIN never makes it an eligible login password.
-    // And: an explicit conflicting method on the enclosing group also vetoes the field.
+    // Then: authenticator identifiers, one-time password labels and explicit one-time-code
+    // purposes are candidates, including SMS and phone wording, as in the Bitwarden extension.
+    // And: numeric input alone and recovery or backup codes do not qualify.
+    // And: a masked field is a password unless its own name says it is a one-time code.
+    // And: a recovery wording on the enclosing group also vetoes the field.
+    const none: string[] = [];
     const codes = [
-      ...Array.from({ length: 6 }, () => ["totp"]),
-      ...Array.from({ length: 20 }, () => []),
+      ...Array.from({ length: 9 }, () => ["totp"]),
+      none, // Input.RecoveryCode
+      none, // backup-code
+      ["totp"], // text message wording no longer vetoes a one-time-password name
+      none, // an e-mail wording beside a code name is two stories, so neither role
+      none, // backup code in the title
+      ["totp"], // totp name with a one-time-code purpose
+      ["totp"], // phone wording no longer vetoes an explicit one-time-code purpose
+      none, // recovery key referenced by the label
+      none, // recovery key referenced by the description
+      ["totp"], // an explicit one-time-code purpose
+      none, // a bare pin does not qualify on a page that has a password
+      none, // masked recovery code
+      ["password"], // masked field with only an SMS-like id
+      ["password"], // masked pin
+      ["totp"], // one-time-code purpose inside a group
+      none, // recovery group
+      none, // group described as recovery
     ];
     expect(challenge).toEqual({ hints: codes, accepted: codes });
 
@@ -254,13 +277,41 @@ test("hosted login aliases and labelled authenticator challenges keep conflictin
     // When: a caller attempts every credential role, including roles absent from discovery.
     const observed = await run("additional-roles");
 
-    // Then: only complete login aliases and corroborated authenticator prompts qualify.
+    // Then: login aliases and authenticator prompts qualify on the same evidence as the
+    // Bitwarden extension, while competing purposes and recovery wording stay out.
+    const none: string[] = [];
     const roles = [
       ...Array.from({ length: 6 }, () => ["username"]),
       ...Array.from({ length: 3 }, () => ["totp"]),
-      ...Array.from({ length: 24 }, () => []),
+      ["username"], // login history still names a login
+      ["username"], // an email keyword in the name
+      ["username"], // a username keyword in the name, even with backup wording
+      ["username"], // phone-typed user alias
+      none, // a phone autocomplete purpose is not an account
+      ["username"], // an explicit username purpose outranks the otp name
+      none, // a login alias with a one-time-code purpose
+      ["totp"], // verification code wording
+      none, // recovery placeholder
+      none, // payment security-code purpose
+      none, // a generic discount name needs the exact code field name for a label match
+      none, // a description alone grants nothing
+      none, // a label reference to a missing element grants nothing
+      none, // a five-digit box cannot hold the code
+      ["password"], // only one-time-code names veto a masked field
+      none, // masked twoFactorCode
+      none, // masked mfaCode
+      ["password"], // access token on a masked field
+      ["password"], // transaction pin on a masked field
+      ["password"], // user pin on a masked field
+      none, // retype password
+      none, // new password confirmation
+      none, // verify password
+      none, // password again
       ...Array.from({ length: 2 }, () => ["username"]), // Combined email and username identifiers.
-      ...Array.from({ length: 4 }, () => []), // Conflicting token lists, names or types.
+      none, // an extra phone purpose makes the list conflicting
+      none, // an email and one-time-code list is conflicting
+      ["username"], // the account purpose outranks an unrelated name
+      ["username"], // phone-typed field with the combined purpose
     ];
     expect(observed).toEqual({ hints: roles, accepted: roles });
 
@@ -309,35 +360,41 @@ test("paired login hints on non-POST forms remain recognizable without permittin
     // And: switching to POST cannot make weak evidence sufficient for input, even by handle.
     const both = { handles: 0, unavailable: ["username", "password"] };
     const password = { handles: 0, unavailable: ["password"] };
+    const username = { handles: 0, unavailable: ["username"] };
     const neither = { handles: 0, unavailable: [] };
-    const explicitPassword = { hints: [[], ["password"]], accepted: [[], ["password"]] };
+    const explicitPair = {
+      hints: [["username"], ["password"]],
+      accepted: [["username"], ["password"]],
+    };
+    // Account and password evidence now stands on its own like the Bitwarden extension, so a
+    // lone field of either kind and the lookalike names are reported on their own.
     expect(pairs).toEqual({
       stripe: both,
       loginId: both,
-      loginIdAlone: neither,
-      loginIdHidden: neither,
-      loginIdMismatch: password,
-      loginIdPost: explicitPassword,
+      loginIdAlone: username,
+      loginIdHidden: username,
+      loginIdMismatch: both,
+      loginIdPost: explicitPair,
       digitalOcean: both,
       steam: both,
       shortLabel: both,
-      loneEmail: neither,
-      lonePassword: neither,
-      loneCombined: neither,
+      loneEmail: username,
+      lonePassword: password,
+      loneCombined: username,
       loneAccount: neither,
-      hiddenPassword: neither,
-      hiddenEmail: neither,
-      transparentPassword: neither,
-      wrongName: neither,
-      wrongCombinedName: password,
+      hiddenPassword: username,
+      hiddenEmail: password,
+      transparentPassword: username,
+      wrongName: both,
+      wrongCombinedName: both,
       unknownToken: password,
-      registration: neither,
-      recovery: neither,
-      conflicting: password,
-      ambiguous: password,
-      stripePost: explicitPassword,
-      digitalOceanPost: { hints: [[], []], accepted: [[], []] },
-      steamPost: explicitPassword,
+      registration: both,
+      recovery: username,
+      conflicting: both,
+      ambiguous: both,
+      stripePost: explicitPair,
+      digitalOceanPost: explicitPair,
+      steamPost: explicitPair,
     });
   });
 }, 30_000);
@@ -348,8 +405,22 @@ test("a paired email identifier needs a visible current password through focus",
     // When: the receiver selects each account field and retries with the partner hidden or replaced on focus.
     const result = await run("paired-email");
 
-    // Then: only the intact pair allows username selection and only that field receives input.
-    expect(result.selections).toEqual([["username"], [], [], [], [], [], [], [], [], []]);
+    // Then: the account field is a username wherever its own wording says so, but only the
+    // intact pair with a stable partner is filled.
+    // And: a hidden partner leaves the field unavailable.
+    const username = ["username"];
+    expect(result.selections).toEqual([
+      username,
+      username,
+      username,
+      username,
+      [],
+      username,
+      username,
+      username,
+      username,
+      username,
+    ]);
     expect(result.fills).toEqual(["matched", "untouched", "untouched"]);
   });
 }, 30_000);
@@ -360,13 +431,26 @@ test("account fields need an explicit username label without competing purposes"
     // When: a client attempts every role.
     const observed = await run("account-labels");
 
-    // Then: only corroborated account identifiers can receive a username.
-    // And: descriptions, placeholders and conflicting evidence cannot grant any credential role.
+    // Then: account wording in the name, label or placeholder qualifies, as in the Bitwarden extension.
+    // And: a description, an unrelated label, an account-number label or a competing card or code
+    // purpose still cannot grant a username.
+    const none: string[] = [];
     const roles = [
-      ["username"],
-      ["username"],
-      ["username"],
-      ...Array.from({ length: 12 }, () => []),
+      ["username"], // label
+      ["username"], // aria-label
+      ["username"], // aria-labelledby
+      none, // a bare account name says nothing
+      ["username"], // placeholder now counts as evidence
+      none, // description alone
+      none, // account number
+      none, // a one-time-code id outranks the label
+      ["totp"], // an explicit one-time-code purpose outranks the label
+      none, // a card purpose outranks the label
+      none, // a security-code placeholder
+      ["username"], // an aria-label naming the account beside a different label
+      ["username"], // a missing reference leaves the aria-label
+      ["username"], // an account id with an aria-label
+      ["username"], // a recovery description does not veto an account
     ];
     expect(observed).toEqual({ hints: roles, accepted: roles });
   });
@@ -387,6 +471,9 @@ test("the owner can distinguish an unnamed login from similar forms with other s
     };
     const blocked = { states: ["non_post"], nativeEntries: 0 };
     const named = { states: ["named_control"], nativeEntries: 1 };
+    // A hidden named parameter alone no longer withholds an account step without method
+    // or action: the general rule binds it under the native navigation guard.
+    const guarded = { states: ["selectable"], nativeEntries: 1, accepted: ["username"] };
     const destination = { states: ["destination"], nativeEntries: 0 };
     expect(results).toEqual({
       email: single,
@@ -403,7 +490,7 @@ test("the owner can distinguish an unnamed login from similar forms with other s
       weak: { states: ["non_post", "non_post"], nativeEntries: 0 },
       unrelated: blocked,
       unsupported: { states: ["non_post", "non_post"], nativeEntries: 0 },
-      other: named,
+      other: guarded,
       external: named,
       image: blocked,
       explicit: { states: ["explicit_get"], nativeEntries: 0 },
@@ -498,6 +585,19 @@ test("named script logins require an unambiguous top-level form and a stable nat
         Zoom: ["username"],
       },
       rejected: [],
+      // And: lookalikes the exact layouts refuse now qualify by the general rule for a form
+      // without method or action, on the same role evidence as a POST form and behind the
+      // native navigation guard. A password kept hidden for the next step stays excluded.
+      generalized: [
+        ...[["username"], ["username"], ["username"], ["username", "password"], ["username"]],
+        ...[
+          ["username", "password"],
+          ["username", "password"],
+        ],
+        ...[["username"], ["username"], ["username"], ["username"]],
+        ...Array.from({ length: 4 }, () => ["username", "password"]),
+        ...Array.from({ length: 4 }, () => ["username"]),
+      ],
     });
     // When: the same login is embedded or mixed with competing submission paths.
     const review = await run("named-review");
@@ -516,9 +616,19 @@ test("named script logins require an unambiguous top-level form and a stable nat
       required: ["username", "password"],
       explicit: ["username"],
       rejected: [],
+      // And: lookalikes outside the exact layouts qualify by the general rule for a form
+      // without method or action, still behind the native navigation guard.
+      generalized: [
+        ["username"],
+        ...Array.from({ length: 3 }, () => ["username", "password"]),
+        ...Array.from({ length: 3 }, () => ["username"]),
+        ["username", "password"],
+        ["username", "password"],
+      ],
     });
     expect(child.eligible).toEqual([]);
     expect(child.fragments).toEqual([[], []]);
+    expect((child.generalized as string[][]).flat()).toEqual([]);
     // When: approval is withheld or a handler changes the form before or during input.
     const operations = await run("named-operations");
     // Then: no unapproved changes occur, partial delivery stops and native fallback cannot include credentials.
@@ -576,15 +686,96 @@ test("developer sign-in steps require corroborated roles and stable submission c
         Elastic: pair,
       },
       rejected: [],
+      // And: lookalikes outside the exact layouts still qualify by the general rule for a
+      // form without method or action. The role evidence matches a POST form and input
+      // still happens behind the native navigation guard.
+      generalized: [pair, account, account, account, account, account],
     });
     expect(Object.values(child.selected as Record<string, string[]>).flat()).toEqual([]);
+    expect((child.generalized as string[][]).flat()).toEqual([]);
     // And: a uniquely linked label permits input only with an exposed point and unchanged focus.
     expect((await run("floating-review")) as unknown).toEqual([
       "filled",
       "refused",
+      "filled",
       "blocked",
+      "filled",
+      "filled",
       "blocked",
+      "filled",
       "blocked",
     ]);
   });
 }, 30000);
+
+test("ordinary script-driven sign-ins without method or action fill under the native navigation guard", async () => {
+  // Given: four reduced sign-in shapes that a site submits with its own requests.
+  await withTrustedFieldsBrowser("trusted-fields-content.ts", async (run) => {
+    // When: the owner previews each page and an agent offers every role.
+    const { shapes, rejected } = await run("scripted-review");
+
+    // Then: the account and any rendered current password are selectable.
+    // And: a password kept for the next step stays excluded by visibility.
+    const pair = {
+      states: ["username:selectable", "password:selectable"],
+      accepted: [["username"], ["password"]],
+    };
+    const single = { states: ["username:selectable"], accepted: [["username"]] };
+    expect(shapes).toEqual({ Postman: pair, X: single, Vultr: pair, "Mistral AI": single });
+
+    // And: the identical shapes inside a same-origin child document never receive handles.
+    const child = await run("scripted-review", "/same-frame");
+    for (const shape of Object.values(child.shapes as Record<string, { accepted: string[][] }>))
+      expect(shape.accepted.flat()).toEqual([]);
+
+    // And: registration, explicit GET, foreign destinations, external or associated
+    // controls, overrides, image submitters and ambiguous structures stay withheld.
+    const withheld = (state: string, roles = ["username", "password"]) => ({
+      states: roles.map((role) => role + ":" + state),
+      accepted: [],
+    });
+    expect(rejected).toEqual({
+      registration: withheld("named_control"),
+      newPassword: withheld("named_control", ["username"]),
+      signUp: withheld("named_control"),
+      explicitGet: withheld("explicit_get"),
+      otherOrigin: withheld("destination"),
+      external: withheld("named_control"),
+      associated: withheld("named_control"),
+      formaction: withheld("override"),
+      image: withheld("non_post"),
+      baseTarget: withheld("destination"),
+      dialog: withheld("named_control"),
+      secondAccount: withheld("named_control", ["username", "username", "password"]),
+      duplicateName: withheld("named_control"),
+      shadowing: withheld("named_control"),
+      namedButton: withheld("named_control"),
+      twoSubmitters: withheld("named_control"),
+      textarea: withheld("named_control"),
+    });
+
+    // When: approved input completes and the page later changes how the form submits.
+    const operations = await run("scripted-operations");
+
+    // Then: every shape is filled behind method="dialog", scripts still read the form,
+    // and a reset method, a foreign POST action or a submitter override leaves native
+    // submission without a single entry.
+    const guarded = (stable: boolean | number) => ({
+      result: "filled",
+      guard: "dialog",
+      entries: stable,
+    });
+    const expected = {
+      stable: guarded(true),
+      method: guarded(0),
+      action: guarded(0),
+      override: guarded(0),
+    };
+    expect(operations).toEqual({
+      Postman: expected,
+      X: expected,
+      Vultr: expected,
+      "Mistral AI": expected,
+    });
+  });
+}, 30_000);

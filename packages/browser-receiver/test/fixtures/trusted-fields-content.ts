@@ -8,6 +8,7 @@ import {
   fragmentLogins,
   nextButton,
   reviewedLogins,
+  scriptedLogins,
 } from "./reviewed-logins.ts";
 
 declare const chrome: any;
@@ -211,8 +212,10 @@ function blockedPairs() {
   const partner = '<input type="password" name="password" autocomplete="off">';
   const password = '<label>Password<input type="password"></label>';
   const receiver = new TrustedFields(document);
+  // An explicit GET keeps these forms refused. Without a method, named pairs with enough
+  // role evidence now qualify under the native navigation guard (scripted-review).
   const inspect = (controls: string, covered = false) => {
-    document.body.innerHTML = `<form style="transform:translateY(8px)">${controls}</form>
+    document.body.innerHTML = `<form method="get" style="transform:translateY(8px)">${controls}</form>
       ${covered ? '<div style="position:fixed;inset:0;background:white;z-index:10"></div>' : ""}`;
     const frame = receiver.discover().frames[0]!;
     return { handles: frame.fields.length, unavailable: frame.unavailable_roles ?? [] };
@@ -416,21 +419,29 @@ function reviewedSteps() {
     ]),
   );
   const rejected = [
-    Adobe.replace("visibility:hidden", "opacity:0"),
     Adobe.replace("passwd", "otp"),
-    Adobe.replace("Email address", "Billing address"),
-    Atlassian.replace("Email*", "Card number*"),
-    Atlassian.replace("visibility:hidden", "visibility:visible"),
     Atlassian.replace("current-password", "new-password"),
-    Atlassian.replace("current-password", 'current-password" value="occupied'),
     AWS.replace("IAM username", "Account ID"),
     AWS.replace("Account ID or alias", "Username"),
     AWS.replace('name="account"', 'name="username"'),
     AWS.replace('type="password"', 'type="text"'),
     AWS.replace("Sign in", "Register"),
-    Kakao.replace("Enter Account Information", "Payment ID"),
     Kakao.replace("KakaoMail ID, email, phone number", "Verification code"),
     Kakao.replace('autocomplete="off"', 'autocomplete="new-password"'),
+    Stripe.replace("password input", "new password"),
+    Stripe.replace("required", "disabled required"),
+    Stripe.replace("Sign in", "Sign up"),
+  ].flatMap((html) => inspect(html));
+  // Lookalikes the exact layouts refuse but the general rule for a form without
+  // method or action accepts on the same role evidence as a POST form. Each
+  // fill still happens behind the native navigation guard.
+  const generalized = [
+    Adobe.replace("visibility:hidden", "opacity:0"),
+    Adobe.replace("Email address", "Billing address"),
+    Atlassian.replace("Email*", "Card number*"),
+    Atlassian.replace("visibility:hidden", "visibility:visible"),
+    Atlassian.replace("current-password", 'current-password" value="occupied'),
+    Kakao.replace("Enter Account Information", "Payment ID"),
     Kakao.replace("Log In", "Reset"),
     redHat.replace("required", ""),
     redHat.replace("Red Hat login", "Account ID"),
@@ -439,21 +450,18 @@ function reviewedSteps() {
     Stripe.replace("required", 'required aria-disabled="true"'),
     Stripe.replace("required", 'required placeholder="Cardholder name"'),
     Stripe.replace(">Email<", ">Billing email<"),
-    Stripe.replace("password input", "new password"),
     Stripe.replace('type="button"', 'type="submit"'),
-    Stripe.replace("required", "disabled required"),
-    Stripe.replace("Sign in", "Sign up"),
     Zoom,
-  ].flatMap((html) => inspect(html));
-  rejected.push(
-    ...inspect(Zoom, nextButton + nextButton),
-    ...inspect(Zoom.replace("display:none", "opacity:0"), nextButton),
-    ...inspect(
+  ].map((html) => inspect(html));
+  generalized.push(
+    inspect(Zoom, nextButton + nextButton),
+    inspect(Zoom.replace("display:none", "opacity:0"), nextButton),
+    inspect(
       Zoom.replace("Enter email, Zoom Mail or phone number", "Enter phone number"),
       nextButton,
     ),
   );
-  return { selected, rejected };
+  return { selected, rejected, generalized };
 }
 
 function developerReview() {
@@ -488,18 +496,13 @@ function developerReview() {
       html.replace("</form>", '<input name="other" type="email"></form>'),
       html.replace("<input", "<input readonly"),
     ]),
-    Sentry.replace('aria-label="Email"', 'aria-label="Billing"'),
     Netlify.replace("Enter your password", "Enter your new password"),
     Render.replace("current-password", "new-password"),
     "<dialog open>" + Render + "</dialog>",
     Render.replace('method="dialog"', 'method="get"'),
     Vercel.replace("Continue with Email", "Sign up"),
-    Vercel.replace('name="email"', 'name="delivery"'),
     Linear.replace('type="hidden"', 'type="text"'),
     Railway.replace('name="extra"', 'name="method"'),
-    Aiven.replace("Remember me", "Receive updates"),
-    Anaconda.replace("<fieldset>", "<fieldset><legend>Recovery</legend>"),
-    Mistral.replace("Email", "Billing address"),
     Grafana.replace('aria-label="Email or username"', 'aria-label="Account number"'),
     Pulumi.replace('href="/"', 'href="https://other.example.test/"'),
     Grafana.replace('id="submit"', 'id="method"'),
@@ -508,13 +511,21 @@ function developerReview() {
     Redis.replace('href="./"', 'href="//other.example.test/"'),
     Redis.replace('action="#"', 'action="/other"'),
     Elastic.replace('href="/"', 'target="_blank"'),
-    Linear.replace('<input type="email"', '<input aria-labelledby="unknown" type="email"'),
     Vercel.replace("<button>", '<button id="submit">'),
     Elastic.replace('<button type="button">Show</button>', "<fieldset></fieldset>"),
     Render.replace('method="dialog"', 'method="DIALOG"'),
     Anthropic.replace('action=""', 'action="#"'),
   ].flatMap(inspect);
-  return { selected, rejected };
+  // Refused by the exact layouts, accepted by the general rule on role evidence alone.
+  const generalized = [
+    Sentry.replace('aria-label="Email"', 'aria-label="Billing"'),
+    Vercel.replace('name="email"', 'name="delivery"'),
+    Aiven.replace("Remember me", "Receive updates"),
+    Anaconda.replace("<fieldset>", "<fieldset><legend>Recovery</legend>"),
+    Mistral.replace("Email", "Billing address"),
+    Linear.replace('<input type="email"', '<input aria-labelledby="unknown" type="email"'),
+  ].map(inspect);
+  return { selected, rejected, generalized };
 }
 
 function floatingReview() {
@@ -562,9 +573,35 @@ function floatingReview() {
   return [
     inspect(floatingLogin),
     inspect(floatingLogin, true),
+    // Intended Bitwarden parity: a field fully covered by its own label is now accepted; the old
+    // rule's second hit point directly on the input is dropped. Foreign covers still block (below).
     inspect(floatingLogin.replace("40%", "0")),
     inspect(floatingLogin.replace('for="username"', 'for="other"')),
     inspect(floatingLogin.replace("</form>", '<label for="username">Other</label></form>')),
+    // A wrapping label is one of the field's own labels, even when it covers the centre.
+    inspect(
+      floatingLogin
+        .replace('<label for="username"', "<label")
+        .replace("</label>", "")
+        .replace("<input", "<span><input")
+        .replace(
+          'style="width:100%;height:40px">',
+          'style="width:100%;height:40px"></span></label>',
+        ),
+    ),
+    // A foreign element over the centre still covers the field, even beside a genuine label.
+    inspect(
+      floatingLogin
+        .replace("inset:0 40% 0 0", "inset:0 90% 0 0")
+        .replace(
+          "<input",
+          '<div style="position:absolute;inset:0 40% 0 0;background:white;z-index:2"></div><input',
+        ),
+    ),
+    // A field cut off at the viewport edge stays selectable while its centre is inside.
+    inspect(floatingLogin.replace("position:relative;", "position:relative;margin-left:-100px;")),
+    // A field whose centre lies outside the viewport is still refused.
+    inspect(floatingLogin.replace("position:relative;", "position:relative;margin-left:-400px;")),
   ];
 }
 
@@ -626,14 +663,6 @@ function namedReview() {
     pairFragment.replace("none", "new-password"),
     pairFragment.replace('type="password"', 'hidden type="password"'),
     pairFragment.replace("Enter your password", "Enter your PIN"),
-    emailStep.replace('autocomplete="username"', 'autocomplete="email"'),
-    requiredPair.replace("required", ""),
-    requiredPair.replace("Email or phone number *", "Card number *"),
-    requiredPair.replace("Password *", "Billing address *"),
-    explicitStep.replace("Sign in with email", "Continue"),
-    explicitStep.replace('name="email"', 'name="delivery"'),
-    explicitStep.replace("Enter your email address", "Recovery address"),
-    namedPair.replace("<button>Sign in</button>", ""),
     namedPair.replace("<button>", '<button type="button" formmethod="get">Other</button><button>'),
     ...[
       'method="get"',
@@ -661,7 +690,6 @@ function namedReview() {
     namedPair.replace('name="pass"', 'name="otp"'),
     namedPair.replace('name="user"', 'name="method"'),
     namedPair.replace("current-password", "new-password"),
-    namedPair.replace("Email", "Billing address"),
     namedPair.replace("Sign in", "Register"),
     namedPair.replace('name="pass"', 'name="pass" dirname="other"'),
     namedPair.replace('name="user"', 'name="user" form="login"'),
@@ -670,7 +698,20 @@ function namedReview() {
     "<dialog open>" + namedPair + "</dialog>",
     namedPair + '<base href="/">',
   ];
+  // Refused by the exact layouts, accepted by the general rule on role evidence alone.
+  const generalized = [
+    emailStep.replace('autocomplete="username"', 'autocomplete="email"'),
+    requiredPair.replace("required", ""),
+    requiredPair.replace("Email or phone number *", "Card number *"),
+    requiredPair.replace("Password *", "Billing address *"),
+    explicitStep.replace("Sign in with email", "Continue"),
+    explicitStep.replace('name="email"', 'name="delivery"'),
+    explicitStep.replace("Enter your email address", "Recovery address"),
+    namedPair.replace("<button>Sign in</button>", ""),
+    namedPair.replace("Email", "Billing address"),
+  ].map(inspect);
   return {
+    generalized,
     fragments,
     covered,
     preview,
@@ -823,6 +864,110 @@ function namedOperations() {
       if (events === 1 && pass.value) unsafe = true;
       return [scenario, unsafe ? "unsafe" : result + "-" + events];
     }),
+  );
+}
+
+// Only roles, preview states, the guard attribute and entry counts leave the page.
+function scriptedReview() {
+  const inspect = (markup: string, extra = "") => {
+    document.body.innerHTML = markup + extra;
+    return {
+      states: TrustedFields.preview(document).map(({ role, state }) => role + ":" + state),
+      accepted: tryRoles().accepted,
+    };
+  };
+  const shapes = Object.fromEntries(
+    Object.entries(scriptedLogins).map(([site, html]) => [site, inspect(html)]),
+  );
+  const { Postman, Vultr } = scriptedLogins;
+  const rejected = {
+    registration: inspect(
+      Vultr.replace(
+        "</button></form>",
+        '</button><label>Confirm password<input type="password" name="confirm"></label></form>',
+      ),
+    ),
+    newPassword: inspect(Vultr.replace("current-password", "new-password")),
+    signUp: inspect(Vultr.replace(">Continue<", ">Sign up<")),
+    explicitGet: inspect(Postman.replace("<form", '<form method="get"')),
+    otherOrigin: inspect(Postman.replace("<form", '<form action="https://other.example.test/"')),
+    external: inspect(Postman, '<input type="hidden" name="extra" form="sign-in-form">'),
+    associated: inspect(Postman.replace('name="state"', 'name="state" form="sign-in-form"')),
+    formaction: inspect(Postman.replace('type="submit"', 'type="submit" formaction="/other"')),
+    image: inspect(Postman, '<input type="image" form="sign-in-form" alt="Go">'),
+    baseTarget: inspect(Postman, '<base target="_blank">'),
+    dialog: inspect("<dialog open>" + Postman + "</dialog>"),
+    secondAccount: inspect(
+      Vultr.replace("<label>Password", '<input name="phone" type="tel"><label>Password'),
+    ),
+    duplicateName: inspect(Postman.replace('name="state"', 'name="remember"')),
+    shadowing: inspect(Postman.replace('name="state"', 'name="action"')),
+    namedButton: inspect(Postman.replace('type="submit"', 'type="submit" name="go"')),
+    twoSubmitters: inspect(Postman.replace("</form>", "<button>Other</button></form>")),
+    textarea: inspect(Postman.replace("</form>", '<textarea name="note"></textarea></form>')),
+  };
+  return { shapes, rejected };
+}
+
+// After approval: is the guard installed, and can a later page change make native
+// submission carry any entry? new FormData(form) dispatches the same formdata event.
+function scriptedOperations() {
+  const cases = ["stable", "method", "action", "override"] as const;
+  return Object.fromEntries(
+    Object.entries(scriptedLogins).map(([site, html]) => [
+      site,
+      Object.fromEntries(
+        cases.map((scenario) => {
+          document.body.innerHTML = html;
+          const form = document.forms[0]!;
+          const receiver = new TrustedFields(document);
+          const discovery = receiver.discover();
+          const frame = discovery.frames[0]!;
+          const operation = crypto.randomUUID();
+          let result = "filled";
+          try {
+            receiver.prepare(
+              {
+                discovery_id: discovery.discovery_id,
+                frame_handle: frame.frame_handle,
+                fields: frame.fields.map((f) => ({
+                  field_handle: f.field_handle,
+                  role: f.role_hints[0]!,
+                })),
+              },
+              operation,
+              Date.now() + 5000,
+            );
+            receiver.fill(
+              operation,
+              SecretBytes.fromUtf8(
+                JSON.stringify({
+                  username: crypto.randomUUID() + "@example.test",
+                  ...(frame.fields.length === 2 ? { password: crypto.randomUUID() } : {}),
+                }),
+              ),
+              () => true,
+            );
+          } catch {
+            result = "refused";
+          }
+          const guard = form.getAttribute("method");
+          if (scenario === "method") form.method = "get";
+          if (scenario === "action") {
+            form.method = "post";
+            form.action = "https://other.example.test/collect";
+          }
+          if (scenario === "override")
+            form.querySelector("button")!.setAttribute("formmethod", "get");
+          // A script can still read the intact form while the guard holds.
+          const entries = Array.from(new FormData(form).keys()).length;
+          return [
+            scenario,
+            { result, guard, entries: scenario === "stable" ? entries > 0 : entries },
+          ];
+        }),
+      ),
+    ]),
   );
 }
 
@@ -1066,7 +1211,7 @@ function challengeScenario(scenario: string) {
     input.name = "code";
     input.autocomplete = "off";
   }
-  if (scenario === "challenge-reassigned") label.textContent = "SMS code";
+  if (scenario === "challenge-reassigned") label.textContent = "Recovery code";
   const discovery = receiver.discover();
   const frame = discovery.frames[0]!;
   if (scenario === "challenge-reassigned") label.textContent = "Authenticator app";
@@ -1088,15 +1233,15 @@ function challengeScenario(scenario: string) {
       };
     if (scenario === "challenge-labelled-lost")
       input.onfocus = () => {
-        label.firstChild!.textContent = "Code";
+        label.firstChild!.textContent = "Recovery code";
       };
     if (scenario === "challenge-switched")
       input.onfocus = () => {
-        label.firstChild!.textContent = "SMS code";
+        label.firstChild!.textContent = "Recovery code";
       };
     if (scenario === "challenge-changed")
       input.oninput = () => {
-        input.placeholder = "Email code";
+        input.placeholder = "Backup code";
       };
     receiver.fill(operation, SecretBytes.fromUtf8('{"totp":"001234"}'), () => true, deadline);
     return {
@@ -1269,6 +1414,8 @@ chrome.runtime.onMessage.addListener(
     if (message.scenario === "named-review") return reply(namedReview());
     if (message.scenario === "unnamed-operations") return reply(unnamedOperations());
     if (message.scenario === "unnamed-review") return reply(unnamedReview());
+    if (message.scenario === "scripted-review") return reply(scriptedReview());
+    if (message.scenario === "scripted-operations") return reply(scriptedOperations());
     if (message.scenario === "paired-email") return reply(pairedEmail());
     if (message.scenario === "account-labels") return reply(accountLabels());
     if (message.scenario === "mixed-forms") return reply(mixedForms());

@@ -10,21 +10,81 @@ const LOGIN_ID =
   /^(?:user|user[-_]?(?:name|id|login)|e[-_]?mail|login|login[-_]?(?:id|field|fmt|name)|identifier|identifierId|input[._](?:username|email)|j_username|user\[(?:login|email|username)\])$/i;
 const CODE_ID =
   /^(?:t?otp(?:[-_]?code)?|totp[-_]?token|app[-_]?totp|one[-_]?time[-_]?code|authenticator(?:[-_]?app)?[-_]?code|input[._]TwoFactorCode)$/i;
-const OTHER_DELIVERY_METHOD =
+// A recovery or backup code is a different secret from the rotating authenticator code.
+// A coupon, promo or discount code is not a credential at all, and costs nothing to rule out.
+const OTHER_DELIVERY_METHOD = /recovery|back[-_\s]?up|coupon|promo(?:tional)?|discount/i;
+// Segmented boxes have no password-manager precedent, so they keep the full list of
+// competing purposes.
+const SEGMENT_DELIVERY_METHOD =
   /sms|e[-_\s]?mail|phone|mobile|text[-_\s]?message|whats[-_\s]?app|recovery|back[-_\s]?up/i;
+const SEGMENT_OTHER_PURPOSE =
+  /(?:password|user[-_\s]?name|payment|credit[-_\s]?card|postal|zip[-_\s]?code|(?:coupon|promo(?:tional)?|discount)[-_\s]?code|(?:^|[^a-z])pin(?:$|[^a-z]))/i;
 // A password input masks many kinds of data. Include nested Rails and ASP.NET names.
 const MASKED_CODE =
   /(?:^|[^a-z0-9])(?:(?:recovery|back[-_\s]?up|sms|e[-_\s]?mail|phone|verification|security|authenticator|one[-_\s]?time|pass|two[-_\s]?factor|2fa|mfa|access|transaction|user)[-_\s]?)?(?:pin|code|token|t?otp)(?![a-z0-9])/i;
+// Compared after removing whitespace, underscores and hyphens, as an installed
+// password manager would. Each entry must appear inside the cleaned text.
+const USERNAME_WORDS = [
+  "username",
+  "userid",
+  "customerid",
+  "loginid",
+  "benutzername",
+  "benutzerid",
+  "email",
+  "emailaddress",
+  "emailadresse",
+];
+const TOTP_WORDS = [
+  "2facode",
+  "approvalscode",
+  "mfacode",
+  "onetimecode",
+  "onetimepassword",
+  "otccode",
+  "otpcode",
+  "secondfactor",
+  "securitycode",
+  "totp",
+  "totpcode",
+  "twofa",
+  "twofactor",
+  "twofactorcode",
+  "verificationcode",
+  "otcconfirmation",
+];
+const ABBREVIATED_TOTP = new Set(["otc", "otp", "2fa", "mfa"]);
+const SEARCH_WORDS = new Set(["search", "query", "find", "go"]);
+// Names that mark a control as a decoy or a helper, never a credential.
+const IGNORED_NAMES = ["captcha", "findanything", "forgot", "hint"];
+const ACCOUNT_CREATION_WORDS = [
+  "register",
+  "registration",
+  "createpassword",
+  "createapassword",
+  "createanaccount",
+  "createaccountpassword",
+  "createuserpassword",
+  "confirmpassword",
+  "confirmaccountpassword",
+  "confirmuserpassword",
+  "newuser",
+  "newemail",
+  "newpassword",
+  "neuerbenutzer",
+  "neuespasswort",
+  "neueemail",
+  "pwdcheck",
+];
 const ONE_TIME_PASSWORD = /one[-_\s]?time[-_\s]?password/i;
 const CARD_CODE =
   /(?:^|[^a-z0-9])(?:card[-_\s]?)?(?:cvv2?|cvc2?|csc|security[-_\s]?code)(?![a-z0-9])/i;
 const NEW_PASSWORD =
   /(?:^|[^a-z0-9])(?:(?:new|confirm|repeat|retype|verify)[-_\s]?(?:your )?password[12]?|password[12]|(?:new[-_\s]?)?password[-_\s]?(?:confirm(?:ation)?|again))(?![a-z0-9])/i;
 
-const OTHER_PURPOSE =
-  /(?:password|user[-_\s]?name|payment|credit[-_\s]?card|postal|zip[-_\s]?code|(?:coupon|promo(?:tional)?|discount)[-_\s]?code|(?:^|[^a-z])pin(?:$|[^a-z]))/i;
 const AUTHENTICATOR_LABEL =
   /^(?:enter (?:your |the )?)?(?:authenticator(?: app)?(?: code)?|totp(?: code)?)$/i;
+const MARKETING = /newsletter|mailing[-_\s]?list/i;
 const GROUP = 'fieldset,[role="group"]';
 
 // Scope exclusions to the native owner, including external controls. A separate
@@ -32,26 +92,44 @@ const GROUP = 'fieldset,[role="group"]';
 function nonLoginForm(form: HTMLFormElement | null): boolean {
   if (!form) return false;
   if (form.getAttribute("role")?.trim().toLowerCase() === "search") return true;
-  return ["id", "name", "aria-label"].some((attribute) =>
-    /(?:newsletter|mailing[-_\s]?list)/i.test(form.getAttribute(attribute) ?? ""),
+  return ["id", "name", "aria-label", "class", "action"].some((attribute) =>
+    MARKETING.test((form.getAttribute(attribute) ?? "").slice(0, SCAN_LIMIT)),
   );
 }
 
+// A marketing signup box names a mailbox but not an account. Look at the field, the other
+// controls of its form and, through nonLoginForm, the form itself. Bounded and name-only.
+function marketingField(input: HTMLInputElement): boolean {
+  const own = (control: Element) =>
+    ["name", "id", "placeholder", "aria-label", "title"].some((attribute) =>
+      MARKETING.test((control.getAttribute(attribute) ?? "").slice(0, SCAN_LIMIT)),
+    );
+  if (
+    own(input) ||
+    Array.from(input.labels ?? [])
+      .slice(0, 8)
+      .some((label) => MARKETING.test((label.textContent ?? "").slice(0, SCAN_LIMIT)))
+  )
+    return true;
+  return !!input.form && formControls(input.form).slice(0, 64).some(own);
+}
+
 // Read bounded label references in this root only. No page text leaves the receiver.
+// Roles with strict evidence rules treat oversize or crowded references as a conflict.
+// Relaxed roles only inspect a bounded prefix of them.
 function conflictingReferences(
   element: Element,
   conflict: (value: string | null) => boolean,
+  strict = true,
 ): boolean {
   const root = element.getRootNode() as Document | ShadowRoot;
   for (const attr of ["aria-labelledby", "aria-describedby"]) {
     const references = element.getAttribute(attr);
     if (!references) continue;
-    if (references.length > 512) return true;
+    if (strict && references.length > 512) return true;
     const ids = references.trim().split(/\s+/);
-    if (
-      ids.length > 8 ||
-      ids.some((id) => conflict(root.getElementById?.(id)?.textContent ?? null))
-    )
+    if (strict && ids.length > 8) return true;
+    if (ids.slice(0, 8).some((id) => conflict(root.getElementById?.(id)?.textContent ?? null)))
       return true;
   }
   return false;
@@ -99,29 +177,65 @@ function labelledAccount(input: HTMLInputElement): boolean {
   return matchesLabel(input, label, expected);
 }
 
-export function conflictingField(input: HTMLInputElement, role: FieldRole): boolean {
+// Fixed-size text that is safe to scan. Evidence beyond the prefix is ignored.
+const SCAN_LIMIT = 512;
+function clean(value: string | null | undefined): string {
+  return (value ?? "")
+    .slice(0, SCAN_LIMIT)
+    .toLowerCase()
+    .replace(/[\s_-]/g, "");
+}
+function includesAny(value: string | null | undefined, words: readonly string[]): boolean {
+  const text = clean(value);
+  return !!text && words.some((word) => text.includes(word));
+}
+
+export function conflictingField(
+  input: HTMLInputElement,
+  role: FieldRole,
+  segment = false,
+): boolean {
   if (role === "totp" && input.inputMode === "email") return true;
+  // Account steps and segmented boxes keep the strict evidence rules. Password and
+  // single code fields follow the password-manager baseline and only reject specific
+  // contrary wording.
+  const strict = role === "username" || segment;
   const conflict = (value: string | null) =>
     !!value &&
-    (value.length > 512 ||
+    ((strict && value.length > SCAN_LIMIT) ||
       CARD_CODE.test(value) ||
       (role === "totp"
-        ? OTHER_DELIVERY_METHOD.test(value) ||
-          OTHER_PURPOSE.test(value.replace(/one[-_\s]?time[-_\s]?password/gi, ""))
-        : MASKED_CODE.test(value) || ONE_TIME_PASSWORD.test(value) || NEW_PASSWORD.test(value)));
+        ? segment
+          ? SEGMENT_DELIVERY_METHOD.test(value) ||
+            SEGMENT_OTHER_PURPOSE.test(value.replace(/one[-_\s]?time[-_\s]?password/gi, ""))
+          : OTHER_DELIVERY_METHOD.test(value)
+        : role === "password"
+          ? OTHER_DELIVERY_METHOD.test(value) ||
+            includesAny(value, TOTP_WORDS) ||
+            ONE_TIME_PASSWORD.test(value) ||
+            NEW_PASSWORD.test(value)
+          : MASKED_CODE.test(value) || ONE_TIME_PASSWORD.test(value) || NEW_PASSWORD.test(value)));
   if (
     [input.name, input.id, input.placeholder, input.title, input.getAttribute("aria-label")].some(
       conflict,
     )
   )
     return true;
+  if (
+    role === "password" &&
+    [input.name, input.id, input.placeholder].some((value) => includesAny(value, IGNORED_NAMES))
+  )
+    return true;
   const labels = input.labels;
   if (
     labels &&
-    (labels.length > 4 || Array.from(labels).some((label) => conflict(label.textContent)))
+    ((strict && labels.length > 4) ||
+      Array.from(labels)
+        .slice(0, 8)
+        .some((label) => conflict(label.textContent)))
   )
     return true;
-  if (conflictingReferences(input, conflict)) return true;
+  if (conflictingReferences(input, conflict, strict)) return true;
   if (role === "totp") {
     const group = input.closest(GROUP);
     if (
@@ -129,7 +243,7 @@ export function conflictingField(input: HTMLInputElement, role: FieldRole): bool
       (conflict(legend(group)) ||
         conflict(group.getAttribute("aria-label")) ||
         conflict(group.getAttribute("title")) ||
-        conflictingReferences(group, conflict))
+        conflictingReferences(group, conflict, strict))
     )
       return true;
   }
@@ -164,7 +278,7 @@ export function authenticatorSegments(first: HTMLInputElement): HTMLInputElement
         input.form !== first.form ||
         LOGIN_ID.test(input.name) ||
         LOGIN_ID.test(input.id) ||
-        conflictingField(input, "totp"),
+        conflictingField(input, "totp", true),
     )
   )
     return;
@@ -254,46 +368,133 @@ export function reviewPasswordPartner(input: HTMLInputElement): HTMLInputElement
     : null;
 }
 
-/** Match complete field identifiers locally. A numeric keyboard alone says nothing about intent. */
+// Public evidence only. Never read the value. Bound the label scan.
+function evidence(input: HTMLInputElement): string[] {
+  return [
+    input.name,
+    input.id,
+    input.title,
+    input.placeholder,
+    input.getAttribute("aria-label"),
+    ...Array.from(input.labels ?? [])
+      .slice(0, 8)
+      .map((label) => label.textContent),
+  ].filter((value): value is string => typeof value === "string" && value !== "");
+}
+
+function wholeTokens(values: (string | null | undefined)[], camelCase = true): Set<string> {
+  const tokens = new Set<string>();
+  for (const value of values) {
+    if (!value) continue;
+    const prefix = value.slice(0, SCAN_LIMIT);
+    const separated = (
+      camelCase ? prefix.replace(/([a-z])([A-Z])/g, "$1 $2") : prefix
+    ).toLowerCase();
+    for (const token of separated.split(/[^\p{L}\d]+/u)) if (token) tokens.add(token);
+  }
+  return tokens;
+}
+
+function searchField(input: HTMLInputElement): boolean {
+  const tokens = wholeTokens([input.type, input.name, input.id, input.placeholder]);
+  return [...tokens].some((token) => SEARCH_WORDS.has(token));
+}
+
+// Only a page without any masked password makes a bare code or pin a one-time code.
+function pageHasPassword(input: HTMLInputElement): boolean {
+  // A field inside a shadow root still shares the page with the surrounding document.
+  const root = input.getRootNode() as Partial<Document>;
+  return [root, input.ownerDocument as Partial<Document> | null].some(
+    (scope) => !!scope?.querySelector?.('input[type="password"]'),
+  );
+}
+
+// A text box directly before the form's password is the account, whatever it is called.
+function precedesPassword(input: HTMLInputElement): boolean {
+  const form = input.form;
+  if (!form) return false;
+  const fields = formControls(form).filter(
+    (control): control is HTMLInputElement =>
+      control instanceof HTMLInputElement &&
+      ["text", "email", "tel", "number", "password"].includes(control.type) &&
+      !control.disabled,
+  );
+  const next = fields[fields.indexOf(input) + 1];
+  return !!next && fields.includes(input) && next.type === "password" && passwordRole(next);
+}
+
+function purposeTokens(input: HTMLInputElement): string[] {
+  return (input.getAttribute("autocomplete") ?? "")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((token) => token && !token.startsWith("section-") && token !== "webauthn");
+}
+
+// A type=text box can be a revealed password. Only name it so when the page says so.
+function revealedPassword(input: HTMLInputElement, purposes: string[]): boolean {
+  if (input.type !== "text" || searchField(input)) return false;
+  if (purposes.some((token) => ["username", "email", "one-time-code"].includes(token)))
+    return false;
+  if (purposes.includes("current-password") || purposes.includes("new-password")) return true;
+  const values = [input.id, input.name, input.placeholder, input.getAttribute("aria-label")];
+  const labels = Array.from(input.labels ?? [])
+    .slice(0, 8)
+    .map((label) => label.textContent);
+  return [...values, ...labels].some((value) => {
+    const text = clean(value);
+    return (
+      (text.includes("password") || text.includes("passwd")) &&
+      !includesAny(text, [...IGNORED_NAMES, ...TOTP_WORDS])
+    );
+  });
+}
+
+function passwordRole(input: HTMLInputElement): boolean {
+  const purposes = purposeTokens(input);
+  if (
+    purposes.includes("new-password") ||
+    purposes.includes("one-time-code") ||
+    purposes.some((token) => token.startsWith("cc-")) ||
+    CODE_ID.test(input.name) ||
+    CODE_ID.test(input.id) ||
+    evidence(input).some((value) => includesAny(value, ACCOUNT_CREATION_WORDS)) ||
+    conflictingField(input, "password")
+  )
+    return false;
+  return input.type === "password" || revealedPassword(input, purposes);
+}
+
+/** Match field evidence locally. A numeric keyboard alone says nothing about intent. */
 export function loginRole(input: HTMLInputElement): FieldRole | null {
   if (input.maxLength === 1 || nonLoginForm(input.form)) return null;
-  const purpose = (input.getAttribute("autocomplete") ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/^section-\S+\s+/, "")
-    .replace(/\s+webauthn$/, "");
-  const identifiers = [input.name, input.id];
-  const unspecified = !purpose || purpose === "off" || purpose === "on";
-  const codeId = identifiers.some((id) => CODE_ID.test(id));
-  if (input.type === "password") {
-    if (codeId || conflictingField(input, "password")) return null;
-    // ZITADEL and Spring Security use a nonstandard password token.
-    if (
-      input.name === "password" &&
-      /^password(?:\s+webauthn)?$/i.test(input.getAttribute("autocomplete")?.trim() ?? "")
-    )
-      return "password";
-    return unspecified || purpose === "current-password" ? "password" : null;
-  }
+  if (passwordRole(input)) return "password";
+  if (input.type === "password") return null;
+  if (!["text", "email", "tel", "number"].includes(input.type)) return null;
 
-  const loginId = identifiers.some((id) => LOGIN_ID.test(id));
-  const username = unspecified
-    ? input.type === "email" || loginId || labelledAccount(input)
-    : purpose === "username" ||
-      purpose === "email" ||
-      // Conditional passkey markup can omit a purpose. Require both login
-      // identifiers and reject conflicting labels before inferring a username.
-      (input.type === "text" &&
-        input.name === "email" &&
-        /^(?:ap_)?email_login$/i.test(input.id) &&
-        input.getAttribute("autocomplete")?.trim().toLowerCase() === "webauthn" &&
-        !conflictingField(input, "username")) ||
-      combinedIdentifier(input) ||
-      (input.type === "text" &&
-        input.name === "identifier" &&
-        /^(?:username\s+email|email\s+username)$/i.test(
-          input.getAttribute("autocomplete")?.trim() ?? "",
-        ));
+  const purposes = purposeTokens(input);
+  const unspecified = purposes.every((token) => ["off", "on", "none"].includes(token));
+  const accountPurpose = purposes.some((token) => ["username", "email"].includes(token));
+  const codePurpose = purposes.includes("one-time-code");
+  // An explicit different purpose, such as a postal code, outranks name guesses. So does a
+  // list that mixes purposes: Chrome drops it, and the page has not said what the field is.
+  const knownOnly = purposes.every((token) =>
+    ["username", "email", "one-time-code", "off", "on", "none"].includes(token),
+  );
+  if (!unspecified && !accountPurpose && !codePurpose) return null;
+  if ((accountPurpose || codePurpose) && (!knownOnly || (accountPurpose && codePurpose)))
+    return null;
+  if (searchField(input)) return null;
+  // A captcha or helper box is never an account or a code, even right before the password.
+  if ([input.name, input.id].some((value) => includesAny(value, IGNORED_NAMES))) return null;
+
+  const text = evidence(input);
+  const identifiers = [input.name, input.id];
+  const codeId = identifiers.some((id) => CODE_ID.test(id));
+  const recovery = text.some((value) => OTHER_DELIVERY_METHOD.test(value));
+  const tokens = wholeTokens(text);
+  const abbreviated = [...tokens].some((token) => ABBREVIATED_TOTP.has(token));
+  // Same order as the password manager: code wording or purpose, then account wording,
+  // then a short code identifier such as otp, then the weaker guesses.
   const labelledCode =
     identifiers.some((id) => /^(?:verification[-_]?)?code$/i.test(id)) &&
     matchesLabel(
@@ -301,27 +502,48 @@ export function loginRole(input: HTMLInputElement): FieldRole | null {
       input.labels?.length === 1 ? input.labels[0]!.textContent : null,
       AUTHENTICATOR_LABEL,
     );
-  const code = unspecified ? codeId || labelledCode : purpose === "one-time-code";
-
-  if (
-    username &&
-    !codeId &&
-    !labelledCode &&
-    (input.type === "text" ||
+  const strongCode =
+    !recovery &&
+    input.type !== "email" &&
+    (codePurpose || labelledCode || text.some((value) => includesAny(value, TOTP_WORDS)));
+  const weakCode =
+    !recovery &&
+    input.type !== "email" &&
+    (abbreviated ||
+      // Whole words only, so "shipping" or "zipcode" never read as a pin or code.
+      (!pageHasPassword(input) && (tokens.has("code") || tokens.has("pin"))));
+  const newAccount = text.some((value) => includesAny(value, ACCOUNT_CREATION_WORDS));
+  const loginId = identifiers.some((id) => LOGIN_ID.test(id));
+  // An explicit one-time-code purpose can never also be the account, whatever its type.
+  const unambiguousUsername =
+    input.type !== "number" &&
+    !codePurpose &&
+    !newAccount &&
+    (accountPurpose ||
       input.type === "email" ||
-      (input.type === "tel" && purpose === "username"))
-  )
-    return "username";
-  if (
-    code &&
-    !username &&
-    !loginId &&
-    (input.type === "text" || input.type === "tel") &&
+      loginId ||
+      labelledAccount(input) ||
+      text.some((value) => includesAny(value, USERNAME_WORDS)));
+  const looseUsername =
+    input.type !== "number" &&
+    !codePurpose &&
+    !newAccount &&
+    // Whole word only: "OneLogin Domain" names a company box, not an account.
+    (wholeTokens(text, false).has("login") || precedesPassword(input));
+
+  const codeFits = () =>
+    (input.type === "text" || input.type === "tel" || input.type === "number") &&
     (input.maxLength < 0 || input.maxLength >= 6) &&
-    !conflictingField(input, "totp")
-  )
-    return "totp";
-  return null;
+    !conflictingField(input, "totp");
+  if (strongCode) return !loginId && codeFits() ? "totp" : null;
+  const shortCode = (codeId && !recovery && input.type !== "email") || (weakCode && abbreviated);
+  // A code-like identifier beside account wording gives two stories. Name neither,
+  // unless the page also states the account purpose.
+  if (unambiguousUsername && shortCode && !accountPurpose) return null;
+  if (unambiguousUsername) return marketingField(input) ? null : "username";
+  if (shortCode) return codeFits() ? "totp" : null;
+  if (looseUsername) return marketingField(input) ? null : "username";
+  return weakCode && codeFits() ? "totp" : null;
 }
 
 // A missing method can fall back to GET. The caller must first rule out

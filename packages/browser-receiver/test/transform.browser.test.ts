@@ -20,6 +20,10 @@ test("translated login panels require visible, stationary fields in the top docu
     // Then: the paired fields receive their approved values exactly as on a conventional login.
     expect(await run("account")).toEqual({ handles: 2, webauthn: false, matched: true });
 
+    // And: a label that later contradicts the account wording no longer matters, because the
+    // field still sits directly before the password, as in the Bitwarden extension.
+    expect(await run("account-on-focus")).toEqual({ handles: 2, webauthn: false, matched: true });
+
     // And: a translated form with no explicit POST reports only unavailable roles.
     expect(await run("unavailable")).toEqual({
       handles: 0,
@@ -78,7 +82,6 @@ test("translated login panels require visible, stationary fields in the top docu
 
     // When: the translated panel moves or changes purpose after discovery.
     for (const scenario of [
-      "account-on-focus",
       "purpose-on-focus",
       "aria-on-focus",
       "move-before-prepare",

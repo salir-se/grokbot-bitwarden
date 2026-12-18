@@ -43,6 +43,7 @@ import {
   recoveryLogin,
   sameRecovery,
 } from "./recovery-login.ts";
+import { scriptedLogin } from "./scripted-login.ts";
 export type {
   FieldRole,
   FieldKind,
@@ -179,13 +180,20 @@ function inspectNonPost(
   if (dialog) return "non_post";
   if (base) return "destination";
   // An explicit fragment still defaults to GET. Only the two strictly
-  // identified named layouts qualify for the native navigation guard.
+  // identified fragment layouts qualify for the native navigation guard.
   if (form.hasAttribute("action"))
     return form.getAttribute("action") === "#"
       ? (namedLogin(form, controls) ?? "destination")
       : "destination";
   if (controls.some((control) => control.hasAttribute("name")))
-    return linkedEmailLogin(form, controls) ?? namedLogin(form, controls) ?? "named_control";
+    // Reviewed layouts keep their exact bindings. Any other ordinary sign-in
+    // without method or action qualifies for the same guard by structure alone.
+    return (
+      linkedEmailLogin(form, controls) ??
+      namedLogin(form, controls) ??
+      scriptedLogin(form, controls) ??
+      "named_control"
+    );
   if (controls.some((control) => control.hasAttribute("form") || !form.contains(control)))
     return "non_post";
   return labelledLogin(controls) ?? "non_post";
@@ -230,6 +238,11 @@ function staticTranslation(element: Element, style: CSSStyleDeclaration): boolea
   return matrix.is2D && matrix.a === 1 && matrix.b === 0 && matrix.c === 0 && matrix.d === 1;
 }
 
+/** True when the hit element is one of the input's own labels or sits inside one. */
+export function ownLabel(input: HTMLInputElement, target: Element): boolean {
+  return Array.from(input.labels ?? []).some((label) => label.contains(target));
+}
+
 export function visible(
   element: HTMLElement,
   bounds?: WeakMap<HTMLElement, DOMRect | null>,
@@ -266,10 +279,10 @@ export function visible(
   if (
     rect.width < 2 ||
     rect.height < 2 ||
-    rect.left < 0 ||
-    rect.top < 0 ||
-    rect.right > view.innerWidth ||
-    rect.bottom > view.innerHeight
+    rect.left + rect.width / 2 < 0 ||
+    rect.top + rect.height / 2 < 0 ||
+    rect.left + rect.width / 2 > view.innerWidth ||
+    rect.top + rect.height / 2 > view.innerHeight
   )
     refuse();
   // Bind translated geometry to discovery. Movement during focus or input requires fresh discovery.
@@ -502,26 +515,11 @@ export class TrustedFields {
       y = rect.top + rect.height / 2;
     const target = hit(this.page, x, y);
     if (target !== input) {
-      // A linked floating label can occupy the center of a visible username.
-      // Require a direct hit on the input as well. Focus is checked again before writing.
-      if (
-        !context.frames.length &&
-        target instanceof HTMLLabelElement &&
-        input.form?.getAttribute("method")?.toLowerCase() === "post" &&
-        input.type === "text" &&
-        input.name === "username" &&
-        input.autocomplete === "email" &&
-        input.required &&
-        input.labels?.length === 1 &&
-        target.control === input &&
-        target.htmlFor === input.id &&
-        !!input.id &&
-        /^username or email address\s*\*?$/i.test(target.textContent.trim()) &&
-        hit(this.page, rect.left + rect.width * 0.75, y) === input
-      )
-        return;
-      if (target && !context.frames.length) throw new ObstructedInput("covered");
-      refuse();
+      // Like Bitwarden, a field's own label may sit over its centre (floating labels).
+      if (target && ownLabel(input, target)) {
+        // Fall through to the frame checks below.
+      } else if (target && !context.frames.length) throw new ObstructedInput("covered");
+      else refuse();
     }
     for (let index = 0; index < context.frames.length; index++) {
       const frame = context.frames[index] as HTMLElement;

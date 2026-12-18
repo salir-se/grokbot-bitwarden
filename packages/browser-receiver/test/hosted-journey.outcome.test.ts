@@ -803,6 +803,8 @@ test.skipIf(!enabled)(
           expect(lab.counters.matchingPosts).toBe(matches + 1);
 
           // When: the site offers SMS, email and recovery codes with one-time-code autocomplete.
+          // The receiver follows the Bitwarden extension: SMS and email prompts are recognized
+          // code fields, and only the recovery prompt is a different secret.
           for (const method of ["sms", "email", "recovery"]) {
             phase = "reject-" + method;
             expect(
@@ -819,9 +821,12 @@ test.skipIf(!enabled)(
                 ? (result.candidates[0] as FieldDiscovery)
                 : undefined;
             });
-            // Then: the receiver saw the actual control and did not offer a credential or enter anything.
+            // Then: the receiver saw the actual control, hinted a code only for SMS and email,
+            // and entered nothing because no caller requested a fill.
             expect(challenge.frames[0]!.fields.length).toBe(1);
-            expect(challenge.frames[0]!.fields[0]!.role_hints).toEqual([]);
+            expect(challenge.frames[0]!.fields[0]!.role_hints).toEqual(
+              method === "recovery" ? [] : ["totp"],
+            );
             expect(
               await inspect(
                 "document.querySelector('input').value==='' && document.body.dataset.inputs==='0'",

@@ -370,6 +370,10 @@ summary::-webkit-details-marker {
   background: #fff1d4;
   color: #8b5100;
 }
+.account {
+  background: #efeaf9;
+  color: #5a3d99;
+}
 .failed {
   background: #ffeaeb;
   color: #a03746;

@@ -538,6 +538,30 @@ describe("real HTTPS receiver-only DOM scenarios", () => {
     expect({ input: f.lab.counters.input, posts: f.lab.counters.posts }).toEqual(before);
   });
 
+  test.each(["/own-label-cover", "/edge-cut"])(
+    "fills a login whose own label covers it or whose edge is cut off at %s",
+    async (path) => {
+      // Given: the username centre is under its own label, or partly left of the viewport.
+      // When: the real receiver fills and submits the form.
+      const outcome = await f.run(path, { submit: true });
+      // Then: fill-time checks accept the field and no error is reported.
+      expect(outcome.receipt).toMatchObject({ submission: "acknowledged", error_code: null });
+    },
+  );
+
+  test.each(["/foreign-cover", "/centre-outside"])(
+    "refuses a login covered by a foreign element or centred outside the viewport at %s",
+    async (path) => {
+      // Given: a non-label element covers the centre beside a genuine label, or the centre is offscreen.
+      const before = { input: f.lab.counters.input, posts: f.lab.counters.posts };
+      // When: the receiver attempts target selection.
+      const outcome = await f.run(path);
+      // Then: nothing is typed or submitted.
+      expect(["UNSUPPORTED_PAGE", "NO_LOGIN_FORM"].includes(outcome.error)).toBe(true);
+      expect({ input: f.lab.counters.input, posts: f.lab.counters.posts }).toEqual(before);
+    },
+  );
+
   test("clears shadow inputs and copied attributes without submitting", async () => {
     // Given: the open shadow form copies values to attributes.
     // When: the receiver fills without submission and performs cleanup.

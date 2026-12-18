@@ -4,6 +4,21 @@
 
 Continue improving field selection across the same 100 public sign-in paths. Start by comparing the live directory with the current main branch. This document records the results at [the compatibility merge](https://github.com/salir-se/grokbot-bitwarden/commit/34d1ad3d731e1e3c0a640f96c5b631e4b9adf8c0). Later surveys can change them.
 
+## Update after the Bitwarden parity work
+
+This section supersedes the counts below, which describe the earlier restricted-browser baseline.
+
+**91 of 100 paths** now expose at least one selectable credential field. Twelve of them were reached in an ordinary (headed) browser window with normal page requests, each reproduced in two fresh signed-out profiles and shown with the **Standard browser** badge: Airtable, BrowserStack, Canva, Cloudflare, Hugging Face, Nintendo, npm, OpenAI, Postman, Vultr, WordPress.com and X. Canva and Vultr also need reviewed preparation steps from the [recipe table](../../scripts/website-smoke/recipes.ts). Okta Developer and OneLogin are set aside as **Account required**.
+
+| Remaining | Screen observed in an ordinary window | Sites |
+| --- | --- | --- |
+| Interactive human check | Typed challenge or reCAPTCHA | Mozilla, Reddit |
+| Site refuses | HTTP 403 | GitLab, Etsy, PayPal |
+| Site refuses | HTTP 429 after a proof-of-work redirect | Hetzner Cloud |
+| Intermittent refusal | Sign-in form on some visits, HTTP 403 error page on others. When shown, the form is hidden from accessibility tools until the cookie banner is declined | eBay |
+
+These seven need a person in a real browser. The receiver changes behind the gain are Bitwarden-style role recognition, own-label hit testing, and a general rule that lets ordinary script-driven forms without a method qualify under the existing native navigation guard. Reproduce with `bun run smoke:identity --headed --prepare --sites=<names>`.
+
 ## What counts
 
 **79 of 100 paths** exposed at least one selectable credential field. Of those, 60 qualified immediately and 19 after a reviewed step. The remaining 21 comprise 6 entries with no fields found and 15 failed checks. Zero entries were classified as recognized but blocked. **Zero public sign-ins were verified.** A verified sign-in requires independent confirmation of an authenticated session.
@@ -22,7 +37,7 @@ Continue improving field selection across the same 100 public sign-in paths. Sta
 | Check failed | HTTP 403 with a blank or loading screen | 3 | Etsy, OpenAI, PayPal |
 | Check failed | Security check before field discovery | 1 | Hetzner Cloud |
 | No fields found | Verification screen | 3 | BrowserStack, Mozilla, Reddit |
-| No fields found | Organization required | 2 | Okta Developer, OneLogin |
+| Account required | Organization required | 2 | Okta Developer, OneLogin |
 | No fields found | Account page error | 1 | Nintendo |
 
 These are observations in a restricted test browser. A blank screen cannot establish why a site returned HTTP 403. The Hetzner reviewer can retain a stable security screen before Chrome replaces it with an error. It grants no field roles.

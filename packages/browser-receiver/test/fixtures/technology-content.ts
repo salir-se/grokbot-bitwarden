@@ -114,12 +114,16 @@ const scenarios = {
   ...cases,
   conditionalEmail: post(`<label>Email or mobile number${conditionalEmail}</label>`),
   conditionalGet: `<form>${conditionalEmail}</form>`,
-  conditionalConflicts:
-    post('<input name="email" autocomplete="webauthn">') +
-    post('<input name="otp" id="ap_email_login" autocomplete="webauthn">') +
-    post(`<label>Recovery code${conditionalEmail}</label>`) +
-    post('<input name="email" id="ap_email_login" autocomplete="webauthn webauthn">') +
-    post('<input name="email" id="ap_email_login" autocomplete="cc-number webauthn">'),
+  // One control per page, so each can be judged on its own.
+  conditionalNamed: post('<input name="email" autocomplete="webauthn">'),
+  conditionalCode: post('<input name="otp" id="ap_email_login" autocomplete="webauthn">'),
+  conditionalRecoveryLabel: post(`<label>Recovery code${conditionalEmail}</label>`),
+  conditionalRepeated: post(
+    '<input name="email" id="ap_email_login" autocomplete="webauthn webauthn">',
+  ),
+  conditionalCard: post(
+    '<input name="email" id="ap_email_login" autocomplete="cc-number webauthn">',
+  ),
 };
 
 function exercise(scenario: keyof typeof scenarios) {

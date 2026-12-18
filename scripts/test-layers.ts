@@ -74,7 +74,7 @@ export function isQuickTest(file: string): boolean {
     case "tooling":
       return (
         /^sites\/gbb\/(smoke|worker)\.test\./.test(file) ||
-        /^scripts\/test\/(ci-workflows|delivery|function-coverage|npm-release-workflow|provision-docker-chromium|release-tag-workflow|review-compatibility|setup-cft|website-smoke)\.test\./.test(
+        /^scripts\/test\/(ci-workflows|delivery|function-coverage|npm-release-workflow|provision-docker-chromium|release-tag-workflow|review-compatibility|setup-cft|website-recipes|website-smoke)\.test\./.test(
           file,
         )
       );

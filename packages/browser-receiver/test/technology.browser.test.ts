@@ -34,7 +34,7 @@ const intended = {
   duende: login,
   casAndSimpleSaml: login,
   casReadonly: [null, "password"],
-  casToken: ["totp"],
+  casToken: ["password"], // a masked token is a masked field, as in the Bitwarden extension
   simpleSamlForced: [null, "password"],
   kratos: login,
   kratosPassword: [null, "password"],
@@ -64,23 +64,21 @@ const intended = {
   authentikEmail: ["username"],
   authentikPassword: [null, "password"],
   authentikCode: ["totp"],
-  unrelated: [null, null, null],
+  unrelated: ["totp", null, null], // a bare code box on a page with no password is a code
 } satisfies Record<TechnologyScenario, Controls>;
 
+// Forms without a method or action that still get no input. A lone named account
+// step (Logto, Authentik and ZITADEL identifiers) now fills behind the native
+// navigation guard. Read-only, password-only and code-only steps stay withheld.
 const defaultGet = new Set<TechnologyScenario>([
-  "logtoIdentifier",
-  "logtoConditional",
   "logtoPassword",
   "autheliaDefaultGet",
-  "authentikIdentifier",
-  "authentikEmail",
   "authentikPassword",
   "authentikCode",
-  "zitadelV2Login",
   "zitadelV2Password",
   "zitadelV2Totp",
 ]);
-const unrecognized = new Set<TechnologyScenario>(["casToken", "zitadelTotp"]);
+const unrecognized = new Set<TechnologyScenario>();
 const conditional = new Set<TechnologyScenario>([
   "logtoConditional",
   "keycloak",
@@ -135,10 +133,10 @@ test("hosted discovery and input respect versioned login shapes and refusal boun
     }
     // And: distinguish a recognized but unavailable role from a successful input.
     expect(stats).toEqual({
-      username: [31, 25, 31],
-      password: [34, 30, 34],
-      totp: [8, 6, 10],
-      unrelated: [0, 0, 19],
+      username: [31, 30, 31],
+      password: [35, 31, 35],
+      totp: [10, 8, 10],
+      unrelated: [0, 0, 18],
     });
   });
 }, 60_000);
@@ -149,13 +147,25 @@ test("a passkey hint needs independent login evidence before a username can be f
     // When: the client requests only the roles advertised by the receiver.
     const login = await run("conditionalEmail");
     const get = await run("conditionalGet");
-    const conflicts = await run("conditionalConflicts");
+    const named = await run("conditionalNamed");
+    const code = await run("conditionalCode");
+    const recoveryLabel = await run("conditionalRecoveryLabel");
+    const repeated = await run("conditionalRepeated");
+    const card = await run("conditionalCard");
 
     // Then: the paired email and login identifiers allow input on a safe sign-in form.
     expect(login).toMatchObject({ hints: ["username"], received: ["username"], webauthn: true });
 
-    // And: default GET, ambiguous identifiers, code labels and conflicting purposes get no input.
-    expect(get).toMatchObject({ handleCount: 0, unavailable: ["username"], received: [null] });
-    expect(conflicts).toMatchObject({ hints: [], received: [null, null, null, null, null] });
+    // And: the same account step in a form without method or action fills behind the
+    // native navigation guard instead of defaulting to GET.
+    expect(get).toMatchObject({ handleCount: 1, unavailable: [], received: ["username"] });
+
+    // And: an email-named field is an account like the Bitwarden extension, even beside code
+    // wording or a repeated passkey token.
+    for (const page of [named, recoveryLabel, repeated])
+      expect(page).toMatchObject({ hints: ["username"], received: ["username"] });
+
+    // But: a code identifier beside the email id, or a card purpose, gets no input.
+    for (const page of [code, card]) expect(page).toMatchObject({ hints: [], received: [null] });
   });
 }, 30_000);
