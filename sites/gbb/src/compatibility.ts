@@ -108,15 +108,6 @@ const reviews: Review[] = [
     note: "Follow-up on 16 Dec 2026. Opening the sign-in page revealed both fields.",
   },
   {
-    site: "Salesforce",
-    url: "https://login.salesforce.com/",
-    initial: "blocked",
-    badge: "Behind Extra Click",
-    actions: ["Log in with username"],
-    roles: ["username"],
-    note: "Follow-up on 16 Dec 2026. The first email form was blocked. The username option exposed a selectable identifier. Later steps were not tested.",
-  },
-  {
     site: "AWS",
     url: "https://console.aws.amazon.com/",
     initial: "selectable",

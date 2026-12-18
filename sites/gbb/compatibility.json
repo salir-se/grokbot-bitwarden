@@ -42,8 +42,8 @@
       "host": "login.salesforce.com",
       "url": "https://login.salesforce.com/",
       "status": "observed",
-      "hints": [],
-      "unavailable": ["username"],
+      "hints": ["username"],
+      "unavailable": [],
       "conditions": ["non_post"]
     },
     {
@@ -527,7 +527,7 @@
       "host": "www.ovh.com",
       "url": "https://www.ovh.com/auth/",
       "status": "observed",
-      "hints": ["password"],
+      "hints": ["username", "password"],
       "unavailable": [],
       "conditions": []
     },
@@ -623,7 +623,7 @@
       "status": "observed",
       "hints": ["username", "password"],
       "unavailable": [],
-      "conditions": []
+      "conditions": ["disabled", "not_hit"]
     },
     {
       "site": "Travis CI",
@@ -664,7 +664,7 @@
       "host": "rubygems.org",
       "url": "https://rubygems.org/sign_in",
       "status": "observed",
-      "hints": ["password"],
+      "hints": ["username", "password"],
       "unavailable": [],
       "conditions": ["other_type", "non_post"]
     },
@@ -709,7 +709,7 @@
       "host": "community.chocolatey.org",
       "url": "https://community.chocolatey.org/Users/Account/LogOn",
       "status": "observed",
-      "hints": ["password"],
+      "hints": ["username", "password"],
       "unavailable": [],
       "conditions": []
     },

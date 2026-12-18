@@ -472,7 +472,7 @@ test("visitors can see which email sign-in options need another click before exp
     const { compatibilityHtml } = await buildSite("e".repeat(40), { staging });
 
     // Then: each marked row names the next action and preserves its field result.
-    expect(compatibilityHtml.match(/>Behind Extra Click</g)).toHaveLength(choices.length + 2);
+    expect(compatibilityHtml.match(/>Behind Extra Click</g)).toHaveLength(choices.length + 1);
     for (const [site, action, state] of choices) {
       const row = compatibilityHtml
         .split('<details data-site="' + site + " ")[1]!
@@ -518,9 +518,9 @@ test("a reviewed second step can show selectable fields while retaining the firs
   // When: the visitor reads the totals, the extra steps are counted separately.
   expect(compatibilityHtml).toContain("91 of 100 sites");
   expect(compatibilityHtml).toContain("1 via an external provider");
-  expect(compatibilityHtml).toContain("58 immediately");
+  expect(compatibilityHtml).toContain("59 immediately");
   expect(compatibilityHtml).toContain("2 with one-time username approval");
-  expect(compatibilityHtml.includes("10 after a sign-in choice")).toBe(true);
+  expect(compatibilityHtml.includes("9 after a sign-in choice")).toBe(true);
   expect(compatibilityHtml.includes("5 after cookie setup")).toBe(true);
 
   // When: a visitor checks either website before expanding it.
@@ -561,14 +561,6 @@ test("a reviewed second step can show selectable fields while retaining the firs
     ["Cursor", "Login with email", "No fields found", "Behind Extra Click", "After click", 1],
     ["Perplexity", "Sign in", "No fields found", "Behind Extra Click", "After click", 1],
     ["LINE", "Log in", "No fields found", "Behind Extra Click", "After click", 2],
-    [
-      "Salesforce",
-      "Log in with username",
-      "Fields blocked",
-      "Behind Extra Click",
-      "After click",
-      1,
-    ],
   ] as const) {
     const row = compatibilityHtml
       .split('<details data-site="' + site + " ")[1]!
