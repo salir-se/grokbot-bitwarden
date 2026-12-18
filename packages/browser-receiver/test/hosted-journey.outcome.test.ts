@@ -1188,6 +1188,7 @@ test.skipIf(!enabled)(
         expect(lab.counters.crossOriginPosts).toBe(0);
 
         // Given: the agent needs a protected invoice, but the paired browser cannot classify Member ID.
+        // The identifier follows the password, so the Bitwarden position rule does not name it.
         phase = "recovery-open";
         const portal = await page(agent, lab.origin + "/member-login");
         const visit = (expression: string) => evaluate(agent!, portal.sessionId, expression);
@@ -1197,7 +1198,7 @@ test.skipIf(!enabled)(
         expect(await invoice()).toBe(401);
         const unknown = async () => {
           const entry = await fields("password");
-          expect(entry.frames[0]!.fields.map((f) => f.role_hints)).toEqual([[], ["password"]]);
+          expect(entry.frames[0]!.fields.map((f) => f.role_hints)).toEqual([["password"], []]);
         };
         await unknown();
         const unchanged = await watchForInput(portal.sessionId);
@@ -1306,7 +1307,7 @@ test.skipIf(!enabled)(
           if (decision === "change" || decision === "share") {
             await fields("username");
             await visit(
-              "(()=>{const m=document.querySelector('#member');m.remove();document.querySelector('label').after(m);return true})()",
+              "(()=>{const m=document.querySelector('#member');m.remove();document.querySelector('label[for=member]').after(m);return true})()",
             );
           }
           if (decision !== "approve") await unknown();
@@ -1315,8 +1316,8 @@ test.skipIf(!enabled)(
         phase = "recovery-retry";
         expect(await invoice()).toBe(401);
         expect((await fields("username")).frames[0]!.fields.map((f) => f.role_hints)).toEqual([
-          ["username"],
           ["password"],
+          ["username"],
         ]);
         await unchanged();
         await fill("login", false);
