@@ -188,8 +188,8 @@ export async function startHttpsLoginLab(
             return new Response(
               `<!doctype html><title>Member portal</title><h1>Member portal</h1>
  <form method="post" action="/member-login">
- <label for="member">Member ID</label><input id="member" name="member" type="text">
  <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password">
+ <label for="member">Member ID</label><input id="member" name="member" type="text">
  <button>Sign in</button></form>`,
               { headers },
             );
