@@ -374,7 +374,12 @@ summary::-webkit-details-marker {
   background: #efeaf9;
   color: #5a3d99;
 }
-.failed {
+.human {
+  background: #fff0d9;
+  color: #7f4205;
+}
+.failed,
+.refused {
   background: #ffeaeb;
   color: #a03746;
 }

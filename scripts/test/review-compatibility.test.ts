@@ -22,7 +22,8 @@ test("the private review includes every unresolved directory row at its fixed pu
   expect(sites.map((r) => r.site)).toEqual(
     rows.filter((r) => !["selectable", "verified", "account"].includes(r.state)).map((r) => r.site),
   );
-  expect(sites.some((r) => r.state === "failed")).toBe(true);
+  expect(sites.some((r) => r.state === "human")).toBe(true);
+  expect(sites.some((r) => r.state === "refused")).toBe(true);
 
   // And: entries set aside as needing a real account are skipped, never opened.
   expect(rows.filter((r) => r.state === "account").map((r) => r.site)).toEqual([

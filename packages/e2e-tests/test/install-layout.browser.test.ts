@@ -630,7 +630,7 @@ if (!deployed)
         const lookup=q=>{search.value=q;search.dispatchEvent(new Event('input'))};
         const before=performance.getEntriesByType('resource').length;
         lookup('HTTP 403');
-        const denials=list().filter(row=>row.dataset.state==='failed').length;
+        const denials=list().filter(row=>['human','refused'].includes(row.dataset.state)).length;
         lookup('standard browser');
         const standard=list().filter(row=>row.dataset.state==='selectable').length;
         lookup('company domain');
@@ -647,7 +647,7 @@ if (!deployed)
         const entry=row.querySelector('summary a');
         const link=entry?.href==='https://github.com/login' && entry.target==='_blank' && entry.relList.contains("noreferrer") && entry.getBoundingClientRect().width>0;
         const fits=document.documentElement.scrollWidth<=document.documentElement.clientWidth;
-        document.querySelector('[data-filter='+ (row.dataset.state==='failed'?'selectable':'failed') +']').click();
+        document.querySelector('[data-filter='+ (row.dataset.state==='human'?'selectable':'human') +']').click();
         const empty=!document.getElementById('no-results').hidden && !list().length;
         document.getElementById('clear-filters').click();
         return {denials,standard,organization,comparison,preparation,count,open,link,fits,empty,reset:search.value==='' && document.activeElement===search && list().length===document.querySelectorAll('details').length,local:location.search===''&&performance.getEntriesByType('resource').length===before};

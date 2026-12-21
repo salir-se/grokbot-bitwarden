@@ -88,6 +88,50 @@ test("invalid inputs, missing deployment support and tainted replies fail withou
   expect(JSON.stringify(replies).includes("private-canary")).toBe(false);
 });
 
+test("an agent that meets a bot check is told to hand the browser to the owner", async () => {
+  // Given: the paired browser reports a human check instead of a sign-in form.
+  const website = "https://example.com";
+  const candidate = {
+    discovery_id: crypto.randomUUID(),
+    top_origin: website,
+    expires_at_ms: 30_000,
+    frames: [
+      {
+        frame_handle: crypto.randomUUID(),
+        origin_chain: [website],
+        human_check: true as const,
+        fields: [],
+      },
+    ],
+  };
+  const checked: HostedDeliveryPort = {
+    ...port,
+    async fields() {
+      return { state: "ready", candidates: [candidate] };
+    },
+  };
+
+  // When: the agent asks for the login fields.
+  const result = await executeHostedTool(
+    "bitwarden_browser_fields",
+    { connection, website },
+    checked,
+  );
+
+  // Then: it receives the marker and no selectable field.
+  expect(result.isError).not.toBe(true);
+  expect(result.structuredContent).toEqual({ state: "ready", candidates: [candidate] });
+
+  // And: the tool explains the handoff and rules out solving the check for the owner.
+  const guidance = HOSTED_MCP_TOOLS.find(
+    (tool) => tool.name === "bitwarden_browser_fields",
+  )!.description;
+  expect(guidance).toContain("human_check");
+  expect(guidance).toContain("Ask the owner to complete it");
+  expect(guidance).toContain("Never solve, click or reload it");
+  expect(guidance).toContain("discover again");
+});
+
 test("account tool exposes only bounded choices and fill accepts an immutable opaque account", async () => {
   // Given: a source returning one safe account and a fill port that records only opaque metadata.
   const account = crypto.randomUUID();

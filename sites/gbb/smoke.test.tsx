@@ -777,7 +777,7 @@ test("the directory distinguishes selectable account steps from blocked forms wi
     compatibilityHtml.split('<details data-site="' + site + " ")[1]!.split("</details>")[0]!;
 
   // Then: a selectable field explains the limit of discovery and a blocked result explains the risk.
-  expect(entry("Hetzner Cloud")).toContain('data-state="failed"');
+  expect(entry("Hetzner Cloud")).toContain('data-state="human"');
   expect(entry("Hetzner Cloud")).toContain("Security check");
   expect(entry("Hetzner Cloud")).toContain("Username </span>Unknown");
   expect(entry("HCP Terraform")).toContain("Prepared browser");
@@ -878,8 +878,8 @@ test("preparation and human steps explain a failure without counting another sel
   // When: a visitor checks a site with extra requirements.
   for (const [site, badge, detail, state] of [
     ["Ubuntu One", "Alternate destination", "password recovery", "selectable"],
-    ["Mozilla", "Human check", "verification", "missing"],
-    ["Reddit", "Human check", "verification", "missing"],
+    ["Mozilla", "Human check", "verification", "human"],
+    ["Reddit", "Human check", "verification", "human"],
     ["Apple", "Embedded sign-in", "idmsa.apple.com", "selectable"],
     ["OneLogin", "Company domain", "domain", "account"],
     ["Nintendo", "Standard browser", "ordinary browser window", "selectable"],
@@ -946,7 +946,7 @@ test("an ordinary browser window can resolve a refusal seen only by the restrict
     compatibilityHtml.split('<details data-site="Airtable ')[1]!.split("</details>")[0]!,
   ).toContain("First screen · Check failed");
   for (const site of ["GitLab", "Etsy", "PayPal", "eBay", "Hetzner Cloud"])
-    expect(rows.find((row) => row.site === site)!.state).toBe("failed");
+    expect(rows.find((row) => row.site === site)!.selectable).toEqual([]);
 
   // And: another response code, entry or survey day cannot inherit the comparison.
   const page = survey.pages.find((entry) => entry.site === "Airtable")!;
@@ -1082,20 +1082,22 @@ test("failed entry screens explain the stop without implying the extension rejec
   // Given: different public entry screens all returned the same denial status.
   const { compatibilityHtml } = await buildSite("e".repeat(40));
   const groups = [
-    ["Verification", ["GitLab"]],
-    ["Page error", ["eBay"]],
-    ["No form shown", ["Etsy", "PayPal"]],
+    ["Verification", "human", "Human check required", ["GitLab", "PayPal"]],
+    ["Page error", "refused", "Refused test browser", ["eBay"]],
+    ["Access restricted", "refused", "Refused test browser", ["Etsy"]],
   ] as const;
 
   // When: a visitor looks at each unexpanded row, or filters by its HTTP code.
-  for (const [reason, sites] of groups)
+  for (const [reason, state, result, sites] of groups)
     for (const site of sites) {
       const row = compatibilityHtml
         .split('<details data-site="' + site + " ")[1]!
         .split("</details>")[0]!;
       const summary = row.split("</summary>")[0]!;
       // Then: the observed reason is searchable and the site remains unassessed.
-      expect(summary).toContain('data-state="failed"');
+      expect(summary).toContain('data-state="' + state + '"');
+      expect(summary).toContain(">" + result + "<");
+      expect(summary).not.toContain("Check failed");
       expect(summary).toContain('data-badge="HTTP 403 ' + reason + '"');
       expect(summary).toContain(">HTTP 403<");
       expect(summary).toContain(">" + reason + "<");
@@ -1115,6 +1117,82 @@ test("failed entry screens explain the stop without implying the extension rejec
     expect(row).toContain("Username </span>Unknown");
     expect(row).toContain("Passkey hint: Unknown");
   }
+});
+
+test("visitors can tell a check they can complete from a site that refused us", async () => {
+  // Given: no current entry failed for an unexplained reason.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+  const rows = directoryRows();
+  const sites = (state: string) =>
+    rows
+      .filter((row) => row.state === state)
+      .map((row) => row.site)
+      .sort();
+
+  // When: a visitor uses the result filters.
+  // Then: each group holds the sites reviewed for that reason and nothing is counted twice.
+  expect(sites("human")).toEqual(["GitLab", "Hetzner Cloud", "Mozilla", "PayPal", "Reddit"]);
+  expect(sites("refused")).toEqual(["Etsy", "eBay"]);
+  expect(sites("failed")).toEqual([]);
+  expect(sites("missing")).toEqual([]);
+  expect(compatibilityHtml).toContain('data-filter="human">Human check required <span>5</span>');
+  expect(compatibilityHtml).toContain('data-filter="refused">Refused test browser <span>2</span>');
+  expect(compatibilityHtml).toContain("5 need a person to pass a check");
+
+  // And: a widget beside a working form does not hide its fields.
+  expect(rows.find((row) => row.site === "Buildkite")!.state).toBe("selectable");
+});
+
+test("a survey that sees a bot check itself says so without a manual review", () => {
+  // Given: a page outside the reviewed list where discovery found a human check.
+  const page = {
+    site: "New site",
+    host: "new.example",
+    url: "https://new.example/login",
+    status: "observed",
+    hints: [],
+    unavailable: [],
+    conditions: ["human_check"],
+  };
+
+  // Then: it is a human check on any date, and never one that offers fields.
+  expect(directoryRows([], [page], "2026-12-30")[0]!.state).toBe("human");
+  expect(directoryRows([], [{ ...page, conditions: [] }], "2026-12-30")[0]!.state).toBe("missing");
+  expect(directoryRows([], [{ ...page, hints: ["username"] }], "2026-12-30")[0]!.state).toBe(
+    "selectable",
+  );
+});
+
+test("an owner-assisted result counts only for the entry, response and day it was reviewed", () => {
+  // Given: an owner passed PayPal's check and the same field was selectable on two visits.
+  const page = {
+    site: "PayPal",
+    host: "www.paypal.com",
+    url: "https://www.paypal.com/signin",
+    status: "http_error",
+    code: 403,
+  };
+  const assisted = {
+    site: page.site,
+    url: page.url,
+    initial: "failed" as const,
+    badge: "Owner-assisted" as const,
+    code: 403,
+    roles: ["username" as const],
+    note: "Synthetic review.",
+  };
+  const row = (change = {}, date = "2026-12-17") =>
+    directoryRows([], [{ ...page, ...change }], date, [assisted])[0]!;
+
+  // Then: the field counts, labelled with how it was reached, and sign-in stays unverified.
+  expect(row().state).toBe("selectable");
+  expect(row().step?.badge).toBe("Owner-assisted");
+  expect(row().verified).toEqual([]);
+
+  // And: any other response, entry or survey day needs a fresh visit.
+  expect(row({ code: 429 }).selectable).toEqual([]);
+  expect(row({ url: page.url + "/other" }).selectable).toEqual([]);
+  expect(row({}, "2026-12-18").selectable).toEqual([]);
 });
 
 test("a denial explanation is only valid for the reviewed failed entry and day", () => {
