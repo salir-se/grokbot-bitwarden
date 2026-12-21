@@ -68,7 +68,7 @@ You need:
    GITHUB_TOKEN="$(gh auth token)" tofu -chdir=infra/google/webstore apply
    ```
 
-6. In the store dashboard, open **Account** and add the `service_account` email address that the last step printed. A publisher can have only one service account. Google offers no API for this step.
+6. In the store dashboard, open **Publisher → Settings → Service account** and add the `service_account` email address that the last step printed. A publisher can have only one service account. Google offers no API for this step.
 
 Only a run on a `v*` tag, in the `chrome-web-store` environment, can use the account. Trust is bound to the repository's permanent GitHub ID, so a renamed or recreated repository does not inherit access. To approve each submission yourself, add a required reviewer to that environment in GitHub.
 
@@ -86,7 +86,7 @@ The first real run has to confirm this setup. Local tests use stand-ins for Goog
 | `… was rejected` or `… was cancelled` | Fix the cause, raise the receiver version and create a new release |
 | `The listing was taken down` | Follow Google's notice in the dashboard |
 | `GitHub identity`, `Google identity exchange` or `Service account access failed` | Run `tofu -chdir=infra/google/webstore plan` to find a difference from the setup above |
-| `Store status failed: 403` | Check step 4 and `CWS_PUBLISHER_ID` |
+| `Store status failed: 403` | Check the service account under **Publisher → Settings** and `CWS_PUBLISHER_ID` |
 
 To retry, run the workflow on the same tag:
 

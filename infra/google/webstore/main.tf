@@ -91,6 +91,6 @@ resource "github_actions_environment_variable" "store" {
 }
 
 output "service_account" {
-  description = "Add this email address under Account in the Chrome Web Store dashboard"
+  description = "Add this email address under Publisher > Settings > Service account in the Chrome Web Store dashboard"
   value       = google_service_account.publisher.email
 }
