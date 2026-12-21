@@ -30,29 +30,45 @@ The API updates an existing item only. Store text, screenshots, visibility and p
 
 You need:
 
-- A Google Cloud project where you can manage services, service accounts and identity pools.
+- A Google account that can create a project. A separate project keeps the publishing account apart from other work.
 - Admin access to this GitHub repository.
 - The publisher ID from **Publisher → Settings** in the [store dashboard](https://chrome.google.com/webstore/devconsole).
 
-1. Sign in to Google. Replace `PROJECT_ID`.
+1. Create the project. Replace `PROJECT_ID` here and below with 6 to 30 lowercase letters, digits or hyphens. It must be unique across Google Cloud. To use an existing project, sign in and skip the second command.
+
+   ```bash
+   gcloud auth login
+   ```
+
+   ```bash
+   gcloud projects create PROJECT_ID --name="GBB Chrome Web Store"
+   ```
+
+2. Turn on the two APIs OpenTofu needs to read the project. It enables the rest.
+
+   ```bash
+   gcloud services enable cloudresourcemanager.googleapis.com serviceusage.googleapis.com --project=PROJECT_ID
+   ```
+
+3. Let OpenTofu use your Google sign-in.
 
    ```bash
    gcloud auth application-default login --project=PROJECT_ID
    ```
 
-2. Prepare OpenTofu.
+4. Prepare OpenTofu.
 
    ```bash
    tofu -chdir=infra/google/webstore init
    ```
 
-3. Review the plan and apply it. It asks for the project ID and publisher ID. This example takes the GitHub token from a signed-in `gh`.
+5. Review the plan and apply it. It asks for the project ID and publisher ID. This example takes the GitHub token from a signed-in `gh`.
 
    ```bash
    GITHUB_TOKEN="$(gh auth token)" tofu -chdir=infra/google/webstore apply
    ```
 
-4. In the store dashboard, open **Account** and add the `service_account` email address that the last step printed. A publisher can have only one service account. Google offers no API for this step.
+6. In the store dashboard, open **Account** and add the `service_account` email address that the last step printed. A publisher can have only one service account. Google offers no API for this step.
 
 Only a run on a `v*` tag, in the `chrome-web-store` environment, can use the account. Trust is bound to the repository's permanent GitHub ID, so a renamed or recreated repository does not inherit access. To approve each submission yourself, add a required reviewer to that environment in GitHub.
 
