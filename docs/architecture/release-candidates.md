@@ -47,9 +47,10 @@ Release tags are created only by **Release · 0 Create tag** (`.github/workflows
    gh workflow run release-tag.yml --ref main -f ref=main -f dry_run=true
    gh workflow run release-tag.yml --ref main -f ref=main
    ```
-3. The run validates, creates the annotated tag `vX.Y.Z[-pre]` on the exact commit, and dispatches **Release · 2a Assemble binaries** and **Release · 2b Publish npm** at that tag. Watch both runs.
+3. The run validates, creates the annotated tag `vX.Y.Z[-pre]` on the exact commit, and dispatches **Release · 2a Assemble binaries**, **Release · 2b Publish npm** and **Release · 2c Publish Chrome extension** at that tag. Watch all three runs.
 4. Review the draft GitHub Release it creates. A prerelease tag gives a draft marked as a prerelease (tags on commits from before this workflow, such as `v0.1.0-rc.1`, get the older draft step, so tick *Set as a pre-release* by hand). Publishing the draft is a human decision.
 5. Approve the three staged npm versions on npmjs.com under **Staged Packages**, with 2FA. Release · 2b stages them and never publishes directly, because npm publication cannot be undone ([runbook](npm-trusted-publishing.md#publish)).
+6. Read the summary of Release · 2c. If the receiver version is newer than the store's, it was submitted and goes live when Google approves it ([runbook](chrome-web-store-publishing.md)).
 
 The policy code always comes from `main`: the workflow refuses to run from another branch and reads the tagged commit's manifests with Git instead of running its code. Only the `tag` job can write contents; it checks out nothing and calls the GitHub API only. One run at a time is allowed (`concurrency: release-tag`), and the job checks again that the tag is absent right before creating it.
 

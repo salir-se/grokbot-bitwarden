@@ -88,7 +88,7 @@ configuration; they do not replace the configuration contract. `.env.example.d/*
 registry, and TypeScript + `arktype` validation remain the runtime safety gate.
 
 - **`mise`** ([`mise.toml`](../../.mise.toml), `ADR-010`/`ADR-011`) for pinned tool/runtime versions
-  (`bun`, `lefthook`, `sops`, `age`, `wrangler`, OpenTofu `1.12.6`) and env bootstrap, so developers and GitHub Actions
+  (`bun`, `lefthook`, `sops`, `age`, `wrangler`, OpenTofu `1.12.6`, and `gcloud` outside CI) and env bootstrap, so developers and GitHub Actions
   (`jdx/mise-action`, `ADR-012`) use identical versions and env-loading shapes.
 - **sops + age** for encrypted operator secret files, with the project-unique key outside git at
   `.secrets/age.key`. Where those files live, how they are decrypted in CI and how they are rotated

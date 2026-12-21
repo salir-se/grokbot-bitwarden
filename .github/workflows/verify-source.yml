@@ -1,7 +1,8 @@
 # Shared · Verify source — quick checks for staging, full qualification for release refs.
 #
 # Called by the tag-driven release workflows and the Worker deploy so they verify source the same way:
-#   release-assembly.yml (Release · 2a), npm-release.yml (Release · 2b) and deploy.yml.
+#   release-assembly.yml (Release · 2a), npm-release.yml (Release · 2b),
+#   webstore-release.yml (Release · 2c) and deploy.yml.
 # Runs with read-only permissions and no credentials.
 # Map of every workflow: docs/architecture/ci-cd.md
 name: Shared · Verify source

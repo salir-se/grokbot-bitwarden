@@ -13,7 +13,7 @@
 > master passwords, TOTP secrets, and pairing session keys are **never** stored here.
 
 **`mise`** ([`.mise.toml`](../../.mise.toml), `ADR-010`, `ADR-011`) manages pinned tool versions
-(`bun`, `lefthook`, `sops`, `age`, `wrangler`, and OpenTofu `1.12.6`) and loads SOPS-encrypted
+(`bun`, `lefthook`, `sops`, `age`, `wrangler`, OpenTofu `1.12.6`, and `gcloud`, which CI skips) and loads SOPS-encrypted
 JSON secrets automatically. This checkout's private age key is `.secrets/age.key`.
 
 ## Secret Files & Layout

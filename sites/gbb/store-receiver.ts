@@ -55,9 +55,10 @@ if (import.meta.main) {
       head: version(head),
       merged: receiver.version,
     });
-  } else if (mode === "--previous" && from) {
-    // The operator supplies the last uploaded version, including any pending review.
-    validateStoreRelease(receiver.version, from);
+  } else if (mode === "--candidate" || (mode === "--previous" && from)) {
+    // The operator supplies the last uploaded version, including any pending review. A release run
+    // passes --candidate instead: its publish job compares with the live store before uploading.
+    if (mode === "--previous") validateStoreRelease(receiver.version, from!);
     if (git("status", "--porcelain")) throw new Error("DIRTY_RECEIVER_RELEASE");
     const sha = git("rev-parse", "HEAD");
     const candidate = await packageReceiver(sha, SITE_ORIGIN);

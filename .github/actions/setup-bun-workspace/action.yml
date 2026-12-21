@@ -22,6 +22,9 @@ runs:
   steps:
     - name: Install pinned tools with mise
       uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      env:
+        # Large, and used only for a maintainer's one-time setup.
+        MISE_DISABLE_TOOLS: gcloud
       with:
         cache: ${{ inputs.mise-cache == 'true' }}
     - name: Restore the Bun download cache

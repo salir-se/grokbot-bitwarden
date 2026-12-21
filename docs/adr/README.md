@@ -219,3 +219,5 @@ The first-candidate automation refinement is recorded in [ADR-021: proposal-only
 - [ADR-045: Owner-authorized hosted fill allowances and private account discovery](0045-hosted-fill-allowances-and-account-discovery.md) — Proposed; owner-approved staging refinement.
 
 - [ADR-046: Static landing HTML with small browser enhancements](0046-static-landing-with-small-browser-enhancements.md) — Proposed; owner-approved measured performance refinement.
+
+- [ADR-053: Deliver the Chrome receiver to the Web Store from release tags](0053-chrome-web-store-delivery-from-release-tags.md) — Proposed; owner requested implementation.

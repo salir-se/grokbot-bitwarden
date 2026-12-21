@@ -693,6 +693,8 @@ Grok Bot can discover the count of eligible accounts for one website, their temp
 
 Extension downloads include numeric version and short commit in their filename. The popup displays the installed build; the setup prompt identifies the exact download and tells Grok Bot how to reload an updated unpacked extension. Stable URLs remain compatibility aliases.
 
+The README, the staging install page and its setup prompt SHALL each link directly to the receiver's [Chrome Web Store page](https://chromewebstore.google.com/detail/grok-bot-bitwarden-receiv/nnladafkbldkdndnelahofmgkdcldipd) and to the downloadable ZIP. They SHALL say that the extension belongs in Grok Bot's browser, not the owner's. The prompt SHALL prefer the store, explain that the store version can be older, and never install both. Every release tag SHALL deliver a newer receiver version to the store for Google's review, without a stored key and without replacing a version already in review ([decision](adr/0053-chrome-web-store-delivery-from-release-tags.md)).
+
 On 2026-12-06 the owner reported successful real Docker Hub authentication through Grok Bot using username, password and TOTP. This is owner-reported manual evidence, distinct from automated disposable Vaultwarden/Chrome fixtures and from physical phone push or security-audit evidence.
 
 ## Landing accessibility and production assets
@@ -2051,6 +2053,9 @@ As a Vault Owner, I want to see which version is running in Grok Bot’s browser
 - AC-61.1 Given a development installation, when the receipt describes another build at the same numeric version, then the popup identifies the difference. A failed or invalid check never reports success.
 - AC-61.2 Given a store installation with an active input, when Chrome downloads a newer release, then the receiver drains current work before reloading. The new worker needs fresh pairing and reconciles the original cleanup deadlines.
 - AC-61.3 Given an incompatible or unidentified receiver, when the agent requests a fill, then the hub refuses new input and the owner can see that an update is needed.
+- AC-61.4 Given the README, the staging install page or its setup prompt, when a reader looks for the extension, then each offers a direct Chrome Web Store link and a direct ZIP link. The default site offers neither.
+- AC-61.5 Given a release tag with a newer receiver version, when its checks pass, then CI submits that exact package to the existing store item. A version already in the store or in review changes nothing.
+- AC-61.6 Given an older version still in review, an approved version awaiting publication or a listing taken down, when a release tries to deliver, then the run fails with the reason and leaves the store unchanged.
 
 ## US-62 — Withdraw website access from the owner’s phone
 
