@@ -18,6 +18,7 @@ import {
   STAGING_FAQ,
   STAGING_GROK_CONNECTOR,
   stagingGrokConnector,
+  WEB_STORE_URL,
 } from "./content.ts";
 import { Carousel, CarouselItem } from "./DemoCarousel.tsx";
 
@@ -256,13 +257,17 @@ export function InstallPage({
           <div className="setup-content">
             {staging && (
               <p className="small-note">
-                Staging receiver:{" "}
+                <strong>Chrome extension for Grok Bot&apos;s browser, not your own:</strong>{" "}
+                <a href={WEB_STORE_URL} target="_blank" rel="noopener noreferrer">
+                  Install from the Chrome Web Store
+                </a>{" "}
+                or{" "}
                 <a href={receiverPaths.zipPath} download>
-                  Download the unpacked extension ZIP
-                </a>
-                {" · "}
-                <a href={receiverPaths.receiptPath}>Source and SHA-256 receipt</a>. Extract it, then
-                use Chrome&apos;s Load unpacked control; downloading alone does not install it.
+                  download the ZIP
+                </a>{" "}
+                (<a href={receiverPaths.receiptPath}>source and SHA-256 receipt</a>). Chrome updates
+                the store version for you. The ZIP can be newer, but you load it with Load unpacked
+                and update it by hand. The setup prompt gives Grok Bot both links.
               </p>
             )}
             <CopyBlock label="Copy setup prompt" text={prompt} />

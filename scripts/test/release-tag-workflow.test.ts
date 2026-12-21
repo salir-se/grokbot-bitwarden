@@ -133,16 +133,17 @@ test("the tag job creates an annotated tag on the validated SHA unless this is a
   expect(JSON.stringify(steps("tag"))).toContain("needs.validate.outputs.sha");
 });
 
-test("the release build and npm staging are dispatched on the new tag", async () => {
-  // Given: the job that hands the new tag to the release build and to npm
+test("the release build, npm staging and Chrome Web Store delivery are dispatched on the new tag", async () => {
+  // Given: the job that hands the new tag to the release build, npm and the Chrome Web Store
   const job = workflow.jobs.assemble;
 
   // When: its command is inspected
-  // Then: it runs after tagging and dispatches Release · 2a and Release · 2b at the tag itself,
+  // Then: it runs after tagging and dispatches Release · 2a, 2b and 2c at the tag itself,
   // because a tag made with the workflow token starts no push-triggered workflow
   expect(job.needs).toEqual(["validate", "tag"]);
   expect(runs("assemble")).toContain('gh workflow run release-assembly.yml --ref "$TAG"');
   expect(runs("assemble")).toContain('gh workflow run npm-release.yml --ref "$TAG" -f tag="$TAG"');
+  expect(runs("assemble")).toContain('gh workflow run webstore-release.yml --ref "$TAG"');
 
   // And: Release · 2a still runs on tag pushes and keeps its drafts marked as prereleases
   const assembly = await read("release-assembly.yml");

@@ -351,6 +351,8 @@ Grok Bot can discover the count of eligible accounts for one website, their temp
 
 Extension downloads include numeric version and short commit in their filename. The popup displays the installed build; the setup prompt identifies the exact download and tells Grok Bot how to reload an updated unpacked extension. Stable URLs remain compatibility aliases.
 
+The README, the staging install page and its setup prompt SHALL each link directly to the receiver's [Chrome Web Store page](https://chromewebstore.google.com/detail/grok-bot-bitwarden-receiv/nnladafkbldkdndnelahofmgkdcldipd) and to the downloadable ZIP. They SHALL say that the extension belongs in Grok Bot's browser, not the owner's. The prompt SHALL prefer the store, explain that the store version can be older, and never install both. Every release tag SHALL deliver a newer receiver version to the store for Google's review, without a stored key and without replacing a version already in review ([decision](../adr/0053-chrome-web-store-delivery-from-release-tags.md)).
+
 On 2026-12-06 the owner reported successful real Docker Hub authentication through Grok Bot using username, password and TOTP. This is owner-reported manual evidence, distinct from automated disposable Vaultwarden/Chrome fixtures and from physical phone push or security-audit evidence.
 
 ## Landing accessibility and production assets

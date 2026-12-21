@@ -23,6 +23,7 @@ import {
   SITE_ORIGIN,
   SOCIAL_DESCRIPTION,
   SOURCE_URL,
+  WEB_STORE_URL,
 } from "./src/content.ts";
 
 test("the page navigation offers a GitHub icon button for the source repository on desktop and phones", async () => {
@@ -93,6 +94,7 @@ test("staging setup offers the actual unpacked receiver while the default site s
   // Then: only staging advertises the receiver and its actual three-tool flow.
   expect(production.receiver).toBeUndefined();
   expect(production.html).not.toContain("gbb-trusted-receiver.zip");
+  expect(production.html).not.toContain(WEB_STORE_URL);
   expect(staging.receiver?.zip.byteLength).toBeGreaterThan(0);
   expect(staging.html).toContain(
     `/downloads/gbb-trusted-receiver-v${receiverManifest.version}-cccccccc.zip`,
@@ -114,6 +116,13 @@ test("staging setup offers the actual unpacked receiver while the default site s
     expect(staging.html).toContain(text);
     expect(staging.llms).toContain(text);
   }
+  // And: visitors can click through to the store, and Grok Bot's prompt offers both installs.
+  expect(staging.html).toContain(`href="${WEB_STORE_URL}"`);
+  const prompt = /<code>(Set up the staging[^]*?)<\/code>/.exec(staging.html)![1]!;
+  expect(prompt).toContain(WEB_STORE_URL);
+  expect(prompt).toContain(
+    `${SITE_ORIGIN}/downloads/gbb-trusted-receiver-v${receiverManifest.version}-cccccccc.zip`,
+  );
   expect(staging.html).not.toContain("cannot put the login into a page");
   expect(staging.html).not.toContain(
     "Website autofill and persistent CLI access are not available in this build.",

@@ -5,6 +5,9 @@ import receiverManifest from "../../../packages/browser-receiver/package.json";
 export const SITE_ORIGIN = "https://gbb.salir.one";
 export const SOURCE_URL = "https://github.com/salir-se/grokbot-bitwarden";
 export const MCP_URL = "https://gbb.salir.one/mcp";
+/** The receiver's Chrome Web Store item. Release · 2c updates this same item. */
+export const WEB_STORE_ITEM_ID = "nnladafkbldkdndnelahofmgkdcldipd";
+export const WEB_STORE_URL = `https://chromewebstore.google.com/detail/grok-bot-bitwarden-receiv/${WEB_STORE_ITEM_ID}`;
 export const PAGE_TITLE = "Connect Grok Bot to Bitwarden";
 export const PAGE_DESCRIPTION =
   "Copy a setup prompt into Grok Bot, connect the companion and control approvals on your own access page. Read how browser-local unlock works, what you must trust and why the planned local CLI may suit longer tasks. Website autofill and persistent CLI access are not available in this build.";
@@ -78,7 +81,15 @@ export function stagingGrokConnector(sourceSha = ""): string {
 
 1. Configure the connector yourself using Connect apps → Add a custom connector: Name Grok Bot Bitwarden; Type Remote HTTPS; Server URL ${MCP_URL}; Authentication leave empty; then Add plugin. Check the actual tool catalog for bitwarden_browser_pair, bitwarden_browser_fields, bitwarden_browser_accounts and bitwarden_browser_fill before claiming this flow is available.
 
-2. Use a dedicated agent browser profile. If our trusted Chrome Web Store receiver is already installed, use its Check for updates button and let Chrome manage installation. Never replace a store installation with an unpacked copy. Otherwise use the staging download. Download ${SITE_ORIGIN}${paths.zipPath} and ${SITE_ORIGIN}${paths.receiptPath}. Check the ZIP SHA-256 against zip_sha256 in the receipt and retain version, source_sha and zip_filename. Compare the installed build shown in the receiver popup (also manifest.version_name) with the published receipt's version and first eight source_sha characters. If missing, extract the ZIP into a dedicated folder, open chrome://extensions, enable Developer mode, choose Load unpacked and select the folder containing manifest.json. If an unpacked build is outdated, replace the contents of the unpacked extension folder with this verified build, then press Reload on its chrome://extensions card and verify the installed build again. Unpacked extensions do not update automatically. A download alone does not install or reload it. Reloading discards its temporary connection: continue with a fresh six-digit confirmation. This is our receiver, not the full-vault Bitwarden extension. If Chrome blocks this step, report the exact installation step that needs help.
+2. Use a dedicated agent browser profile in your own browser, not mine, and install our receiver there from one of these two links, never both. If an unpacked copy is already installed, keep it and update it from the ZIP:
+- Chrome Web Store installation page (use this first): ${WEB_STORE_URL}
+- Downloadable ZIP file (if the store is blocked or I ask for the newest build): ${SITE_ORIGIN}${paths.zipPath}
+
+For the Chrome Web Store: open the page and choose Add to Chrome. If it is already installed, use the Check for updates button in its popup. Chrome manages its updates. Google reviews each release, so the store version can be older than the ZIP; that is not an error while it is at least minimum_version in ${SITE_ORIGIN}${paths.receiptPath}. Never replace a store installation with an unpacked copy.
+
+For the ZIP: download it and its receipt from ${SITE_ORIGIN}${paths.receiptPath}. Check the ZIP SHA-256 against zip_sha256 in the receipt and retain version, source_sha and zip_filename. Compare the installed build shown in the receiver popup (also manifest.version_name) with the published receipt's version and first eight source_sha characters. If missing, extract the ZIP into a dedicated folder, open chrome://extensions, enable Developer mode, choose Load unpacked and select the folder containing manifest.json. If an unpacked build is outdated, replace the contents of the unpacked extension folder with this verified build, then press Reload on its chrome://extensions card and verify the installed build again. Unpacked extensions do not update automatically. A download alone does not install or reload it. Reloading discards its temporary connection: continue with a fresh six-digit confirmation.
+
+Either way, this is our receiver, not the full-vault Bitwarden extension. If Chrome blocks this step, report the exact installation step that needs help.
 
 3. Perform a Bitwarden check-in and show me its fresh QR code or access link. I open it on my phone outside your browser and unlock Bitwarden there. Never open my vault in your browser or ask me to paste a master password, vault key, API key, password or TOTP seed into chat. Confirm the connection with the six-digit code from my access page. Do not repeat the long-term access-page address in chat.
 
@@ -194,7 +205,7 @@ export const STAGING_FAQ = FAQ.map((item) => {
     return {
       ...item,
       answer:
-        "Staging supports approved username, password and TOTP input through our unpacked Chrome receiver. One six-digit confirmation authorizes its automatic browser binding; the owner controls per-fill approval or an active allowance while Bitwarden remains unlocked. Filled does not mean signed in; Grok Bot must submit and verify separately. You trust the hosted control plane, browser runtime and destination website. Cross-origin frames and website passkeys are unavailable.",
+        "Staging supports approved username, password and TOTP input through our Chrome receiver. One six-digit confirmation authorizes its automatic browser binding; the owner controls per-fill approval or an active allowance while Bitwarden remains unlocked. Filled does not mean signed in; Grok Bot must submit and verify separately. You trust the hosted control plane, browser runtime and destination website. Cross-origin frames and website passkeys are unavailable.",
     };
   return item;
 });

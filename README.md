@@ -59,7 +59,12 @@ You need Grok Bot with custom connectors and a [supported Bitwarden Cloud accoun
 
 **It worked if** your page shows **Connected**. Keep the page open, ask Grok Bot to request a login for a website, and the request appears on your page.
 
-**To let Grok Bot fill logins,** the setup prompt also guides it through adding our Chrome extension to a separate browser profile. The extension is a manual install and is not in the Chrome Web Store. Filling a form is not the same as being signed in, so ask Grok Bot to submit the form and check the result.
+**To let Grok Bot fill logins,** the setup prompt also guides it through adding our Chrome extension to a separate browser profile. Install it in Grok Bot's browser, not your own, in one of two ways:
+
+- **[Chrome Web Store][store]:** Chrome keeps it up to date. Google reviews each release, so this version can be older.
+- **[ZIP download][zip]:** the newest build. You load it as an unpacked extension and update it by hand.
+
+Filling a form is not the same as being signed in, so ask Grok Bot to submit the form and check the result.
 
 **To finish,** press **Disconnect** on your page. This does not sign you out of websites that are already signed in.
 
@@ -166,7 +171,11 @@ Found a vulnerability? Report it privately through [SECURITY.md](SECURITY.md).
 | Browser filling    | Chrome, on standard sign-in forms, including frames from the same address             | Frames from another address, website passkeys                                      |
 | Websites           | Sign-in fields recognised on 91 of 100 surveyed pages ([directory][compat], Dec 2026) | Some sites block automated browsers. The survey did not test completed sign-ins    |
 
+The survey describes the newest extension build. The [Chrome Web Store][store] version can be older and recognise fewer websites.
+
 [compat]: https://gbb.salir.one/compatibility
+[zip]: https://gbb.salir.one/downloads/gbb-trusted-receiver.zip
+[store]: https://chromewebstore.google.com/detail/grok-bot-bitwarden-receiv/nnladafkbldkdndnelahofmgkdcldipd
 
 **Choose something else if** you need unattended sign-ins with nobody available to unlock the vault, a self-hosted Bitwarden server, or a product with an audit and a support contract.
 
@@ -184,7 +193,8 @@ The source is at release candidate **`v0.1.0-rc.4`**. Published downloads can be
 | Self-hosted Bitwarden and Vaultwarden servers                 | 🗓️ Planned        |
 | Single sign-on accounts, organisation items, passkeys         | 🗓️ Planned        |
 | Approving from a terminal on your own machine                 | 🚧 In development |
-| Grok Bot marketplace and Chrome Web Store listings            | 🗓️ Not submitted  |
+| [Chrome Web Store][store] extension, by direct link           | 🧪 Preview        |
+| Grok Bot marketplace listing                                  | 🗓️ Not submitted  |
 
 The npm packages are early placeholders. You do not need them. The [release checklist](docs/runbooks/operator-ga-checklists.md) lists what remains before a stable release.
 

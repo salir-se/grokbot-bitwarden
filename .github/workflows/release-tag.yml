@@ -7,7 +7,7 @@
 #
 # Rules and failure codes: docs/architecture/release-candidates.md#release-tags (ADR-0049).
 # Tags pushed with the workflow token start no push-triggered workflow, so `assemble` dispatches
-# Release · 2a and Release · 2b at the new tag.
+# Release · 2a, Release · 2b and Release · 2c at the new tag.
 # Map of every workflow: docs/architecture/ci-cd.md
 name: Release · 0 Create tag
 
@@ -157,7 +157,7 @@ jobs:
       contents: read
       actions: write
     steps:
-      - name: Dispatch the release build and npm staging at the tag and say what remains manual
+      - name: Dispatch the release build, npm staging and store delivery and say what remains manual
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -166,8 +166,10 @@ jobs:
         run: |
           gh workflow run release-assembly.yml --ref "$TAG" -f release_tag="$TAG"
           gh workflow run npm-release.yml --ref "$TAG" -f tag="$TAG"
+          gh workflow run webstore-release.yml --ref "$TAG"
           if [ "$PRERELEASE" = true ]; then dist_tag=next; else dist_tag=latest; fi
           {
             echo "Dispatched **Release · 2a Assemble binaries** at \`$TAG\`; it ends in a draft GitHub Release for review."
             echo "Dispatched **Release · 2b Publish npm** at \`$TAG\`; it stages the three packages under \`$dist_tag\`. Approve them on npmjs.com (Staged Packages, 2FA)."
+            echo "Dispatched **Release · 2c Publish Chrome extension** at \`$TAG\`; it submits a newer receiver to the Chrome Web Store for Google's review."
           } >> "$GITHUB_STEP_SUMMARY"
