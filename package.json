@@ -18,7 +18,7 @@
     "test:e2e": "E2E_VAULTWARDEN_URL=http://127.0.0.1:8088 bun test packages/e2e-tests",
     "audit": "bun audit --audit-level=critical",
     "check:docs": "bun run check:spec && bun run scripts/check-docs-links.ts",
-    "check:licenses": "bun run scripts/check-licenses.ts",
+    "check:licenses": "bun run scripts/check-licenses.ts && bun run scripts/generate-sbom.ts --check-notices",
     "check:secrets": "bun run scripts/check-sops-secrets.ts",
     "verify": "bun run verify:static && bun run test:quick",
     "verify:full": "bun run verify:static && bun run test",
