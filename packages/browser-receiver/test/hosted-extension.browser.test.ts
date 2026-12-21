@@ -131,7 +131,7 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
             const body = document.body.getBoundingClientRect();
             return {
               fits: body.left >= root.left && body.right <= root.right,
-              insets: [...document.querySelectorAll('main > header, .status, .identity')].map(element => {
+              insets: [...document.querySelectorAll('main > header, .status, .identity')].filter(element => element.getClientRects().length > 0).map(element => {
                 const bounds = element.getBoundingClientRect();
                 return { left: bounds.left - root.left, right: root.right - bounds.right };
               })
@@ -142,8 +142,9 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
         popupSession.sessionId,
       );
 
-      // Then: both sides have equal breathing room and no card extends past the page.
+      // Then: every visible card has equal breathing room on both sides and none extends past the page.
       expect(geometry.result.value.fits).toBe(true);
+      expect(geometry.result.value.insets.length).toBeGreaterThanOrEqual(3);
       for (const inset of geometry.result.value.insets) {
         expect(inset.left).toBeGreaterThanOrEqual(24);
         expect(Math.abs(inset.left - inset.right)).toBeLessThan(1);
