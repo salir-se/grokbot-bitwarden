@@ -36,6 +36,7 @@
     "review:prepared": "bun scripts/review-prepared.ts",
     "review:compatibility": "bun scripts/review-compatibility.ts",
     "smoke:identity": "bun scripts/website-smoke.ts",
+    "smoke:assisted": "bun scripts/assisted-check.ts",
     "smoke:widgets": "bun scripts/widget-smoke.ts",
     "test:docker-dex": "bun scripts/docker-dex.ts",
     "mcp:doctor": "bun run packages/mcp-plugin/src/doctor.ts",

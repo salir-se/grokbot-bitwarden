@@ -33,7 +33,9 @@ export function reviewSites(rows = directoryRows(), prepare = false) {
   const trusted = destinations();
   return rows
     .filter(({ state, badge }) =>
-      prepare ? badge === "Cookie setup" : ["blocked", "missing", "failed"].includes(state),
+      prepare
+        ? badge === "Cookie setup"
+        : ["blocked", "human", "refused", "missing", "failed"].includes(state),
     )
     .map((row) => {
       if (!trusted.some(({ site, url }) => site === row.site && url === row.url))
@@ -180,7 +182,7 @@ function caption(row: Review) {
 
 export function gallery(rows: Review[], date = new Date(), mode?: "entries") {
   const comparison = rows.some((r) => r.navigation);
-  const groups = (["selectable", "blocked", "missing", "failed"] as const)
+  const groups = (["selectable", "blocked", "human", "refused", "missing", "failed"] as const)
     .map((state) => ({
       state,
       entries: rows.filter((r) => r.state === state),

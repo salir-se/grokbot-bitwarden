@@ -30,8 +30,9 @@ interface Review {
     | "Embedded sign-in"
     | "Page error"
     | "Background requests"
-    | "Standard browser";
-  // Only for "Standard browser": the HTTP status the restricted test browser received.
+    | "Standard browser"
+    | "Owner-assisted";
+  // Only for a visible window: the HTTP status the restricted test browser received.
   code?: number;
   provider?: "GitHub";
   background?: true;
@@ -47,6 +48,8 @@ interface Review {
 }
 // Re-reviewed against the latest entry screens. Dates for earlier follow-ups appear in the notes.
 const reviewDate = "2026-12-17";
+// Follow-ups in a visible window. They explain a refusal seen only by the restricted test browser.
+const visibleWindow: readonly string[] = ["Standard browser", "Owner-assisted"];
 const reviews: Review[] = [
   {
     site: "Facebook",
@@ -274,7 +277,7 @@ const reviews: Review[] = [
     url: "https://console.hetzner.com/",
     initial: "failed",
     badge: "Human check",
-    note: "Hetzner displayed “Security check” before sign-in. The test browser blocked the verification request. We could not assess the login fields.",
+    note: "Hetzner runs an automatic “Security check” before sign-in. The restricted test browser blocks its request. On 21 December, an ordinary browser window completed it, but the check started again each time, with and without our extension. We could not assess the login fields.",
   },
   {
     site: "Maven Central",
@@ -411,6 +414,8 @@ export const results = {
   selectable: "Fields selectable",
   blocked: "Fields blocked",
   account: "Account required",
+  human: "Human check required",
+  refused: "Refused test browser",
   missing: "No fields found",
   failed: "Check failed",
 };
@@ -436,10 +441,34 @@ interface CheckedPage {
 
 // A screenshot describes where the check stopped. It never grants a field role.
 const denialScreens = [
-  ["GitLab", "https://gitlab.com/users/sign_in", "Verification"],
-  ["eBay", "https://signin.ebay.com/", "Page error"],
-  ["Etsy", "https://www.etsy.com/signin", "No form shown"],
-  ["PayPal", "https://www.paypal.com/signin", "No form shown"],
+  [
+    "GitLab",
+    "https://gitlab.com/users/sign_in",
+    "Verification",
+    "human",
+    "A Cloudflare security verification page appeared before sign-in. We stopped there.",
+  ],
+  [
+    "PayPal",
+    "https://www.paypal.com/signin",
+    "Verification",
+    "human",
+    "The first capture was blank. On 21 December, an ordinary browser window showed a “Confirm you’re human” slider. We stopped there.",
+  ],
+  [
+    "eBay",
+    "https://signin.ebay.com/",
+    "Page error",
+    "refused",
+    "The site displayed an error before a sign-in form appeared. Some earlier visits did show the form.",
+  ],
+  [
+    "Etsy",
+    "https://www.etsy.com/signin",
+    "Access restricted",
+    "refused",
+    "The first capture was blank. On 21 December, an ordinary browser window showed “Access is temporarily restricted” and mentioned possible automated activity on the network.",
+  ],
 ] as const;
 
 function reviewedDenial(page: CheckedPage, date: string) {
@@ -448,21 +477,15 @@ function reviewedDenial(page: CheckedPage, date: string) {
     ([site, url]) => site === page.site && url === page.url && new URL(url).hostname === page.host,
   );
   if (!screen) return;
-  const badge = screen[2];
-  const note = {
-    Verification:
-      "The site asked the browser or visitor to complete a security check. We stopped there.",
-    "Page error": "The site displayed an error before a sign-in form appeared.",
-    "No form shown":
-      "The captured screen was blank or still loading. The reason for the denial is unknown.",
-  }[badge];
-  return { badge, note };
+  const [, , badge, state, note] = screen;
+  return { badge, state, note };
 }
 
 export function directoryRows(
   proofs = reviewedSessions,
   pages: CheckedPage[] = survey.pages,
   surveyDate = checked,
+  records = reviews,
 ) {
   return pages
     .map((page) => {
@@ -486,7 +509,7 @@ export function directoryRows(
           : undefined;
       const review =
         initial && surveyDate === reviewDate
-          ? reviews.find(
+          ? records.find(
               (record) =>
                 record.site === page.site &&
                 record.url === page.url &&
@@ -500,9 +523,9 @@ export function directoryRows(
               page.code !== undefined &&
               !hints.length &&
               !initialBlocked.length
-            ? reviews.find(
+            ? records.find(
                 (record) =>
-                  record.badge === "Standard browser" &&
+                  visibleWindow.includes(record.badge) &&
                   record.initial === "failed" &&
                   record.code === page.code &&
                   record.site === page.site &&
@@ -514,7 +537,7 @@ export function directoryRows(
       const step =
         (observed ||
           review?.badge === "Prepared browser" ||
-          review?.badge === "Standard browser") &&
+          visibleWindow.includes(review?.badge ?? "")) &&
         !firstRoles.length &&
         review?.roles?.length
           ? review
@@ -539,9 +562,15 @@ export function directoryRows(
           Number.isSafeInteger(record.issue) &&
           record.issue > 0,
       );
+      const denial = reviewedDenial(page, surveyDate);
+      const stopped =
+        denial?.state ??
+        (review?.badge === "Human check" || (observed && page.conditions?.includes("human_check"))
+          ? "human"
+          : undefined);
       const state: keyof typeof results =
         !observed && !step
-          ? "failed"
+          ? (stopped ?? "failed")
           : verified.length
             ? "verified"
             : selectable.length
@@ -550,10 +579,10 @@ export function directoryRows(
                 ? "blocked"
                 : review?.account
                   ? "account"
-                  : "missing";
+                  : (stopped ?? "missing");
       return {
         ...page,
-        denial: reviewedDenial(page, surveyDate),
+        denial,
         state,
         review,
         badge: review?.badge,

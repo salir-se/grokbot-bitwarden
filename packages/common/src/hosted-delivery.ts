@@ -83,6 +83,8 @@ export interface DiscoveredFrame {
   /** Conditional UI hint only. Never an assertion or permission to authenticate. */
   readonly webauthn_autocomplete?: true;
   readonly unavailable_roles?: readonly FieldRole[];
+  /** A bot check replaced the page. The owner has to act before any field can exist. */
+  readonly human_check?: true;
   readonly frame_handle: string;
   readonly origin_chain: readonly string[];
   readonly fields: readonly DiscoveredField[];
@@ -584,10 +586,12 @@ export function parseFieldDiscovery(raw: unknown): FieldDiscovery {
     const frames = value.frames.map((raw) => {
       const marked = raw != null && Object.hasOwn(raw, "webauthn_autocomplete");
       const unavailable = raw != null && Object.hasOwn(raw, "unavailable_roles");
+      const checking = raw != null && Object.hasOwn(raw, "human_check");
       const frame = object(raw, [
         "frame_handle",
         "origin_chain",
         "fields",
+        ...(checking ? ["human_check"] : []),
         ...(marked ? ["webauthn_autocomplete"] : []),
         ...(unavailable ? ["unavailable_roles"] : []),
       ]);
@@ -600,6 +604,15 @@ export function parseFieldDiscovery(raw: unknown): FieldDiscovery {
         frame.origin_chain[0] === top &&
         frame.origin_chain[1] === APPLE_SIGN_IN;
       if (unavailable && !blocked.length) refused();
+      if (
+        checking &&
+        (frame.human_check !== true ||
+          marked ||
+          unavailable ||
+          !Array.isArray(frame.fields) ||
+          frame.fields.length)
+      )
+        refused();
       if (
         !Array.isArray(frame.origin_chain) ||
         frame.origin_chain.length < 1 ||
@@ -642,6 +655,7 @@ export function parseFieldDiscovery(raw: unknown): FieldDiscovery {
         origin_chain: frame.origin_chain as string[],
         ...(marked ? { webauthn_autocomplete: true as const } : {}),
         ...(unavailable ? { unavailable_roles: blocked } : {}),
+        ...(checking ? { human_check: true as const } : {}),
         fields,
       };
     });

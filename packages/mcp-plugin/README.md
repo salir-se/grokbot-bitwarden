@@ -85,7 +85,7 @@ bun test packages/mcp-plugin/test/public-origin.test.ts
 
 ### Staging browser tools
 
-When `APP_ENV=staging`, `bitwarden_browser_pair` requests the short-lived receiver invitation/dual confirmation, `bitwarden_browser_fields` returns opaque current field metadata, and `bitwarden_browser_fill` creates or advances an operation using explicit field selections. These are connection-scoped staging capabilities, not production Grok account-identity proof. Pairing invitations are not vault-unlock tokens or permission to release an item. Every actual release still needs the owner page's fresh Allow fill. Results contain bounded status/roles or discovery metadata only; bounded terminal history preserves `input_unknown` without replay.
+When `APP_ENV=staging`, `bitwarden_browser_pair` requests the short-lived receiver invitation/dual confirmation, `bitwarden_browser_fields` returns opaque current field metadata or a `human_check` marker that asks the agent to hand the browser to the owner, and `bitwarden_browser_fill` creates or advances an operation using explicit field selections. These are connection-scoped staging capabilities, not production Grok account-identity proof. Pairing invitations are not vault-unlock tokens or permission to release an item. Every actual release still needs the owner page's fresh Allow fill. Results contain bounded status/roles or discovery metadata only; bounded terminal history preserves `input_unknown` without replay.
 
 ## Architecture Overview (C4 Component View)
 

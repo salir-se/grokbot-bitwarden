@@ -62,11 +62,10 @@ function unknownFields(row: DirectoryRow) {
   return (
     row.state === "failed" ||
     row.state === "account" ||
+    row.state === "human" ||
+    row.state === "refused" ||
     (row.state === "missing" &&
-      (row.review?.companyDomain ||
-        row.badge === "Company domain" ||
-        row.badge === "Human check" ||
-        row.badge === "Page error"))
+      (row.review?.companyDomain || row.badge === "Company domain" || row.badge === "Page error"))
   );
 }
 
@@ -75,8 +74,8 @@ function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames
   const blocked = row.unavailable.includes(role);
   const selectedLabel = row.step?.provider
     ? "Via " + row.step.provider
-    : row.badge === "Standard browser"
-      ? "Standard browser"
+    : row.badge === "Standard browser" || row.badge === "Owner-assisted"
+      ? row.badge
       : row.badge === "Background requests"
         ? "After loading"
         : row.badge === "Cookie setup"
@@ -102,7 +101,7 @@ function Field({ row, role }: { row: DirectoryRow; role: keyof typeof fieldNames
 
 function checkDetails(row: DirectoryRow) {
   const conditions = row.conditions ?? [];
-  if (row.state === "failed" && row.code)
+  if (["failed", "human", "refused"].includes(row.state) && row.code)
     return [
       "The entry page returned HTTP " + row.code + ".",
       row.denial?.note,
@@ -135,7 +134,7 @@ function Entry({ row }: { row: DirectoryRow }) {
   const badges: string[] = badge ? [badge] : [];
   if (review?.companyDomain) badges.push("Company domain");
   if (state === "account") badges.push("Account required");
-  if (row.state === "failed" && row.code) badges.push("HTTP " + row.code);
+  if (row.code && !row.step) badges.push("HTTP " + row.code);
   if (row.denial) badges.push(row.denial.badge);
   if (row.ownerScope) badges.push("Owner approval");
   if (review?.background && badge !== "Background requests") badges.push("Background requests");
@@ -150,6 +149,10 @@ function Entry({ row }: { row: DirectoryRow }) {
         "The extension recognized fields but withheld access. A covered field or a form that could put credentials in the URL can cause this.",
       account:
         "This sign-in needs a real organization account before any login field appears. The public check skipped it.",
+      human:
+        "The site asked for a person before showing a sign-in form. Complete the check yourself in the hosted browser, then ask Grok Bot to look again.",
+      refused:
+        "The site turned the test browser away before showing a sign-in form. Its compatibility is still unknown.",
       missing:
         "The extension found no usable login fields on the first page. Other steps may appear after you interact with the site.",
       failed: "We could not assess this sign-in page. Its compatibility is still unknown.",
@@ -223,45 +226,58 @@ function Entry({ row }: { row: DirectoryRow }) {
             logs. The extension leaves submission to you.
           </p>
         )}
-        {review && (review.actions || review.background || badge === "Standard browser") && (
-          <div className="tested-steps">
-            <strong>
-              {badge === "Standard browser"
-                ? "Standard browser comparison"
-                : review.background
-                  ? "Isolated browser comparison"
-                  : badge === "Cookie setup"
-                    ? "Test environment preparation"
-                    : "Sign-in steps"}
-            </strong>
-            <ol>
-              <li>First screen · {results[review.initial]}</li>
-              {review.background && (
-                <li>
-                  Reload in a fresh test browser with background HTTPS requests enabled. Form
-                  submissions stay blocked.
-                </li>
+        {review &&
+          (review.actions ||
+            review.background ||
+            badge === "Standard browser" ||
+            badge === "Owner-assisted") && (
+            <div className="tested-steps">
+              <strong>
+                {badge === "Standard browser"
+                  ? "Standard browser comparison"
+                  : badge === "Owner-assisted"
+                    ? "Owner-assisted check"
+                    : review.background
+                      ? "Isolated browser comparison"
+                      : badge === "Cookie setup"
+                        ? "Test environment preparation"
+                        : "Sign-in steps"}
+              </strong>
+              <ol>
+                <li>First screen · {results[review.initial]}</li>
+                {review.background && (
+                  <li>
+                    Reload in a fresh test browser with background HTTPS requests enabled. Form
+                    submissions stay blocked.
+                  </li>
+                )}
+                {badge === "Standard browser" && (
+                  <li>
+                    Reload in a fresh, ordinary browser window with normal page requests. Nothing is
+                    typed or submitted.
+                  </li>
+                )}
+                {badge === "Owner-assisted" && (
+                  <li>
+                    A person completes the site’s own check in a visible browser window. No account
+                    details are entered.
+                  </li>
+                )}
+                {review.actions?.map((action) => (
+                  <li key={action}>
+                    Choose <strong>{action}</strong>
+                  </li>
+                ))}
+                <li>Check the fields again.</li>
+              </ol>
+              {badge === "Cookie setup" && (
+                <p>
+                  These were the choices in a fresh test browser. You control cookies in your
+                  browser.
+                </p>
               )}
-              {badge === "Standard browser" && (
-                <li>
-                  Reload in a fresh, ordinary browser window with normal page requests. Nothing is
-                  typed or submitted.
-                </li>
-              )}
-              {review.actions?.map((action) => (
-                <li key={action}>
-                  Choose <strong>{action}</strong>
-                </li>
-              ))}
-              <li>Check the fields again.</li>
-            </ol>
-            {badge === "Cookie setup" && (
-              <p>
-                These were the choices in a fresh test browser. You control cookies in your browser.
-              </p>
-            )}
-          </div>
-        )}
+            </div>
+          )}
         <p>
           {explanation}{" "}
           {site === "Pinterest" && "Results varied across visits. Some pages blocked both fields."}
@@ -297,7 +313,10 @@ export function compatibilityMarkup(staging: boolean, version: string) {
   const loaded = rows.filter((row) => row.step && row.badge === "Background requests").length;
   const verified = rows.filter((row) => row.state === "verified").length;
   const standard = rows.filter((row) => row.step && row.badge === "Standard browser").length;
+  const assisted = rows.filter((row) => row.step && row.badge === "Owner-assisted").length;
   const account = rows.filter((row) => row.state === "account").length;
+  const human = rows.filter((row) => row.state === "human").length;
+  const refused = rows.filter((row) => row.state === "refused").length;
   return renderToStaticMarkup(
     <>
       <a className="skip" href="#results">
@@ -354,7 +373,10 @@ export function compatibilityMarkup(staging: boolean, version: string) {
                 (manual ? ` · ${manual} with one-time username approval` : "") +
                 (manualLogin ? ` · ${manualLogin} with one-time login approval` : "") +
                 (standard ? ` · ${standard} in a standard browser window` : "") +
+                (assisted ? ` · ${assisted} after a person passed the site’s check` : "") +
                 (account ? ` · ${account} need a real account and were not tested` : "") +
+                (human ? ` · ${human} need a person to pass a check` : "") +
+                (refused ? ` · ${refused} refused the test browser` : "") +
                 ". We checked without entering credentials."}{" "}
             {staging ? "Staging preview only." : "Website autofill is unavailable in this build."}
           </div>

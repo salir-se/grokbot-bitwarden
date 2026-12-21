@@ -167,6 +167,7 @@ const categories = [
   "empty_content",
   "other_target",
   "override",
+  "human_check",
 ] as const;
 const failures = [
   "http_error",

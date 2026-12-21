@@ -45,16 +45,20 @@ async function executable(explicit?: string) {
   throw new Error("Chromium is required for receiver integration; set CHROMIUM_BIN");
 }
 
-/** Chrome switches for one launch. Headed mode only omits the headless switch; it adds nothing else. */
+/**
+ * Chrome switches for one launch. Headed mode only omits the headless switch; it adds nothing else.
+ * Disposable containers run without Chrome's sandbox. A launch on a person's computer keeps it.
+ */
 export function chromiumLaunchArguments(
   extension: string,
   profile: string,
   network?: LocalChromiumNetwork,
   headed = false,
+  sandbox = false,
 ): string[] {
   return [
     ...(headed ? [] : ["--headless=new"]),
-    "--no-sandbox",
+    ...(sandbox ? [] : ["--no-sandbox"]),
     "--disable-gpu",
     "--disable-dev-shm-usage",
     "--disable-background-networking",
@@ -82,6 +86,7 @@ export async function launchChromium(
   chromiumBin?: string,
   network?: LocalChromiumNetwork,
   headed = false,
+  sandbox = false,
 ): Promise<ChromiumTransport> {
   if (
     network &&
@@ -94,7 +99,7 @@ export async function launchChromium(
     throw new Error("Chromium unavailable");
   const child = spawn(
     await executable(chromiumBin),
-    chromiumLaunchArguments(extension, profile, network, headed),
+    chromiumLaunchArguments(extension, profile, network, headed, sandbox),
     { detached: true, stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] },
   );
   const input = child.stdio[3] as Writable;

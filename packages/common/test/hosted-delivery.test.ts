@@ -290,6 +290,27 @@ test("visible roles on refused forms have no selectable handles", () => {
     expect(() => parseFieldDiscovery(reply(roles))).toThrow("HOSTED_MESSAGE_REFUSED");
 });
 
+test("a page that needs a person first carries no field the agent could select", () => {
+  // Given: a bot check has replaced the sign-in form.
+  const source = discovery();
+  const page = (extra: object) => ({
+    ...source,
+    frames: [{ ...source.frames[0], fields: [], human_check: true, ...extra }],
+  });
+  // When: the browser reports it to the agent's tools.
+  // Then: the fixed marker survives on its own.
+  expect<unknown>(parseFieldDiscovery(page({}))).toEqual(page({}));
+  // And: it can never arrive with a field, a blocked role, a passkey hint or free text.
+  for (const change of [
+    { human_check: false },
+    { human_check: "Solve the puzzle" },
+    { fields: source.frames[0]!.fields },
+    { unavailable_roles: ["username"] },
+    { webauthn_autocomplete: true },
+  ])
+    expect(() => parseFieldDiscovery(page(change))).toThrow("HOSTED_MESSAGE_REFUSED");
+});
+
 test("owner review carries only a decision and private live request identity", () => {
   // Given: a pending request for the current source, exact origin and paired browser.
   const base = { channel: HOSTED_CHANNEL, accountRevision: 1, id: id() } as const;

@@ -90,6 +90,7 @@ Object.defineProperty(globalThis, "__gbbReceiverProof", {
         for (const { discovery } of candidates)
           for (const frame of discovery.frames) {
             if (frame.webauthn_autocomplete) hints.add("webauthn");
+            if (frame.human_check) conditions.push("human_check");
             for (const role of frame.unavailable_roles ?? []) unavailable.add(role);
             for (const field of frame.fields) {
               for (const hint of field.role_hints) hints.add(hint);

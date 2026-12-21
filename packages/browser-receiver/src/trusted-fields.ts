@@ -24,6 +24,7 @@ import {
   hasDisallowedTransform,
 } from "./dom-controls.ts";
 import { guardedLogin } from "./guarded-login.ts";
+import { humanCheck } from "./human-check.ts";
 import {
   advertisesPasskey,
   authenticatorSegments,
@@ -926,6 +927,19 @@ export class TrustedFields {
     }
     const now = this.now();
     if (!Number.isSafeInteger(now) || now < 0) refuse();
+    // A check can bring its own text box. Never offer that box as a credential field.
+    const checking =
+      this.hosted &&
+      !context.apple &&
+      !context.frames.length &&
+      !webauthn &&
+      !unavailable.size &&
+      fields.every((field) => !field.role_hints.length) &&
+      humanCheck(this.page);
+    if (checking) {
+      fields.length = 0;
+      this.#fields.clear();
+    }
     this.#discovery = Object.freeze({
       discovery_id: crypto.randomUUID(),
       top_origin: context.apple ? APPLE_ACCOUNT : context.origin,
@@ -941,6 +955,7 @@ export class TrustedFields {
           fields: Object.freeze(fields),
           ...(webauthn ? { webauthn_autocomplete: true as const } : {}),
           ...(unavailable.size ? { unavailable_roles: Object.freeze([...unavailable]) } : {}),
+          ...(checking ? { human_check: true as const } : {}),
         }),
       ]),
     });
