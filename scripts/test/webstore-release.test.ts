@@ -281,6 +281,27 @@ test("only the verified package for this exact release commit can be sent", asyn
   }
 });
 
+test("the one-time setup grants access to exactly the job that publishes", () => {
+  // Given: the OpenTofu setup and the workflow job it is written for
+  const setup = readFileSync(join(root, "infra/google/webstore/main.tf"), "utf8");
+  const { store } = read("webstore-release.yml").jobs;
+
+  // When: the names on both sides are compared
+  const environment = /environment\s+= "([^"]+)"/.exec(setup)![1];
+  const provided = [...setup.matchAll(/^\s+(CWS_[A-Z_]+)\s+=/gm)].map((match) => match[1]);
+
+  // Then: the trusted environment and its variables are the ones the job uses
+  expect(environment).toBe(store.environment);
+  expect(provided.toSorted()).toEqual(Object.keys(store.steps.at(-1).env).toSorted());
+
+  // And: only release tags of this repository are trusted, and no key is created
+  expect(setup).toContain(
+    "assertion.repository_id == '${local.repository_id}' && assertion.ref.startsWith('refs/tags/v')",
+  );
+  expect(setup).toContain('tag_pattern = "v*"');
+  expect(setup).not.toContain("google_service_account_key");
+});
+
 test("the store job runs on a release tag, after verification, without stored keys or dependencies", () => {
   // Given: the Chrome Web Store release workflow
   const workflow = read("webstore-release.yml");

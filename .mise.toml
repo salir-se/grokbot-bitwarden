@@ -21,6 +21,9 @@ trufflehog = "3.100.1"
 # tofu reads and writes state, so an unpinned minor bump could rewrite the
 # state format under a teammate mid-review.
 opentofu = "1.12.6"
+# Signs in to Google for the one-time Chrome Web Store setup
+# (docs/architecture/chrome-web-store-publishing.md). CI skips it with MISE_DISABLE_TOOLS.
+gcloud = "596.0.1"
 
 [env]
 APP_ENV = "local"

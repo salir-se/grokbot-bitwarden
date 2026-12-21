@@ -52,7 +52,7 @@ The receiver was first published on the [Chrome Web Store](https://chromewebstor
 
 ### Negative Consequences
 
-- The owner must configure Google Cloud and the store dashboard once. Until then every tag shows a failed 2c run. The binaries and npm are unaffected.
+- The owner must apply the [OpenTofu setup](../../infra/google/webstore/main.tf) and add its service account in the store dashboard once. Until then every tag shows a failed 2c run. The binaries and npm are unaffected.
 - A release made during a review has to be retried by hand.
 - Google does not document this keyless exchange for the store. It documents service account impersonation, which produces the same kind of token. The first real run has to confirm it.
 

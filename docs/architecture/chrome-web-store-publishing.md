@@ -26,52 +26,39 @@ The API updates an existing item only. Store text, screenshots, visibility and p
 
 ## Set it up once
 
-You need the store publisher account and a Google Cloud project. Nothing here creates a key.
+[OpenTofu](../../infra/google/webstore/main.tf) creates the Google service account, its trust in this repository's release tags, and the protected GitHub environment with its three variables. It creates no key. mise installs `tofu` and `gcloud`.
 
-1. In Google Cloud, enable the APIs and create an account for publishing. It needs no project roles.
+You need:
 
-   ```bash
-   gcloud services enable chromewebstore.googleapis.com iamcredentials.googleapis.com sts.googleapis.com
-   ```
+- A Google Cloud project where you can manage services, service accounts and identity pools.
+- Admin access to this GitHub repository.
+- The publisher ID from **Publisher → Settings** in the [store dashboard](https://chrome.google.com/webstore/devconsole).
 
-   ```bash
-   gcloud iam service-accounts create gbb-webstore --display-name="GBB Chrome Web Store publishing"
-   ```
-
-2. Trust this repository's release tags. `1480361926` is the repository's permanent GitHub ID, so a renamed or recreated repository does not inherit access.
+1. Sign in to Google. Replace `PROJECT_ID`.
 
    ```bash
-   gcloud iam workload-identity-pools create github --location=global
+   gcloud auth application-default login --project=PROJECT_ID
    ```
+
+2. Prepare OpenTofu.
 
    ```bash
-   gcloud iam workload-identity-pools providers create-oidc gbb \
-     --location=global --workload-identity-pool=github \
-     --issuer-uri="https://token.actions.githubusercontent.com" \
-     --attribute-mapping="google.subject=assertion.sub,attribute.environment=assertion.environment" \
-     --attribute-condition="assertion.repository_id=='1480361926' && assertion.ref.startsWith('refs/tags/v')"
+   tofu -chdir=infra/google/webstore init
    ```
 
-3. Let only the `chrome-web-store` environment use the account. Replace `PROJECT_ID` and `PROJECT_NUMBER`.
+3. Review the plan and apply it. It asks for the project ID and publisher ID. This example takes the GitHub token from a signed-in `gh`.
 
    ```bash
-   gcloud iam service-accounts add-iam-policy-binding \
-     gbb-webstore@PROJECT_ID.iam.gserviceaccount.com \
-     --role=roles/iam.workloadIdentityUser \
-     --member="principalSet://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.environment/chrome-web-store"
+   GITHUB_TOKEN="$(gh auth token)" tofu -chdir=infra/google/webstore apply
    ```
 
-4. In the store dashboard, open **Account** and add the service account's email address. A publisher can have only one service account.
-5. In GitHub, open **Settings → Environments** and create `chrome-web-store`. Under **Deployment branches and tags**, allow only tags matching `v*`. Add a required reviewer if you want to approve each submission.
-6. Add these environment **variables**. They are identifiers, not secrets.
+4. In the store dashboard, open **Account** and add the `service_account` email address that the last step printed. A publisher can have only one service account. Google offers no API for this step.
 
-   | Variable | Value |
-   | --- | --- |
-   | `CWS_PUBLISHER_ID` | The publisher ID from **Publisher → Settings** in the store dashboard |
-   | `CWS_SERVICE_ACCOUNT` | `gbb-webstore@PROJECT_ID.iam.gserviceaccount.com` |
-   | `CWS_IDENTITY_PROVIDER` | `projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/gbb` |
+Only a run on a `v*` tag, in the `chrome-web-store` environment, can use the account. Trust is bound to the repository's permanent GitHub ID, so a renamed or recreated repository does not inherit access. To approve each submission yourself, add a required reviewer to that environment in GitHub.
 
-The first real run has to confirm this setup. Local tests use a stand-in for Google's services.
+State is the gitignored file `.secrets/webstore-identity.tfstate`. It holds identifiers and no secrets. Keep it, because a second machine without it would try to create everything again.
+
+The first real run has to confirm this setup. Local tests use stand-ins for Google and GitHub.
 
 ## When a run fails
 
@@ -82,7 +69,7 @@ The first real run has to confirm this setup. Local tests use a stand-in for Goo
 | `… is approved and waiting to be published` | Publish or discard it in the dashboard, then retry |
 | `… was rejected` or `… was cancelled` | Fix the cause, raise the receiver version and create a new release |
 | `The listing was taken down` | Follow Google's notice in the dashboard |
-| `GitHub identity`, `Google identity exchange` or `Service account access failed` | Compare steps 2, 3 and 5 with the repository and environment names |
+| `GitHub identity`, `Google identity exchange` or `Service account access failed` | Run `tofu -chdir=infra/google/webstore plan` to find a difference from the setup above |
 | `Store status failed: 403` | Check step 4 and `CWS_PUBLISHER_ID` |
 
 To retry, run the workflow on the same tag:
