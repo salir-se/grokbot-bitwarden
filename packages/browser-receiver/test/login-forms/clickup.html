@@ -1,0 +1,25 @@
+<base href="https://app-cdn.clickup.com/" />
+<form aria-label="Login">
+  <input
+    type="email"
+    id="login-email-input"
+    placeholder="Work email"
+    required
+    data-expect="username"
+    data-state="owner_clickup"
+  />
+  <input
+    type="password"
+    id="password-input"
+    placeholder="Password"
+    maxlength="256"
+    required
+    aria-describedby="cu-login-form__error_password"
+    data-expect="password"
+    data-state="owner_clickup"
+  />
+  <button type="button" aria-label="Show">
+    <span aria-hidden="true"></span>
+  </button>
+  <button type="submit" disabled aria-disabled="true">Log In</button>
+</form>

@@ -246,6 +246,7 @@ test("CI runs each pyramid layer independently and requires every lane before co
     "changes",
     "docs-check",
     "quality-check",
+    "forms-check",
     "pyramid-tests",
     "mutations",
   ]);

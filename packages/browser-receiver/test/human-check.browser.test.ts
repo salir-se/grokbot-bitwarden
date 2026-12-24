@@ -10,6 +10,12 @@ import { launchChromium } from "./chromium.ts";
 
 const login =
   '<form method="post"><input type="email" autocomplete="username"><input type="password" autocomplete="current-password"><button>Sign in</button></form>';
+// The form an owner reaches after the check, with the private details a live page can hold.
+const reached = `<p>Welcome</p><form method="post" action="/session?t=visit-token">
+  <input type="hidden" name="csrf" value="secret-hidden">
+  <label>Work email<input type="email" name="account" autocomplete="username" value="typed@example.test"></label>
+  <input type="password" name="password" autocomplete="current-password">
+  <input name="trap" style="display:none"><button>Sign in</button></form>`;
 const panel = (url: string, size: string) => `<iframe src="${url}" style="${size}"></iframe>`;
 const checkbox = panel(
   "https://www.google.com/recaptcha/api2/anchor?size=normal",
@@ -107,21 +113,33 @@ test("an assisted visit reports the form the owner reaches and sends nothing", a
     providerPage(request) {
       if (request.method !== "GET") sent++;
       return document(
-        `<main>${screens["/recaptcha"]!.html}</main><script>setTimeout(()=>{document.querySelector("main").innerHTML=${JSON.stringify(login)}},3000)</script>`,
+        `<main>${screens["/recaptcha"]!.html}</main><script>setTimeout(()=>{document.querySelector("main").innerHTML=${JSON.stringify(reached)}},3000)</script>`,
       );
     },
   });
   try {
     // When: the assisted command waits beside them.
+    let draft = "";
     const result = await visitWithOwner(lab.origin + "/signin", {
       headed: false,
       network: { hosts: ["login.example.test"], spki: lab.spki },
+      saveForm: async (html) => void (draft = html),
     });
 
     // Then: it records the roles on the real form, without submitting anything.
     expect(result).toMatchObject({ status: "observed", conditions: [] });
     expect("hints" in result && [...result.hints].sort()).toEqual(["password", "username"]);
     expect(sent).toBe(0);
+
+    // And: the draft keeps the form's structure for a person to label, without anything typed,
+    // the visit's tokens or the page's own code.
+    expect(draft).toContain('name="account"');
+    expect(draft.match(/data-expect="review"/g)).toHaveLength(3);
+    expect(draft).toContain("Work email");
+    expect(draft).toContain('style="display:none"');
+    expect(draft).toContain('action="/session"');
+    for (const left of ["typed@example.test", "visit-token", "secret-hidden", "<script", "Welcome"])
+      expect(draft).not.toContain(left);
   } finally {
     await lab.stop();
   }

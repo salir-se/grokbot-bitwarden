@@ -1,0 +1,103 @@
+[
+  {
+    "file": "atlassian.html",
+    "site": "Atlassian",
+    "url": "https://id.atlassian.com/login",
+    "observed": "2026-12-22",
+    "note": "The password box is present but invisible until the account step is done."
+  },
+  {
+    "file": "clickup.html",
+    "site": "ClickUp",
+    "url": "https://app.clickup.com/login",
+    "observed": "2026-12-22",
+    "note": "The owner approves this form each time."
+  },
+  {
+    "file": "discord.html",
+    "site": "Discord",
+    "url": "https://discord.com/login",
+    "observed": "2026-12-22"
+  },
+  {
+    "file": "dropbox.html",
+    "site": "Dropbox",
+    "url": "https://www.dropbox.com/login",
+    "observed": "2026-12-22",
+    "note": "A hidden password box exists only to attract password managers."
+  },
+  {
+    "file": "figma.html",
+    "site": "Figma",
+    "url": "https://www.figma.com/login",
+    "observed": "2026-12-22"
+  },
+  {
+    "file": "github.html",
+    "site": "GitHub",
+    "url": "https://github.com/login",
+    "observed": "2026-12-22",
+    "note": "Three hidden text boxes must stay empty or the site treats the visitor as a bot."
+  },
+  {
+    "file": "gitlab-software.html",
+    "site": "GitLab software",
+    "url": "https://gitlab.gnome.org/users/sign_in",
+    "observed": "2026-12-24",
+    "note": "Read on a public GitLab server. The form on gitlab.com itself has not been seen."
+  },
+  {
+    "file": "linkedin.html",
+    "site": "LinkedIn",
+    "url": "https://www.linkedin.com/login",
+    "observed": "2026-12-22",
+    "note": "An invisible copy of the same form comes first."
+  },
+  {
+    "file": "packagist.html",
+    "site": "Packagist",
+    "url": "https://packagist.org/login/",
+    "observed": "2026-12-22",
+    "note": "The navigation holds a second, closed login. Two search boxes surround the real one."
+  },
+  {
+    "file": "pypi.html",
+    "site": "PyPI",
+    "url": "https://pypi.org/account/login/",
+    "observed": "2026-12-22",
+    "note": "Two search boxes."
+  },
+  {
+    "file": "rubygems.html",
+    "site": "RubyGems",
+    "url": "https://rubygems.org/sign_in",
+    "observed": "2026-12-22",
+    "note": "One search box."
+  },
+  {
+    "file": "sentry.html",
+    "site": "Sentry",
+    "url": "https://sentry.io/auth/login/",
+    "observed": "2026-12-22"
+  },
+  {
+    "file": "stack-overflow.html",
+    "site": "Stack Overflow",
+    "url": "https://stackoverflow.com/users/login",
+    "observed": "2026-12-22",
+    "note": "A hidden sign-up dialog asks for a new password."
+  },
+  {
+    "file": "steam.html",
+    "site": "Steam",
+    "url": "https://store.steampowered.com/login/",
+    "observed": "2026-12-22",
+    "note": "The login has no names or autocomplete hints. A store search box comes first."
+  },
+  {
+    "file": "twitch.html",
+    "site": "Twitch",
+    "url": "https://www.twitch.tv/login",
+    "observed": "2026-12-22"
+  }
+]

@@ -85,6 +85,10 @@ interface Operation {
   fields: Array<{ field: Field; role: FieldRole }>;
 }
 const ROLES = ["username", "password", "totp"] as const;
+// Component libraries give each small control its own root. Reddit's sign-in has 65 of them.
+// The second limit bounds the total work, however a page divides its elements between roots.
+export const MAX_ROOTS = 256;
+const MAX_ELEMENTS = 131_072;
 const UNAVAILABLE = Symbol("unavailable form destination");
 
 // Only discovery may distinguish an in-viewport control behind an overlay.
@@ -814,11 +818,13 @@ export class TrustedFields {
     const grouped = new Set<HTMLInputElement>();
     let webauthn = false;
     const forms = new Map<HTMLFormElement | Document | ShadowRoot, string>();
+    let scanned = 0;
     for (let index = 0; index < roots.length; index++) {
-      if (roots.length > 32) refuse();
+      if (roots.length > MAX_ROOTS) refuse();
       const root = roots[index]!;
       const elements = root.querySelectorAll("*");
-      if (elements.length > 4096) refuse();
+      scanned += elements.length;
+      if (elements.length > 4096 || scanned > MAX_ELEMENTS) refuse();
       this.#observer.observe(root, {
         subtree: true,
         childList: true,

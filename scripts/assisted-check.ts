@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { normalizeHttpsOrigin } from "../packages/common/src/origin.ts";
 import { launchChromium } from "../packages/fill-executor/src/chromium-pipe.ts";
+import { closedToAutomation } from "../sites/gbb/src/closed-sites.ts";
 import { buildProbe, destinations, validateObservation } from "./website-smoke.ts";
 
 /**
@@ -23,7 +24,15 @@ export function assistedSite(args: string[]) {
   const name = args.length === 1 && /^--site=(.+)$/.exec(args[0]!)?.[1];
   const entry = destinations().find(({ site }) => site === name);
   if (!entry) throw new Error("ASSISTED_SITE_INVALID");
+  if (closedToAutomation(entry.site)) throw new Error("SITE_CHECKED_BY_HAND");
   return entry;
+}
+
+/** With --save-form the settled form is also kept as an unlabelled draft for the offline tests. */
+export function assistedOptions(args: string[]) {
+  const entry = assistedSite(args.filter((arg) => arg !== "--save-form"));
+  if (!args.includes("--save-form")) return entry as typeof entry & { draft?: string };
+  return { ...entry, draft: entry.site.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".html" };
 }
 
 /** The owner can follow any link. Only the reviewed company's own pages may count. */
@@ -86,6 +95,7 @@ export async function visitWithOwner(
     chromium?: string;
     network?: { hosts: readonly string[]; spki: string };
     headed?: boolean;
+    saveForm?: (html: string) => Promise<void>;
   } = {},
 ): Promise<Observation> {
   const root = await mkdtemp(join(tmpdir(), "gbb-assisted-"));
@@ -117,11 +127,16 @@ export async function visitWithOwner(
     const tab = "chrome.tabs.query({active:true,currentWindow:true}).then(([tab])=>";
     await inWorker(`${tab}chrome.tabs.update(tab.id,{url:${JSON.stringify(url)}})).then(()=>true)`);
 
-    return await awaitOwner(async () => {
-      if (!onReviewedSite(url, await inWorker(`${tab}tab?.url)`)))
-        return { status: "navigation_error" };
-      return chrome.dispatch(sessionId, {});
-    });
+    const onSite = async () => onReviewedSite(url, await inWorker(`${tab}tab?.url)`));
+    const result = await awaitOwner(async () =>
+      (await onSite()) ? chrome.dispatch(sessionId, {}) : { status: "navigation_error" },
+    );
+    if (options.saveForm && result.status === "observed" && (await onSite())) {
+      const html = await chrome.dispatch(sessionId, "skeleton");
+      if (typeof html === "string" && html.includes("data-expect") && html.length <= 100_000)
+        await options.saveForm(html);
+    }
+    return result;
   } finally {
     await browser?.stop();
     await rm(root, { recursive: true, force: true });
@@ -129,7 +144,15 @@ export async function visitWithOwner(
 }
 
 if (import.meta.main) {
-  const { site, url } = assistedSite(Bun.argv.slice(2));
+  const { site, url, draft } = assistedOptions(Bun.argv.slice(2));
+  const folder = join(import.meta.dir, "../.output/login-forms");
+  const saveForm = draft
+    ? async (html: string) => {
+        await mkdir(folder, { recursive: true, mode: 0o700 });
+        await writeFile(join(folder, draft), html, { mode: 0o600 });
+        console.error(`Saved a form draft to .output/login-forms/${draft}. Review it by hand.`);
+      }
+    : undefined;
   console.error(
     `Opening ${site} in a new, temporary Chrome window, twice.\n` +
       "1. Complete any check the site shows you.\n" +
@@ -140,7 +163,9 @@ if (import.meta.main) {
   const visits: Observation[] = [];
   for (let visit = 1; visit <= VISITS; visit++) {
     console.error(`Visit ${visit} of ${VISITS}`);
-    visits.push(await visitWithOwner(url).catch(() => unreadableAnswer));
+    visits.push(
+      await visitWithOwner(url, saveForm ? { saveForm } : {}).catch(() => unreadableAnswer),
+    );
     if (visits.at(-1)!.status !== "observed") break;
   }
   const failed = visits.find((row) => row.status !== "observed");

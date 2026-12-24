@@ -166,6 +166,7 @@ test("the release gate accepts only successful required lanes or intentional pat
     PATHS_RESULT: "${{ needs.changes.result }}",
     DOCS_RESULT: "${{ needs.docs-check.result }}",
     QUALITY_RESULT: "${{ needs.quality-check.result }}",
+    FORMS_RESULT: "${{ needs.forms-check.result }}",
     TEST_RESULT: "${{ needs.pyramid-tests.result }}",
     MUTATIONS_RESULT: "${{ needs.mutations.result }}",
   });
@@ -179,6 +180,7 @@ test("the release gate accepts only successful required lanes or intentional pat
         CODE_EXPECTED: "success",
         DOCS_RESULT: "success",
         QUALITY_RESULT: "success",
+        FORMS_RESULT: "success",
         FULL_EXPECTED: "success",
         TEST_RESULT: "success",
         MUTATIONS_EXPECTED: "success",
@@ -208,7 +210,13 @@ test("the release gate accepts only successful required lanes or intentional pat
   expect(accepts(routine)).toBe(true);
   expect(accepts({ ...routine, QUALITY_RESULT: "failure" })).toBe(false);
   expect(accepts({ ...routine, TEST_RESULT: "cancelled" })).toBe(false);
-  const docsOnly = { ...routine, CODE_EXPECTED: "skipped", QUALITY_RESULT: "skipped" };
+  expect(accepts({ ...routine, FORMS_RESULT: "failure" })).toBe(false);
+  const docsOnly = {
+    ...routine,
+    CODE_EXPECTED: "skipped",
+    QUALITY_RESULT: "skipped",
+    FORMS_RESULT: "skipped",
+  };
   expect(accepts(docsOnly)).toBe(true);
   expect(accepts({ ...docsOnly, DOCS_RESULT: "failure" })).toBe(false);
   for (const step of steps(gate).filter(
@@ -433,6 +441,23 @@ test("fast delivery keeps the full matrix nightly and full qualification on rele
   expect(shared.jobs.quick.if).toBe("inputs.staging");
   expect(steps(shared.jobs.quick).some((step) => step.run === "bun run verify")).toBe(true);
   expect(steps(shared.jobs.verify).some((step) => step.run === "bun run verify:full")).toBe(true);
+});
+
+test("every code change replays the saved sign-in forms in the pinned Chrome", () => {
+  // Given: a bot check can stop a live website test but never an offline one.
+  const ci = workflows.find(({ file }) => file === "ci.yml")!.parsed;
+  const job = ci.jobs["forms-check"];
+
+  // Then: pull requests that change code run the forms with the inspected browser.
+  expect(job.if).toBe(ci.jobs["quality-check"].if);
+  expect(steps(job).some((step) => step.uses === "./.github/actions/setup-cft")).toBe(true);
+  expect(steps(job).some((step) => step.run === "bun run test:forms")).toBe(true);
+
+  // And: no pull request, push or nightly job opens a real website.
+  const commands = JSON.stringify(ci);
+  for (const live of ["smoke:identity", "smoke:assisted", "review:compatibility"])
+    expect(commands).not.toContain(live);
+  expect(ci.jobs["code-check"].needs).toContain("forms-check");
 });
 
 test("only nightly CI measures mutation detection and keeps evidence after a missed fault", () => {

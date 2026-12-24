@@ -3,6 +3,7 @@
 #
 #   changes ──┬─> docs ───────────────────────────┐
 #             ├─> static (format, types, audits…) ─┼─> result (all selected lanes green,
+#             ├─> forms (sign-in detection) ───────┤
 #             └─> nightly layers + mutations ────────────────┘            combined coverage, summary)
 #
 # On pull requests, docs/static/tests only run when their paths changed (see `changes`).
@@ -142,6 +143,23 @@ jobs:
           (cd packages/ap-relay && wrangler deploy --dry-run)
           (cd packages/mcp-plugin && wrangler deploy --dry-run)
 
+  # Real Chrome reads saved sign-in forms offline. No website is contacted, so none can block it.
+  forms-check:
+    name: Forms
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup-bun-workspace
+      - uses: ./.github/actions/setup-cft
+      - name: Check that the extension finds the labelled fields on every saved form
+        run: bun run test:forms
+      - name: Clean up the pinned browser
+        if: always()
+        run: if [ -n "${CHROMIUM_FIXTURE_DIR:-}" ]; then rm -rf -- "$CHROMIUM_FIXTURE_DIR"; fi
+
   pyramid-tests:
     name: ${{ matrix.layer }}
     needs: changes
@@ -270,7 +288,7 @@ jobs:
   # Every selected lane must pass. The full matrix is required for scheduled and manual qualification.
   code-check:
     name: Gate
-    needs: [changes, docs-check, quality-check, pyramid-tests, mutations]
+    needs: [changes, docs-check, quality-check, forms-check, pyramid-tests, mutations]
     if: always()
     env:
       MUTATIONS_EXPECTED: ${{ github.event_name == 'schedule' && 'success' || 'skipped' }}
@@ -301,11 +319,13 @@ jobs:
         env:
           DOCS_RESULT: ${{ needs.docs-check.result }}
           QUALITY_RESULT: ${{ needs.quality-check.result }}
+          FORMS_RESULT: ${{ needs.forms-check.result }}
           TEST_RESULT: ${{ needs.pyramid-tests.result }}
           MUTATIONS_RESULT: ${{ needs.mutations.result }}
         run: |
           bun scripts/ci/job-summary.ts "CI · Checks" "Docs=$DOCS_RESULT" \
-            "Static and quick checks=$QUALITY_RESULT" "Tests (all layers)=$TEST_RESULT" "Mutations=$MUTATIONS_RESULT"
+            "Static and quick checks=$QUALITY_RESULT" "Sign-in forms=$FORMS_RESULT" \
+            "Tests (all layers)=$TEST_RESULT" "Mutations=$MUTATIONS_RESULT"
           if [ -f .output/test-performance/summary.md ]; then
             cat .output/test-performance/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -314,12 +334,14 @@ jobs:
           PATHS_RESULT: ${{ needs.changes.result }}
           DOCS_RESULT: ${{ needs.docs-check.result }}
           QUALITY_RESULT: ${{ needs.quality-check.result }}
+          FORMS_RESULT: ${{ needs.forms-check.result }}
           TEST_RESULT: ${{ needs.pyramid-tests.result }}
           MUTATIONS_RESULT: ${{ needs.mutations.result }}
         run: |
           test "$PATHS_RESULT" = success
           test "$DOCS_RESULT" = "$DOCS_EXPECTED"
           test "$QUALITY_RESULT" = "$CODE_EXPECTED"
+          test "$FORMS_RESULT" = "$CODE_EXPECTED"
           test "$TEST_RESULT" = "$FULL_EXPECTED"
           test "$MUTATIONS_RESULT" = "$MUTATIONS_EXPECTED"
       - name: Retain combined slow-test inventory and coverage acceptance

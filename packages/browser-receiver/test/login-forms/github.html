@@ -1,0 +1,67 @@
+<form method="post" action="/session">
+  <input type="hidden" name="authenticity_token" />
+  <input type="hidden" id="add_account" name="add_account" autocomplete="off" />
+  <label for="login_field"> Username or email address </label>
+  <input
+    type="text"
+    id="login_field"
+    name="login"
+    autocomplete="username"
+    required="required"
+    data-expect="username"
+  />
+  <label for="password"> Password </label>
+  <input
+    type="password"
+    id="password"
+    name="password"
+    autocomplete="current-password"
+    required="required"
+    data-expect="password"
+  />
+  <input type="hidden" name="webauthn-conditional" />
+  <input type="hidden" name="javascript-support" />
+  <input type="hidden" name="webauthn-support" />
+  <input type="hidden" name="webauthn-iuvpaa-support" />
+  <input type="hidden" id="return_to" name="return_to" autocomplete="off" />
+  <input type="hidden" id="allow_signup" name="allow_signup" autocomplete="off" />
+  <input type="hidden" id="client_id" name="client_id" autocomplete="off" />
+  <input type="hidden" id="integration" name="integration" autocomplete="off" />
+  <input type="text" name="required_field_2e29" hidden="hidden" data-expect="none" />
+  <input type="hidden" name="timestamp" />
+  <input type="hidden" name="timestamp_secret" />
+  <input type="submit" name="commit" />
+</form>
+<form hidden="hidden" method="post" action="/session">
+  <input type="hidden" name="authenticity_token" />
+  <input type="hidden" name="webauthn_response" />
+  <input type="hidden" name="webauthn-conditional" />
+  <input type="hidden" name="javascript-support" />
+  <input type="hidden" name="webauthn-support" />
+  <input type="hidden" name="webauthn-iuvpaa-support" />
+  <input type="hidden" id="return_to" name="return_to" autocomplete="off" />
+  <input type="hidden" id="allow_signup" name="allow_signup" autocomplete="off" />
+  <input type="hidden" id="client_id" name="client_id" autocomplete="off" />
+  <input type="hidden" id="integration" name="integration" autocomplete="off" />
+  <input type="text" name="required_field_8335" hidden="hidden" data-expect="none" />
+  <input type="hidden" name="timestamp" autocomplete="off" />
+  <input type="hidden" name="timestamp_secret" autocomplete="off" />
+</form>
+<div hidden>
+  <form method="post" action="/session">
+    <input type="hidden" name="authenticity_token" />
+    <button type="button" style="display: none"></button>
+    <input type="hidden" name="webauthn_response" />
+    <input type="hidden" name="webauthn-conditional" />
+    <input type="hidden" name="javascript-support" />
+    <input type="hidden" name="webauthn-support" />
+    <input type="hidden" name="webauthn-iuvpaa-support" />
+    <input type="hidden" id="return_to" name="return_to" autocomplete="off" />
+    <input type="hidden" id="allow_signup" name="allow_signup" autocomplete="off" />
+    <input type="hidden" id="client_id" name="client_id" autocomplete="off" />
+    <input type="hidden" id="integration" name="integration" autocomplete="off" />
+    <input type="text" name="required_field_c2c3" hidden="hidden" data-expect="none" />
+    <input type="hidden" name="timestamp" autocomplete="off" />
+    <input type="hidden" name="timestamp_secret" autocomplete="off" />
+  </form>
+</div>
