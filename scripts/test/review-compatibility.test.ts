@@ -20,7 +20,9 @@ test("the private review includes every unresolved directory row at its fixed pu
 
   // Then: only unresolved pages run, including failed HTTP checks.
   expect(sites.map((r) => r.site)).toEqual(
-    rows.filter((r) => !["selectable", "verified", "account"].includes(r.state)).map((r) => r.site),
+    rows
+      .filter((r) => !["selectable", "verified", "account", "by_hand"].includes(r.state))
+      .map((r) => r.site),
   );
   expect(sites.some((r) => r.state === "human")).toBe(true);
   expect(sites.some((r) => r.state === "refused")).toBe(true);

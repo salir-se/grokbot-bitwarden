@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import directory from "../../sites/gbb/compatibility.json";
 import {
+  automatedSites,
   destinations,
   summarize,
   validateObservation,
@@ -266,7 +267,7 @@ test("an empty page gets the full observation period to render its first control
 test("a reviewed public survey can be refreshed without importing arbitrary page data", async () => {
   // Given: a complete run of the reviewed public sample.
   const { snapshot } = await import("../update-compatibility.ts");
-  const rows = destinations().map(({ site }) => ({ site, status: "http_error", code: 403 }));
+  const rows = automatedSites().map(({ site }) => ({ site, status: "http_error", code: 403 }));
   const date = "2026-12-14";
   // When: maintainers import the machine-readable output for a dated update.
   const report = (items: unknown[]) => items.map((row) => JSON.stringify(row)).join("\n");
@@ -279,7 +280,7 @@ test("a reviewed public survey can be refreshed without importing arbitrary page
     code: 403,
     status: "http_error",
   });
-  expect(sample.pages).toHaveLength(rows.length);
+  expect(sample.pages).toHaveLength(100);
   // And: incomplete runs, duplicates, unknown sites and extra fields cannot replace the directory.
   for (const bad of [
     undefined,

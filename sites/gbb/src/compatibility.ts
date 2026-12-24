@@ -1,5 +1,6 @@
 import { manualFillScope } from "../../../packages/common/src/owner-consent.ts";
 import survey from "../compatibility.json";
+import { closedToAutomation } from "./closed-sites.ts";
 
 // Only add after a maintainer checks the signed-in application state on the
 // public site. Never populate this from the discovery probe or issue forms.
@@ -163,8 +164,10 @@ const reviews: Review[] = [
     site: "Reddit",
     url: "https://www.reddit.com/login/",
     initial: "missing",
-    badge: "Human check",
-    note: "The browser showed a human verification challenge. The test stopped there.",
+    badge: "Standard browser",
+    passkey: true,
+    roles: ["username", "password"],
+    note: "The restricted test browser met a verification challenge. On 21 December, an ordinary browser window showed the login form without one. Its 65 small components exceeded our scan limit. With the limit raised, the username and password fields were selectable. Reddit asks automated tools to stay away, so we now check it by hand only. We stopped before entering anything.",
   },
   {
     site: "Fastmail",
@@ -416,6 +419,7 @@ export const results = {
   account: "Account required",
   human: "Human check required",
   refused: "Refused test browser",
+  by_hand: "Checked by hand only",
   missing: "No fields found",
   failed: "Check failed",
 };
@@ -454,13 +458,6 @@ const denialScreens = [
     "Verification",
     "human",
     "The first capture was blank. On 21 December, an ordinary browser window showed a “Confirm you’re human” slider. We stopped there.",
-  ],
-  [
-    "eBay",
-    "https://signin.ebay.com/",
-    "Page error",
-    "refused",
-    "The site displayed an error before a sign-in form appeared. Some earlier visits did show the form.",
   ],
   [
     "Etsy",
@@ -564,7 +561,7 @@ export function directoryRows(
       );
       const denial = reviewedDenial(page, surveyDate);
       const stopped =
-        denial?.state ??
+        (closedToAutomation(page.site) ? "by_hand" : denial?.state) ??
         (review?.badge === "Human check" || (observed && page.conditions?.includes("human_check"))
           ? "human"
           : undefined);

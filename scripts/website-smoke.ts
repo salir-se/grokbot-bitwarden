@@ -5,6 +5,7 @@ import {
   type ChromiumTransport,
   launchChromium,
 } from "../packages/fill-executor/src/chromium-pipe.ts";
+import { closedToAutomation } from "../sites/gbb/src/closed-sites.ts";
 import { createDockerChromiumRunner } from "./docker-chromium.ts";
 import { type Recipe, recipeFor, type RecipeResult, runRecipe } from "./website-smoke/recipes.ts";
 
@@ -120,6 +121,11 @@ export function destinations(args: string[] = []) {
   throw new Error("DISCOVERY_SAMPLE_INVALID");
 }
 
+/** The reviewed entries that automated tools may open. The directory lists the others as well. */
+export function automatedSites(sites = destinations()) {
+  return sites.filter(({ site }) => !closedToAutomation(site));
+}
+
 /**
  * Survey options. Headed mode is opt-in, may select reviewed sites by exact name and is never
  * imported. --prepare (reviewed click recipes) is valid only together with --headed.
@@ -136,7 +142,7 @@ export function parseSurvey(args: string[]) {
   )
     throw invalid();
   const selected = rest.filter((arg) => arg.startsWith("--sites="));
-  if (!selected.length) return { headed, prepare, sites: destinations(rest) };
+  if (!selected.length) return { headed, prepare, sites: automatedSites(destinations(rest)) };
   if (!headed || rest.length !== 1) throw invalid();
   const names = selected[0]!.slice("--sites=".length).split(",");
   const all = destinations();
@@ -145,6 +151,7 @@ export function parseSurvey(args: string[]) {
     names.some((name) => !all.some(({ site }) => site === name))
   )
     throw invalid();
+  if (names.some(closedToAutomation)) throw new Error("SITE_CHECKED_BY_HAND");
   return { headed, prepare, sites: names.map((name) => all.find(({ site }) => site === name)!) };
 }
 
@@ -243,9 +250,25 @@ export function validateObservation(raw: unknown): Observation {
   return { status: "invalid" };
 }
 
+/**
+ * What a visit says about field detection. Only `missed` can be our fault: the page showed a
+ * marked sign-in field or the extension refused the page. A site that blocks us proves nothing.
+ */
+export function outcome(row: Observation) {
+  if (row.status === "http_error")
+    return row.code && [401, 403, 429].includes(row.code) ? "blocked" : "unreachable";
+  if (!("hints" in row)) return "unreachable";
+  const credential = (list: Signal[] = []) => list.some((role) => role !== "webauthn");
+  if (credential(row.hints) || credential(row.unavailable)) return "detected";
+  if (row.conditions?.includes("human_check")) return "blocked";
+  return row.status === "refused" || credential(row.markers) ? "missed" : "no_form";
+}
+
 export function summarize(rows: Observation[]) {
   const statuses: Record<string, number> = {};
   for (const row of rows) statuses[row.status] = (statuses[row.status] ?? 0) + 1;
+  const outcomes = { detected: 0, missed: 0, no_form: 0, blocked: 0, unreachable: 0 };
+  for (const row of rows) outcomes[outcome(row)]++;
   function tally(role: Signal) {
     let marked = 0,
       hinted = 0,
@@ -273,6 +296,7 @@ export function summarize(rows: Observation[]) {
   }
   return {
     observed: statuses.observed ?? 0,
+    outcomes,
     statuses,
     roles: {
       username: tally("username"),

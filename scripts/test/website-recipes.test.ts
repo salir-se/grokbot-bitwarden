@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { snapshot } from "../update-compatibility.ts";
-import { destinations, parseSurvey, validateObservation } from "../website-smoke.ts";
+import { automatedSites, parseSurvey, validateObservation } from "../website-smoke.ts";
 import {
   type Candidate,
   isRefusal,
@@ -28,12 +28,12 @@ test("the reviewed recipe table is well formed and keyed by exact site and entry
   // Given: the shipped recipes and the reviewed sample.
   // When: they are validated.
   // Then: no problem is reported and each lookup needs both exact fields.
-  expect(validateRecipes(recipes, destinations())).toBeUndefined();
-  expect(recipes.map(({ site }) => site)).toEqual(["Canva", "eBay", "Vultr"]);
+  expect(validateRecipes(recipes, automatedSites())).toBeUndefined();
+  expect(recipes.map(({ site }) => site)).toEqual(["Canva", "Vultr"]);
   expect(recipeFor("Canva", "https://www.canva.com/login/")?.steps).toHaveLength(2);
   expect(recipeFor("Canva", "https://www.canva.com/login")).toBeUndefined();
   expect(recipeFor("canva", "https://www.canva.com/login/")).toBeUndefined();
-  expect(recipes[2]!.steps[0]!.origins).toEqual(["https://console.vultr.com"]);
+  expect(recipes[1]!.steps[0]!.origins).toEqual(["https://console.vultr.com"]);
 });
 
 test("recipe validation rejects unknown kinds, accept wording and loose origins", () => {
@@ -123,7 +123,7 @@ test("survey flags: prepare needs headed and nothing else changes", () => {
   // When / Then: --prepare is valid only with --headed, once.
   expect(parseSurvey([]).prepare).toBe(false);
   expect(parseSurvey(["--headed"]).prepare).toBe(false);
-  expect(parseSurvey(["--headed", "--prepare", "--sites=Canva,eBay"])).toMatchObject({
+  expect(parseSurvey(["--headed", "--prepare", "--sites=Canva,Vultr"])).toMatchObject({
     headed: true,
     prepare: true,
   });
@@ -142,7 +142,7 @@ test("a recipe_broken status is never a valid directory observation", () => {
 
 test("the importer rejects prepared headed rows", () => {
   // Given: a full survey whose first row came from a prepared headed run.
-  const sites = destinations();
+  const sites = automatedSites();
   const rows = sites.map(({ site }) => ({ site, status: "timeout" }));
   const accepted = rows.map((row) => JSON.stringify(row)).join("\n");
   expect(() => snapshot(accepted, "2026-12-17")).not.toThrow();

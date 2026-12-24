@@ -64,6 +64,7 @@ function unknownFields(row: DirectoryRow) {
     row.state === "account" ||
     row.state === "human" ||
     row.state === "refused" ||
+    row.state === "by_hand" ||
     (row.state === "missing" &&
       (row.review?.companyDomain || row.badge === "Company domain" || row.badge === "Page error"))
   );
@@ -109,6 +110,7 @@ function checkDetails(row: DirectoryRow) {
     ]
       .filter(Boolean)
       .join(" ");
+  if (row.state === "by_hand") return;
   if (row.status === "no_listener")
     return "The test browser could not reach the field detector on this page. Field support is unknown.";
   if (row.state === "blocked") {
@@ -134,7 +136,7 @@ function Entry({ row }: { row: DirectoryRow }) {
   const badges: string[] = badge ? [badge] : [];
   if (review?.companyDomain) badges.push("Company domain");
   if (state === "account") badges.push("Account required");
-  if (row.code && !row.step) badges.push("HTTP " + row.code);
+  if (row.code && !row.step && state !== "by_hand") badges.push("HTTP " + row.code);
   if (row.denial) badges.push(row.denial.badge);
   if (row.ownerScope) badges.push("Owner approval");
   if (review?.background && badge !== "Background requests") badges.push("Background requests");
@@ -153,6 +155,8 @@ function Entry({ row }: { row: DirectoryRow }) {
         "The site asked for a person before showing a sign-in form. Complete the check yourself in the hosted browser, then ask Grok Bot to look again.",
       refused:
         "The site turned the test browser away before showing a sign-in form. Its compatibility is still unknown.",
+      by_hand:
+        "This website asks automated tools to stay away from its sign-in page, so our tests do not open it. A person has not yet checked its fields.",
       missing:
         "The extension found no usable login fields on the first page. Other steps may appear after you interact with the site.",
       failed: "We could not assess this sign-in page. Its compatibility is still unknown.",
@@ -316,6 +320,7 @@ export function compatibilityMarkup(staging: boolean, version: string) {
   const assisted = rows.filter((row) => row.step && row.badge === "Owner-assisted").length;
   const account = rows.filter((row) => row.state === "account").length;
   const human = rows.filter((row) => row.state === "human").length;
+  const byHand = rows.filter((row) => row.state === "by_hand").length;
   const refused = rows.filter((row) => row.state === "refused").length;
   return renderToStaticMarkup(
     <>
@@ -377,6 +382,7 @@ export function compatibilityMarkup(staging: boolean, version: string) {
                 (account ? ` · ${account} need a real account and were not tested` : "") +
                 (human ? ` · ${human} need a person to pass a check` : "") +
                 (refused ? ` · ${refused} refused the test browser` : "") +
+                (byHand ? ` · ${byHand} ${byHand === 1 ? "is" : "are"} checked only by hand` : "") +
                 ". We checked without entering credentials."}{" "}
             {staging ? "Staging preview only." : "Website autofill is unavailable in this build."}
           </div>
