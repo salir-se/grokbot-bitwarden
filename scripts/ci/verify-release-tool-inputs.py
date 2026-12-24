@@ -2,7 +2,7 @@
 import hashlib, os, pathlib, re, stat, sys
 try:
     root = pathlib.Path(sys.argv[1])
-    expected = {"package.json": "f68c088deb736942626af0e18a962af528b9c603bb6894e5abb2a6e800213fc9", "bun.lock": "aec2c3c21422dfe018ac916f5cc260b3139a2a9490d876a705d3962fff82f4c3"}
+    expected = {"package.json": "09713e419bbc2dd42fb5ba744b2665beb4863320b53346fa78cda6e7ba088d87", "bun.lock": "34f37905e12519f70180b9f2079032a775aa0f30c41aa3b7979e40b6c2176684"}
     match = re.fullmatch(r"0\.1\.0-rc\.([1-9][0-9]*)", os.environ.get("RELEASE_CANDIDATE", ""))
     if not re.fullmatch(r"[0-9a-f]{40}", os.environ.get("SOURCE_SHA", "")) or not match or int(match[1]) > 9007199254740991:
         raise ValueError()
