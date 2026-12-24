@@ -148,7 +148,16 @@ describe("the public access-page origin", () => {
 
     // When: Grok Bot asks for a pairing link and the owner opens it
     const attempt = await d.guide(`${HOSTED_PUBLIC_ORIGIN}/mcp`);
+    // And: two image loads must leave admission available for the owner's first visit
+    for (let i = 0; i < 2; i++) {
+      const image = await d.fetch(attempt.qrSvgUrl!);
+      expect(image.status).toBe(200);
+      expect(image.headers.has("set-cookie")).toBe(false);
+      expect(image.headers.has("location")).toBe(false);
+      expect(await image.text()).toBe(qr(attempt.pageUrl!));
+    }
     const opened = await d.fetch(attempt.pageUrl!);
+    expect(opened.headers.has("set-cookie")).toBe(true);
 
     // Then: the link, its QR image and the page address all stay on the hosted domain
     expect(attempt.pageUrl).toStartWith(`${HOSTED_PUBLIC_ORIGIN}/pair/b.`);

@@ -1,4 +1,5 @@
 import receiverManifest from "../../../packages/browser-receiver/package.json";
+import { PAIRING_QR_GUIDANCE } from "../../../packages/mcp-plugin/src/pairing-guidance.ts";
 
 /** Public install facts. This module stays free of secrets and of React. */
 
@@ -49,7 +50,7 @@ Server URL: ${MCP_URL}
 Authentication: leave empty
 Then choose Add plugin. If you cannot change those settings yourself, explain the minimum manual step I need to complete, then continue when I have done it.
 
-2. Once the connector is available, perform a Bitwarden check-in. Show me the returned QR code or short-lived access link so I can open it on my phone or another trusted browser outside your browser. The link expires in three minutes if unopened; obtain a new one if needed. Do not repeat the long-term access-page address in chat.
+2. Once the connector is available, perform a Bitwarden check-in. ${PAIRING_QR_GUIDANCE} I will open it on my phone or another trusted device outside your browser. The link expires in three minutes if unopened; obtain a new one if needed. Do not repeat the long-term access-page address in chat.
 
 3. Ask me to unlock Bitwarden: choose the region, enter my account e-mail and master password on my access page, and enter a code there if Bitwarden asks. The keys stay in that browser. Never ask me to paste a master password, API key or session key into chat, and never open or unlock my vault in your browser.
 
@@ -91,7 +92,7 @@ For the ZIP: download it and its receipt from ${SITE_ORIGIN}${paths.receiptPath}
 
 Either way, this is our receiver, not the full-vault Bitwarden extension. If Chrome blocks this step, report the exact installation step that needs help.
 
-3. Perform a Bitwarden check-in and show me its fresh QR code or access link. I open it on my phone outside your browser and unlock Bitwarden there. Never open my vault in your browser or ask me to paste a master password, vault key, API key, password or TOTP seed into chat. Confirm the connection with the six-digit code from my access page. Do not repeat the long-term access-page address in chat.
+3. Perform a Bitwarden check-in. ${PAIRING_QR_GUIDANCE} The invitation expires in three minutes. I open it on my phone outside your browser and unlock Bitwarden there. Never open my vault in your browser or ask me to paste a master password, vault key, API key, password or TOTP seed into chat. Confirm the connection with the six-digit code from my access page. Do not repeat the long-term access-page address in chat.
 
 4. Immediately call bitwarden_browser_pair with that connection handle and enter the returned invitation in the receiver popup. The six-digit code authorizes one browser enrollment; the extension and my page finish binding automatically. Do not ask me to compare fingerprints or approve the browser again. The enrollment window ends 120 seconds after code acceptance; retries keep the same invitation and deadline. Wait for the extension to report ready. If confirmation_required is returned, ask me to Disconnect and reconnect Bitwarden for a fresh code, then repeat this step.
 
