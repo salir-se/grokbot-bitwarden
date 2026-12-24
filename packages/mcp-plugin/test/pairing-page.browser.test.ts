@@ -65,6 +65,7 @@ const relay: {
   /** The masked label the room was given, or null before the first unlock report. */
   account: string | null;
   challenge: { id: string; code: string | null; expiresAt: number } | null;
+  approval?: { policy: unknown; mode: string; policyAsOfMs: number };
   deferDisconnect: boolean;
   completeDisconnect(): void;
   /** Sends the current state message to every open copy, as the real room broadcasts. */
@@ -161,6 +162,7 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
       relay.state === "active" || relay.state === "suspended" ? new Date().toISOString() : null,
     policy: null,
     mode: "ask_every_time",
+    ...relay.approval,
     requests: [],
   });
   relay.broadcastState = () => {
@@ -340,6 +342,126 @@ afterAll(async () => {
   server?.stop(true);
   await rm(scratch, { recursive: true, force: true }).catch(() => {});
 });
+
+test.skipIf(!CHROMIUM)(
+  "approval controls agree across clock skew, repeated grants and expiry",
+  async () => {
+    // Given: the real access page has an admitted socket and its clock trails the room
+    const active = await ensureBrowser();
+    const connections = relay.connections;
+    const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
+    const evaluate = async (expression: string) =>
+      (await active.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result
+        .value;
+    const selected = () =>
+      evaluate(
+        "Array.from(document.querySelectorAll('#approval-mode-controls input:checked'), input => input.id)",
+      );
+    const messages = relay.messages.length;
+    const grantedAtMs = Date.now();
+    const expiresAtMs = grantedAtMs + 600000;
+    const timed = { revision: 1, allowance: { kind: "timed", grantedAtMs, expiresAtMs } };
+    try {
+      await active.call(
+        "Page.navigate",
+        { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
+        sessionId,
+      );
+      await waitFor("connected page", () => relay.connections > connections, 5000);
+      await evaluate(
+        `Date.now = () => ${grantedAtMs - 250}; document.querySelector('#mode-timed').click(); document.querySelector('#duration-10-minutes').click()`,
+      );
+      relay.approval = { policy: timed, mode: "allow_all_timed", policyAsOfMs: grantedAtMs };
+      relay.broadcastState();
+      await waitFor(
+        "first grant update",
+        () => evaluate("document.querySelector('#allowance').textContent.includes('10:00')"),
+        2000,
+      );
+
+      // When: the browser catches up and the room repeats the same active mode
+      await evaluate(`Date.now = () => ${grantedAtMs + 1000}`);
+      relay.approval.policyAsOfMs += 1000;
+      relay.broadcastState();
+      await waitFor(
+        "active countdown",
+        () => evaluate("document.querySelector('#allowance').textContent.includes('9:59')"),
+        3000,
+      );
+
+      // Then: the mode, selected duration and stop action all describe the same grant
+      expect(await selected()).toEqual(["mode-timed", "duration-10-minutes"]);
+      expect(await evaluate("document.querySelector('#stop-allowance').hidden")).toBe(false);
+
+      // When: the owner cancels an indefinite change and then stops the timed grant
+      await evaluate("window.confirm = () => false; document.querySelector('#mode-until').click()");
+      expect(await selected()).toEqual(["mode-timed", "duration-10-minutes"]);
+      await evaluate("document.querySelector('#stop-allowance').click()");
+      relay.approval = {
+        policy: { revision: 2, allowance: null },
+        mode: "ask_every_time",
+        policyAsOfMs: grantedAtMs + 2000,
+      };
+      relay.broadcastState();
+      await waitFor(
+        "stop confirmation",
+        () => evaluate("document.querySelector('#stop-allowance').hidden"),
+        2000,
+      );
+
+      // Then: the old duration clears so clicking the same option can issue a second grant
+      expect(await selected()).toEqual(["mode-ask"]);
+      await evaluate("document.querySelector('#mode-timed').click()");
+      relay.broadcastState();
+      await evaluate("document.querySelector('#duration-10-minutes').click()");
+      await waitFor(
+        "second grant",
+        () =>
+          relay.messages.slice(messages).filter((m) => JSON.parse(m).type === "policy.set")
+            .length === 2,
+        2000,
+      );
+
+      // And: a restored grant reflects the original duration even with only one second left
+      relay.approval = {
+        policy: { ...timed, revision: 3 },
+        mode: "allow_all_timed",
+        policyAsOfMs: expiresAtMs - 1000,
+      };
+      await active.call("Page.reload", {}, sessionId);
+      await waitFor(
+        "restored grant",
+        async () =>
+          relay.connections > connections + 1 &&
+          (await evaluate("document.querySelector('#allowance')?.textContent.includes('0:01')")),
+        5000,
+      );
+      expect(await selected()).toEqual(["mode-timed", "duration-10-minutes"]);
+
+      // And: expiry clears both selections without issuing another grant
+      relay.approval.mode = "ask_every_time";
+      relay.approval.policyAsOfMs = expiresAtMs;
+      relay.broadcastState();
+      await waitFor(
+        "expiry",
+        () => evaluate("document.querySelector('#stop-allowance').hidden"),
+        2000,
+      );
+      expect(await selected()).toEqual(["mode-ask"]);
+      expect(
+        relay.messages
+          .slice(messages)
+          .map((m) => JSON.parse(m).type)
+          .filter((t) => t === "policy.set" || t === "policy.stop"),
+      ).toEqual(["policy.set", "policy.stop", "policy.set"]);
+    } finally {
+      delete relay.approval;
+      await active.call("Target.closeTarget", { targetId });
+    }
+  },
+  20000,
+);
 
 test.skipIf(!CHROMIUM)(
   "phone owner can request forced sign-out without opening the agent browser",

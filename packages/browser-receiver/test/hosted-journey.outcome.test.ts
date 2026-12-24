@@ -299,47 +299,50 @@ test.skipIf(!enabled)(
         void job.finally(() => relayWork.delete(job));
       });
       try {
-        phase = "owner-unlock";
-        await evaluate(
-          owner,
-          ownerPage.sessionId,
-          `document.querySelector('#unlock-email').value=${JSON.stringify(account.email)};document.querySelector('#unlock-password').value=${JSON.stringify(account.password)};document.querySelector('#unlock-form').requestSubmit();true`,
-        );
-        await until(async () => {
-          const state = await evaluate(
+        const unlockAndPair = async () => {
+          phase = "owner-unlock";
+          await evaluate(
             owner!,
             ownerPage.sessionId,
-            "({done:!document.querySelector('#disconnect').hidden,message:document.querySelector('#unlock-status').textContent})",
+            `document.querySelector('#unlock-email').value=${JSON.stringify(account!.email)};document.querySelector('#unlock-password').value=${JSON.stringify(account!.password)};document.querySelector('#unlock-form').requestSubmit();true`,
           );
-          if (/could not|refused|not correct|does not know|requires/.test(state.message))
-            throw new Error(
-              "SAFE_OWNER_UNLOCK_" +
-                (/key derivation/.test(state.message)
-                  ? "KDF"
-                  : /could not be reached/.test(state.message)
-                    ? "UPSTREAM"
-                    : /does not know/.test(state.message)
-                      ? "NEW_DEVICE"
-                      : "REFUSED"),
+          await until(async () => {
+            const state = await evaluate(
+              owner!,
+              ownerPage.sessionId,
+              "({done:!document.querySelector('#disconnect').hidden,message:document.querySelector('#unlock-status').textContent})",
             );
-          return state.done ? true : undefined;
-        });
-        phase = "confirmation-code";
-        const code = await until(async () => {
-          const displayed = await evaluate(
-            owner!,
-            ownerPage.sessionId,
-            "document.querySelector('#challenge-code').textContent",
-          );
-          const code = String(displayed).replace(/\D/g, "");
-          return /^\d{6}$/.test(code) ? code : undefined;
-        });
-        expect(
-          await tool("bitwarden_pairing_confirm", { connection: guide.connection, code }),
-        ).toEqual({ status: "bound" });
+            if (/could not|refused|not correct|does not know|requires/.test(state.message))
+              throw new Error(
+                "SAFE_OWNER_UNLOCK_" +
+                  (/key derivation/.test(state.message)
+                    ? "KDF"
+                    : /could not be reached/.test(state.message)
+                      ? "UPSTREAM"
+                      : /does not know/.test(state.message)
+                        ? "NEW_DEVICE"
+                        : "REFUSED"),
+              );
+            return state.done ? true : undefined;
+          });
+          phase = "confirmation-code";
+          const code = await until(async () => {
+            const displayed = await evaluate(
+              owner!,
+              ownerPage.sessionId,
+              "document.querySelector('#challenge-code').textContent",
+            );
+            const code = String(displayed).replace(/\D/g, "");
+            return /^\d{6}$/.test(code) ? code : undefined;
+          });
+          expect(
+            await tool("bitwarden_pairing_confirm", { connection: guide.connection, code }),
+          ).toEqual({ status: "bound" });
 
-        phase = "receiver-pairing";
-        const invitation = await tool("bitwarden_browser_pair", { connection: guide.connection });
+          phase = "receiver-pairing";
+          return await tool("bitwarden_browser_pair", { connection: guide.connection });
+        };
+        const invitation = await unlockAndPair();
         const target = await until(async () => {
           const { targetInfos } = await agent!.call("Target.getTargets");
           for (const entry of targetInfos) {
@@ -411,10 +414,57 @@ test.skipIf(!enabled)(
             `chrome.runtime.sendMessage(${JSON.stringify({ channel: "gbb-hosted-receiver-v1", kind, ...extra })})`,
           );
         await until(async () => ((await popupCall("offer"))?.ok ? true : undefined));
-        phase = "connect-receiver";
-        expect((await popupCall("connect", { invitation: invitation.invitation })).ok).toBe(true);
-        phase = "automatic-code-authorized-binding";
-        await until(async () => ((await popupCall("offer")).state === "ready" ? true : undefined));
+        const connectReceiver = async (invitation: string) => {
+          phase = "connect-receiver";
+          expect((await popupCall("connect", { invitation })).ok).toBe(true);
+          phase = "automatic-code-authorized-binding";
+          await until(async () =>
+            (await popupCall("offer")).state === "ready" ? true : undefined,
+          );
+          await until(
+            async () =>
+              (await evaluate(
+                owner!,
+                ownerPage.sessionId,
+                "document.querySelector('#browser-binding')?.textContent === 'Grok Bot browser paired.'",
+              )) || undefined,
+          );
+        };
+        await connectReceiver(invitation.invitation);
+
+        // When: the extension resets but the access page and vault remain online
+        phase = "receiver-reset";
+        expect((await popupCall("reset")).state).toBe("disconnected");
+
+        // Then: the page withdraws its active claim and the old connection requires fresh consent
+        await until(
+          async () =>
+            (await evaluate(
+              owner!,
+              ownerPage.sessionId,
+              `document.querySelector('#connection').textContent === 'Connected'
+          && document.querySelector('#binding').hidden
+          && document.querySelector('#browser-binding').getClientRects().length > 0
+          && document.querySelector('#browser-binding').textContent.includes('new six-digit code')`,
+            )) || undefined,
+        );
+        expect((await tool("bitwarden_browser_pair", { connection: guide.connection })).state).toBe(
+          "confirmation_required",
+        );
+
+        // And: fresh confirmation on the same page restores pairing without a second check-in link
+        phase = "same-page-recovery";
+        await evaluate(owner, ownerPage.sessionId, "document.querySelector('#disconnect').click()");
+        await until(
+          async () =>
+            (await evaluate(
+              owner!,
+              ownerPage.sessionId,
+              "!document.querySelector('#unlock-form').hidden && !document.querySelector('#unlock-button').disabled",
+            )) || undefined,
+        );
+        const replacement = await unlockAndPair();
+        await connectReceiver(replacement.invitation);
         expect(
           await evaluate(
             owner,
@@ -739,7 +789,7 @@ test.skipIf(!enabled)(
               (await evaluate(
                 owner!,
                 ownerPage.sessionId,
-                "!document.querySelector('#stop-allowance').hidden",
+                "!document.querySelector('#stop-allowance').hidden && document.querySelector('#mode-timed').checked && document.querySelector('#duration-1-hour').checked && !document.querySelector('#mode-ask').checked",
               ))
                 ? true
                 : undefined,
@@ -1074,7 +1124,7 @@ test.skipIf(!enabled)(
           (await evaluate(
             owner!,
             ownerPage.sessionId,
-            "document.querySelector('#stop-allowance').hidden",
+            "document.querySelector('#stop-allowance').hidden && document.querySelector('#mode-ask').checked && !document.querySelector('#approval-mode-controls input[name=approval-duration]:checked')",
           ))
             ? true
             : undefined,

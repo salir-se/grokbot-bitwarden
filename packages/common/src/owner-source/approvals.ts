@@ -7,7 +7,14 @@
  * reported, never from a request.
  */
 
-import { type ApprovalMode, approvalModeOf } from "../index.ts";
+import {
+  ALLOWANCE_DURATION_NAMES,
+  ALLOWANCE_DURATIONS_MS,
+  type AllowanceDuration,
+  type ApprovalMode,
+  approvalModeOf,
+  decideApproval,
+} from "../approval-policy.ts";
 import { formatCountdown } from "./view-model.ts";
 
 /** One request as the server's state message carries it, with exactly these fields. */
@@ -38,6 +45,7 @@ export interface ActivityItemView {
 /** What the approvals panel shows for one server state. */
 export interface ApprovalsView {
   readonly mode: ApprovalMode;
+  readonly duration: AllowanceDuration | null;
   readonly allowanceLine: string | null;
   readonly allowanceCountdown: string | null;
   readonly showStop: boolean;
@@ -76,21 +84,6 @@ function readRequest(value: unknown): PageRequest | null {
   return record as unknown as PageRequest;
 }
 
-/** The allowance the reported policy carries, read only as far as the countdown needs. */
-function readAllowance(policy: unknown): { kind: string; expiresAtMs: number | null } | null {
-  if (!policy || typeof policy !== "object" || Array.isArray(policy)) return null;
-  const allowance = (policy as Record<string, unknown>).allowance;
-  if (!allowance || typeof allowance !== "object" || Array.isArray(allowance)) return null;
-  const record = allowance as Record<string, unknown>;
-  if (record.kind === "until_disconnect" && record.expiresAtMs === null) {
-    return { kind: "until_disconnect", expiresAtMs: null };
-  }
-  if (record.kind === "timed" && typeof record.expiresAtMs === "number") {
-    return { kind: "timed", expiresAtMs: record.expiresAtMs };
-  }
-  return null;
-}
-
 /** The clock time of one request, for the activity list. */
 export function formatRequestTime(createdAtMs: number): string {
   return new Date(createdAtMs).toLocaleTimeString([], {
@@ -105,9 +98,18 @@ export function approvalsView(
   nowMs: number,
 ): ApprovalsView {
   // The mode is a property of the policy alone; a request can never change it.
+  const { allowance } = decideApproval(policy, { nowMs });
   const mode = approvalModeOf(policy, nowMs);
-  const allowance = readAllowance(policy);
-  const active = mode !== "ask_every_time" && allowance !== null;
+  const length =
+    allowance && allowance.expiresAtMs !== null
+      ? allowance.expiresAtMs - allowance.grantedAtMs
+      : null;
+  const duration =
+    ALLOWANCE_DURATION_NAMES.find((name) => ALLOWANCE_DURATIONS_MS[name] === length) ?? null;
+  const countdown =
+    allowance && allowance.expiresAtMs !== null
+      ? formatCountdown(allowance.expiresAtMs - nowMs)
+      : null;
 
   // The server sends the newest request first. The activity list keeps that order; the
   // decision list shows arrival order, because that is the order the owner decides in.
@@ -136,16 +138,14 @@ export function approvalsView(
 
   return {
     mode,
-    allowanceLine: !active
+    duration,
+    allowanceLine: !allowance
       ? null
       : mode === "allow_all_until_disconnect"
         ? "Allowing every login without asking until you disconnect"
-        : `Allowing every login without asking — ${formatCountdown((allowance!.expiresAtMs ?? nowMs) - nowMs)} left`,
-    allowanceCountdown:
-      active && mode === "allow_all_timed"
-        ? formatCountdown((allowance!.expiresAtMs ?? nowMs) - nowMs)
-        : null,
-    showStop: active,
+        : `Allowing every login without asking — ${countdown} left`,
+    allowanceCountdown: countdown,
+    showStop: allowance !== null,
     pending: waiting,
     activity: activity.slice(0, MAX_ACTIVITY),
   };

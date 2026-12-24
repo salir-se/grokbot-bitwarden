@@ -317,6 +317,8 @@ export function startPairingPage(browser?: Window): {
       browserSessions: (frame) => browserSessions?.receive(frame),
       accountReset(hadSnapshot) {
         if (hadSnapshot) accessLog.accountReset();
+        choosingDuration = false;
+        confirmed = undefined;
         hiddenLegacyRequests.clear();
         queuedHostedFocus = null;
         clearCode(hadSnapshot);
@@ -371,8 +373,14 @@ export function startPairingPage(browser?: Window): {
   >();
   /** The code this page already showed; later messages may omit it. */
   let shownChallenge: SessionChallenge | null = null;
-  /** The mode the server last reported; radio buttons follow it only when it changes. */
-  let lastMode = "ask_every_time";
+  // A duration picker is a draft. Heartbeat snapshots must not close it while choosing.
+  let choosingDuration = false;
+  let confirmed: ApprovalsView | undefined;
+  const durations = [
+    ["duration-10-minutes", "10_minutes"],
+    ["duration-1-hour", "1_hour"],
+    ["duration-1-day", "1_day"],
+  ] as const;
 
   const hostedFocusListeners = new Set<(id: string) => void>();
   let queuedHostedFocus: string | null = null;
@@ -737,18 +745,37 @@ export function startPairingPage(browser?: Window): {
 
   function renderApprovals(message: StateMessage): void {
     renderCliControls(message);
-    const view: ApprovalsView = approvalsView(message.policy, message.requests, Date.now());
-
-    if (message.mode !== lastMode) {
-      lastMode = message.mode;
-      if (elements.modeAsk) elements.modeAsk.checked = view.mode === "ask_every_time";
-      if (elements.modeTimed) elements.modeTimed.checked = view.mode === "allow_all_timed";
-      if (elements.modeUntil)
-        elements.modeUntil.checked = view.mode === "allow_all_until_disconnect";
+    const view = approvalsView(
+      message.policy,
+      message.requests,
+      message.policyAsOfMs ?? Date.now(),
+    );
+    if (
+      view.mode !== confirmed?.mode ||
+      message.sourceMode === "cli" ||
+      message.state === "revoked"
+    )
+      choosingDuration = false;
+    confirmed = view;
+    renderMode(view);
+    renderRequests(message, true);
+    if (elements.activityList) {
+      elements.activityList.replaceChildren(...view.activity.map(activityItem));
     }
-    // The duration options show while the owner is choosing "for a while" or while it runs.
-    if (elements.durations) {
-      elements.durations.hidden = !(view.mode === "allow_all_timed" || elements.modeTimed?.checked);
+  }
+
+  function renderMode(view: ApprovalsView): void {
+    // While replacing an indefinite grant, keep its warning and selection until confirmation.
+    const timed =
+      view.mode === "allow_all_timed" || (choosingDuration && view.mode === "ask_every_time");
+    if (elements.modeAsk) elements.modeAsk.checked = !timed && view.mode === "ask_every_time";
+    if (elements.modeTimed) elements.modeTimed.checked = timed;
+    if (elements.modeUntil)
+      elements.modeUntil.checked = !timed && view.mode === "allow_all_until_disconnect";
+    if (elements.durations) elements.durations.hidden = !timed && !choosingDuration;
+    for (const [id, duration] of durations) {
+      const radio = host.element(id) as HTMLInputElement | null;
+      if (radio) radio.checked = view.duration === duration;
     }
     if (elements.untilWarning) {
       elements.untilWarning.hidden = view.mode !== "allow_all_until_disconnect";
@@ -758,11 +785,11 @@ export function startPairingPage(browser?: Window): {
       elements.allowance.textContent = view.allowanceLine ?? "";
     }
     if (elements.stopAllowance) elements.stopAllowance.hidden = !view.showStop;
+  }
 
-    renderRequests(message, true);
-    if (elements.activityList) {
-      elements.activityList.replaceChildren(...view.activity.map(activityItem));
-    }
+  function restoreConfirmedMode(): void {
+    choosingDuration = false;
+    if (confirmed) renderMode(confirmed);
   }
 
   /** Draws one state the source applied; the source logged it and told state listeners first. */
@@ -837,13 +864,15 @@ export function startPairingPage(browser?: Window): {
   if (elements.modeAsk) {
     elements.modeAsk.addEventListener("change", () => {
       // Back to ask every time; the room confirms with the next state broadcast.
+      restoreConfirmedMode();
       session.stopPolicy();
     });
   }
   if (elements.modeTimed) {
     elements.modeTimed.addEventListener("change", () => {
       // Choosing "for a while" only reveals the three durations; one of them activates.
-      if (elements.durations) elements.durations.hidden = false;
+      choosingDuration = true;
+      if (confirmed) renderMode(confirmed);
     });
   }
   if (elements.modeUntil) {
@@ -851,25 +880,14 @@ export function startPairingPage(browser?: Window): {
       const agreed = host.confirm(
         "Allow every login without asking until you disconnect? This stays on with no timer until you turn it off here or press Disconnect.",
       );
-      if (agreed) {
-        session.setPolicy({ mode: "allow_all_until_disconnect" });
-      } else if (elements.modeUntil) {
-        elements.modeUntil.checked = false;
-        if (elements.modeAsk) elements.modeAsk.checked = lastMode === "ask_every_time";
-        if (elements.modeTimed) elements.modeTimed.checked = lastMode === "allow_all_timed";
-        if (elements.durations) {
-          elements.durations.hidden = lastMode !== "allow_all_timed";
-        }
-      }
+      restoreConfirmedMode();
+      if (agreed) session.setPolicy({ mode: "allow_all_until_disconnect" });
     });
   }
-  for (const [id, duration] of [
-    ["duration-10-minutes", "10_minutes"],
-    ["duration-1-hour", "1_hour"],
-    ["duration-1-day", "1_day"],
-  ] as const) {
+  for (const [id, duration] of durations) {
     const radio = host.element(id) as HTMLInputElement | null;
     radio?.addEventListener("change", () => {
+      restoreConfirmedMode();
       session.setPolicy({ mode: "allow_all_timed", duration });
     });
   }

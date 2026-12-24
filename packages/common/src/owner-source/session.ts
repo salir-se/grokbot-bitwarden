@@ -50,6 +50,8 @@ export interface OwnerSourceSnapshot {
   boundAt: string | null;
   /** The session's approval policy as plain JSON; the source keeps its own copy. */
   policy: unknown;
+  /** Room clock used to evaluate this snapshot. Display only, never persisted as authority. */
+  policyAsOfMs?: number;
   /** The mode the policy means right now, as the room reads it. */
   mode: string;
   /** The session's recent requests, newest first, each with exactly the allowed fields. */

@@ -52,6 +52,7 @@ function harness(
     textContent = "";
     hidden = false;
     disabled = false;
+    checked = false;
     open = true;
     focused = 0;
     scrolled = 0;
@@ -89,6 +90,16 @@ function harness(
   const elements = new Map(
     [
       "access-settings",
+      "mode-ask",
+      "mode-timed",
+      "mode-until",
+      "durations",
+      "duration-10-minutes",
+      "duration-1-hour",
+      "duration-1-day",
+      "until-warning",
+      "allowance",
+      "stop-allowance",
       "binding",
       "connection",
       "handoff",
@@ -113,6 +124,7 @@ function harness(
       "activity-list",
       "browser-sessions",
       "receiver-version",
+      "browser-binding",
       "cleanup-policy",
       "cleanup-sites",
       "cleanup-add",
@@ -300,11 +312,56 @@ function managedBrowser() {
       }),
     });
   const actions = () => h.socket().sent.filter(({ type }) => type === "browser.sessions");
-  const bound = { boundAt: new Date().toISOString(), sourceGeneration: 3 };
+  const bound = { boundAt: new Date().toISOString(), sourceGeneration: 3, hostedRequestIds: [] };
   h.socket().open();
   h.socket().receive("active", 7, bound);
   return { ...h, site, update, revision, actions, bound };
 }
+
+test("a decision-only connection never claims to require a Grok Bot browser", () => {
+  // Given: a session without the hosted browser integration
+  const h = harness();
+  h.socket().open();
+
+  // When: Grok Bot confirms the owner page
+  h.socket().receive("active", 0, { boundAt: new Date().toISOString() });
+
+  // Then: the existing decision-only status remains visible
+  expect(h.element("binding").hidden).toBe(false);
+  expect(h.element("browser-binding").hidden).toBe(true);
+  h.page.stop();
+});
+
+test("losing the receiver withdraws the active claim even while the access page stays online", () => {
+  // Given: the page and the Grok Bot browser were both connected
+  const h = managedBrowser();
+  const status = h.element("browser-binding");
+  h.update();
+  expect(status.textContent).toBe("Grok Bot browser paired.");
+  expect(h.element("binding").hidden).toBe(false);
+
+  // When: the receiver disconnects and the next heartbeat still reports an active owner
+  h.update({ online: false, version: null });
+  h.socket().receive("active", 7, h.bound);
+
+  // Then: the owner sees recovery steps without ending the vault session or reusing authority
+  expect(h.element("connection").textContent).toBe("Connected");
+  expect(h.element("binding").hidden).toBe(true);
+  expect(status.hidden).toBe(false);
+  expect(status.textContent).toContain("Grok Bot browser disconnected");
+  expect(status.textContent).toContain("new six-digit code");
+  expect(h.socket().sent.some(({ type }) => type === "account.disconnect")).toBe(false);
+
+  // And: stale reports cannot restore pairing, and losing the page socket clears positive status
+  h.update({ accountRevision: 6 });
+  expect(status.textContent).toContain("disconnected");
+  h.update();
+  expect(status.textContent).toBe("Grok Bot browser paired.");
+  h.socket().close();
+  expect(h.element("binding").hidden).toBe(true);
+  expect(status.textContent).not.toContain("browser paired.");
+  h.page.stop();
+});
 
 test("the owner must confirm cleanup for a dedicated browser with a compatible receiver", () => {
   // Given: an admitted copy has no local unlock and the receiver has no reported version.
@@ -1323,5 +1380,51 @@ test("an owner must approve a separate exact website after a federated sign-in",
     website: origin.value,
     ...h.revision,
   });
+  h.page.stop();
+});
+
+test("approval controls follow room time and a new duration even when the mode stays timed", () => {
+  // Given: the owner's clock trails a one-hour grant by a quarter second
+  const h = harness();
+  const socket = h.socket();
+  socket.open();
+  const grantedAtMs = Date.now() + 250;
+  const timed = (revision: number, duration: number, elapsed: number) =>
+    socket.receive("active", 0, {
+      policyAsOfMs: grantedAtMs + elapsed,
+      mode: "allow_all_timed",
+      policy: {
+        revision,
+        allowance: { kind: "timed", grantedAtMs, expiresAtMs: grantedAtMs + duration },
+      },
+    });
+
+  // When: the first confirmation arrives
+  timed(1, 3600000, 0);
+
+  // Then: the browser immediately shows the actual allowance
+  expect(h.element("mode-timed").checked).toBe(true);
+  expect(h.element("mode-ask").checked).toBe(false);
+  expect(h.element("duration-1-hour").checked).toBe(true);
+  expect(h.element("stop-allowance").hidden).toBe(false);
+
+  // And: a second copy switches to one day without changing the mode
+  timed(2, 86400000, 1000);
+  expect(h.element("duration-1-hour").checked).toBe(false);
+  expect(h.element("duration-1-day").checked).toBe(true);
+
+  // And: switching to indefinite access clears all durations and shows the warning
+  socket.receive("active", 0, {
+    mode: "allow_all_until_disconnect",
+    policyAsOfMs: grantedAtMs + 2000,
+    policy: {
+      revision: 3,
+      allowance: { kind: "until_disconnect", grantedAtMs, expiresAtMs: null },
+    },
+  });
+  expect(h.element("mode-until").checked).toBe(true);
+  expect(h.element("duration-1-day").checked).toBe(false);
+  expect(h.element("durations").hidden).toBe(true);
+  expect(h.element("until-warning").hidden).toBe(false);
   h.page.stop();
 });

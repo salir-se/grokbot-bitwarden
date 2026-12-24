@@ -1739,6 +1739,7 @@ export class PairingRoom {
     pairingExpiresInMs: number | null;
     terminalReason: "pairing_expired" | null;
     policy: unknown;
+    policyAsOfMs: number;
     mode: string;
     requests: Array<Record<string, unknown>>;
     hostedRequestIds?: string[];
@@ -1796,6 +1797,7 @@ export class PairingRoom {
           ? new Date(session.boundAt).toISOString()
           : null,
       policy: session?.policy ?? DEFAULT_APPROVAL_POLICY,
+      policyAsOfMs: now,
       mode: approvalModeOf(session?.policy ?? DEFAULT_APPROVAL_POLICY, now),
       requests: session ? session.requests.map(({ hosted, ...record }) => record) : [],
       ...(this.#hosted

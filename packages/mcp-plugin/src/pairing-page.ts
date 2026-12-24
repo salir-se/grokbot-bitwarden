@@ -96,7 +96,7 @@ p { margin: 0 0 1rem; }
 .intro-copy { max-width: 42rem; color: var(--muted); font-size: .88rem; }
 .mode { grid-column: 1 / -1; margin: .4rem 0 0; border-left: 3px solid var(--accent); padding: .65rem 1rem; background: var(--tint); color: var(--ink); font-size: .78rem; }
 .page-status { color: #dbe8ff; font-size: .68rem; text-align: right; }
-.page-status > span { display: none; }
+.page-status > span { display: block; margin-bottom: .2rem; }
 #connection { display: inline-flex; align-items: center; gap: .5rem; margin: 0; border: 1px solid #84b1ff; border-radius: 999px; padding: .45rem .8rem; background: #ffffff16; color: #fff; font-size: .8rem; white-space: nowrap; }
 #connection::before { width: .4rem; height: .4rem; border-radius: 50%; background: currentColor; content: ""; }
 .support-stack { grid-column: 2; grid-row: 1; position: sticky; top: 1.5rem; display: grid; min-width: 0; gap: 1.5rem; }
@@ -155,6 +155,8 @@ button:disabled { opacity: .6; cursor: wait; }
 #renew { margin-top: .8rem; border-color: var(--line); color: var(--ink); background: var(--surface); }
 #disconnect { display: block; margin-inline: auto; }
 #session { text-align: center; }
+#browser-binding { font-size: .95rem; font-weight: 600; }
+#browser-binding[data-state="offline"] { padding: .8rem; border: 1px solid #ffc16b; border-radius: .5rem; background: #fff8eb; color: #763d00; }
 #disconnect, #stop-allowance { margin-top: .5rem; border-color: #edbdc5; color: #a12233; background: #fff5f5; }
 #challenge { margin: 0 0 1.2rem; padding: 1.25rem; border: 1px solid #b5cdff; border-radius: .6rem; background: var(--tint); text-align: center; }
 #challenge h2 { font-size: 1.35rem; }
@@ -382,7 +384,7 @@ export function accessPage(): Response {
 <p id="unlock-copy"><span id="vault-custody">Your vault keys stay in this page's memory. Disconnect or close the page to lock access.</span></p>
 <form id="unlock-form" autocomplete="off"><label>Region<select id="unlock-region" autocomplete="off"><option value="us">Bitwarden US (bitwarden.com)</option><option value="eu">Bitwarden EU (bitwarden.eu)</option></select></label><label>E-mail<input id="unlock-email" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><label>Master password<input id="unlock-password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore data-bwignore data-protonpass-ignore></label><button id="unlock-button" type="submit">Unlock Bitwarden</button></form>
 <p id="unlock-code-row" hidden><label id="unlock-code-label" for="unlock-code">Code</label> <input id="unlock-code" type="text" autocomplete="off" inputmode="numeric"> <button id="unlock-continue" type="button">Continue</button></p><p id="unlock-status" role="status"></p><button id="disconnect" type="button" hidden>Disconnect</button>
-<div id="session" hidden><p id="binding">Not connected to Bitwarden yet</p></div>
+<div id="session" hidden><p id="binding">Not connected to Bitwarden yet</p><p id="browser-binding" role="status" hidden></p></div>
 <details class="vault-details"><summary>How your vault stays protected</summary><p>Type your Bitwarden master password to unlock your vault in this browser. The password and the vault keys stay in this page's memory: nothing is stored on this site or in this browser, and the keys are wiped when you disconnect or close the page. Unlocking a suspended session resumes the connection. Classic accounts with authenticator-app or e-mail second factors work; other sign-in types are refused.</p><p>Unlocking starts connection verification with Grok Bot. A Bitwarden passkey is not available here.</p></details></section>
 
 <section id="cli-source" hidden aria-labelledby="cli-source-heading"><h2 id="cli-source-heading">Access source</h2><p id="cli-source-status" role="status"></p><button id="use-local-cli" type="button" hidden>Use local CLI</button><button id="use-this-page" type="button" hidden>Use this page instead</button><p id="cli-handoff" hidden>Type this private one-time code into <code>grokbot-bitwarden connect</code> in your own terminal: <code id="cli-handoff-code"></code>. It expires after 30 seconds. Never share it with Grok Bot.</p></section>

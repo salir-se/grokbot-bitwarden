@@ -97,6 +97,33 @@ function nextState(socket: WebSocket): Promise<Record<string, unknown>> {
   });
 }
 
+/** Queue broadcasts that arrive during tool calls. Only awaited states get a deadline. */
+function stateReader(socket: WebSocket) {
+  const backlog: Record<string, unknown>[] = [];
+  let waiting: ((message: Record<string, unknown>) => void) | undefined;
+  socket.onmessage = (event) => {
+    const message = JSON.parse(String(event.data)) as Record<string, unknown>;
+    if (waiting) waiting(message);
+    else backlog.push(message);
+  };
+  return async () => {
+    const buffered = backlog.shift();
+    if (buffered) return buffered;
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("No page state arrived")), 15_000);
+      waiting = (message) => {
+        clearTimeout(timer);
+        waiting = undefined;
+        resolve(message);
+      };
+      socket.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error("The page socket failed"));
+      };
+    });
+  };
+}
+
 function claimCookie(response: Response): string {
   const cookie = response.headers.get("set-cookie")?.split(";")[0] ?? "";
   expect(cookie.length > 0).toBe(true);
@@ -284,52 +311,24 @@ describe("access page sessions in the Cloudflare runtime", () => {
     const cookie = claimCookie(claimed);
 
     // When: two copies of the page open live sockets
-    const everyMessage = (socket: WebSocket): Promise<Record<string, unknown>>[] => {
-      const received: Promise<Record<string, unknown>>[] = [];
-      const next = (): Promise<Record<string, unknown>> =>
-        new Promise((resolveMessage, reject) => {
-          const timer = setTimeout(() => reject(new Error("No page state arrived")), 15_000);
-          socket.addEventListener(
-            "message",
-            (event) => {
-              clearTimeout(timer);
-              const promise = next();
-              received.push(promise);
-              resolveMessage(JSON.parse(String(event.data)) as Record<string, unknown>);
-            },
-            { once: true },
-          );
-          socket.addEventListener(
-            "error",
-            () => {
-              clearTimeout(timer);
-              reject(new Error("The page socket failed"));
-            },
-            { once: true },
-          );
-        });
-      received.push(next());
-      return received;
-    };
-
     const first = await openPage(path, cookie);
-    const firstMessages = everyMessage(first);
-    const initial = await firstMessages[0]!;
+    const firstState = stateReader(first);
+    const initial = await firstState();
     expect(initial).toMatchObject({ type: "state", state: "opened", account: null });
 
     // And: the page reports the unlocked Bitwarden account, so the session is unlocked
     first.send(JSON.stringify({ type: "unlocked", account: { label: "Owner example" } }));
-    const unlocked = await firstMessages[1]!;
+    const unlocked = await firstState();
     expect(unlocked).toMatchObject({ type: "state", state: "unlocked", account: "Owner example" });
 
     // And: the owner presses Approve, so both copies hear the fresh code
     const second = await openPage(path, cookie);
-    const secondMessages = everyMessage(second);
-    const secondInitial = await secondMessages[0]!;
+    const secondState = stateReader(second);
+    const secondInitial = await secondState();
     expect(secondInitial).toMatchObject({ type: "state", state: "unlocked" });
     first.send(JSON.stringify({ type: "bind" }));
-    const awaitingFirst = await firstMessages[2]!;
-    const awaitingSecond = await secondMessages[1]!;
+    const awaitingFirst = await firstState();
+    const awaitingSecond = await secondState();
     const code = String(
       awaitingFirst.challenge && (awaitingFirst.challenge as { code: string }).code,
     );
@@ -362,8 +361,8 @@ describe("access page sessions in the Cloudflare runtime", () => {
     // And: the owner can void the challenge with Show a new code; both copies hear the
     // fresh code and the old one can no longer bind
     first.send(JSON.stringify({ type: "bind" }));
-    const renewedFirst = await firstMessages[3]!;
-    const renewedSecond = await secondMessages[2]!;
+    const renewedFirst = await firstState();
+    const renewedSecond = await secondState();
     const freshCode = String((renewedFirst.challenge as { code: string }).code);
     expect(renewedFirst).toMatchObject({ type: "state", state: "awaiting_confirmation" });
     expect(freshCode).not.toBe(code);
@@ -404,8 +403,8 @@ describe("access page sessions in the Cloudflare runtime", () => {
 
     // Then: the binding is the only answer, and both live sockets hear the active state
     expect(bound.result.structuredContent).toEqual({ status: "bound" });
-    const activeFirst = await firstMessages[4]!;
-    const activeSecond = await secondMessages[3]!;
+    const activeFirst = await firstState();
+    const activeSecond = await secondState();
     expect(activeFirst).toMatchObject({ type: "state", state: "active" });
     expect(activeFirst.pairingExpiresInMs).toBeNull();
     expect(activeFirst.terminalReason).toBeNull();
@@ -462,35 +461,6 @@ describe("access page sessions in the Cloudflare runtime", () => {
     const path = new URL(claimed.headers.get("location")!).pathname;
     const cookie = claimCookie(claimed);
 
-    const queue = (socket: WebSocket, label: string): Promise<Record<string, unknown>>[] => {
-      const received: Promise<Record<string, unknown>>[] = [];
-      const next = (): Promise<Record<string, unknown>> =>
-        new Promise((resolveMessage, reject) => {
-          const timer = setTimeout(() => reject(new Error("No page state arrived")), 15_000);
-          socket.addEventListener(
-            "message",
-            (event) => {
-              clearTimeout(timer);
-              const message = JSON.parse(String(event.data)) as Record<string, unknown>;
-              const promise = next();
-              received.push(promise);
-              resolveMessage(message);
-            },
-            { once: true },
-          );
-          socket.addEventListener(
-            "error",
-            () => {
-              clearTimeout(timer);
-              reject(new Error("The page socket failed"));
-            },
-            { once: true },
-          );
-        });
-      received.push(next());
-      return received;
-    };
-
     const callTool = (id: number, name: string, args: Record<string, unknown>) =>
       fetch(`${origin}/mcp`, {
         method: "POST",
@@ -504,27 +474,28 @@ describe("access page sessions in the Cloudflare runtime", () => {
       }).then((response) => response.json());
 
     const first = await openPage(path, cookie);
-    const firstMessages = queue(first, "1");
+    const firstState = stateReader(first);
     const second = await openPage(path, cookie);
-    const secondMessages = queue(second, "2");
-    await firstMessages[0]!;
-    await secondMessages[0]!;
+    const secondState = stateReader(second);
+    await firstState();
+    await secondState();
 
     first.send(JSON.stringify({ type: "unlocked", account: { label: "Owner example" } }));
-    const unlocked = await firstMessages[1]!;
+    const unlocked = await firstState();
     expect(unlocked).toMatchObject({ type: "state", state: "unlocked" });
+    expect(await secondState()).toMatchObject({ type: "state", state: "unlocked" });
     first.send(JSON.stringify({ type: "bind" }));
-    const awaiting = await firstMessages[2]!;
+    const awaiting = await firstState();
     const code = String((awaiting.challenge as { code: string }).code);
-    expect((await secondMessages[2]!).challenge).toEqual(awaiting.challenge);
+    expect((await secondState()).challenge).toEqual(awaiting.challenge);
 
     const bound = await callTool(2, "bitwarden_pairing_confirm", {
       connection: guidePayload.connection,
       code,
     });
     expect(bound.result.structuredContent).toEqual({ status: "bound" });
-    await firstMessages[3]!;
-    await secondMessages[3]!;
+    await firstState();
+    await secondState();
 
     // When: Grok Bot asks for a login and both copies are watching
     const created = await callTool(3, "bitwarden_request_login", {
@@ -542,8 +513,8 @@ describe("access page sessions in the Cloudflare runtime", () => {
     // Then: the tool reply is exactly the decision record, and both copies see the pending request
     expect(Object.keys(request).sort()).toEqual(["id", "reason", "state", "website"]);
     expect(request.state).toBe("pending");
-    const pendingFirst = await firstMessages[4]!;
-    const pendingSecond = await secondMessages[4]!;
+    const pendingFirst = await firstState();
+    const pendingSecond = await secondState();
     for (const message of [pendingFirst, pendingSecond]) {
       const requests = message.requests as Array<Record<string, unknown>>;
       expect(requests).toHaveLength(1);
@@ -565,8 +536,8 @@ describe("access page sessions in the Cloudflare runtime", () => {
 
     // And: the owner approves on the first copy and the second copy hears the outcome
     first.send(JSON.stringify({ type: "request.decide", id: request.id, decision: "approve" }));
-    const decidedFirst = await firstMessages[5]!;
-    const decidedSecond = await secondMessages[5]!;
+    const decidedFirst = await firstState();
+    const decidedSecond = await secondState();
     expect((decidedFirst.requests as Array<{ state: string }>)[0]!.state).toBe("approved");
     expect((decidedSecond.requests as Array<{ state: string }>)[0]!.state).toBe("approved");
 
@@ -588,11 +559,18 @@ describe("access page sessions in the Cloudflare runtime", () => {
     first.send(
       JSON.stringify({ type: "policy.set", mode: "allow_all_timed", duration: "10_minutes" }),
     );
-    const allowanceFirst = await firstMessages[6]!;
-    const allowanceSecond = await secondMessages[6]!;
+    const allowanceFirst = await firstState();
+    const allowanceSecond = await secondState();
     expect(allowanceFirst).toMatchObject({ mode: "allow_all_timed" });
     expect(allowanceSecond).toMatchObject({ mode: "allow_all_timed" });
-    expect((allowanceFirst.policy as { allowance: unknown }).allowance).toBeDefined();
+    // And: both pages receive the evaluation time used by the room for this grant
+    const grant = (
+      allowanceFirst.policy as { allowance: { grantedAtMs: number; expiresAtMs: number } }
+    ).allowance;
+    for (const snapshot of [allowanceFirst, allowanceSecond]) {
+      expect(snapshot.policyAsOfMs).toBeGreaterThanOrEqual(grant.grantedAtMs);
+      expect(snapshot.policyAsOfMs).toBeLessThan(grant.expiresAtMs);
+    }
 
     const auto = await callTool(5, "bitwarden_request_login", {
       connection: guidePayload.connection,
@@ -601,8 +579,8 @@ describe("access page sessions in the Cloudflare runtime", () => {
     expect((auto.result.structuredContent.request as { state: string }).state).toBe(
       "auto_approved",
     );
-    const autoFirst = await firstMessages[7]!;
-    const autoSecond = await secondMessages[7]!;
+    const autoFirst = await firstState();
+    const autoSecond = await secondState();
     expect((autoFirst.requests as Array<{ state: string }>)[0]!.state).toBe("auto_approved");
     expect((autoSecond.requests as Array<{ state: string }>)[0]!.state).toBe("auto_approved");
     // And: the arrival changed no mode or allowance
