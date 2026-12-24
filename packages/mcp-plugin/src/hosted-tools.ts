@@ -12,7 +12,7 @@ import {
   parseHostedTeachingPoint,
 } from "@salir/gbb-common";
 
-import { RECEIVER_GUIDANCE } from "./pairing-guidance.ts";
+import { RECEIVER_GUIDANCE, SUSPENDED_FILL_GUIDANCE } from "./pairing-guidance.ts";
 import type { McpToolCallResult, McpToolDefinition } from "./tools.ts";
 
 const organizationHelp =
@@ -142,7 +142,7 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     name: "bitwarden_browser_accounts",
     title: "List matching Bitwarden accounts",
     description:
-      "Lists at most twenty safe account labels, available field roles and temporary opaque account handles for an exact HTTPS origin. Requires the currently unlocked owner source. Never returns usernames, passwords, TOTP seeds or vault item IDs. Choose an account_handle when multiple accounts match; handles expire after at most three minutes and are bound to that source and website." +
+      "Lists at most twenty safe account labels, available field roles and temporary opaque account handles for an exact HTTPS origin. Requires the currently unlocked owner source. If suspended, skip this lookup and request the pending fill after field discovery. Never returns usernames, passwords, TOTP seeds or vault item IDs. Choose an account_handle when multiple accounts match; handles expire after at most three minutes and are bound to that source and website." +
       organizationHelp,
     annotations: {
       readOnlyHint: true,
@@ -164,7 +164,8 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     name: "bitwarden_browser_fill",
     title: "Request approved browser input",
     description:
-      "First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. Poll with the SAME idempotency_key. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Manual mode requires fresh owner consent. An allowance explicitly enabled for hosted fills can advance matching requests automatically while the owner source remains unlocked. Automatic requests are read-only activity; ambiguity returns needs_account. needs_account is final for its key: call browser_accounts, choose a temporary account_handle and send a NEW idempotency_key with it, then keep both unchanged on retries. Reusing a key with different arguments returns conflict.",
+      SUSPENDED_FILL_GUIDANCE +
+      " First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. Poll with the SAME idempotency_key. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Manual mode requires fresh owner consent. An allowance explicitly enabled for hosted fills can advance matching requests automatically while the owner source remains unlocked. Automatic requests are read-only activity; ambiguity returns needs_account. needs_account is final for its key: call browser_accounts, choose a temporary account_handle and send a NEW idempotency_key with it, then keep both unchanged on retries. Reusing a key with different arguments returns conflict.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,

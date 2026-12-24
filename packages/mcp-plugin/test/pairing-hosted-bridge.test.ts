@@ -21,6 +21,8 @@ import {
   reconstructStoredRoom,
   SESSION_STORAGE_PREFIX,
 } from "../src/pairing-room.ts";
+import type { PairingPushPort } from "../src/push.ts";
+import { syntheticSubscription } from "./fixtures/push-subscription.ts";
 
 const EXTENSION_ORIGIN = "chrome-extension://" + "a".repeat(32);
 const WEBSITE = "https://example.com";
@@ -74,7 +76,7 @@ class Runtime implements PairingRuntime {
     this.live.push(socket as Socket);
   }
 }
-function harness(hosted = true) {
+function harness(hosted = true, push?: PairingPushPort) {
   let now = 1_800_000_000_000;
   const runtime = new Runtime();
   const db = new Database(":memory:");
@@ -85,6 +87,7 @@ function harness(hosted = true) {
   let randomState = 0x9e3779b9;
   const room = new PairingRoom(runtime, {
     hosted,
+    ...(push ? { push } : {}),
     now: () => now,
     random: (size) => {
       const bytes = new Uint8Array(size);
@@ -597,6 +600,55 @@ test("the real Durable Object enables hosted routes only in staging", async () =
     expect(response.status).toBe(environment === "staging" ? 200 : 404);
     if (environment === "staging") expect(await response.json()).toEqual({ state: "unavailable" });
   }
+});
+
+test("a password request wakes a subscribed suspended phone once and waits for approval", async () => {
+  // Given: a paired phone with notifications enabled stops sending heartbeats
+  const pushes: { ttl: number; current: boolean; informational: boolean }[] = [];
+  const h = harness(true, {
+    publicKey: "synthetic-public-vapid-key",
+    async send(_subscription, _intent, ttl, current, metadata) {
+      pushes.push({ ttl, current: current?.() === true, informational: !!metadata?.informational });
+      return { outcome: "accepted", status: 201 };
+    },
+  });
+  const owner = await h.owner();
+  const { connection, socket } = owner;
+  const receiver = await h.receiver(connection, socket);
+  await h.source(socket);
+  const subscribed = await h.request(owner.path + "/notifications", {
+    method: "POST",
+    headers: { origin: PAIRING_ORIGIN, cookie: owner.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ accountRevision: 0, subscription: await syntheticSubscription() }),
+  });
+  expect(subscribed.status).toBe(200);
+  h.advance(5_001);
+
+  // When: Grok Bot checks status and discovers a password field on the paired receiver
+  const status = await h.request("/pair/internal/status", {
+    method: "POST",
+    headers: { [PAIRING_INTERNAL_HEADER]: "worker", "content-type": "application/json" },
+    body: JSON.stringify({ connection }),
+  });
+  expect(await status.json()).toEqual({ state: "suspended" });
+  await h.discover(connection, receiver.socket);
+  expect(pushes).toHaveLength(0);
+
+  // Then: requesting a password without an account sends one decision notification
+  const command = {
+    connection,
+    website: WEBSITE,
+    mode: "password",
+    idempotency_key: crypto.randomUUID(),
+  };
+  const request = async () => (await h.internal("fill", command)).json();
+  const first = await request();
+  expect(first).toMatchObject({ state: "pending", fields_filled: [] });
+  expect(pushes).toEqual([{ ttl: 180, current: true, informational: false }]);
+
+  // And: polling cannot notify twice or release credentials while the phone sleeps
+  expect(await request()).toEqual(first);
+  expect(pushes).toHaveLength(1);
 });
 
 test("a locked but bound room still accepts a bounded undecided hosted request", async () => {

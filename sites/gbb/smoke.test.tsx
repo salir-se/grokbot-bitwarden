@@ -40,6 +40,19 @@ test("both setup prompts keep chat previews from taking the phone invitation", (
   }
 });
 
+test("the hosted setup prompt handles a suspended phone before requiring live account lookup", () => {
+  // Given: Grok Bot follows the hosted setup prompt in order
+  // When: the receiver finds a password field but the phone is asleep
+  const suspended = STAGING_GROK_CONNECTOR.indexOf("skip bitwarden_browser_accounts");
+
+  // Then: the agent can queue the request without waiting for the phone
+  expect(suspended).toBeGreaterThan(
+    STAGING_GROK_CONNECTOR.indexOf("call bitwarden_browser_fields"),
+  );
+  expect(suspended).toBeLessThan(STAGING_GROK_CONNECTOR.indexOf("call bitwarden_browser_accounts"));
+  expect(STAGING_GROK_CONNECTOR).not.toContain("for a locked source, ask me to reopen");
+});
+
 test("the page navigation offers a GitHub icon button for the source repository on desktop and phones", async () => {
   // Given: the public and staging builds of the install page.
   const sourceSha = "d".repeat(40);
