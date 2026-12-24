@@ -349,7 +349,7 @@ On mobile, pending fill decisions precede the connected-vault controls and devic
 
 ## Hosted fill allowances and account choices
 
-The access page shows page connectivity, Bitwarden unlock and Grok Bot browser pairing separately. Receiver loss removes the hosted access claim and explains how to recover on the same page with a fresh code.
+The access page shows page connectivity, Bitwarden unlock and Grok Bot browser pairing separately. The pairing notice stays visually separate from Disconnect. Grok Bot checks the Chrome toolbar popup before requesting the code. Opening the receiver as a tab shows toolbar instructions and no invitation form. Receiver loss removes the hosted access claim and explains how to recover on the same page with a fresh code.
 
 Access settings must show the confirmed approval mode, original duration, remaining time and stop action together, even when the owner’s clock differs from the room clock.
 

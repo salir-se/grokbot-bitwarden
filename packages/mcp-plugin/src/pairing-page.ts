@@ -154,7 +154,7 @@ button:disabled { opacity: .6; cursor: wait; }
 #unlock-button { margin-top: .2rem; border-radius: .5rem; }
 #renew { margin-top: .8rem; border-color: var(--line); color: var(--ink); background: var(--surface); }
 #disconnect { display: block; margin-inline: auto; }
-#session { text-align: center; }
+#session { padding-top: .75rem; text-align: center; }
 #browser-binding { font-size: .95rem; font-weight: 600; }
 #browser-binding[data-state="offline"] { padding: .8rem; border: 1px solid #ffc16b; border-radius: .5rem; background: #fff8eb; color: #763d00; }
 #disconnect, #stop-allowance { margin-top: .5rem; border-color: #edbdc5; color: #a12233; background: #fff5f5; }

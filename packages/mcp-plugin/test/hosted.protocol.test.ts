@@ -91,6 +91,10 @@ test("the staging pairing guide explains the available receiver path without cla
   // When: Grok requests the connection guide.
   const result = await call("tools/call", { name: "bitwarden_pairing_guide", arguments: {} }, port);
   // Then: the guide directs the agent to actual available hosted tools and preserves native limitations.
+  expect(result.result.structuredContent.instructionsForGrokBot).toContain("Chrome toolbar");
+  expect(result.result.structuredContent.instructionsForGrokBot).toContain(
+    "Do not start a new check-in",
+  );
   expect(result.result.structuredContent.hostedFillAvailable).toBe(true);
   expect(result.result.structuredContent.nativeAutofillAvailable).toBe(false);
   expect(result.result.structuredContent.instructionsForGrokBot).toContain(
@@ -150,6 +154,10 @@ test("staging initialize instructions describe single-code enrollment, account l
   expect(instructions).toContain("bitwarden_pairing_confirm");
   expect(instructions).toContain("bitwarden_browser_pair");
   expect(instructions).toContain("same connection");
+  // And: a failed toolbar launch must not consume the code window or trigger a replacement check-in.
+  expect(instructions).toContain("Before requesting the six-digit code");
+  expect(instructions).toContain("Never open popup.html");
+  expect(instructions).toContain("suspended");
   expect(instructions).toContain("existing access page");
   expect(instructions).toContain("confirmation_required");
   expect(instructions).toContain("bitwarden_browser_accounts");

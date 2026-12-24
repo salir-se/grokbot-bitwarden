@@ -465,6 +465,15 @@ test.skipIf(!enabled)(
           && document.querySelector('#browser-binding').textContent.includes('new six-digit code')`,
             )) || undefined,
         );
+        // And: the phone keeps the recovery notice visibly separate from Disconnect
+        expect(
+          await evaluate(
+            owner,
+            ownerPage.sessionId,
+            "document.querySelector('#browser-binding').getBoundingClientRect().top - document.querySelector('#disconnect').getBoundingClientRect().bottom",
+          ),
+        ).toBeGreaterThanOrEqual(12);
+
         expect((await tool("bitwarden_browser_pair", { connection: guide.connection })).state).toBe(
           "confirmation_required",
         );

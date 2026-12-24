@@ -100,6 +100,17 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
       await Bun.sleep(10);
     }
     expect(ready).toBe(true);
+    // Then: the working toolbar popup accepts a browser invitation before confirmation.
+    const canPair = await call(
+      "Runtime.evaluate",
+      {
+        expression:
+          '!!document.querySelector("#invitation:enabled") && !!document.querySelector("#connect:enabled")',
+        returnByValue: true,
+      },
+      popupSession.sessionId,
+    );
+    expect(canPair.result.value).toBe(true);
 
     // When: Chrome gives the action popup focus instead of its parent window.
     const focus = await call(
@@ -247,21 +258,21 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
       targetId: tab.targetId,
       flatten: true,
     });
-    let tabReview: boolean | undefined;
+    let tabHasControls: boolean | undefined;
     const tabDeadline = Date.now() + 3000;
     while (Date.now() < tabDeadline) {
       try {
         const tabResult = await call(
           "Runtime.evaluate",
           {
-            expression: `document.getElementById("status")?.textContent.includes("could not be reached")
-            ? !!document.getElementById("teach-clear") : undefined`,
+            expression: `document.querySelector("#status-description")?.textContent.includes("Chrome toolbar")
+            ? !!document.querySelector("#teach-clear, #invitation, #connect, #reset") : undefined`,
             returnByValue: true,
           },
           tabSession.sessionId,
         );
         if (typeof tabResult.result?.value === "boolean") {
-          tabReview = tabResult.result.value;
+          tabHasControls = tabResult.result.value;
           break;
         }
       } catch {
@@ -269,8 +280,8 @@ test("Chrome loads the hosted artifact and recreates its public identity after w
       }
       await Bun.sleep(20);
     }
-    // Then: ordinary tabs cannot present or clear saved examples.
-    expect(tabReview).toBe(false);
+    // Then: a tab directs the user to the toolbar without accepting invitations, resets or example edits.
+    expect(tabHasControls).toBe(false);
   } finally {
     await browser?.stop();
     await rm(scratch, { recursive: true, force: true });
