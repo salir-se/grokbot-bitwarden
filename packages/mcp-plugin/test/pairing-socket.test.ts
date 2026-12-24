@@ -52,6 +52,7 @@ function harness(
     textContent = "";
     hidden = false;
     disabled = false;
+    checked = false;
     open = true;
     focused = 0;
     scrolled = 0;
@@ -89,6 +90,16 @@ function harness(
   const elements = new Map(
     [
       "access-settings",
+      "mode-ask",
+      "mode-timed",
+      "mode-until",
+      "durations",
+      "duration-10-minutes",
+      "duration-1-hour",
+      "duration-1-day",
+      "until-warning",
+      "allowance",
+      "stop-allowance",
       "binding",
       "connection",
       "handoff",
@@ -1323,5 +1334,51 @@ test("an owner must approve a separate exact website after a federated sign-in",
     website: origin.value,
     ...h.revision,
   });
+  h.page.stop();
+});
+
+test("approval controls follow room time and a new duration even when the mode stays timed", () => {
+  // Given: the owner's clock trails a one-hour grant by a quarter second
+  const h = harness();
+  const socket = h.socket();
+  socket.open();
+  const grantedAtMs = Date.now() + 250;
+  const timed = (revision: number, duration: number, elapsed: number) =>
+    socket.receive("active", 0, {
+      policyAsOfMs: grantedAtMs + elapsed,
+      mode: "allow_all_timed",
+      policy: {
+        revision,
+        allowance: { kind: "timed", grantedAtMs, expiresAtMs: grantedAtMs + duration },
+      },
+    });
+
+  // When: the first confirmation arrives
+  timed(1, 3600000, 0);
+
+  // Then: the browser immediately shows the actual allowance
+  expect(h.element("mode-timed").checked).toBe(true);
+  expect(h.element("mode-ask").checked).toBe(false);
+  expect(h.element("duration-1-hour").checked).toBe(true);
+  expect(h.element("stop-allowance").hidden).toBe(false);
+
+  // And: a second copy switches to one day without changing the mode
+  timed(2, 86400000, 1000);
+  expect(h.element("duration-1-hour").checked).toBe(false);
+  expect(h.element("duration-1-day").checked).toBe(true);
+
+  // And: switching to indefinite access clears all durations and shows the warning
+  socket.receive("active", 0, {
+    mode: "allow_all_until_disconnect",
+    policyAsOfMs: grantedAtMs + 2000,
+    policy: {
+      revision: 3,
+      allowance: { kind: "until_disconnect", grantedAtMs, expiresAtMs: null },
+    },
+  });
+  expect(h.element("mode-until").checked).toBe(true);
+  expect(h.element("duration-1-day").checked).toBe(false);
+  expect(h.element("durations").hidden).toBe(true);
+  expect(h.element("until-warning").hidden).toBe(false);
   h.page.stop();
 });

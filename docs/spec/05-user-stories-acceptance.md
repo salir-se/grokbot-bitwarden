@@ -464,6 +464,7 @@ As a Vault Owner, I choose how often the access page asks me to approve logins: 
 - AC-33.5 Given two open copies of the page, When they exchange their modes, Then both converge: the highest revision wins, and equal revisions resolve to the more restrictive state.
 - AC-33.6 Given corrupt stored mode, a broken clock, or an unknown duration, When the page decides or grants, Then it falls back to ask every time; and given any login request, Then it cannot change the mode or carry an allowance.
 - AC-33.7 Given I stop the allowance, press Disconnect, or turn the mode off, When a new login is requested on any open copy, Then every allowance has ended immediately and stale copies cannot bring it back.
+- AC-33.8 Given a timed grant, When the page receives confirmation, reconnects or receives another update, Then the timed mode and original duration are selected alongside the countdown and Stop allowing, even with clock skew. After stop or expiry, Ask me every time is selected and the same duration can be selected again.
 
 ## US-34 Relay the page's vault calls through our own Worker [M]
 

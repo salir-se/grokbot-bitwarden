@@ -739,7 +739,7 @@ test.skipIf(!enabled)(
               (await evaluate(
                 owner!,
                 ownerPage.sessionId,
-                "!document.querySelector('#stop-allowance').hidden",
+                "!document.querySelector('#stop-allowance').hidden && document.querySelector('#mode-timed').checked && document.querySelector('#duration-1-hour').checked && !document.querySelector('#mode-ask').checked",
               ))
                 ? true
                 : undefined,
@@ -1074,7 +1074,7 @@ test.skipIf(!enabled)(
           (await evaluate(
             owner!,
             ownerPage.sessionId,
-            "document.querySelector('#stop-allowance').hidden",
+            "document.querySelector('#stop-allowance').hidden && document.querySelector('#mode-ask').checked && !document.querySelector('#approval-mode-controls input[name=approval-duration]:checked')",
           ))
             ? true
             : undefined,

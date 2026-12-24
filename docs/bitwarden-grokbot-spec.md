@@ -691,6 +691,8 @@ On mobile, pending fill decisions precede the connected-vault controls and devic
 
 ## Hosted fill allowances and account choices
 
+Access settings must show the confirmed approval mode, original duration, remaining time and stop action together, even when the owner’s clock differs from the room clock.
+
 The owner-approved [hosted consent refinement](adr/0045-hosted-fill-allowances-and-account-discovery.md) lets the current unlocked source authorize repeated fills for 10 minutes, one hour, one day, or until disconnect. Expiry, Stop allowing and disconnect end the allowance; lock or suspension invalidates current source authority and pauses fills. A fresh unlock may resume an unexpired policy without extending its original expiry. Requests remain read-only activity while automatic, with informational push notifications rather than approval questions. Already inserted values and existing website sessions are not revoked by Stop.
 
 Grok Bot can discover the count of eligible accounts for one website, their temporary opaque handles and available field roles. Generic Account labels or explicit owner-entered non-secret aliases distinguish choices; raw usernames, item names/IDs and secrets remain local. Handles expire within three minutes and are scoped to the website and current source. Ambiguous automatic requests return needs_account instead of selecting the first item. The selected login must itself contain every requested field, including TOTP.
@@ -1677,6 +1679,7 @@ As a Vault Owner, I choose how often the access page asks me to approve logins: 
 - AC-33.5 Given two open copies of the page, When they exchange their modes, Then both converge: the highest revision wins, and equal revisions resolve to the more restrictive state.
 - AC-33.6 Given corrupt stored mode, a broken clock, or an unknown duration, When the page decides or grants, Then it falls back to ask every time; and given any login request, Then it cannot change the mode or carry an allowance.
 - AC-33.7 Given I stop the allowance, press Disconnect, or turn the mode off, When a new login is requested on any open copy, Then every allowance has ended immediately and stale copies cannot bring it back.
+- AC-33.8 Given a timed grant, When the page receives confirmation, reconnects or receives another update, Then the timed mode and original duration are selected alongside the countdown and Stop allowing, even with clock skew. After stop or expiry, Ask me every time is selected and the same duration can be selected again.
 
 ## US-34 Relay the page's vault calls through our own Worker [M]
 
