@@ -307,6 +307,7 @@ test("quick checks retain contract and migration coverage without running extern
       expect(quick).not.toContain(file);
   }
   expect(quick).toContain("packages/common/test/repository/migrations.test.ts");
+  expect(quick).toContain("packages/mcp-plugin/test/vault-relay.integration.test.ts");
   expect(quick).toContain("sites/gbb/smoke.test.tsx");
   expect(quick).toContain("scripts/test/ci-workflows.test.ts");
   expect(quick).not.toContain("scripts/test/release-assembly.test.ts");

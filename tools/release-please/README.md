@@ -16,7 +16,7 @@ The qualifier validates the actual pinned upstream JSON schemas and drives the r
 
 ## External tool license inventory
 
-release-please itself is Apache-2.0. Its already-adopted external release-automation dependency tree is treated separately from the unchanged, stricter application dependency gate. This is a narrow boundary for this tool, not a general exemption for repository dependencies. The qualified full tool install contains 169 package instances; these nine instances declare terms outside the application's six-term allowlist:
+release-please itself is Apache-2.0. Its already-adopted external release-automation dependency tree is treated separately from the unchanged, stricter application dependency gate. This is a narrow boundary for this tool, not a general exemption for repository dependencies. The qualified full tool install contains 173 package instances; these nine instances declare terms outside the application's six-term allowlist:
 
 | Package/version                                | Declared license |
 | ---------------------------------------------- | ---------------- |
@@ -40,3 +40,9 @@ Fresh frozen full and production-only installs contain 169 and 163 installed pac
 The isolated audit now rejects `css-what@6.2.2`, reached through release-please's HTML parser and `css-select@5.2.2`. Upstream release-please remains at 17.12.0. This tool directory therefore pins an override to `css-what@8.1.0`, which fixes [escaped delimiter serialization](https://github.com/advisories/GHSA-4x64-245j-54h4), [nested selector parsing](https://github.com/advisories/GHSA-2xp8-p559-r942), and [nested selector serialization](https://github.com/advisories/GHSA-9j36-46c5-8qff). This crosses the caller's declared major-version range and must be requalified on future tool updates; remove the override when upstream adopts a patched parser.
 
 The offline qualifier resolves the parser through the real installed HTML/selector callers. It checks delimiter escaping, a 10,000-level parse/stringify round trip, HTML selection with attributes, combinators and pseudo selectors, and the release library's component/version/notes round trip. The escaping assertion fails against the old lock. The existing real schema, candidate and CLI checks also pass under pinned Bun 1.4.5. Both trusted-verifier input hashes move with the manifest and lock. The audit remains unfiltered, and the application dependency tree and license gate remain unchanged. The full tool inventory still contains 169 package instances with the same nine external-tool license exceptions; the replacement parser declares BSD-2-Clause.
+
+## DOM traversal audit remediation (2026-12-24)
+
+The isolated audit flagged six advisories in `domutils@3.2.2`, including [excessive processing during node selection](https://github.com/advisories/GHSA-42h4-gpjh-8xhf). The tool pins `domutils@4.1.2` beyond the range declared by `css-select@5.2.2`. Requalify HTML selection and the release notes round trip on updates. Remove the override when the upstream dependency chain selects a patched version.
+
+The frozen full and production installs contain 173 and 167 package instances respectively, with the same nine external-tool license exceptions. The unfiltered audit, trusted input digest checks and offline release qualifier pass.
