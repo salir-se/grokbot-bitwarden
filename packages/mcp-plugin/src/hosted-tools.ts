@@ -24,7 +24,7 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     name: "bitwarden_browser_pair",
     title: "Pair the Chrome receiver",
     description:
-      "Uses the six-digit confirmation to attach one Chrome receiver automatically. Enter the returned invitation in our receiver popup; no fingerprint comparison or extra owner approval is required. The window ends 120 seconds after code acceptance; retries keep the same invitation and deadline. confirmation_required means the owner must Disconnect and reconnect Bitwarden for a fresh code. Receiver reset or loss also requires a fresh code. No credentials or cryptographic session keys are returned.",
+      "Uses the six-digit confirmation to attach one Chrome receiver automatically. Enter the returned invitation in our receiver popup; no fingerprint comparison or extra owner approval is required. The window ends 120 seconds after code acceptance; retries keep the same invitation and deadline. confirmation_required means the owner must Disconnect and reconnect Bitwarden for a fresh code. After receiver reset or loss, obtain a fresh code on the existing access page and reuse the same connection for confirmation and pairing. No credentials or cryptographic session keys are returned.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,

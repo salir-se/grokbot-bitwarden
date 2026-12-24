@@ -145,7 +145,11 @@ test("staging initialize instructions describe single-code enrollment, account l
   const instructions = initialized.result.instructions as string;
 
   // Then: instructions reflect single-code enrollment, account discovery, and owner-enabled fill allowances.
+  expect(instructions).toContain("bitwarden_pairing_confirm");
   expect(instructions).toContain("bitwarden_browser_pair");
+  expect(instructions).toContain("same connection");
+  expect(instructions).toContain("existing access page");
+  expect(instructions).toContain("confirmation_required");
   expect(instructions).toContain("bitwarden_browser_accounts");
   expect(instructions).toContain("without fingerprint comparison");
   expect(instructions).toContain("fill allowance");

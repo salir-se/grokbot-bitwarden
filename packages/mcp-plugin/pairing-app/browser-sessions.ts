@@ -72,6 +72,8 @@ function siteStatus(site: Site) {
 export function wireBrowserSessions(host: PairingPageHost, session: OwnerSourceSession) {
   const panel = host.element("browser-sessions");
   if (!panel) return;
+  const binding = host.element("binding");
+  const browserBinding = host.element("browser-binding");
   const version = host.element("receiver-version")!;
   const policy = host.element("cleanup-policy")!;
   const sites = host.element("cleanup-sites")!;
@@ -97,8 +99,34 @@ export function wireBrowserSessions(host: PairingPageHost, session: OwnerSourceS
     );
   }
 
+  // The page socket and vault may stay active after the receiver socket is gone.
+  let pairedRevision: number | null = null;
+  function showPairing() {
+    const snapshot = session.snapshot();
+    // Only hosted rooms include the hosted request list (even when it is empty).
+    const hosted = snapshot?.hostedRequestIds !== undefined && snapshot.sourceMode !== "cli";
+    const active = hosted && snapshot.state === "active";
+    if (binding) binding.hidden = active && !view?.online;
+    if (!browserBinding) return;
+    browserBinding.hidden = !hosted || !bound();
+    if (browserBinding.hidden) {
+      browserBinding.textContent = "";
+      return;
+    }
+    if (view?.online) pairedRevision = session.accountRevision();
+    browserBinding.setAttribute("data-state", view?.online ? "paired" : "offline");
+    browserBinding.textContent = view?.online
+      ? "Grok Bot browser paired."
+      : !view
+        ? "Grok Bot browser pairing not confirmed."
+        : pairedRevision === session.accountRevision()
+          ? "Grok Bot browser disconnected. Fills are unavailable. Select Disconnect and reconnect Bitwarden on this page for a new six-digit code."
+          : "Grok Bot browser not paired. Fills are unavailable. If it was paired before, select Disconnect and reconnect Bitwarden here for a new six-digit code.";
+  }
+
   function reset() {
     view = null;
+    showPairing();
     previousScope = "";
     panel!.hidden = true;
     sites.replaceChildren();
@@ -161,6 +189,7 @@ export function wireBrowserSessions(host: PairingPageHost, session: OwnerSourceS
       reset();
       return;
     }
+    showPairing();
     const label = view.version ? "Receiver " + view.version : "Receiver";
     version.textContent =
       label +
@@ -242,6 +271,7 @@ export function wireBrowserSessions(host: PairingPageHost, session: OwnerSourceS
     if (!bound()) return reset();
     const scope = [
       session.accountRevision(),
+      session.snapshot()?.state,
       session.snapshot()?.sourceGeneration,
       session.isLocallyUnlocked(),
     ].join("/");

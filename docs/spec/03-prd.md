@@ -349,6 +349,8 @@ On mobile, pending fill decisions precede the connected-vault controls and devic
 
 ## Hosted fill allowances and account choices
 
+The access page shows page connectivity, Bitwarden unlock and Grok Bot browser pairing separately. Receiver loss removes the hosted access claim and explains how to recover on the same page with a fresh code.
+
 Access settings must show the confirmed approval mode, original duration, remaining time and stop action together, even when the owner’s clock differs from the room clock.
 
 The owner-approved [hosted consent refinement](../adr/0045-hosted-fill-allowances-and-account-discovery.md) lets the current unlocked source authorize repeated fills for 10 minutes, one hour, one day, or until disconnect. Expiry, Stop allowing and disconnect end the allowance; lock or suspension invalidates current source authority and pauses fills. A fresh unlock may resume an unexpired policy without extending its original expiry. Requests remain read-only activity while automatic, with informational push notifications rather than approval questions. Already inserted values and existing website sessions are not revoked by Stop.

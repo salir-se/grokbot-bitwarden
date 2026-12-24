@@ -124,6 +124,7 @@ function harness(
       "activity-list",
       "browser-sessions",
       "receiver-version",
+      "browser-binding",
       "cleanup-policy",
       "cleanup-sites",
       "cleanup-add",
@@ -311,11 +312,56 @@ function managedBrowser() {
       }),
     });
   const actions = () => h.socket().sent.filter(({ type }) => type === "browser.sessions");
-  const bound = { boundAt: new Date().toISOString(), sourceGeneration: 3 };
+  const bound = { boundAt: new Date().toISOString(), sourceGeneration: 3, hostedRequestIds: [] };
   h.socket().open();
   h.socket().receive("active", 7, bound);
   return { ...h, site, update, revision, actions, bound };
 }
+
+test("a decision-only connection never claims to require a Grok Bot browser", () => {
+  // Given: a session without the hosted browser integration
+  const h = harness();
+  h.socket().open();
+
+  // When: Grok Bot confirms the owner page
+  h.socket().receive("active", 0, { boundAt: new Date().toISOString() });
+
+  // Then: the existing decision-only status remains visible
+  expect(h.element("binding").hidden).toBe(false);
+  expect(h.element("browser-binding").hidden).toBe(true);
+  h.page.stop();
+});
+
+test("losing the receiver withdraws the active claim even while the access page stays online", () => {
+  // Given: the page and the Grok Bot browser were both connected
+  const h = managedBrowser();
+  const status = h.element("browser-binding");
+  h.update();
+  expect(status.textContent).toBe("Grok Bot browser paired.");
+  expect(h.element("binding").hidden).toBe(false);
+
+  // When: the receiver disconnects and the next heartbeat still reports an active owner
+  h.update({ online: false, version: null });
+  h.socket().receive("active", 7, h.bound);
+
+  // Then: the owner sees recovery steps without ending the vault session or reusing authority
+  expect(h.element("connection").textContent).toBe("Connected");
+  expect(h.element("binding").hidden).toBe(true);
+  expect(status.hidden).toBe(false);
+  expect(status.textContent).toContain("Grok Bot browser disconnected");
+  expect(status.textContent).toContain("new six-digit code");
+  expect(h.socket().sent.some(({ type }) => type === "account.disconnect")).toBe(false);
+
+  // And: stale reports cannot restore pairing, and losing the page socket clears positive status
+  h.update({ accountRevision: 6 });
+  expect(status.textContent).toContain("disconnected");
+  h.update();
+  expect(status.textContent).toBe("Grok Bot browser paired.");
+  h.socket().close();
+  expect(h.element("binding").hidden).toBe(true);
+  expect(status.textContent).not.toContain("browser paired.");
+  h.page.stop();
+});
 
 test("the owner must confirm cleanup for a dedicated browser with a compatible receiver", () => {
   // Given: an admitted copy has no local unlock and the receiver has no reported version.
