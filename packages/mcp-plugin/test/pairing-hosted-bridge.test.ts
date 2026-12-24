@@ -1216,6 +1216,36 @@ test("PairingRoom recovers cleanly on the next request after a transient storage
   expect(recovered.status).toBe(200);
 });
 
+test("a slow cleanup confirmation preserves the receiver and only an online receiver can opt in", async () => {
+  for (const lost of [false, true]) {
+    // Given: the owner is reading the cleanup confirmation when the heartbeat becomes stale
+    const h = harness();
+    const owner = await h.owner();
+    const receiver = await h.receiver(owner.connection, owner.socket);
+    await h.source(owner.socket);
+    h.advance(12_500);
+    if (lost) receiver.socket.close();
+
+    // When: the owner accepts the 24-hour policy
+    await h.send(owner.socket, { type: "browser.sessions", action: "enable" });
+
+    // Then: the response distinguishes an offline receiver from a suspended owner page
+    expect(owner.socket.last("browser.sessions")).toMatchObject({
+      enabled: !lost,
+      online: !lost,
+      sites: [],
+    });
+
+    // And: a later refresh agrees and no website has been scheduled for deletion
+    await h.send(owner.socket, { type: "browser.sessions", action: "refresh" });
+    expect(owner.socket.last("browser.sessions")).toMatchObject({
+      enabled: !lost,
+      online: !lost,
+      sites: [],
+    });
+  }
+});
+
 test("emergency stop leaves only the original browser's deletion receipt reachable", async () => {
   // Given: a connected owner and an independent enrolled receiver.
   const h = harness(),

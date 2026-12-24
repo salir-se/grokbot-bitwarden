@@ -395,6 +395,42 @@ test("the owner must confirm cleanup for a dedicated browser with a compatible r
   h.page.stop();
 });
 
+test("the cleanup card distinguishes an interrupted opt-in from a saved policy after receiver loss", () => {
+  // Given: the owner confirms cleanup while the browser is still paired
+  const h = managedBrowser();
+  h.page.notifyBitwardenUnlocked("Owner");
+  h.socket().receive("active", 7, h.bound);
+  h.update({ enabled: false, sites: [] });
+  h.confirm(true);
+  h.element("cleanup-enable").listeners.get("click")?.();
+  expect(h.element("cleanup-feedback").textContent).toContain("Waiting");
+  expect(h.element("cleanup-enable").disabled).toBe(true);
+
+  // When: the receiver disconnects before the setting is saved
+  h.update({ online: false, version: null, enabled: false, sites: [] });
+
+  // Then: the card explains recovery and a refresh cannot silently enable cleanup
+  const policy = h.element("cleanup-policy");
+  expect(policy.textContent).toContain("is off");
+  expect(policy.textContent).toContain("Refresh");
+  expect(policy.textContent).toContain("six-digit code");
+  h.element("cleanup-refresh").listeners.get("click")?.();
+  h.update({ enabled: false, sites: [] });
+  expect(h.element("cleanup-enable").disabled).toBe(false);
+  expect(h.actions().filter(({ action }) => action === "enable")).toHaveLength(1);
+  expect(policy.textContent).not.toContain("six-digit code");
+
+  // And: loss after a confirmed opt-in preserves the policy and warns that cleanup can be delayed
+  h.element("cleanup-enable").listeners.get("click")?.();
+  h.update({ enabled: true, sites: [] });
+  h.update({ online: false, version: null, enabled: true });
+  expect(policy.textContent).toContain("is on");
+  expect(policy.textContent).toContain("delayed");
+  expect(h.element("cleanup-enable").hidden).toBe(true);
+  expect(h.actions().every(({ action }) => action === "refresh" || action === "enable")).toBe(true);
+  h.page.stop();
+});
+
 test("forced cleanup sends only the selected site handle and waits for receiver acknowledgement", () => {
   // Given: a bound owner sees the deadline for a site in an offline agent browser.
   const h = managedBrowser();

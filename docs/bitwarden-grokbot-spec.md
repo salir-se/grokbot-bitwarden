@@ -762,7 +762,7 @@ Release-readiness reports and operator checklists SHALL separate inspected sourc
 
 ## Hosted receiver updates and website sessions
 
-The staging trusted-browser profile lets the Vault Owner see the connected receiver version, opt a dedicated agent browser into 24-hour cleanup and withdraw website access from the access page. A managed fill schedules cleanup before input. Further activity cannot extend the deadline. The owner can separately register a single sign-on application open in the active tab. The owner can clean one site, clean all managed sites and stop allowances, or order cleanup and disconnect immediately. Grok Bot may request early cleanup only within the managed scope.
+The staging trusted-browser profile lets the Vault Owner see the connected receiver version, opt a dedicated agent browser into 24-hour cleanup and withdraw website access from the access page. The card reports the saved cleanup policy separately from receiver connectivity. If the receiver goes offline, the card explains how to verify the setting and recover without repeating the action automatically. A managed fill schedules cleanup before input. Further activity cannot extend the deadline. The owner can separately register a single sign-on application open in the active tab. The owner can clean one site, clean all managed sites and stop allowances, or order cleanup and disconnect immediately. Grok Bot may request early cleanup only within the managed scope.
 
 The receiver closes affected tabs and deletes local site data. Chrome also removes cookies across the registrable domain, which can sign other accounts out. Copies of session tokens outside this profile may remain valid. A powered-off browser cannot delete data until it runs again. The owner sees pending or failed status until the receiver confirms local deletion. An emergency disconnect may leave the final result unconfirmed.
 
@@ -2084,6 +2084,7 @@ As a Vault Owner, I want a time limit and an immediate way to remove Grok Bot’
 - AC-62.4 Given a disconnected browser, when the owner orders emergency cleanup, then credential access ends immediately. The extension can retrieve the order after restart without restoring pairing. The UI never claims successful erasure from a disconnect alone.
 - AC-62.5 Given a failed removal, when Chrome wakes, then the receiver retries. A lost acknowledgement after successful removal retries only the receipt. The owner must approve a new fill after cleanup even if a wider allowance still exists.
 - AC-62.6 Given a visitor without a connection, when they select **Receiver privacy policy** in the footer, then the static page at `/privacy` explains what data leaves each device, who can see it and how to remove it. Both site variants publish the same policy without requiring JavaScript.
+- AC-62.7 Given a cleanup confirmation, when the receiver disconnects, then the card shows the saved policy and explains how to refresh. An interrupted opt-in stays off until explicitly enabled. A saved policy stays on with a warning that cleanup may be delayed. Waiting at the dialog alone does not disconnect the receiver.
 
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 

@@ -393,7 +393,7 @@ export function accessPage(): Response {
   <p class="section-step">Grok Bot browser</p>
   <h2 id="cleanup-heading">Website sessions</h2>
   <p id="receiver-version"></p>
-  <p id="cleanup-policy"></p>
+  <p id="cleanup-policy" role="status"></p>
   <p>Use a dedicated browser profile. Cleanup closes affected tabs, deletes data for each listed website and clears cookies across its domain and subdomains. It can sign out other accounts. Copies of session tokens elsewhere may still work.</p>
   <button id="cleanup-enable" type="button" disabled>Enable 24-hour cleanup</button>
   <details id="cleanup-extra" hidden>
