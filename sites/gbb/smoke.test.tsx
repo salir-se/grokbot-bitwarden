@@ -23,8 +23,22 @@ import {
   SITE_ORIGIN,
   SOCIAL_DESCRIPTION,
   SOURCE_URL,
+  STAGING_GROK_CONNECTOR,
   WEB_STORE_URL,
 } from "./src/content.ts";
+
+test("both setup prompts keep chat previews from taking the phone invitation", () => {
+  // Given: the default and staging setup prompts
+  for (const prompt of [GROK_CONNECTOR, STAGING_GROK_CONNECTOR]) {
+    // When: Grok Bot follows the owner's check-in instructions
+    const checkIn = prompt.slice(prompt.indexOf("Bitwarden check-in"));
+
+    // Then: the image comes first and the fallback cannot be rendered as a clickable link
+    expect(checkIn).toContain("qrSvgUrl");
+    expect(checkIn).toContain("Never fetch, open or preview pageUrl");
+    expect(checkIn).toContain("inline code");
+  }
+});
 
 test("the page navigation offers a GitHub icon button for the source repository on desktop and phones", async () => {
   // Given: the public and staging builds of the install page.

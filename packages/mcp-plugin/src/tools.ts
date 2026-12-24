@@ -22,6 +22,7 @@ import {
   sanitizeOwnedConnectionStatus,
   unavailableMetadataPortError,
 } from "./metadata-port.ts";
+import { PAIRING_QR_GUIDANCE, RECEIVER_GUIDANCE } from "./pairing-guidance.ts";
 import type {
   LoginRequestPortError,
   LoginRequestView,
@@ -116,7 +117,7 @@ export const PUBLIC_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     name: "bitwarden_pairing_guide",
     title: "Bitwarden Pairing Guide",
     description:
-      "Returns a short-lived phone link and QR code for the access page, plus instructions for opening that page outside Grok Bot. The page address is a secret. This tool does not unlock Bitwarden; the owner unlocks on the page itself.",
+      "Returns a three-minute invitation for the owner to open outside Grok Bot. Display qrSvgUrl as an image. Never fetch, open or preview pageUrl. Only the owner can unlock Bitwarden.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -708,12 +709,12 @@ function buildPairingGuide(
 ): McpToolCallResult {
   const steps = attempt
     ? [
-        `Show the user the QR image at ${attempt.qrSvgUrl}. A phone is a preferred device for this page.`,
-        `Ask the user to scan it, or open ${attempt.pageUrl} in a browser outside Grok Bot. Do not open it in Grok Bot's browser.`,
+        PAIRING_QR_GUIDANCE,
+        "Ask the owner to scan the QR with a phone or open the fallback on a trusted device outside Grok Bot's browser.",
         `The link expires at ${attempt.expiresAt}. If the user does not open it within ${attempt.ttlSeconds} seconds, it is invalid. Call bitwarden_pairing_guide again for a new link.`,
         "After the page opens, that browser stores the page address and shows a QR code that changes often. The user scans that code to open the same page in another browser.",
-        "The page uses anonymous session-secret mode: anyone who has its address can open it. A Bitwarden passkey is not available on that page.",
-        "The page address is a secret between the connector and the user. Do not publish it, quote it back in chat, or ask the user to paste it.",
+        "The page uses anonymous session-secret mode. The first browser to open the invitation receives a private admission cookie. The admitted page address alone cannot admit another browser. A Bitwarden passkey is not available on that page.",
+        "Keep the QR and invitation private. Never share the access-page address after admission or ask the owner to paste it.",
         "The owner unlocks Bitwarden on the page itself, with their master password; the keys stay in that browser. Opening the page alone does not finish pairing.",
         `Keep the connection handle ${attempt.connection} from this reply; you need it to confirm and check this connection.`,
         "After the user unlocks Bitwarden, the page shows a six-digit code. Ask for that code, then call bitwarden_pairing_confirm with this connection handle and the code. The page shows two groups of three digits with a dash; pass it with or without the dash. The binding succeeds only when you confirm the same fresh code the page shows.",
@@ -725,10 +726,12 @@ function buildPairingGuide(
         "Ask the user to request a new pairing link. Do not invent a page address.",
       ];
 
-  if (hostedFillAvailable)
+  if (hostedFillAvailable) {
+    steps.splice(1, 0, RECEIVER_GUIDANCE);
     steps.push(
-      "After confirming the six-digit code, immediately call bitwarden_browser_pair and enter its invitation in our installed Chrome receiver. That one code authorizes automatic key binding; no fingerprint comparison or extra owner approval is required. The enrollment window ends 120 seconds after code acceptance, and retries do not extend it. confirmation_required or a receiver reset/loss requires Disconnect and reconnect on the existing owner page for a fresh code. Reuse the same connection for confirmation and pairing. Use bitwarden_browser_fields for temporary field handles, bitwarden_browser_accounts to choose between several saved logins, and bitwarden_browser_fill for owner-approved encrypted login, password or TOTP input. Each fill needs fresh owner approval unless the owner explicitly enabled a hosted fill allowance on the access page. Legacy approval decisions alone do not release credentials. Never read or repeat filled values into chat; filled does not mean signed in.",
+      "After confirming the six-digit code, immediately call bitwarden_browser_pair and enter its invitation in our installed Chrome receiver. That one code authorizes automatic key binding; no fingerprint comparison or extra owner approval is required. The enrollment window ends 120 seconds after code acceptance, and retries do not extend it. Use bitwarden_browser_fields for temporary field handles, bitwarden_browser_accounts to choose between several saved logins, and bitwarden_browser_fill for owner-approved encrypted login, password or TOTP input. Each fill needs fresh owner approval unless the owner explicitly enabled a hosted fill allowance on the access page. Legacy approval decisions alone do not release credentials. Never read or repeat filled values into chat; filled does not mean signed in.",
     );
+  }
   const payload = {
     track: MCP_PLUGIN_TRACK,
     secretHandling: "none",
@@ -756,7 +759,7 @@ function buildPairingGuide(
     instructionsForGrokBot: steps.join(" "),
     steps,
     securityReminder:
-      "Never paste a password, pairing token, or BW_SESSION key into chat or a tool argument. The page address is a secret; do not repeat it in chat.",
+      "Never paste a password, pairing token, or BW_SESSION key into chat or a tool argument. The admitted page address is a secret. Never share it in chat.",
   };
 
   return buildToolSuccessResult(payload);
@@ -771,7 +774,7 @@ function buildConnectionStatus(state: ConnectionStatusState): McpToolCallResult 
       summary:
         "No Bitwarden Agent Access connection is paired yet. Track 2 mcp-plugin only provides non-secret guidance; Track 1 native provider is required for zero-plaintext autofill.",
       safeNextActions: [
-        "Run `bitwarden_pairing_guide` and show the user its QR code and short-lived page link.",
+        "Run `bitwarden_pairing_guide`. " + PAIRING_QR_GUIDANCE,
         "Ask the user to open that page on their phone, outside Grok Bot's browser.",
       ],
     },

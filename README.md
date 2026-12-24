@@ -53,8 +53,8 @@ This project adds a step you control. Your vault opens on your own phone or comp
 You need Grok Bot with custom connectors and a [supported Bitwarden Cloud account](#compatibility). Nothing to install for approvals.
 
 1. Open **[gbb.salir.one](https://gbb.salir.one)**, copy the setup prompt and paste it into Grok Bot.
-2. Ask Grok Bot: _"Do a Bitwarden check-in."_ It replies with a QR code and a link that lasts three minutes.
-3. Open the link on your phone, or in any browser Grok Bot does not control, and unlock Bitwarden there.
+2. Ask Grok Bot: _"Do a Bitwarden check-in."_ Scan the QR code within three minutes. If you need a link instead, ask for it privately with previews disabled.
+3. Open the invitation on your phone or in another browser outside Grok Bot and unlock Bitwarden there.
 4. Read the six-digit code on your page to Grok Bot.
 
 **It worked if** your page shows **Connected**. Keep the page open, ask Grok Bot to request a login for a website, and the request appears on your page.

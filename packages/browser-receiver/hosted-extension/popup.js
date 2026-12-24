@@ -167,6 +167,7 @@ async function load(kind, extra = {}) {
       ...extra,
     });
     if (!result?.ok || !/^[a-f0-9]{64}$/.test(result.fingerprint)) throw new Error("unavailable");
+    invitation.disabled = reset.disabled = connect.disabled = false;
     current = result;
     fingerprint.textContent = result.fingerprint.match(/.{1,4}/g).join(" ");
     offer.value = JSON.stringify(result.offer, null, 2);
@@ -201,26 +202,37 @@ async function load(kind, extra = {}) {
     else stopReview();
   } catch {
     stopReview();
-    feedback.textContent = "The receiver could not be reached. Close this panel and try again.";
+    invitation.disabled = true;
+    title.textContent = "Receiver unavailable";
+    description.textContent = feedback.textContent =
+      "The receiver could not be reached. Close this panel and try again.";
   } finally {
     busy = false;
-    reset.disabled = connect.disabled = false;
   }
 }
 
-document.getElementById("connect-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const value = invitation.value.trim();
-  invitation.value = "";
-  void load("connect", { invitation: value });
-});
-reset.addEventListener("click", () => {
-  void load("reset");
-});
-void load("offer");
-setInterval(() => {
+if (ownPopup) {
+  document.getElementById("connect-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const value = invitation.value.trim();
+    invitation.value = "";
+    void load("connect", { invitation: value });
+  });
+  reset.addEventListener("click", () => {
+    void load("reset");
+  });
   void load("offer");
-}, 1000);
+  setInterval(() => {
+    void load("offer");
+  }, 1000);
+} else {
+  title.textContent = "Open the receiver from Chrome";
+  description.textContent =
+    "Close this tab. On the Chrome toolbar, select Extensions, then Grok Bot Bitwarden Receiver. Enter the invitation only in that popup.";
+  document
+    .querySelectorAll("main > :not(header, .status), #check-updates, #update-status")
+    .forEach((element) => element.remove());
+}
 
 const updateStatus = document.getElementById("update-status");
 const checkUpdates = document.getElementById("check-updates");
@@ -245,8 +257,10 @@ async function showUpdate(manual) {
     messages[result?.state] ?? "Update check unavailable. Try again later.";
   checkUpdates.disabled = result?.state === "updating";
 }
-checkUpdates.addEventListener("click", () => void showUpdate(true));
-void showUpdate(false);
+if (ownPopup) {
+  checkUpdates.addEventListener("click", () => void showUpdate(true));
+  void showUpdate(false);
+}
 
 async function showOrganizationSignIn() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -352,4 +366,4 @@ if (ownPopup) {
   }
   preview.addEventListener("click", checkFields);
   hideButton.addEventListener("click", checkFields);
-} else preview.closest("section").remove();
+}

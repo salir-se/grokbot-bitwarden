@@ -394,11 +394,19 @@ describe("@salir/gbb-mcp-plugin", () => {
         securityReminder: string;
       };
 
-      // Then: the default guide gives a short-lived phone link and tells Grok Bot not to repeat it
+      // Then: the guide keeps the invitation in its dedicated fields, outside previewable prose
       expect(defaultRes.status).toBe(200);
       expect(defaultParsed.clientType).toBe("cli");
       expect(defaultParsed.steps.join(" ")).toContain("phone");
-      expect(defaultParsed.steps.join(" ")).toContain("https://gbb.salir.one/pair/b.");
+      for (const guide of [defaultParsed, desktopParsed]) {
+        const instructions = guide.steps.join(" ");
+        expect(guide.steps[0]).toContain("qrSvgUrl");
+        expect(instructions).toContain("Never fetch, open or preview pageUrl");
+        expect(instructions).toContain("inline code");
+        expect(instructions).toContain("third-party");
+        expect(instructions).not.toContain("https://gbb.salir.one/pair/");
+        expect(instructions).not.toContain("anyone who has its address can open it");
+      }
       expect(defaultParsed.securityReminder).toContain("page address is a secret");
       expect(defaultParsed.ttlSeconds).toBe(180);
 
@@ -454,6 +462,10 @@ describe("@salir/gbb-mcp-plugin", () => {
 
         // And: it provides a state-specific summary with actionable non-secret next steps
         expect(parsed.connectionState).toBe(state);
+        if (state === "unpaired") {
+          expect(parsed.safeNextActions.join(" ")).toContain("qrSvgUrl");
+          expect(parsed.safeNextActions.join(" ")).not.toContain("and short-lived page link");
+        }
         expect(parsed.summary.length).toBeGreaterThan(10);
         expect(parsed.safeNextActions.length).toBeGreaterThan(0);
       }

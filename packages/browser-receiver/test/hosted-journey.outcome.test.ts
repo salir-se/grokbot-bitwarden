@@ -186,11 +186,28 @@ test.skipIf(!enabled)(
 
       phase = "owner-admission";
       const guide = await tool("bitwarden_pairing_guide", {});
+      // When: the chat renderer loads the QR twice before the owner scans it
+      phase = "render-bootstrap-qr";
+      expect(guide.qrSvgUrl === guide.pageUrl + "/qr.svg").toBe(true);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const image = await fetch(worker.url + new URL(guide.qrSvgUrl).pathname, {
+          redirect: "manual",
+        });
+        expect(image.status).toBe(200);
+        expect(image.headers.get("content-type")).toStartWith("image/svg+xml");
+        expect(image.headers.has("set-cookie")).toBe(false);
+        expect(image.headers.has("location")).toBe(false);
+        expect((await image.text()).includes("<svg")).toBe(true);
+      }
+
+      // Then: only the owner's separate request claims the invitation and receives admission
       phase = "claim-bootstrap";
       const claimed = await fetch(worker.url + new URL(guide.pageUrl).pathname, {
         redirect: "manual",
       });
       phase = "claim-cookie-" + claimed.status;
+      expect(claimed.status).toBe(302);
+      expect(claimed.headers.has("set-cookie")).toBe(true);
       const cookie = claimed.headers.get("set-cookie")!.split(";")[0]!;
       const split = cookie.indexOf("=");
       phase = "set-owner-cookie";
@@ -448,6 +465,15 @@ test.skipIf(!enabled)(
           && document.querySelector('#browser-binding').textContent.includes('new six-digit code')`,
             )) || undefined,
         );
+        // And: the phone keeps the recovery notice visibly separate from Disconnect
+        expect(
+          await evaluate(
+            owner,
+            ownerPage.sessionId,
+            "document.querySelector('#browser-binding').getBoundingClientRect().top - document.querySelector('#disconnect').getBoundingClientRect().bottom",
+          ),
+        ).toBeGreaterThanOrEqual(12);
+
         expect((await tool("bitwarden_browser_pair", { connection: guide.connection })).state).toBe(
           "confirmation_required",
         );

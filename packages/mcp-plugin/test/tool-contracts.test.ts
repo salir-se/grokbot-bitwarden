@@ -100,6 +100,7 @@ describe("MCP tool schema, annotations, protocol negotiation & error contracts",
       expect(body.result.protocolVersion).toBe(version);
       expect(body.result.capabilities).toEqual({ tools: {} });
       expect(body.result.instructions).toBe(MCP_INITIALIZE_INSTRUCTIONS);
+      expect(body.result.instructions).toContain("Never fetch, open or preview pageUrl");
       expect(body.result.instructions).toContain("form submission does not confirm sign-in");
     }
 

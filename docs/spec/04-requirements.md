@@ -175,7 +175,7 @@ The earlier address-only anonymous control is refined by owner-selected browser 
 
 | ID | EARS requirement | Verification |
 | --- | --- | --- |
-| PAIR-01 | When Grok Bot calls `bitwarden_pairing_guide`, the reply SHALL include a QR image URL, a page URL, a three-minute expiry, and instructions to open the page on a phone outside Grok Bot's browser. | AC-31.1 |
+| PAIR-01 | When Grok Bot calls `bitwarden_pairing_guide`, the reply SHALL include a QR image URL, a page URL, a three-minute expiry, and instructions to display the QR first for a phone outside Grok Bot’s browser. Repeated image requests SHALL leave the invitation unclaimed. The agent SHALL NOT fetch or preview the page URL. | AC-31.1 |
 | PAIR-02 | When the owner does not open that URL within three minutes, the URL SHALL be invalid and a new call SHALL be required. | AC-31.2 |
 | PAIR-03 | When an admitted page is open, it SHALL store the private page address in IndexedDB, keep a WebSocket for each open tab, and display the current thirty-second handoff invitation. The page address SHALL NOT be listed on the install page or used alone to admit a different browser. | AC-31.3 |
 | PAIR-04 | When the pairing reply or access page is shown, it SHALL explain that the address is private, browser admission is required, and a Bitwarden passkey is unavailable. | AC-31.4 |

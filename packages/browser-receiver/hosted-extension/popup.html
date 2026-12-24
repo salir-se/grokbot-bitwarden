@@ -45,7 +45,7 @@
       <section class="status" aria-labelledby="status-title">
         <span class="status-dot" aria-hidden="true"></span>
         <div>
-          <h2 id="status-title">Pair this browser</h2>
+          <h2 id="status-title">Checking receiver…</h2>
           <p id="status-description">
             Grok Bot completes browser setup after your six-digit confirmation.
           </p>
@@ -94,6 +94,7 @@
           <label for="invitation">Browser invitation</label>
           <input
             id="invitation"
+            disabled
             type="text"
             required
             maxlength="80"
@@ -102,7 +103,7 @@
             spellcheck="false"
             placeholder="e.…"
           />
-          <button id="connect" type="submit">Connect browser</button>
+          <button id="connect" type="submit" disabled>Connect browser</button>
         </form>
       </section>
       <section class="identity" aria-labelledby="identity-title">
