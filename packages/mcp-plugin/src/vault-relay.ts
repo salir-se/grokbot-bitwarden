@@ -353,7 +353,8 @@ export function createVaultRelay(options: VaultRelayOptions = {}): VaultRelay {
     const upstreamInit: RequestInit = {
       method: route.method,
       headers: upstreamHeaders,
-      redirect: "error",
+      // Workers only supports manual or follow. Never forward vault material to a redirect.
+      redirect: "manual",
       signal: AbortSignal.timeout(upstreamTimeoutMs),
     };
     if (route.method === "POST") upstreamInit.body = body.bytes;
@@ -362,6 +363,10 @@ export function createVaultRelay(options: VaultRelayOptions = {}): VaultRelay {
     let upstreamResponse: Response;
     try {
       upstreamResponse = await upstreamFetch(`${origin}/${route.upstreamPath}`, upstreamInit);
+      if (upstreamResponse.status >= 300 && upstreamResponse.status < 400) {
+        await upstreamResponse.body?.cancel();
+        throw new Error("VAULT_REDIRECT_REFUSED");
+      }
     } catch {
       return fixedError(
         502,

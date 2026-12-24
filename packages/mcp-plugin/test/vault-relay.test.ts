@@ -589,6 +589,34 @@ describe("vault relay response policy", () => {
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
+  test.each([301, 302, 303, 307, 308])(
+    "refuses a %i redirect without exposing its contents",
+    async (status) => {
+      // Given: a token endpoint that redirects to a different host
+      const { relay, upstream } = harness({
+        status,
+        body: "private redirect",
+        headers: { location: "https://other.invalid/" },
+      });
+
+      // When: the page attempts to sign in
+      const response = await relay.handle(
+        vaultRequest("/vault/identity/connect/token", {
+          method: "POST",
+          body: "grant_type=password",
+        }),
+      );
+
+      // Then: the relay refuses the redirect without forwarding the target or body
+      expect(response.status).toBe(502);
+      expect(response.headers.has("location")).toBe(false);
+      const payload = await errorPayload(response);
+      expect(payload.error.code).toBe("VAULT_UPSTREAM_UNAVAILABLE");
+      expect(JSON.stringify(payload)).not.toContain("private redirect");
+      expect(upstream.calls).toHaveLength(1);
+    },
+  );
+
   test("answers a fixed 502 with no detail when the upstream cannot be reached, once only", async () => {
     // Given: an upstream that fails the connection
     const { relay, upstream } = harness({}, new Error("connect ECONNREFUSED"));
@@ -1120,7 +1148,7 @@ describe("vault relay admission, origin checks, and upstream hardening", () => {
     }
   });
 
-  test("passes redirect: error and an AbortSignal to upstreamFetch and bounds rate-limit windows", async () => {
+  test("passes manual redirects and an AbortSignal to upstreamFetch and bounds rate-limit windows", async () => {
     // Given: a relay inspecting upstream RequestInit options
     const seenInits: Array<RequestInit | undefined> = [];
     let now = START;
@@ -1149,9 +1177,9 @@ describe("vault relay admission, origin checks, and upstream hardening", () => {
       }),
     );
 
-    // Then: upstreamFetch always received redirect: "error" and a live AbortSignal, and expired windows pruned cleanly
+    // Then: upstreamFetch always received redirect: "manual" and a live AbortSignal, and expired windows pruned cleanly
     expect(afterWindow.status).toBe(200);
-    expect(seenInits[0]?.redirect).toBe("error");
+    expect(seenInits[0]?.redirect).toBe("manual");
     expect(seenInits[0]?.signal).toBeInstanceOf(AbortSignal);
     expect(MAX_VAULT_RATE_WINDOWS).toBeGreaterThanOrEqual(1_024);
   });

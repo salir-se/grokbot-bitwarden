@@ -4,7 +4,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { type FieldDiscovery, type FieldRole, hashBytes } from "@salir/gbb-common/browser";
+import {
+  type FieldDiscovery,
+  type FieldRole,
+  hashBytes,
+  parsePreloginReply,
+} from "@salir/gbb-common/browser";
 
 import { startLocalWrangler } from "../../../scripts/test/wrangler-harness.ts";
 import { startHttpsLoginLab } from "../../login-lab/src/https-fixture.ts";
@@ -211,6 +216,43 @@ test.skipIf(!enabled)(
         { width: 390, height: 844, deviceScaleFactor: 1, mobile: true },
         ownerPage.sessionId,
       );
+      phase = "owner-socket";
+      await until(async () =>
+        (await evaluate(
+          owner!,
+          ownerPage.sessionId,
+          "document.querySelector('#connection')?.textContent === 'Connected'",
+        ))
+          ? true
+          : undefined,
+      );
+
+      // And: before routing disposable credentials to Vaultwarden, exercise both real
+      // staging routes with the admitted browser session and a synthetic email only.
+      if (deployed) {
+        for (const region of ["us", "eu"]) {
+          phase = "staging-prelogin-" + region;
+          const result = await evaluate(
+            owner,
+            ownerPage.sessionId,
+            `
+            (async () => {
+              const response = await fetch("/vault/identity/accounts/prelogin/password", {
+                method: "POST",
+                headers: { "content-type": "application/json", "x-vault-region": "${region}" },
+                body: JSON.stringify({ email: "gbb-prelogin@example.invalid" }),
+                redirect: "error",
+                signal: AbortSignal.timeout(20000),
+              });
+              return { status: response.status, settings: response.ok ? await response.json() : null };
+            })()
+          `,
+          );
+          phase += "-" + result.status;
+          expect(result.status).toBe(200);
+          parsePreloginReply(result.settings);
+        }
+      }
       phase = "intercept-vault";
       await owner.call(
         "Fetch.enable",
@@ -257,16 +299,6 @@ test.skipIf(!enabled)(
         void job.finally(() => relayWork.delete(job));
       });
       try {
-        phase = "owner-socket";
-        await until(async () =>
-          (await evaluate(
-            owner!,
-            ownerPage.sessionId,
-            "document.querySelector('#connection')?.textContent === 'Connected'",
-          ))
-            ? true
-            : undefined,
-        );
         phase = "owner-unlock";
         await evaluate(
           owner,
