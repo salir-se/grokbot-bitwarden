@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { chromiumLaunchArguments } from "../../packages/fill-executor/src/chromium-pipe.ts";
 import {
   agreedResult,
+  assistedOptions,
   assistedSite,
   awaitOwner,
   onReviewedSite,
@@ -123,10 +124,24 @@ test("only one exactly named reviewed site can be opened", () => {
     [],
     ["--site=Unknown"],
     ["--site=https://example.com"],
-    ["--site=PayPal", "--site=eBay"],
+    ["--site=PayPal", "--site=Etsy"],
     ["--site=PayPal", "--headed"],
   ])
     expect(() => assistedSite(args)).toThrow("ASSISTED_SITE_INVALID");
+});
+
+test("a saved form draft goes only to the private output folder", () => {
+  // Given: an owner who also wants the form as an offline test.
+  expect(assistedOptions(["--site=Hetzner Cloud", "--save-form"])).toEqual({
+    site: "Hetzner Cloud",
+    url: "https://console.hetzner.com/",
+    draft: "hetzner-cloud.html",
+  });
+
+  // Then: saving is off unless requested, and the site rules still apply.
+  expect(assistedOptions(["--site=PayPal"]).draft).toBeUndefined();
+  expect(() => assistedOptions(["--save-form"])).toThrow("ASSISTED_SITE_INVALID");
+  expect(() => assistedOptions(["--site=eBay", "--save-form"])).toThrow("SITE_CHECKED_BY_HAND");
 });
 
 test("an assisted result can never enter the public directory by import", () => {

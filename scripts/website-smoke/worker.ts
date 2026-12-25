@@ -58,6 +58,9 @@ Object.defineProperty(globalThis, "__gbbReceiverProof", {
           .sendMessage(tab.id, command, { frameId: panel?.frameId ?? 0, documentId })
           .catch(() => false);
       }
+      // A person reached the form first. Only its structure leaves the page.
+      if (command === "skeleton")
+        return chrome.tabs.sendMessage(tab.id, command, { frameId: 0 }).catch(() => null);
       if (httpError)
         return httpError <= 599
           ? { status: "http_error", code: httpError }

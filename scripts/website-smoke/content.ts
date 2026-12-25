@@ -6,7 +6,8 @@ import {
   hasDisallowedTransform,
 } from "../../packages/browser-receiver/src/dom-controls.ts";
 import { paintFieldPreview } from "../../packages/browser-receiver/src/field-preview.ts";
-import { TrustedFields } from "../../packages/browser-receiver/src/trusted-fields.ts";
+import { MAX_ROOTS, TrustedFields } from "../../packages/browser-receiver/src/trusted-fields.ts";
+import { formSkeleton } from "./form-skeleton.ts";
 
 // Only discovery is reachable. No vault, pairing, preparation or input listener.
 declare const chrome: any;
@@ -65,6 +66,12 @@ chrome.runtime.onMessage.addListener(
       } catch {
         reply(false);
       }
+    } else if (message === "skeleton" && window === top) {
+      try {
+        reply(formSkeleton(document));
+      } catch {
+        reply(null);
+      }
     } else if (message === "markers") {
       // Independent, intentionally broad comparison. Never read a value, label or identifier.
       const markers = new Set<string>();
@@ -83,7 +90,7 @@ chrome.runtime.onMessage.addListener(
             const rect = element.getBoundingClientRect();
             if (rect.width >= 175 && rect.height >= 40) embeddedPanel = true;
           }
-          if (element.shadowRoot && roots.length < 32) roots.push(element.shadowRoot);
+          if (element.shadowRoot && roots.length < MAX_ROOTS) roots.push(element.shadowRoot);
           if (
             !(element instanceof HTMLInputElement) ||
             !element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })

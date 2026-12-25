@@ -1,0 +1,27 @@
+<form id="sign-in-form" method="post" action="/users/sign_in">
+  <input type="hidden" name="authenticity_token" />
+  <label id="gl-form-group-label-1" for="user_login"> Username or primary email </label>
+  <input
+    type="text"
+    id="user_login"
+    name="user[login]"
+    autocomplete="username"
+    required
+    data-expect="username"
+  />
+  <label id="gl-form-group-label-2" for="user_password"> Password </label>
+  <input
+    type="password"
+    id="user_password"
+    name="user[password]"
+    autocomplete="current-password"
+    required
+    aria-describedby="__BVID__12__BV_description_"
+    data-expect="password"
+  />
+  <button type="button" aria-label="Reveal password"></button>
+  <input type="hidden" name="user[remember_me]" />
+  <input type="checkbox" id="user_remember_me" autocomplete="off" style="opacity: 0" />
+  <label for="user_remember_me"> Remember me </label>
+  <button type="submit">Sign in</button>
+</form>

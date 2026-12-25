@@ -552,7 +552,7 @@ test("a reviewed second step can show selectable fields while retaining the firs
   const { compatibilityHtml } = await buildSite("e".repeat(40));
 
   // When: the visitor reads the totals, the extra steps are counted separately.
-  expect(compatibilityHtml).toContain("91 of 100 sites");
+  expect(compatibilityHtml).toContain("92 of 100 sites");
   expect(compatibilityHtml).toContain("1 via an external provider");
   expect(compatibilityHtml).toContain("59 immediately");
   expect(compatibilityHtml).toContain("2 with one-time username approval");
@@ -906,7 +906,6 @@ test("preparation and human steps explain a failure without counting another sel
   for (const [site, badge, detail, state] of [
     ["Ubuntu One", "Alternate destination", "password recovery", "selectable"],
     ["Mozilla", "Human check", "verification", "human"],
-    ["Reddit", "Human check", "verification", "human"],
     ["Apple", "Embedded sign-in", "idmsa.apple.com", "selectable"],
     ["OneLogin", "Company domain", "domain", "account"],
     ["Nintendo", "Standard browser", "ordinary browser window", "selectable"],
@@ -940,6 +939,7 @@ test("an ordinary browser window can resolve a refusal seen only by the restrict
     ["npm", ["username", "password"], []],
     ["OpenAI", ["username"], []],
     ["Postman", ["username", "password"], []],
+    ["Reddit", ["username", "password"], []],
     ["Vultr", ["username", "password"], ["Reject All", "Confirm"]],
     ["WordPress.com", ["username"], []],
     ["X", ["username"], []],
@@ -965,8 +965,8 @@ test("an ordinary browser window can resolve a refusal seen only by the restrict
     for (const action of actions) expect(description).toContain("<strong>" + action + "</strong>");
     expect(description).not.toContain("Verified sign-in");
   }
-  expect(compatibilityHtml).toContain("91 of 100 sites");
-  expect(compatibilityHtml).toContain("12 in a standard browser window");
+  expect(compatibilityHtml).toContain("92 of 100 sites");
+  expect(compatibilityHtml).toContain("13 in a standard browser window");
 
   // And: the first-screen result stays visible and sites that still refuse stay unassessed.
   expect(
@@ -1110,7 +1110,6 @@ test("failed entry screens explain the stop without implying the extension rejec
   const { compatibilityHtml } = await buildSite("e".repeat(40));
   const groups = [
     ["Verification", "human", "Human check required", ["GitLab", "PayPal"]],
-    ["Page error", "refused", "Refused test browser", ["eBay"]],
     ["Access restricted", "refused", "Refused test browser", ["Etsy"]],
   ] as const;
 
@@ -1158,16 +1157,43 @@ test("visitors can tell a check they can complete from a site that refused us", 
 
   // When: a visitor uses the result filters.
   // Then: each group holds the sites reviewed for that reason and nothing is counted twice.
-  expect(sites("human")).toEqual(["GitLab", "Hetzner Cloud", "Mozilla", "PayPal", "Reddit"]);
-  expect(sites("refused")).toEqual(["Etsy", "eBay"]);
+  expect(sites("human")).toEqual(["GitLab", "Hetzner Cloud", "Mozilla", "PayPal"]);
+  expect(sites("refused")).toEqual(["Etsy"]);
   expect(sites("failed")).toEqual([]);
   expect(sites("missing")).toEqual([]);
-  expect(compatibilityHtml).toContain('data-filter="human">Human check required <span>5</span>');
-  expect(compatibilityHtml).toContain('data-filter="refused">Refused test browser <span>2</span>');
-  expect(compatibilityHtml).toContain("5 need a person to pass a check");
+  expect(compatibilityHtml).toContain('data-filter="human">Human check required <span>4</span>');
+  expect(compatibilityHtml).toContain('data-filter="refused">Refused test browser <span>1</span>');
+  expect(compatibilityHtml).toContain("4 need a person to pass a check");
 
   // And: a widget beside a working form does not hide its fields.
   expect(rows.find((row) => row.site === "Buildkite")!.state).toBe("selectable");
+});
+
+test("a website that forbids automated visits is listed as checked by hand", async () => {
+  // Given: eBay prohibits automated access, so our tools no longer open it.
+  const { compatibilityHtml } = await buildSite("e".repeat(40));
+  const row = compatibilityHtml.split('<details data-site="eBay ')[1]!.split("</details>")[0]!;
+
+  // Then: visitors see why its fields are unknown, without an old error presented as current.
+  expect(row).toContain('data-state="by_hand"');
+  expect(row).toContain(">Checked by hand only<");
+  expect(row).toContain("Username </span>Unknown");
+  expect(row).toContain("asks automated tools to stay away");
+  expect(row).not.toContain("HTTP 403");
+  expect(compatibilityHtml).toContain('data-filter="by_hand">Checked by hand only <span>1</span>');
+  expect(compatibilityHtml).toContain("1 is checked only by hand");
+
+  // And: after the next survey both closed sites start without a result.
+  const next = ["eBay", "Reddit"].map((site) => ({
+    site,
+    host: "example.test",
+    url: "https://example.test/",
+    status: "by_hand",
+  }));
+  expect(directoryRows([], next, "2026-12-30").map(({ state }) => state)).toEqual([
+    "by_hand",
+    "by_hand",
+  ]);
 });
 
 test("a survey that sees a bot check itself says so without a manual review", () => {

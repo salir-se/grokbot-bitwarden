@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { previewRoles, previewStates } from "../packages/browser-receiver/src/field-preview.ts";
 import type { ChromiumTransport } from "../packages/fill-executor/src/chromium-pipe.ts";
+import { closedToAutomation } from "../sites/gbb/src/closed-sites.ts";
 import { directoryRows, results } from "../sites/gbb/src/compatibility.ts";
 import { createDockerChromiumRunner } from "./docker-chromium.ts";
 import {
@@ -32,6 +33,7 @@ export interface Review {
 export function reviewSites(rows = directoryRows(), prepare = false) {
   const trusted = destinations();
   return rows
+    .filter(({ site }) => !closedToAutomation(site))
     .filter(({ state, badge }) =>
       prepare
         ? badge === "Cookie setup"

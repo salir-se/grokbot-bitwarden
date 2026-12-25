@@ -1,0 +1,84 @@
+<div
+  role="dialog"
+  aria-labelledby="signup-modal-title"
+  aria-describedby="signup-modal-description"
+  aria-hidden="true"
+>
+  <form id="signup-modal-signup-form" method="POST" action="/users/signup">
+    <input type="hidden" name="fkey" />
+    <input type="hidden" name="legalLinksShown" />
+    <input type="hidden" name="ssrc" />
+    <input type="hidden" name="vote" />
+    <input type="hidden" name="votehash" />
+    <input type="hidden" name="tagAction" />
+    <input type="hidden" name="tagNames" />
+    <input type="hidden" name="anonTheme" />
+    <label for="signup-modal-email"> Email </label>
+    <input
+      id="signup-modal-email"
+      name="email"
+      autocomplete="off"
+      maxlength="100"
+      style="visibility: hidden"
+      data-expect="none"
+    />
+    <label for="signup-modal-password"> Password </label>
+    <input
+      type="password"
+      id="signup-modal-password"
+      name="password"
+      autocomplete="new-password"
+      placeholder="8+ characters (at least 1 letter &amp; 1 number)"
+      style="visibility: hidden"
+      data-expect="none"
+    />
+    <button type="button"></button>
+    <button type="submit" id="signup-modal-submit-button">Sign up</button>
+  </form>
+</div>
+<form id="search" autocomplete="off" role="search" action="/search">
+  <input
+    type="text"
+    name="q"
+    autocomplete="off"
+    placeholder="Search…"
+    role="combobox"
+    maxlength="240"
+    aria-label="Search"
+    aria-describedby="top-search-description"
+    data-expect="none"
+  />
+</form>
+<div
+  role="dialog"
+  aria-labelledby="signup-modal-title"
+  aria-describedby="signup-modal-description"
+  aria-hidden="true"
+>
+  <input
+    type="search"
+    id="filterInput"
+    placeholder="Search"
+    role="search"
+    aria-label="tags"
+    style="visibility: hidden"
+    data-expect="none"
+  />
+</div>
+<form id="login-form" method="POST" action="/users/login">
+  <input type="hidden" name="fkey" />
+  <input type="hidden" name="ssrc" />
+  <label for="email"> Email </label>
+  <input type="email" id="email" name="email" maxlength="100" data-expect="username" />
+  <input
+    type="password"
+    id="password"
+    name="password"
+    autocomplete="current-password"
+    data-expect="password"
+  />
+  <label for="password"> Password </label>
+  <button id="submit-button" name="submit-button">Log in</button>
+  <input type="hidden" id="oauth_version" name="oauth_version" />
+  <input type="hidden" id="oauth_server" name="oauth_server" />
+</form>

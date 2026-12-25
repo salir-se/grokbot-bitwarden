@@ -32,11 +32,6 @@ export const recipes: Recipe[] = [
     ],
   },
   {
-    site: "eBay",
-    url: "https://signin.ebay.com/",
-    steps: [{ kind: "decline-cookies", text: "Decline All" }],
-  },
-  {
     site: "Vultr",
     url: "https://my.vultr.com/",
     steps: [

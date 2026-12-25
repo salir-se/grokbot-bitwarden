@@ -1,0 +1,59 @@
+<form role="search" action="/search/">
+  <label for="search"> Search PyPI </label>
+  <input
+    type="text"
+    id="search"
+    name="q"
+    autocomplete="off"
+    placeholder="Type '/' to search projects"
+    data-expect="none"
+  />
+  <button type="submit">
+    <span aria-hidden="true"></span>
+    Search
+  </button>
+</form>
+<form role="search" action="/search/">
+  <label for="mobile-search"> Search PyPI </label>
+  <input
+    type="text"
+    id="mobile-search"
+    name="q"
+    autocomplete="off"
+    placeholder="Search projects"
+    style="display: none"
+    data-expect="none"
+  />
+  <button type="submit" style="display: none"></button>
+</form>
+<form id="login-form" method="post" action="/account/login/">
+  <input type="hidden" name="csrf_token" />
+  <label for="username"> Username (required) </label>
+  <input
+    type="text"
+    id="username"
+    name="username"
+    autocomplete="username"
+    placeholder="Your username"
+    required="required"
+    aria-describedby="username-errors"
+    data-expect="username"
+  />
+  <label for="password"> Password (required) </label>
+  <label for="show-password">
+    <input type="checkbox" id="show-password" />
+    Show password
+  </label>
+  <input
+    type="password"
+    id="password"
+    name="password"
+    autocomplete="current-password"
+    placeholder="Your password"
+    maxlength="4096"
+    required="required"
+    aria-describedby="password-errors"
+    data-expect="password"
+  />
+  <input type="submit" />
+</form>

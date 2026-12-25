@@ -378,6 +378,10 @@ summary::-webkit-details-marker {
   background: #fff0d9;
   color: #7f4205;
 }
+.by_hand {
+  background: #e6eef0;
+  color: #35525c;
+}
 .failed,
 .refused {
   background: #ffeaeb;

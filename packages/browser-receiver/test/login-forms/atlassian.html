@@ -1,0 +1,40 @@
+<form id="form-login">
+  <label id="username-_r0_-label" for="username-_r0_">
+    Email
+    <span title="required" aria-hidden="true"> * </span>
+  </label>
+  <input
+    type="email"
+    id="username-_r0_"
+    name="username"
+    autocomplete="username"
+    placeholder="Enter your email"
+    required
+    aria-labelledby="username-_r0_-label"
+    aria-describedby=" "
+    data-expect="username"
+  />
+  <label id="password-_r1_-label" for="password-_r1_"> Password </label>
+  <input
+    type="password"
+    id="password"
+    name="password"
+    autocomplete="current-password"
+    placeholder="Enter password"
+    aria-labelledby="password-_r1_-label"
+    aria-describedby=" "
+    style="visibility: hidden"
+    data-expect="none"
+  />
+  <button type="button">
+    <span aria-hidden="true"></span>
+    Show password
+  </button>
+  <label>
+    <input type="checkbox" name="remember" style="opacity: 0" />
+    Remember me
+  </label>
+  <button type="button" id="_r3_"></button>
+  <button type="submit" id="login-submit">Continue</button>
+  <button type="button" id="passwordless-button">Log in with email</button>
+</form>

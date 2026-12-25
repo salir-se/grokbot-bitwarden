@@ -1,0 +1,21 @@
+<form method="POST">
+  <label for="susi_email0"> Email </label>
+  <input
+    type="email"
+    id="susi_email0"
+    name="susi_email"
+    autocomplete="username webauthn"
+    placeholder="name@company.com"
+    inputmode="email"
+    aria-describedby="susi_email0__input-error"
+    data-expect="username"
+  />
+  <input
+    type="password"
+    id="credential-autofill-hint"
+    name="autofill-password"
+    style="display: none"
+    data-expect="none"
+  />
+  <button type="submit">Continue</button>
+</form>

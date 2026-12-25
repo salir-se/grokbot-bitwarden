@@ -1,4 +1,5 @@
-import { destinations, summarize, validateObservation } from "./website-smoke.ts";
+import { closedToAutomation } from "../sites/gbb/src/closed-sites.ts";
+import { automatedSites, destinations, summarize, validateObservation } from "./website-smoke.ts";
 
 function reject(): never {
   throw new Error("Invalid compatibility survey. Use a complete dated smoke:identity run.");
@@ -12,7 +13,7 @@ export function snapshot(text: string, checked: string) {
     new Date(checked).toISOString().slice(0, 10) !== checked
   )
     reject();
-  const sites = destinations();
+  const sites = automatedSites();
   let rows: unknown[];
   try {
     rows = text
@@ -40,9 +41,11 @@ export function snapshot(text: string, checked: string) {
     reject();
   return {
     checked,
-    pages: sites.map(({ site, url }, i) => {
-      const row = observations[i]!;
-      const entry = { site, host: new URL(url).hostname, url, status: row.status };
+    pages: destinations().map(({ site, url }) => {
+      const place = { site, host: new URL(url).hostname, url };
+      if (closedToAutomation(site)) return { ...place, status: "by_hand" };
+      const row = observations[sites.findIndex((entry) => entry.site === site)]!;
+      const entry = { ...place, status: row.status };
       if (row.status === "http_error" && row.code) return { ...entry, code: row.code };
       if (row.status !== "observed") return entry;
       return {

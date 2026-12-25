@@ -169,7 +169,7 @@ Found a vulnerability? Report it privately through [SECURITY.md](SECURITY.md).
 | Bitwarden accounts | Bitwarden Cloud, US and EU, with a master password                                    | Single sign-on accounts, organisation items, self-hosted Bitwarden and Vaultwarden |
 | Two-step login     | Authenticator app, e-mail                                                             | Passkeys, security keys and other methods                                          |
 | Browser filling    | Chrome, on standard sign-in forms, including frames from the same address             | Frames from another address, website passkeys                                      |
-| Websites           | Sign-in fields recognised on 91 of 100 surveyed pages ([directory][compat], Dec 2026) | Some sites block automated browsers. The survey did not test completed sign-ins    |
+| Websites           | Sign-in fields recognised on 92 of 100 surveyed pages ([directory][compat], Dec 2026) | Some sites block automated browsers. The survey did not test completed sign-ins    |
 
 The survey describes the newest extension build. The [Chrome Web Store][store] version can be older and recognise fewer websites.
 

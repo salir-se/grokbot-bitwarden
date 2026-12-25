@@ -655,9 +655,9 @@ if (!deployed)
         );
         // Then: the matching page is readable, an empty view is recoverable and no request carried their search.
         expect(result).toEqual({
-          // Twelve earlier refusals are resolved by reviewed ordinary-browser comparisons.
-          denials: 4,
-          standard: 12,
+          // Earlier refusals are resolved by reviewed ordinary-browser comparisons.
+          denials: 3,
+          standard: 13,
           organization: ["Okta Developer", "OneLogin"],
           comparison: ["Fastmail", "JetBrains"],
           preparation: ["Aiven", "DigitalOcean", "Facebook", "Heroku", "Red Hat", "Stripe", "Zoom"],

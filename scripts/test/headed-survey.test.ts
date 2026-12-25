@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { chromiumLaunchArguments } from "../../packages/fill-executor/src/chromium-pipe.ts";
 import { dockerChromiumArguments } from "../docker-chromium.ts";
 import { snapshot } from "../update-compatibility.ts";
-import { destinations, parseSurvey, waitForObservation } from "../website-smoke.ts";
+import { automatedSites, destinations, parseSurvey, waitForObservation } from "../website-smoke.ts";
 import { guardRules } from "../website-smoke/guard.ts";
 
 const types = ["main_frame", "sub_frame", "xmlhttprequest"];
@@ -15,7 +15,7 @@ test("the default survey keeps its flags, sample and GET/HEAD-only guard", () =>
 
   // Then: it is headless over the full sample and blocks both non-GET/HEAD and http://.
   expect(survey.headed).toBe(false);
-  expect(survey.sites).toEqual(destinations());
+  expect(survey.sites).toEqual(automatedSites());
   expect(guardRules("default", types)).toEqual([
     {
       id: 1,
@@ -28,7 +28,7 @@ test("the default survey keeps its flags, sample and GET/HEAD-only guard", () =>
       condition: { resourceTypes: types, urlFilter: "|http://" },
     },
   ]);
-  expect(parseSurvey(["--baseline"]).sites).toEqual(destinations(["--baseline"]));
+  expect(parseSurvey(["--baseline"]).sites).toEqual(automatedSites(destinations(["--baseline"])));
 });
 
 test("the headed guard keeps the http:// block and allows HTTPS requests of any method", () => {
@@ -54,7 +54,7 @@ test("headed mode is opt-in, bounded to reviewed site names and rejects unknown 
 
   // Then: headed covers the sample, and a selection keeps requested reviewed entries.
   expect(all.headed).toBe(true);
-  expect(all.sites).toEqual(destinations());
+  expect(all.sites).toEqual(automatedSites());
   expect(some.sites.map(({ site }) => site)).toEqual(["Airtable", "Cloudflare"]);
   // And: selections outside headed mode, unknown names, duplicates and repeats are refused.
   for (const bad of [
@@ -168,12 +168,12 @@ test("settling mode reports a persistent HTTP error without scanning and ends by
 
 test("the importer refuses headed rows so they never replace the default survey", () => {
   // Given: a complete run whose rows carry the headed marker.
-  const rows = destinations().map(({ site }) => ({ site, status: "http_error", code: 403 }));
+  const rows = automatedSites().map(({ site }) => ({ site, status: "http_error", code: 403 }));
   const text = (items: unknown[]) => items.map((row) => JSON.stringify(row)).join("\n");
   const headed = rows.map((row) => ({ ...row, mode: "headed" }));
 
   // When / Then: the default rows import, but any headed row or summary is rejected.
-  expect(snapshot(text(rows), "2026-12-14").pages).toHaveLength(rows.length);
+  expect(snapshot(text(rows), "2026-12-14").pages).toHaveLength(100);
   expect(() => snapshot(text(headed), "2026-12-14")).toThrow("Invalid compatibility survey");
   expect(() =>
     snapshot(text([{ ...rows[0], mode: "headed" }, ...rows.slice(1)]), "2026-12-14"),
