@@ -404,7 +404,22 @@ export type WebhookRegistration = {
     | "source_required"
     | "receiver_not_paired";
 };
+export const HOSTED_EVENT_WAIT_SECONDS = 30;
+export const HOSTED_MAX_OPERATIONS = 128;
+export interface HostedEventWait {
+  operation_id: string;
+  timeout_seconds: number;
+}
+export interface HostedFillEvent {
+  event: "fill_ready" | "fill_completed";
+  operation_id: string;
+}
+export interface HostedEventResult {
+  state: "ok" | "timeout" | "stopped" | "busy" | "unavailable";
+  events: HostedFillEvent[];
+}
 export interface HostedDeliveryPort {
+  events?(connection: string, wait?: HostedEventWait): Promise<unknown>;
   registerWebhook?(connection: string, routineId: string | null): Promise<WebhookRegistration>;
   cleanup?(
     connection: string,

@@ -375,3 +375,55 @@ test("an agent can request a short bounded fill wait without authorizing another
   // Then: only integer waits up to three seconds reach the room
   expect(waits).toEqual([3000, 0, 3000]);
 });
+
+test("event tools accept only scoped reads and scrub malformed or unrelated results", async () => {
+  // Given: the staging monitor and a helper restricted to one operation
+  const operation_id = crypto.randomUUID();
+  const monitor = "bitwarden_pending_events",
+    helper = "bitwarden_wait_for_event";
+  const calls: unknown[] = [];
+  let response: Record<string, unknown> = {
+    state: "ok",
+    events: [{ event: "fill_ready", operation_id }],
+  };
+  const hosted = {
+    ...port,
+    async events(...args: unknown[]) {
+      calls.push(args);
+      return response;
+    },
+  };
+  for (const name of [monitor, helper])
+    expect(HOSTED_MCP_TOOLS.find((t) => t.name === name)?.annotations.readOnlyHint).toBe(true);
+
+  // When: a caller tries to enumerate connections, change the request or exceed the wait budget
+  for (const args of [{}, { connection, operation_id }, { connection: "invalid" }])
+    expect((await executeHostedTool(monitor, args, hosted)).isError).toBe(true);
+  for (const extra of [
+    { operation_id: "bad" },
+    { selection: {} },
+    ...[0, -1, 31, 1.2, "1", null].map((timeout_seconds) => ({ timeout_seconds })),
+  ])
+    expect(
+      (await executeHostedTool(helper, { connection, operation_id, ...extra }, hosted)).isError,
+    ).toBe(true);
+
+  // Then: only valid operations reach the room with a bounded default wait
+  expect(calls).toHaveLength(0);
+  expect(
+    (await executeHostedTool(helper, { connection, operation_id }, hosted)).structuredContent,
+  ).toEqual(response);
+  expect(calls).toEqual([[connection, { operation_id, timeout_seconds: 30 }]]);
+
+  // And: unrelated operations and private data never reach the caller
+  for (const bad of [
+    { event: "fill_ready", operation_id: crypto.randomUUID() },
+    { event: "fill_ready", operation_id, website: "private" },
+    { event: "private", operation_id },
+  ]) {
+    response = { state: "ok", events: [bad] };
+    expect(
+      (await executeHostedTool(helper, { connection, operation_id }, hosted)).structuredContent,
+    ).toEqual({ state: "unavailable", events: [] });
+  }
+});

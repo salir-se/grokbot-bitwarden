@@ -9,6 +9,7 @@ import {
   grantTimedAllowance,
   grantUntilDisconnect,
   HOSTED_CHANNEL,
+  HOSTED_EVENT_WAIT_SECONDS,
   HOSTED_MAX_FRAME_BYTES,
   HOSTED_MAX_WAIT_MS,
   HOSTED_RECEIVER_PATH,
@@ -595,6 +596,23 @@ export class PairingRoom {
       )
         return privateJson({ state: "unavailable" });
       await this.#load();
+      if (body.action === "pending_events" && exactFields(body, ["action", "connection"]))
+        return privateJson(await this.#hosted.events(body.connection));
+      if (
+        body.action === "wait_event" &&
+        exactFields(body, ["action", "connection", "operation_id", "timeout_seconds"]) &&
+        isCanonicalUuid(body.operation_id) &&
+        typeof body.timeout_seconds === "number" &&
+        Number.isInteger(body.timeout_seconds) &&
+        body.timeout_seconds >= 1 &&
+        body.timeout_seconds <= HOSTED_EVENT_WAIT_SECONDS
+      )
+        return privateJson(
+          await this.#hosted.events(body.connection, {
+            operation_id: body.operation_id,
+            timeout_seconds: body.timeout_seconds,
+          }),
+        );
       if (
         body.action === "register_webhook" &&
         exactFields(body, ["action", "connection", "routineId"]) &&

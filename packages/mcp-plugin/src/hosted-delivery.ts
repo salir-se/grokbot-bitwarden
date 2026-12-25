@@ -3,7 +3,12 @@ import {
   type ExtensionFillBinding,
   extensionReceiverFingerprint,
   hashBytes,
+  HOSTED_EVENT_WAIT_SECONDS,
+  HOSTED_MAX_OPERATIONS as MAX_OPERATIONS,
   HOSTED_MAX_WAIT_MS,
+  type HostedEventResult,
+  type HostedEventWait,
+  type HostedFillEvent,
   isCanonicalUuid,
   isConnectionHandle,
   isRequestHandle,
@@ -161,8 +166,6 @@ const integer = (value: unknown): value is number =>
 const roles = ["username", "password", "totp"] as const;
 const terminal = (state: HostedFillState) =>
   !["pending", "ready", "preparing", "releasing", "delivering"].includes(state);
-/** Per-connection history caps; both must match the stored-record validator below. */
-const MAX_OPERATIONS = 128;
 const MAX_RETIRED_SOURCES = 128;
 /**
  * A finished operation stays answerable to same-key polls for this long after its intent
@@ -388,12 +391,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     return { state: routineId === null ? "removed" : "registered" };
   }
 
-  #notifyRoutine(
-    record: RecordState,
-    operation: Operation,
-    event: RoutineEvent,
-    receiverEpoch = operation.receiverEpoch,
-  ) {
+  #notifyRoutine(record: RecordState, operation: Operation, event: RoutineEvent) {
     const privateRoutine = this.#registration(record)?.webhook;
     const routine = privateRoutine ?? this.hooks.routine;
     if (
@@ -401,7 +399,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       !this.#paired(record) ||
       !record.receiver ||
       (!privateRoutine && record.receiver.routineBinding !== routine.binding) ||
-      receiverEpoch !== record.receiver.offer.receiver_epoch ||
+      operation.receiverEpoch !== record.receiver.offer.receiver_epoch ||
       operation.revision !== record.revision
     )
       return;
@@ -439,7 +437,13 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       this.#waiters.size >= 64
     )
       return this.#outcome(op);
-    await new Promise<void>((resolve) => {
+    await this.#wait(op, ms);
+    if (!this.#valid(record) || op.revision !== record.revision)
+      return this.#failure(initial.operation_id, "unavailable");
+    return this.#outcome(op);
+  }
+  #wait(op: Operation, ms: number) {
+    return new Promise<void>((resolve) => {
       const finish = () => {
         clearTimeout(timer);
         this.#waiters.delete(op);
@@ -448,9 +452,59 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       const timer = setTimeout(finish, ms);
       this.#waiters.set(op, finish);
     });
-    if (!this.#valid(record) || op.revision !== record.revision)
-      return this.#failure(initial.operation_id, "unavailable");
-    return this.#outcome(op);
+  }
+
+  // Observers never call fill, create a request, select fields or consume a receipt.
+  async events(connection: string, wait?: HostedEventWait): Promise<HostedEventResult> {
+    const unavailable: HostedEventResult = { state: "unavailable", events: [] };
+    const record = await this.#loadRecord(connection, false);
+    if (!record || !this.#paired(record)) return unavailable;
+    const receiver = record.receiver!;
+    const eventFor = (op: Operation): HostedFillEvent[] => {
+      if (
+        op.revision !== record.revision ||
+        op.receiverEpoch !== receiver.offer.receiver_epoch ||
+        this.now() >= op.expiresAt
+      )
+        return [];
+      if (op.state === "filled") return [{ event: "fill_completed", operation_id: op.id }];
+      if (this.#current(record, op, "ready")) return [{ event: "fill_ready", operation_id: op.id }];
+      return [];
+    };
+    if (!wait) return { state: "ok", events: record.operations.flatMap(eventFor) };
+    const op = record.operations.find((item) => item.id === wait.operation_id);
+    if (
+      !op ||
+      !op.requestId ||
+      op.revision !== record.revision ||
+      !Number.isInteger(wait.timeout_seconds) ||
+      wait.timeout_seconds < 1 ||
+      wait.timeout_seconds > HOSTED_EVENT_WAIT_SECONDS
+    )
+      return unavailable;
+    const deadline = Math.min(op.expiresAt, op.binding?.expires_at_ms ?? Infinity);
+    if (!terminal(op.state) && op.state !== "ready" && this.now() < deadline) {
+      if (this.#waiters.has(op) || this.#waiters.size >= 64) return { state: "busy", events: [] };
+      await this.#wait(op, Math.min(wait.timeout_seconds * 1000, deadline - this.now()));
+    }
+    if (
+      this.#retiring.has(connection) ||
+      this.#retiredRecords.has(record) ||
+      record.receiver !== receiver ||
+      !this.#paired(record) ||
+      op.revision !== record.revision ||
+      !record.operations.includes(op)
+    )
+      return unavailable;
+    const events = eventFor(op);
+    if (events.length) return { state: "ok", events };
+    return {
+      state:
+        terminal(op.state) || op.state === "ready" || this.now() >= deadline
+          ? "stopped"
+          : "timeout",
+      events: [],
+    };
   }
   async accounts(connection: string, website: string): Promise<HostedAccountsResult> {
     try {
@@ -868,7 +922,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     operation.website = "";
     operation.reason = "";
     operation.sourceGeneration = null;
-    operation.receiverEpoch = null;
+    // A confirmed receipt remains observable only within its original browser pairing.
+    if (state !== "filled") operation.receiverEpoch = null;
     operation.selection = null;
     operation.binding = null;
     operation.rpcId = null;
@@ -892,6 +947,11 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     }
   }
   async #record(connection: string, create = true): Promise<RecordState | null> {
+    const record = await this.#loadRecord(connection, create);
+    if (record) await this.#sync(record);
+    return record;
+  }
+  async #loadRecord(connection: string, create: boolean): Promise<RecordState | null> {
     if (
       !connectionId(connection) ||
       this.#retiring.has(connection) ||
@@ -913,6 +973,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         const current = this.hooks.connection(connection);
         if (!current) return null;
         let record: RecordState;
+        let needsSave = raw === undefined;
         if (raw === undefined)
           record = {
             version: 1,
@@ -932,9 +993,12 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
             if (operation.state === "delivering") this.#finish(operation, "input_unknown");
             else if (operation.creating || ["preparing", "releasing"].includes(operation.state))
               this.#finish(operation, "refused");
+            else continue;
+            needsSave = true;
           }
         }
-        await this.#save(record);
+        // Persist crash recovery, but a normal cold monitor read has no write side effects.
+        if (needsSave) await this.#save(record);
         if (!indexed && !index.includes(connection)) {
           index.push(connection);
           await this.runtime.storage.put(INDEX, [...index]);
@@ -945,7 +1009,6 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     }
     const record = await pending;
     if (!record) this.#records.delete(connection);
-    if (record) await this.#sync(record);
     return record;
   }
   #read(raw: unknown, connection: string): RecordState {
@@ -1539,8 +1602,6 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           binding: operation.binding,
         });
       } else if (operation.state === "delivering") {
-        // A terminal receipt discards the epoch. Keep it only until the durable write completes.
-        const receiverEpoch = operation.receiverEpoch;
         if (!("state" in result) || !this.#current(record, operation, "delivering")) {
           this.#finish(operation, "input_unknown");
         } else {
@@ -1557,7 +1618,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         }
         await this.#save(record);
         if (this.#outcome(operation).state === "filled")
-          this.#notifyRoutine(record, operation, "fill_completed", receiverEpoch);
+          this.#notifyRoutine(record, operation, "fill_completed");
         this.#contexts(record);
       }
     } catch {
@@ -2250,7 +2311,10 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       const loading = this.#records.get(connection);
       this.#records.delete(connection);
       const record = loading ? await loading : null;
-      if (record) this.#retiredRecords.add(record);
+      if (record) {
+        this.#retiredRecords.add(record);
+        for (const op of record.operations) this.#waiters.get(op)?.();
+      }
       await this.runtime.storage.delete(key(connection));
       const position = index.indexOf(connection);
       if (position !== -1) index.splice(position, 1);

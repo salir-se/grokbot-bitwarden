@@ -87,7 +87,15 @@ bun test packages/mcp-plugin/test/public-origin.test.ts
 
 When `APP_ENV=staging`, `bitwarden_browser_pair` requests the short-lived receiver invitation/dual confirmation, `bitwarden_browser_fields` returns opaque current field metadata or a `human_check` marker that asks the agent to hand the browser to the owner, and `bitwarden_browser_fill` creates or advances an operation using explicit field selections. These are connection-scoped staging capabilities, not production Grok account-identity proof. Pairing invitations are not vault-unlock tokens or permission to release an item. Every actual release still needs the owner page's fresh Allow fill. Results contain bounded status/roles or discovery metadata only; bounded terminal history preserves `input_unknown` without replay.
 
-### Optional Grok Bot routine
+### Observe hosted fills without a webhook
+
+In a personal chat, try one [Watch an app routine](https://docs.grok.com/grok-bot/routine-triggers) that calls `bitwarden_pending_events` with the paired connection. Establish a baseline before requesting input. Use it only if the platform accepts the tool and a check interval of at most 60 seconds. The usual ten-minute interval misses the three-minute intent. Remove the monitor on disconnect. No platform support for a particular connector or cadence is assumed.
+
+A background helper can call `bitwarden_wait_for_event` with the connection and the original idempotency key as `operation_id`. Each wait lasts at most 30 seconds, bounded by the current intent and delivery deadlines. One waiter per operation and 64 per room are shared with normal fill waits. Repeat only a timeout within the original lifetime. Use active same-key polling if helpers cannot report back.
+
+The tools return only fixed status and unexpired operation/event pairs. Delivery replaces readiness in the snapshot. No event is consumed by a read. Deduplicate by both fields and ignore unknown IDs. Only the originating task with its original arguments may recheck the operation or act on readiness. A helper never selects fields, submits a form or starts another fill.
+
+## Optional Grok Bot routine
 
 Active fills use bounded waits and same-key polling automatically. No routine setup or chat reply is required. Polling ends when the turn ends and cannot wake an idle bot.
 
