@@ -41,7 +41,7 @@ export function installTrustedFieldContent(
         Object.hasOwn(value, "review_id") &&
         (!isCanonicalUuid(reviewId) || !["discover", "prepare"].includes(String(value.kind)))
       )
-        throw Error();
+        throw new Error("FIELD_REQUEST_REFUSED");
       const keys = Object.keys(value)
         .filter((key) => key !== "review_id")
         .sort()
@@ -96,9 +96,9 @@ export function installTrustedFieldContent(
       reply({
         ok: false,
         error:
-          error instanceof Error && error.message === "FIELD_INPUT_UNKNOWN"
-            ? "FIELD_INPUT_UNKNOWN"
-            : "FIELD_REQUEST_REFUSED",
+          error instanceof Error && error.message === "FIELD_REQUEST_REFUSED"
+            ? "FIELD_REQUEST_REFUSED"
+            : "FIELD_INPUT_UNKNOWN",
       });
     }
   });

@@ -198,6 +198,8 @@ button:disabled { opacity: .6; cursor: wait; }
 #hosted-fill-list .secondary, #receiver-copy { border-color: var(--line); background: var(--surface); color: var(--ink); }
 #receiver-pairing { margin-top: 1rem; padding-top: .5rem; color: var(--muted); font-size: .85rem; }
 #receiver-pairing summary { color: var(--ink); font-size: 1rem; font-weight: 600; }
+#routine-panel { overflow-wrap: anywhere; }
+#routine-panel button { margin-top: 1rem; }
 #browser-sessions p:not(.section-step), #cleanup-sites span { color: var(--muted); font-size: .95rem; }
 #browser-sessions button { min-height: 3rem; max-width: 100%; border-radius: .5rem; white-space: normal; }
 #cleanup-sites { display: grid; gap: .85rem; list-style: none; padding: 0; overflow-wrap: anywhere; }
@@ -389,6 +391,21 @@ export function accessPage(): Response {
 
 <section id="cli-source" hidden aria-labelledby="cli-source-heading"><h2 id="cli-source-heading">Access source</h2><p id="cli-source-status" role="status"></p><button id="use-local-cli" type="button" hidden>Use local CLI</button><button id="use-this-page" type="button" hidden>Use this page instead</button><p id="cli-handoff" hidden>Type this private one-time code into <code>grokbot-bitwarden connect</code> in your own terminal: <code id="cli-handoff-code"></code>. It expires after 30 seconds. Never share it with Grok Bot.</p></section>
 <section id="approvals" hidden><p class="section-step">Stay in control</p><h2>Access settings</h2><p id="allowance" hidden></p><button id="stop-allowance" type="button" hidden>Stop allowing</button><details id="access-settings" class="access-settings" open><summary>When Grok Bot should ask</summary><p>Choose when this page should ask before a fill. During an allowance, matching account fills can proceed while the source stays unlocked. Multiple accounts need an explicit account handle from Grok Bot. Stop allowing ends automatic access; filling does not submit a form or prove sign-in.</p><fieldset id="approval-mode-controls"><legend>Approval mode</legend><label><input type="radio" name="approval-mode" id="mode-ask" checked> Ask me every time</label><label><input type="radio" name="approval-mode" id="mode-timed"> Allow everything for a while</label><span id="durations" hidden><label><input type="radio" name="approval-duration" id="duration-10-minutes"> 10 minutes</label><label><input type="radio" name="approval-duration" id="duration-1-hour"> 1 hour</label><label><input type="radio" name="approval-duration" id="duration-1-day"> 1 day</label></span><label><input type="radio" name="approval-mode" id="mode-until"> Allow everything until I disconnect</label><p id="until-warning" hidden>Danger: until disconnect has no timer. It stays on until you stop it here or press Disconnect.</p></fieldset></details><details class="activity-details"><summary>Recent activity</summary><ul id="activity-list"></ul><p class="empty-note">No decisions yet. Approved and denied requests will appear here.</p></details><p class="unavailable">A decision here records your choice only. Nothing is looked up in Bitwarden, released, or delivered, and no entry here means anyone signed in anywhere.</p></section>
+<section id="routine-panel" hidden aria-labelledby="routine-title">
+  <h2 id="routine-title">Grok Bot routine</h2>
+  <p>Match this ID with your routine before connecting. Only fill events and operation IDs are shared.</p>
+  <p id="routine-id"></p>
+  <div id="routine-form">
+    <p>Copy these from your Grok Bot routine privately. Use an HTTPS webhook path on grok.com, api.grok.com, webhooks.grok.com or api.x.ai. Verification sends one test event. The relay keeps the details in memory for this live session only.</p>
+    <label for="routine-url">POST URL</label>
+    <input id="routine-url" type="password" maxlength="2048" autocomplete="off" />
+    <label for="routine-key">Sender key</label>
+    <input id="routine-key" type="password" maxlength="2048" autocomplete="off" />
+    <button id="routine-connect" type="button">Verify and connect</button>
+  </div>
+  <p id="routine-feedback" role="status"></p>
+  <button id="routine-remove" type="button">Remove routine</button>
+</section>
 <section id="browser-sessions" aria-labelledby="cleanup-heading" hidden>
   <p class="section-step">Grok Bot browser</p>
   <h2 id="cleanup-heading">Website sessions</h2>

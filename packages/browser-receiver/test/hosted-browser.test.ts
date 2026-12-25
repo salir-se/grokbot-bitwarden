@@ -197,3 +197,36 @@ test("expired one-use operation ids stop counting once their binding can no long
   // Then: live tombstones still bound the work, expired ones no longer block new fills.
   expect(later).toEqual({ prepared: true });
 });
+
+test("only proven pre-input refusals are safe to classify as refused", async () => {
+  // Given: a prepared document can lose focus, refuse before typing or lose its reply after typing.
+  for (const reason of ["focus", "FIELD_REQUEST_REFUSED", "FIELD_INPUT_UNKNOWN", "malformed"]) {
+    const h = harness();
+    await h.browser.discover(ORIGIN, NOW + 5000);
+    await h.browser.prepare(h.binding, h.selection);
+    h.setFocused(reason !== "focus");
+    h.setReply(async () =>
+      reason === "malformed"
+        ? { ok: false, error: "FIELD_REQUEST_REFUSED", extra: true }
+        : { ok: false, error: reason },
+    );
+    const values = SecretBytes.fromUtf8("synthetic");
+
+    // When: the approved password reaches the browser adapter.
+    try {
+      const result = h.browser.fill(h.binding, values, () => true, NOW + 1000);
+
+      // Then: possible input never becomes a definitive refusal.
+      if (reason === "focus" || reason === "FIELD_REQUEST_REFUSED")
+        expect(await result).toBe("refused");
+      else await expect(result).rejects.toThrow();
+
+      // And: no input is dispatched to an unfocused window.
+      expect(h.messages.filter((x) => x.message.kind === "fill")).toHaveLength(
+        reason === "focus" ? 0 : 1,
+      );
+    } finally {
+      values.zeroize();
+    }
+  }
+});

@@ -14,7 +14,8 @@ Object.assign(globalThis, {
       if (command === "fill") {
         const secret = SecretBytes.fromUtf8(JSON.stringify({ username: crypto.randomUUID() }));
         try {
-          return (await browser.fill(binding, secret, () => true, binding.expires_at_ms)).join();
+          const result = await browser.fill(binding, secret, () => true, binding.expires_at_ms);
+          return result === "refused" ? result : result.join();
         } catch {
           return "refused";
         } finally {

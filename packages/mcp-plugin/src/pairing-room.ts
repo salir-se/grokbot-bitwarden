@@ -233,6 +233,22 @@ function parsePageMessage(value: unknown): PageMessage | null {
   if (value.type === "browser.sessions") {
     const action = value.action;
     if (
+      action === "routine.remove" &&
+      exactFields(value, ["type", "action", "id"]) &&
+      isCanonicalUuid(value.id)
+    )
+      return { type: value.type, action, id: value.id };
+    if (
+      action === "routine.connect" &&
+      exactFields(value, ["type", "action", "id", "url", "key"]) &&
+      isCanonicalUuid(value.id) &&
+      typeof value.url === "string" &&
+      value.url.length <= 2048 &&
+      typeof value.key === "string" &&
+      value.key.length <= 2048
+    )
+      return { type: value.type, action, id: value.id, url: value.url, key: value.key };
+    if (
       action === "manage" &&
       exactFields(value, ["type", "action", "website"]) &&
       typeof value.website === "string" &&

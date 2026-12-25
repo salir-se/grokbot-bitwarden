@@ -2263,3 +2263,79 @@ test("a provider outage cannot turn a ready operation into a second request", as
   expect((await f.hub.fill(p.command)).state).toBe("ready");
   expect(f.requestCount()).toBe(1);
 });
+
+test("the source owner can privately verify one routine without an operator secret", async () => {
+  // Given: an active paired browser with no operator provisioned destination
+  const f = await fixture(true);
+  const p = await f.pending();
+  const id = crypto.randomUUID();
+  const command = {
+    action: "routine.connect" as const,
+    id,
+    url: "https://api.grok.com/webhooks/" + id,
+    key: "synthetic-private-sender",
+  };
+  const events: unknown[] = [];
+  f.hooks.routinePost = async (req) => {
+    events.push(await req.json());
+    return new Response(null, { status: 200 });
+  };
+
+  // When: MCP requests registration and the owner verifies it on the unlocked source
+  expect(await f.hub.registerWebhook(C, id)).toEqual({ state: "setup_required" });
+  expect(f.owner.frames.at(-1).routine).toEqual({ id, state: "setup_required" });
+  expect(await f.hub.browserAction(f.owner, { ...command, id: crypto.randomUUID() })).toBe(false);
+  expect(await f.hub.browserAction(f.owner, command)).toBe(true);
+  expect(await f.hub.registerWebhook(C, id)).toEqual({ state: "registered" });
+
+  // Then: only the probe and the owner-approved operation reach the routine
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+  await Bun.sleep(0);
+  expect(events).toEqual([
+    { event: "verification" },
+    { event: "fill_ready", operation_id: p.command.idempotency_key },
+  ]);
+
+  // And: neither peer nor durable storage receives the destination or sender key
+  const output = JSON.stringify([f.owner.frames, f.receiver.frames, [...f.records]]);
+  expect(output.includes(command.key) || output.includes(command.url)).toBe(false);
+  f.reconstruct();
+  expect(await f.hub.registerWebhook(C, id)).toEqual({ state: "setup_required" });
+});
+
+test("an invalid destination or a late verification cannot activate a routine", async () => {
+  // Given: an owner who requested a private registration
+  const f = await fixture(true);
+  await f.pending();
+  const id = crypto.randomUUID();
+  const command = {
+    action: "routine.connect" as const,
+    id,
+    url: "https://api.grok.com/webhooks/" + id,
+    key: "synthetic-private-sender",
+  };
+  await f.hub.registerWebhook(C, id);
+  const pending = Promise.withResolvers<Response>();
+  let sends = 0;
+  f.hooks.routinePost = async () => {
+    sends++;
+    return pending.promise;
+  };
+
+  // When: a lookalike origin is supplied, then the legitimate request is removed in flight
+  await f.hub.browserAction(f.owner, {
+    ...command,
+    url: "https://api.grok.com.example.org/webhooks/" + id,
+  });
+  expect(sends).toBe(0);
+  expect(await f.hub.registerWebhook(C, id)).toEqual({ state: "verification_failed" });
+  const result = f.hub.browserAction(f.owner, command);
+  await Bun.sleep(0);
+  expect(sends).toBe(1);
+  expect(await f.hub.registerWebhook(C, null)).toEqual({ state: "removed" });
+  pending.resolve(new Response());
+
+  // Then: the late response cannot restore the removed subscription
+  expect(await result).toBe(false);
+  expect(await f.hub.registerWebhook(C, id)).toEqual({ state: "setup_required" });
+});

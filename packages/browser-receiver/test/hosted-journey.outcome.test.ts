@@ -782,9 +782,53 @@ test.skipIf(!enabled)(
           expect(await operation()).toEqual(receipt);
         };
 
+        // Given: a live source and paired browser without a preconfigured routine
+        phase = "routine-setup";
+        const review = (expression: string) => evaluate(owner!, ownerPage.sessionId, expression);
+        const routineId = crypto.randomUUID();
+        const register = () =>
+          tool("bitwarden_register_webhook", {
+            connection: guide.connection,
+            routine_id: routineId,
+          });
+
+        // When: Grok Bot requests registration and the owner tries an unsupported test route
+        expect((await register()).state).toBe("setup_required");
+        await until(
+          async () =>
+            (await review(
+              `document.querySelector('#routine-connect')?.offsetWidth > 0 && document.querySelector('#routine-id').textContent === ${JSON.stringify(routineId)}`,
+            )) || undefined,
+        );
+        await review(`(()=>{
+          document.querySelector('#routine-url').value='https://invalid.example.org/webhooks/test';
+          document.querySelector('#routine-key').value='synthetic-private-sender';
+          document.querySelector('#routine-connect').click();
+        })()`);
+
+        // Then: the phone and MCP agree that registration failed and both private inputs are empty
+        await until(
+          async () =>
+            (await review(
+              "document.querySelector('#routine-feedback').textContent.includes('Verification failed')",
+            )) || undefined,
+        );
+        expect((await register()).state).toBe("verification_failed");
+        expect(
+          await review(
+            "!document.querySelector('#routine-url').value && !document.querySelector('#routine-key').value",
+          ),
+        ).toBe(true);
+
+        // And: the owner can dismiss setup and keep the original browser pairing
+        await review("document.querySelector('#routine-remove').click()");
+        await until(
+          async () =>
+            (await review("document.querySelector('#routine-panel').hidden")) || undefined,
+        );
+
         // Given: the admitted owner explicitly accepts cleanup in this dedicated test browser.
         phase = "enable-browser-cleanup";
-        const review = (expression: string) => evaluate(owner!, ownerPage.sessionId, expression);
         await until(
           async () =>
             (await review("!!document.querySelector('#cleanup-enable:enabled')?.offsetWidth")) ||

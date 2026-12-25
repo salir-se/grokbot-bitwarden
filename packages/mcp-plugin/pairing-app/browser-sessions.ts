@@ -14,7 +14,24 @@ function invalid(): never {
 }
 
 /** Treat an unknown outcome as unconfirmed. Never display arbitrary status text or URLs. */
+const routineMessages = {
+  setup_required: "Waiting for your verification.",
+  verifying: "Verifying the routine…",
+  verification_failed:
+    "Verification failed. Keep the page unlocked, check the webhook URL and sender key, and retry after three seconds.",
+  registered: "Routine connected for this live session.",
+};
+
 function parseStatus(raw: unknown) {
+  let routine: { id: string; state: keyof typeof routineMessages } | undefined;
+  if (raw && typeof raw === "object" && "routine" in raw) {
+    const { routine: status, ...rest } = raw;
+    const { id, state } = requireExactFields(status, ["id", "state"], invalid);
+    if (!isCanonicalUuid(id) || typeof state !== "string" || !Object.hasOwn(routineMessages, state))
+      invalid();
+    routine = { id, state: state as keyof typeof routineMessages };
+    raw = rest;
+  }
   const view = requireExactFields(
     raw,
     ["type", "accountRevision", "sourceGeneration", "online", "version", "enabled", "sites"],
@@ -55,7 +72,14 @@ function parseStatus(raw: unknown) {
   const compatible =
     view.version !== null &&
     compareReceiverVersions(view.version, MIN_HOSTED_RECEIVER_VERSION) >= 0;
-  return { online: view.online, version: view.version, enabled: view.enabled, compatible, sites };
+  return {
+    routine,
+    online: view.online,
+    version: view.version,
+    enabled: view.enabled,
+    compatible,
+    sites,
+  };
 }
 
 type View = ReturnType<typeof parseStatus>;
@@ -124,8 +148,44 @@ export function wireBrowserSessions(host: PairingPageHost, session: OwnerSourceS
           : "Grok Bot browser not paired. Fills are unavailable. If it was paired before, select Disconnect and reconnect Bitwarden here for a new six-digit code.";
   }
 
+  const routinePanel = host.element("routine-panel")!;
+  const url = host.element("routine-url") as HTMLInputElement;
+  const key = host.element("routine-key") as HTMLInputElement;
+  const feedbackRoutine = host.element("routine-feedback")!;
+  const connect = host.element("routine-connect") as HTMLButtonElement;
+  function showRoutine() {
+    const setup = view?.routine;
+    const id = host.element("routine-id")!;
+    if (!setup || id.textContent !== setup.id || setup.state === "registered") {
+      url.value = key.value = "";
+    }
+    id.textContent = setup?.id ?? "";
+    routinePanel.hidden = !setup;
+    feedbackRoutine.textContent = setup ? routineMessages[setup.state] : "";
+    host.element("routine-form")!.hidden = setup?.state === "registered";
+    connect.disabled = setup?.state === "verifying";
+  }
+  connect.addEventListener("click", () => {
+    if (!view?.routine || !bound() || connect.disabled) return;
+    const sent = session.send({
+      type: "browser.sessions",
+      action: "routine.connect",
+      id: view.routine.id,
+      url: url.value.trim(),
+      key: key.value.trim().replace(/^Bearer +/i, ""),
+    });
+    key.value = url.value = "";
+    feedbackRoutine.textContent = sent
+      ? "Waiting for confirmation…"
+      : "Could not send. Reconnect and try again.";
+  });
+  host.element("routine-remove")!.addEventListener("click", () => {
+    if (view?.routine && bound())
+      session.send({ type: "browser.sessions", action: "routine.remove", id: view.routine.id });
+  });
   function reset() {
     view = null;
+    showRoutine();
     showPairing();
     previousScope = "";
     panel!.hidden = true;
@@ -191,6 +251,7 @@ export function wireBrowserSessions(host: PairingPageHost, session: OwnerSourceS
     if (!bound()) return;
     try {
       view = parseStatus(raw);
+      showRoutine();
     } catch {
       reset();
       return;

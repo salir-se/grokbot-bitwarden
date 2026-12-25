@@ -12,6 +12,8 @@ type Site = Scope &
     state: "scheduled" | "pending" | "failed" | "cleared";
   };
 export type BrowserAction =
+  | { action: "routine.connect"; id: string; url: string; key: string }
+  | { action: "routine.remove"; id: string }
   | { action: "enable" | "all" | "emergency" | "refresh" }
   | { action: "clear"; id: string }
   | { action: "manage"; website: string };
