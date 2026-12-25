@@ -3,6 +3,7 @@ import {
   type ExtensionFillBinding,
   extensionReceiverFingerprint,
   hashBytes,
+  HOSTED_MAX_WAIT_MS,
   isCanonicalUuid,
   isConnectionHandle,
   isRequestHandle,
@@ -14,6 +15,7 @@ import {
   parseSignedExtensionDelivery,
   receiverSupported,
   verifyMetadata,
+  type WebhookRegistration,
 } from "@salir/gbb-common";
 
 import {
@@ -57,8 +59,10 @@ import {
 } from "../../common/src/hosted-delivery.ts";
 import { type BrowserAction, BrowserSessions } from "./browser-sessions.ts";
 import type { PairingRuntime, PairingSocket } from "./pairing-room.ts";
+import type { RoutineEvent, RoutineWebhook } from "./routine-webhook.ts";
 
 export interface HostedDeliveryHooks {
+  routine?: RoutineWebhook;
   collectPattern?(pattern: UsernamePattern): void;
   owner(socket: PairingSocket): {
     connection: string;
@@ -88,6 +92,7 @@ export interface HostedDeliveryHooks {
   ): Promise<void>;
 }
 interface Receiver extends HostedReceiverInfo {
+  routineBinding?: string;
   socketId: string;
 }
 interface Source {
@@ -318,6 +323,93 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       map.set(id, createEntry(finish));
       this.#send(socket, frame);
     });
+  }
+  async registerWebhook(
+    connection: string,
+    routineId: string | null,
+  ): Promise<WebhookRegistration> {
+    const record = await this.#record(connection, false);
+    const routine = this.hooks.routine;
+    if (
+      !record?.receiver ||
+      !this.#paired(record) ||
+      (routineId !== null && (!routine || routine.id !== routineId))
+    )
+      return { state: "unavailable" };
+    const receiver = record.receiver;
+    if (routineId === null) delete receiver.routineBinding;
+    else receiver.routineBinding = routine!.binding;
+    try {
+      await this.#save(record);
+    } catch {
+      delete receiver.routineBinding;
+      return { state: "unavailable" };
+    }
+    if (record.receiver !== receiver || !this.#paired(record)) return { state: "unavailable" };
+    return { state: routineId === null ? "removed" : "registered" };
+  }
+
+  #notifyRoutine(
+    record: RecordState,
+    operation: Operation,
+    event: RoutineEvent,
+    receiverEpoch = operation.receiverEpoch,
+  ) {
+    const routine = this.hooks.routine;
+    if (
+      !routine ||
+      !this.#paired(record) ||
+      record.receiver?.routineBinding !== routine.binding ||
+      receiverEpoch !== record.receiver.offer.receiver_epoch ||
+      operation.revision !== record.revision
+    )
+      return;
+    // Best effort only. Never hold the five-second input lease open for an external POST.
+    const sent = routine.send(event, operation.id).catch(() => false);
+    this.runtime.waitUntil?.(sent);
+  }
+
+  // At most one parked call per operation. Other callers retain immediate polling semantics.
+  readonly #waiters = new Map<Operation, () => void>();
+  async waitForChange(
+    connection: string,
+    initial: HostedFillOutcome,
+    ms: number,
+  ): Promise<HostedFillOutcome> {
+    if (
+      !Number.isInteger(ms) ||
+      ms <= 0 ||
+      ms > HOSTED_MAX_WAIT_MS ||
+      terminal(initial.state) ||
+      initial.state === "ready" ||
+      !initial.request_id
+    )
+      return initial;
+    const record = await this.#record(connection, false);
+    const op = record?.operations.find(
+      (o) => o.id === initial.operation_id && o.requestId === initial.request_id,
+    );
+    if (!op || !record || !this.#valid(record))
+      return this.#failure(initial.operation_id, "unavailable");
+    if (
+      terminal(op.state) ||
+      op.state === "ready" ||
+      this.#waiters.has(op) ||
+      this.#waiters.size >= 64
+    )
+      return this.#outcome(op);
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        this.#waiters.delete(op);
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      this.#waiters.set(op, finish);
+    });
+    if (!this.#valid(record) || op.revision !== record.revision)
+      return this.#failure(initial.operation_id, "unavailable");
+    return this.#outcome(op);
   }
   async accounts(connection: string, website: string): Promise<HostedAccountsResult> {
     try {
@@ -860,6 +952,10 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         owner_confirmed: raw.receiver.owner_confirmed,
         receiver_confirmed: raw.receiver.receiver_confirmed,
         socketId: raw.receiver.socketId,
+        ...(typeof raw.receiver.routineBinding === "string" &&
+        /^[a-f0-9]{64}$/.test(raw.receiver.routineBinding)
+          ? { routineBinding: raw.receiver.routineBinding }
+          : {}),
         ...(raw.receiver.enrollment === undefined
           ? {}
           : { enrollment: parseHostedEnrollmentReceipt(raw.receiver.enrollment) }),
@@ -968,7 +1064,9 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     // source or receiver loss) must not keep its owner request pending: it would still count
     // against the room's pending and hourly request limits. The room ignores requests that are
     // no longer pending, so repeating this after hibernation changes nothing.
-    for (const operation of record.operations)
+    for (const operation of record.operations) {
+      if (terminal(operation.state) || operation.state === "ready")
+        this.#waiters.get(operation)?.();
       if (
         terminal(operation.state) &&
         operation.state !== "denied" &&
@@ -980,6 +1078,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           .decideRequest(record.connection, operation.requestId, "expired")
           .catch(() => {});
       }
+    }
     const requests: HostedFillIntent[] = record.operations
       .filter((operation) => !terminal(operation.state) && !operation.creating)
       .map((operation) => ({
@@ -1366,6 +1465,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           binding: operation.binding,
         });
       } else if (operation.state === "delivering") {
+        // A terminal receipt discards the epoch. Keep it only until the durable write completes.
+        const receiverEpoch = operation.receiverEpoch;
         if (!("state" in result) || !this.#current(record, operation, "delivering")) {
           this.#finish(operation, "input_unknown");
         } else {
@@ -1381,6 +1482,8 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           );
         }
         await this.#save(record);
+        if (this.#outcome(operation).state === "filled")
+          this.#notifyRoutine(record, operation, "fill_completed", receiverEpoch);
         this.#contexts(record);
       }
     } catch {
@@ -1913,7 +2016,10 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
         }
         await this.hooks.decideRequest(record.connection, operation.requestId, "approve");
         if (!this.#current(record, operation, "ready")) await this.#sync(record);
-        else this.#contexts(record);
+        else {
+          this.#contexts(record);
+          this.#notifyRoutine(record, operation, "fill_ready");
+        }
         return;
       }
       if (command.kind === "source.delivery") {

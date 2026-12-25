@@ -352,6 +352,15 @@ function pairingSessionPort(env?: McpPluginEnv): PairingSessionPort | null {
   const hosted: HostedDeliveryPort | undefined =
     env?.APP_ENV === "staging"
       ? {
+          async registerWebhook(connection, routineId) {
+            const result = await command("/pair/internal/hosted", {
+              action: "register_webhook",
+              connection,
+              routineId,
+            });
+            const state = result?.state;
+            return { state: state === "registered" || state === "removed" ? state : "unavailable" };
+          },
           async cleanup(connection, website, idempotencyKey) {
             const result = await command("/pair/internal/hosted", {
               action: "cleanup",

@@ -2143,3 +2143,123 @@ test("ClickUp cannot use an allowance, a legacy approval or an approval for anot
   ])
     expect(() => parseExtensionFillBinding({ ...binding, ...changed })).toThrow();
 });
+
+test("owner readiness and receiver completion wake the same operation once each", async () => {
+  // Given: an opted-in paired receiver and an owner considering one password request
+  const f = await fixture();
+  const events: unknown[] = [];
+  const id = crypto.randomUUID();
+  f.hooks.routine = {
+    id,
+    binding: "a".repeat(64),
+    async send(event, operation) {
+      events.push({ event, operation });
+      return true;
+    },
+  };
+  expect((await f.hub.registerWebhook(C, id)).state).toBe("unavailable");
+  const p = await f.pending();
+  expect((await f.hub.registerWebhook(C, crypto.randomUUID())).state).toBe("unavailable");
+  expect((await f.hub.registerWebhook(C, id)).state).toBe("registered");
+  f.reconstruct();
+  const operation = p.command.idempotency_key;
+  const waiting = f.hub.waitForChange(C, p.outcome, 1000);
+
+  // When: the owner approves, then the receiver acknowledges the selected input
+  await f.ownerCommand({ kind: "fill.ready", operation_id: operation });
+  expect((await waiting).state).toBe("ready");
+  expect(events).toEqual([{ event: "fill_ready", operation }]);
+  const preparing = await f.hub.fill({ ...p.command, selection: f.selection() });
+  const completed = f.hub.waitForChange(C, preparing, 1000);
+  const prepare = f.last("prepare");
+  await f.reply(prepare.id, { prepared: true });
+  const body = {
+    binding: prepare.binding,
+    recipient_public_key: f.offer.recipient_public_key,
+    sealed: { enc: "synthetic-enc", ciphertext: "synthetic-ciphertext-canary" },
+  };
+  await f.ownerCommand({
+    kind: "source.delivery",
+    operation_id: operation,
+    delivery: { body, signature: signMetadata(f.signing, body) },
+  });
+  await f.reply(f.last("deliver").id, { state: "filled", fields_filled: ["password"] });
+
+  // Then: a single waiting call observes completion and polling cannot post a duplicate
+  expect((await completed).state).toBe("filled");
+  expect((await f.hub.fill(p.command)).state).toBe("filled");
+  expect(events).toEqual([
+    { event: "fill_ready", operation },
+    { event: "fill_completed", operation },
+  ]);
+  expect(f.requestCount()).toBe(1);
+});
+
+test("removing a routine stops notifications and a short wait never advances approval", async () => {
+  // Given: a pending request and an opted-out receiver
+  const f = await fixture();
+  let calls = 0;
+  const id = crypto.randomUUID();
+  f.hooks.routine = {
+    id,
+    binding: "b".repeat(64),
+    async send() {
+      calls++;
+      return true;
+    },
+  };
+  const p = await f.pending();
+  await f.hub.registerWebhook(C, id);
+  expect((await f.hub.registerWebhook(C, null)).state).toBe("removed");
+  // When: the wait expires and the owner approves later
+  expect(await f.hub.waitForChange(C, p.outcome, 5)).toEqual(p.outcome);
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+  // Then: no routine runs and the approval is still available through normal polling
+  expect(calls).toBe(0);
+  expect((await f.hub.fill(p.command)).state).toBe("ready");
+});
+
+test("a replacement routine cannot inherit the prior receiver opt-in", async () => {
+  // Given: an operator changes the destination while retaining the same reference
+  const f = await fixture();
+  const id = crypto.randomUUID();
+  let calls = 0;
+  const send = async () => {
+    calls++;
+    return true;
+  };
+  f.hooks.routine = { id, binding: "1".repeat(64), send };
+  const p = await f.pending();
+  expect(await f.hub.registerWebhook(C, id)).toEqual({ state: "registered" });
+  f.hooks.routine = { id, binding: "2".repeat(64), send };
+  f.reconstruct();
+
+  // When: the owner approves on the existing connection
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+
+  // Then: polling works while the new destination receives no event
+  expect((await f.hub.fill(p.command)).state).toBe("ready");
+  expect(calls).toBe(0);
+});
+
+test("a provider outage cannot turn a ready operation into a second request", async () => {
+  // Given: the provider fails during the wake-up
+  const f = await fixture();
+  const id = crypto.randomUUID();
+  f.hooks.routine = {
+    id,
+    binding: "b".repeat(64),
+    async send() {
+      throw Error("synthetic outage");
+    },
+  };
+  const p = await f.pending();
+  await f.hub.registerWebhook(C, id);
+
+  // When: the owner approves
+  await f.ownerCommand({ kind: "fill.ready", operation_id: p.command.idempotency_key });
+
+  // Then: retrying the original key reads readiness without requesting input again
+  expect((await f.hub.fill(p.command)).state).toBe("ready");
+  expect(f.requestCount()).toBe(1);
+});

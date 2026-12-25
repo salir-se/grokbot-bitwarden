@@ -760,12 +760,15 @@ test.skipIf(!enabled)(
           phase = (automatic ? "automatic-" : "manual-") + "deliver-" + mode;
           const dispatched = await operation(selection);
           phase += "-" + dispatched.state;
-          const receipt = await until(async () => {
-            const result = await operation();
-            if (["refused", "expired", "input_unknown", "unavailable"].includes(result.state))
-              throw new Error("HOSTED_JOURNEY_DELIVERY_" + result.state);
-            return result.state === "filled" ? result : undefined;
-          });
+          const receipt =
+            dispatched.state === "filled"
+              ? dispatched
+              : await until(async () => {
+                  const result = await operation();
+                  if (["refused", "expired", "input_unknown", "unavailable"].includes(result.state))
+                    throw new Error("HOSTED_JOURNEY_DELIVERY_" + result.state);
+                  return result.state === "filled" ? result : undefined;
+                });
           expect(receipt.fields_filled).toEqual(roles);
           await until(async () =>
             (await evaluate(

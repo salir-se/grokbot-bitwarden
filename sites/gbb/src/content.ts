@@ -1,6 +1,7 @@
 import receiverManifest from "../../../packages/browser-receiver/package.json";
 import {
   PAIRING_QR_GUIDANCE,
+  ROUTINE_GUIDANCE,
   SUSPENDED_FILL_GUIDANCE,
 } from "../../../packages/mcp-plugin/src/pairing-guidance.ts";
 
@@ -98,6 +99,8 @@ Either way, this is our receiver, not the full-vault Bitwarden extension. If Chr
 3. Perform a Bitwarden check-in. ${PAIRING_QR_GUIDANCE} The invitation expires in three minutes. I open it on my phone outside your browser and unlock Bitwarden there. Never open my vault in your browser or ask me to paste a master password, vault key, API key, password or TOTP seed into chat. Confirm the connection with the six-digit code from my access page. Do not repeat the long-term access-page address in chat.
 
 4. Immediately call bitwarden_browser_pair with that connection handle and enter the returned invitation in the receiver popup. The six-digit code authorizes one browser enrollment; the extension and my page finish binding automatically. Do not ask me to compare fingerprints or approve the browser again. The enrollment window ends 120 seconds after code acceptance; retries keep the same invitation and deadline. Wait for the extension to report ready. If confirmation_required is returned, ask me to Disconnect and reconnect Bitwarden for a fresh code, then repeat this step.
+
+   ${ROUTINE_GUIDANCE}
 
 5. Navigate to the actual HTTPS login page and call bitwarden_browser_fields. Select only the returned temporary opaque field handles and appropriate username, password or totp roles. This release supports unambiguous supported inputs, open shadow roots and visible same-origin frames; cross-origin frames and website passkeys are unavailable. If it returns human_check, never solve or reload the check: ask me to complete it in the hosted browser, then discover again.
 
