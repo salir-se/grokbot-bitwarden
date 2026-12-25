@@ -368,9 +368,10 @@ test("an agent can request a short bounded fill wait without authorizing another
     },
   };
   // When: Grok Bot requests immediate or bounded responses
+  await executeHostedTool("bitwarden_browser_fill", args, hosted);
   for (const wait_ms of [0, 3000, -1, 3001, 1.5, "1000", null]) {
     await executeHostedTool("bitwarden_browser_fill", { ...args, wait_ms }, hosted);
   }
   // Then: only integer waits up to three seconds reach the room
-  expect(waits).toEqual([0, 3000]);
+  expect(waits).toEqual([3000, 0, 3000]);
 });

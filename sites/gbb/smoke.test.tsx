@@ -1249,13 +1249,15 @@ test("a denial explanation is only valid for the reviewed failed entry and day",
   expect(directoryRows([], [entry], "2026-12-18")[0]?.denial).toBeUndefined();
 });
 
-test("setup recommends one private webhook routine after browser pairing", () => {
+test("setup continues active fills automatically and leaves webhook setup optional", () => {
   // Given: the hosted setup prompt and the decision-only connector
-  // When: Grok Bot configures its own routine
+  // When: Grok Bot reads its setup instructions
   const registration = STAGING_GROK_CONNECTOR.indexOf("bitwarden_register_webhook");
-  // Then: only hosted setup registers after pairing and keeps its fallback
+  // Then: an active turn continues without asking the owner to provision a webhook
   expect(registration).toBeGreaterThan(STAGING_GROK_CONNECTOR.indexOf("bitwarden_browser_pair"));
-  expect(STAGING_GROK_CONNECTOR).toContain("create or reuse");
+  expect(STAGING_GROK_CONNECTOR).toContain("without waiting for a chat reply");
+  expect(STAGING_GROK_CONNECTOR).not.toContain("create or reuse one Grok Bot webhook");
+  expect(STAGING_GROK_CONNECTOR).toContain("Only if the owner explicitly requests a webhook");
   expect(STAGING_GROK_CONNECTOR).toContain("fill_ready");
   expect(STAGING_GROK_CONNECTOR).toContain("fill_completed");
   expect(STAGING_GROK_CONNECTOR).toContain("keep polling");

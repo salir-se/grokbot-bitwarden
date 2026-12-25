@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { createRoutineWebhook } from "../src/routine-webhook.ts";
+import { createRoutineWebhook, ownerRoutine } from "../src/routine-webhook.ts";
 
 test("only an operator-provisioned HTTPS routine can receive a bounded wake-up", async () => {
   // Given: a verified destination and private sender key held only by the Worker
@@ -60,4 +60,33 @@ test("routine failure cannot turn a fill into a retry", async () => {
   // Then: only fixed outcomes cross the boundary
   expect(await ok.send("fill_completed", crypto.randomUUID())).toBe(true);
   expect(await down.send("fill_ready", crypto.randomUUID())).toBe(false);
+});
+
+test("private setup only verifies the exact Grok Bot route for the requested routine", async () => {
+  // Given: an owner chose one routine on the unlocked page
+  const id = crypto.randomUUID();
+  const url = "https://api2.cursor.sh/automations/webhook/" + id;
+  const key = "crsr_synthetic_test_sender";
+  const requests: Request[] = [];
+  const post = async (request: Request) => {
+    requests.push(request);
+    return new Response();
+  };
+
+  // When: another routine, a lookalike or an altered destination is supplied
+  for (const other of [
+    url.replace(id, crypto.randomUUID()),
+    url + "?x",
+    url + "#x",
+    url + "/",
+    url.replace("api2.", "other."),
+    url.replace("https:", "http:"),
+    "https://api.grok.com/webhooks/" + id,
+  ]) {
+    expect(ownerRoutine({ id, url: other, key }, post)).toBeNull();
+  }
+  // Then: only the exact destination receives a verification event
+  expect(await ownerRoutine({ id, url, key }, post)?.verify()).toBe(true);
+  expect(requests.map((r) => r.url)).toEqual([url]);
+  expect(await requests[0]!.json()).toEqual({ event: "verification" });
 });

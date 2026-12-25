@@ -1343,8 +1343,8 @@ test("the public MCP call registers a paired routine and observes a later owner 
 
   // When: Grok Bot waits briefly on a pending request and the owner approves on the phone
   const command = { website: WEBSITE, mode: "password", idempotency_key: crypto.randomUUID() };
-  expect((await call("bitwarden_browser_fill", command)).state).toBe("pending");
-  const waiting = call("bitwarden_browser_fill", { ...command, wait_ms: 1000 });
+  expect((await call("bitwarden_browser_fill", { ...command, wait_ms: 0 })).state).toBe("pending");
+  const waiting = call("bitwarden_browser_fill", command);
   await Bun.sleep(10);
   await h.send(socket, {
     channel: HOSTED_CHANNEL,
@@ -1379,7 +1379,7 @@ test("the public MCP registration directs a paired owner to private setup and re
       get: () => ({ fetch: (request: Request) => h.room.handle(request) }),
     },
   };
-  const register = async () => {
+  const call = async (name: string, args: object) => {
     const res = await mcpWorker.fetch(
       new Request(PAIRING_ORIGIN + "/mcp", {
         method: "POST",
@@ -1388,7 +1388,7 @@ test("the public MCP registration directs a paired owner to private setup and re
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "bitwarden_register_webhook", arguments: { connection, routine_id } },
+          params: { name, arguments: { connection, ...args } },
         }),
       }),
       env,
@@ -1396,7 +1396,29 @@ test("the public MCP registration directs a paired owner to private setup and re
     return ((await res.json()) as any).result.structuredContent;
   };
 
+  // When: the bot requests a fill with no webhook, the default wait observes approval on the same operation
+  await h.discover(connection, receiver.socket);
+  const command = { website: WEBSITE, mode: "password", idempotency_key: crypto.randomUUID() };
+  expect((await call("bitwarden_browser_fill", { ...command, wait_ms: 0 })).state).toBe("pending");
+  const waiting = call("bitwarden_browser_fill", command);
+  await Bun.sleep(10);
+  await h.send(socket, {
+    channel: HOSTED_CHANNEL,
+    kind: "fill.ready",
+    accountRevision: 0,
+    operation_id: command.idempotency_key,
+  });
+
+  // Then: no registration prompt, duplicate intent or automatic input is needed
+  expect(await waiting).toMatchObject({
+    state: "ready",
+    operation_id: command.idempotency_key,
+    fields_filled: [],
+  });
+  expect(socket.last("browser.sessions").routine).toBeUndefined();
+
   // When: Grok Bot requests registration and the owner tries an unsupported destination
+  const register = () => call("bitwarden_register_webhook", { routine_id });
   expect(await register()).toEqual({ state: "setup_required" });
   expect(socket.last("browser.sessions").routine).toEqual({
     id: routine_id,
