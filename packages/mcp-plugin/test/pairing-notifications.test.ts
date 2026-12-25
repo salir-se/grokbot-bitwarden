@@ -17,13 +17,11 @@ import {
   type PushEnv,
   type PushSubscription,
 } from "../src/push.ts";
+import { syntheticSubscription } from "./fixtures/push-subscription.ts";
 
 let subscription: PushSubscription;
 let vapid: PushEnv;
 beforeAll(async () => {
-  const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, [
-    "deriveBits",
-  ]);
   const signer = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
     "sign",
     "verify",
@@ -34,15 +32,7 @@ beforeAll(async () => {
     ).toString("base64url"),
     WEB_PUSH_PRIVATE_KEY: (await crypto.subtle.exportKey("jwk", signer.privateKey)).d!,
   };
-  subscription = {
-    endpoint: "https://fcm.googleapis.com/wp/synthetic",
-    keys: {
-      p256dh: Buffer.from(await crypto.subtle.exportKey("raw", keys.publicKey)).toString(
-        "base64url",
-      ),
-      auth: Buffer.alloc(16, 7).toString("base64url"),
-    },
-  };
+  subscription = await syntheticSubscription();
 });
 
 class Socket implements PairingSocket {

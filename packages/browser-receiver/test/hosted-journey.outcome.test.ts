@@ -465,6 +465,20 @@ test.skipIf(!enabled)(
           && document.querySelector('#browser-binding').textContent.includes('new six-digit code')`,
             )) || undefined,
         );
+        // And: the cleanup card reports the saved setting and offers recovery on this phone
+        expect(
+          await evaluate(
+            owner,
+            ownerPage.sessionId,
+            `
+          document.querySelector('#cleanup-policy').getClientRects().length > 0
+          && document.querySelector('#cleanup-policy').textContent.includes('is off')
+          && document.querySelector('#cleanup-policy').textContent.includes('Refresh')
+          && document.querySelector('#cleanup-enable').disabled
+        `,
+          ),
+        ).toBe(true);
+
         // And: the phone keeps the recovery notice visibly separate from Disconnect
         expect(
           await evaluate(
@@ -786,7 +800,7 @@ test.skipIf(!enabled)(
         await until(
           async () =>
             (await review(
-              "document.querySelector('#cleanup-policy').textContent.includes('is on')",
+              "document.querySelector('#cleanup-policy').textContent.includes('is on') && document.querySelector('#receiver-version').textContent.includes('Connected')",
             )) || undefined,
         );
         for (const automatic of [false, true]) {

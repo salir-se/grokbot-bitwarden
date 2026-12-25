@@ -71,6 +71,39 @@ test("the staging request capability advertises hosted tools without faking nati
     expires_at_ms: 120_000,
   });
 });
+
+test("hosted guidance requests a fill before asking the owner to reopen a suspended page", async () => {
+  // Given: the connector offers hosted browser fill
+  const session = port;
+
+  // When: Grok Bot reads the hosted instructions, guide and fill tool
+  const initialized = await call("initialize", { protocolVersion: "2025-03-26" }, session);
+  const guide = await call(
+    "tools/call",
+    { name: "bitwarden_pairing_guide", arguments: {} },
+    session,
+  );
+  const listed = await call("tools/list", {}, session);
+  const fill = listed.result.tools.find(
+    (tool: { name: string }) => tool.name === "bitwarden_browser_fill",
+  );
+
+  // Then: each entry point skips live account lookup and tells the agent to request the push first
+  for (const guidance of [
+    initialized.result.instructions,
+    guide.result.structuredContent.instructionsForGrokBot,
+    fill.description,
+  ]) {
+    expect(guidance).not.toContain("If suspended, first ask");
+    expect(guidance).toContain("skip bitwarden_browser_accounts");
+    expect(guidance).toContain("call bitwarden_browser_fill without selection or account_handle");
+    expect(guidance).toContain("before asking the owner to return");
+    // And: polling cannot promise delivery or start a duplicate request
+    expect(guidance).toContain("same idempotency_key");
+    expect(guidance).toContain("does not confirm notification delivery");
+  }
+});
+
 test("a deployment without hosted support neither advertises nor activates it", async () => {
   // Given: the default production companion without the staging hosted port.
   // When: a caller lists tools and guesses a hosted operation name.

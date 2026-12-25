@@ -185,7 +185,7 @@ export const PUBLIC_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     name: "bitwarden_pairing_status",
     title: "Bitwarden Pairing Status",
     description:
-      "Returns a read-only, non-secret snapshot of the access-page state for a connection handle: opened, unlocked, awaiting_confirmation, active, suspended, revoked, or unknown. An active snapshot does not reserve access; the page may lock or disconnect before a later request.",
+      "Returns a read-only, non-secret snapshot of the access-page state for a connection handle: opened, unlocked, awaiting_confirmation, active, suspended, revoked, or unknown. Checking status never sends a notification. A suspended page can still receive a pending request through a paired receiver. An active snapshot does not reserve access; the page may lock or disconnect before a later request.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,

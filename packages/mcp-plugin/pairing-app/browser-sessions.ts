@@ -148,6 +148,12 @@ export function wireBrowserSessions(host: PairingPageHost, session: OwnerSourceS
       action,
       ...(site ? { id: site.id } : {}),
     });
+    if (sent && action === "enable") {
+      enable.disabled = true;
+      feedback.textContent =
+        "Waiting for cleanup confirmation. Select Refresh to check the setting.";
+      return;
+    }
     if (sent && action === "emergency" && current.sites.some((site) => site.state !== "cleared"))
       emergencyRevision = session.accountRevision();
     feedback.textContent = sent
@@ -203,6 +209,11 @@ export function wireBrowserSessions(host: PairingPageHost, session: OwnerSourceS
       ? "Automatic cleanup is on. The first fill starts a 24-hour timer. Later fills do not extend it."
       : "Automatic cleanup is off." +
         (session.isLocallyUnlocked() ? "" : " Unlock Bitwarden here to enable it.");
+    if (!view.online) {
+      policy.textContent += view.enabled
+        ? " Cleanup may be delayed while the receiver is offline. Open the Grok Bot browser and select Refresh here."
+        : " Open the Grok Bot browser and select Refresh here. If pairing was lost, select Disconnect and reconnect Bitwarden on this page for a new six-digit code, then enable cleanup again.";
+    }
     extra.hidden =
       !view.enabled ||
       !view.online ||
