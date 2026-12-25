@@ -786,3 +786,22 @@ footer a {
     max-width: 5rem;
   }
 }
+
+#guides {
+  padding: 2.5rem 0;
+  border-top: 1px solid var(--line);
+}
+#guides div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.8rem;
+  margin-top: 1.5rem;
+}
+#guides a {
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  background: var(--soft);
+  color: #104dbb;
+  text-underline-offset: 0.2em;
+}

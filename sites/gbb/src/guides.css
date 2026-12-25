@@ -1,0 +1,135 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f5f8fe;
+  color: #17243a;
+  font:
+    1.15rem/1.58 "Roboto Condensed",
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+header {
+  color: white;
+  background: linear-gradient(120deg, #10377c, #175ddc);
+  border-radius: 0 0 1.5rem 1.5rem;
+}
+header > *,
+main,
+footer {
+  width: min(66rem, 90%);
+  margin: auto;
+}
+nav,
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem 1.6rem;
+  align-items: center;
+  padding: 1.3rem 0;
+  font-size: 1rem;
+}
+nav {
+  border-bottom: 1px solid #ffffff50;
+}
+nav a {
+  color: white;
+}
+nav a:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-weight: bold;
+  text-decoration: none;
+}
+nav a:first-child:before {
+  content: "";
+  width: 2.1rem;
+  height: 2.1rem;
+  background: url(/gbb-icon.svg) center/contain no-repeat;
+}
+nav a:last-child {
+  margin-left: auto;
+}
+header div {
+  padding: clamp(2rem, 4vw, 3.8rem) 0;
+}
+p {
+  margin: 0.7rem 0 0;
+}
+header p {
+  max-width: 66ch;
+}
+.label {
+  margin: 0;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-size: 0.83rem;
+  font-weight: bold;
+  color: #d4e6ff;
+}
+h1,
+h2 {
+  font-family: "Roboto Slab", serif;
+  letter-spacing: -0.025em;
+  line-height: 1.22;
+}
+h1 {
+  max-width: 28ch;
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  margin: 0.65rem 0 1rem;
+}
+h2 {
+  font-size: 1.42rem;
+  margin: 0;
+  color: #113e8b;
+}
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17rem;
+  align-items: start;
+  gap: 1.6rem;
+  padding: 2rem 0;
+}
+article,
+aside {
+  background: white;
+  border: 1px solid #dce4ef;
+  border-radius: 1rem;
+  padding: clamp(1.25rem, 3vw, 2.25rem);
+}
+section + section,
+article > a {
+  border-top: 1px solid #dce4ef;
+  padding-top: 1.5rem;
+  margin-top: 1.5rem;
+}
+aside {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1.4rem;
+}
+a {
+  color: #104dbb;
+  text-underline-offset: 0.2em;
+}
+article > a {
+  display: block;
+}
+footer {
+  border-top: 1px solid #dce4ef;
+}
+@media (max-width: 48rem) {
+  main {
+    grid-template-columns: 1fr;
+    padding: 1.2rem 0;
+    gap: 1rem;
+  }
+  nav {
+    gap: 0.65rem 1rem;
+  }
+  nav a:last-child {
+    margin-left: 0;
+  }
+}

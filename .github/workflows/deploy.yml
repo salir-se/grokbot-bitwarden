@@ -301,6 +301,8 @@ jobs:
             sleep 5
           done
           exit 1
+      - name: Verify searchable public documents
+        run: bun sites/gbb/check-search.ts
       - name: Check the hosted journey and exact receiver receipt
         run: bun run test:docker-hosted
       - name: Check desktop and mobile layouts

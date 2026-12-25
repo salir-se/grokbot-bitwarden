@@ -19,3 +19,7 @@ service = "grokbot-bitwarden-mcp-plugin-staging"
 [[routes]]
 pattern = "gbb.salir.one"
 custom_domain = true
+
+[[analytics_engine_datasets]]
+binding = "CRAWLS"
+dataset = "gbb_public_crawls"

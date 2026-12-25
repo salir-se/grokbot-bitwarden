@@ -502,6 +502,7 @@ function run(): void {
         html_handling: "auto-trailing-slash",
         run_worker_first: true,
       },
+      analytics_engine_datasets: [{ binding: "CRAWLS", dataset: "gbb_public_crawls" }],
       services: [{ binding: "MCP", service: `grokbot-bitwarden-mcp-plugin-${target}` }],
       routes: [{ pattern: "gbb.salir.one", custom_domain: true }],
     };

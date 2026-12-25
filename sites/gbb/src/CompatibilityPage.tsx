@@ -9,6 +9,7 @@ import {
   states,
 } from "./compatibility.ts";
 import { COFFEE_LABEL, COFFEE_URL, SITE_ORIGIN, SOURCE_URL } from "./content.ts";
+import { siteGuides } from "./discovery.ts";
 
 const report = SOURCE_URL + "/issues/new?template=website_compatibility.yml";
 const fieldNames = { username: "Username", password: "Password", totp: "One-time code" };
@@ -452,6 +453,19 @@ export function compatibilityMarkup(staging: boolean, version: string) {
             requirements. We haven’t tested DOT’s. Website checks don’t certify any particular
             client.
           </p>
+          {staging && (
+            <>
+              <h2>Explore individual sign-in flows</h2>
+              <p>
+                {Object.entries(siteGuides).map(([path, name]) => (
+                  <span key={path}>
+                    <a href={path}>{name}</a> ·{" "}
+                  </span>
+                ))}
+                <a href="/methodology">Testing method</a>
+              </p>
+            </>
+          )}
           <h2>What counts as verified?</h2>
           <p>
             We confirm that a session is signed in after standard setup, without extra rules for

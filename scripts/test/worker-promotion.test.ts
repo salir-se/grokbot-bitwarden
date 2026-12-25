@@ -348,6 +348,7 @@ for (const mode of [
             compatibility_date: reviewed.compatibility_date,
             workers_dev: reviewed.workers_dev,
             assets: { ...reviewed.assets, directory: join(f.artifact, "install-assets") },
+            analytics_engine_datasets: reviewed.analytics_engine_datasets,
             services: [{ binding: "MCP", service: companion.name }],
             routes: reviewed.routes,
           });

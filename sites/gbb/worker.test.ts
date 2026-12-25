@@ -198,3 +198,73 @@ test("only the homepage may embed the privacy-enhanced YouTube player", async ()
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
   }
 });
+
+test("crawler counts distinguish verified traffic and never record private request details", async () => {
+  // Given: the host receives a crawler claim and a request verified by the edge
+  const { env } = standIns();
+  const points: unknown[] = [];
+  const bindings = {
+    ...env,
+    CRAWLS: {
+      writeDataPoint(point: unknown) {
+        points.push(point);
+      },
+    },
+  };
+  const get = (path: string, verified = false) =>
+    worker.fetch(
+      Object.assign(
+        new Request("https://gbb.salir.one" + path, {
+          headers: { "user-agent": "Googlebot private-canary" },
+        }),
+        { cf: { botManagement: { verifiedBot: verified } } },
+      ),
+      bindings,
+    );
+
+  // When: the crawler visits a guide, a discovery file and sensitive or unknown routes
+  await get("/setup?secret=private-canary");
+  await get("/sitemap.xml", true);
+  for (const path of [
+    "/pair/b.private-canary",
+    "/admin/",
+    "/vault/api/sync",
+    "/mcp",
+    "/private-canary",
+    "/compatibility/private-canary",
+  ])
+    await get(path, true);
+
+  await worker.fetch(
+    new Request("https://gbb.salir.one/", {
+      headers: { "user-agent": "Googlebot GBB-Discovery-Check" },
+    }),
+    bindings,
+  );
+  // Then: only fixed labels, public routes and response codes reach analytics
+  expect(points).toEqual([
+    { blobs: ["google", "claimed", "/setup"], doubles: [200] },
+    { blobs: ["google", "verified", "/sitemap.xml"], doubles: [200] },
+  ]);
+  // And: analytics outages never prevent access to the page
+  bindings.CRAWLS.writeDataPoint = () => {
+    throw Error("unavailable");
+  };
+  expect((await get("/security")).status).toBe(200);
+});
+
+test("downloads and missing pages stay out of search results", async () => {
+  // Given: the site offers a receiver download and a custom missing page
+  const { env } = standIns();
+  // When: a search crawler requests each resource
+  const get = (path: string) => worker.fetch(new Request("https://gbb.salir.one" + path), env);
+  const zip = await get("/downloads/receiver.zip");
+  const guide = await get("/faq");
+  env.ASSETS.fetch = async () => new Response("missing", { status: 404 });
+  const missing = await get("/unknown");
+  // Then: the ZIP and missing page discourage indexing
+  expect(zip.headers.get("x-robots-tag")).toBe("noindex");
+  expect(missing.headers.get("x-robots-tag")).toBe("noindex");
+  // And: the public guide remains indexable
+  expect(guide.headers.has("x-robots-tag")).toBe(false);
+});

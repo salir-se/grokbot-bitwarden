@@ -9,6 +9,7 @@ export function privacyPage(policy: string) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Grok Bot Bitwarden Receiver privacy policy</title>
+  <meta name="description" content="How the Grok Bot Bitwarden Receiver and hosted access service handle pairing, approved browser fills, notifications and website sessions.">
   <link rel="canonical" href="${SITE_ORIGIN}/privacy">
   <link rel="icon" href="/gbb-icon.svg">
   <style>

@@ -13,6 +13,7 @@ import {
 import { buildLabel } from "../../packages/mcp-plugin/src/public-build.ts";
 import LANDING_FONTS from "./assets/fonts.json";
 import { packageReceiver } from "./package-receiver.ts";
+import { checked } from "./src/compatibility.ts";
 import { compatibilityMarkup } from "./src/CompatibilityPage.tsx";
 import {
   CLI_COMMANDS,
@@ -33,7 +34,10 @@ import {
   STAGING_GROK_CONNECTOR,
   STAGING_PAGE_DESCRIPTION,
   stagingGrokConnector,
+  WEB_STORE_URL,
 } from "./src/content.ts";
+import { guideDate, guidePaths, publicDocuments, publicIndexNowProof } from "./src/discovery.ts";
+import { guidePages } from "./src/guides.tsx";
 import { privacyPage } from "./src/privacy.ts";
 import { renderPage } from "./src/render.tsx";
 
@@ -58,8 +62,34 @@ function structuredData(staging = false, setupPrompt = STAGING_GROK_CONNECTOR) {
         name: PAGE_TITLE,
         description,
         inLanguage: "en",
-        isPartOf: { "@type": "WebSite", name: "Grok Bot Bitwarden", url: `${SITE_ORIGIN}/` },
+        isPartOf: {
+          "@type": "WebSite",
+          "@id": SITE_ORIGIN + "/#website",
+          publisher: { "@id": SITE_ORIGIN + "/#publisher" },
+          name: "Grok Bot Bitwarden",
+          url: `${SITE_ORIGIN}/`,
+        },
       },
+      {
+        "@type": "Organization",
+        "@id": SITE_ORIGIN + "/#publisher",
+        name: "salir-se",
+        url: "https://github.com/salir-se",
+      },
+      ...(staging
+        ? [
+            {
+              "@type": "SoftwareApplication",
+              "@id": SITE_ORIGIN + "/#receiver",
+              name: "Grok Bot Bitwarden Receiver",
+              applicationCategory: "BrowserApplication",
+              operatingSystem: "Chrome",
+              url: SITE_ORIGIN + "/chrome-extension",
+              installUrl: WEB_STORE_URL,
+              publisher: { "@id": SITE_ORIGIN + "/#publisher" },
+            },
+          ]
+        : []),
       {
         "@type": "HowTo",
         "@id": `${SITE_ORIGIN}/#install`,
@@ -144,21 +174,22 @@ Sitemap: ${SITE_ORIGIN}/sitemap.xml
 `;
 }
 
-export function sitemapText() {
+export function sitemapText(guides: ReturnType<typeof guidePages> = []) {
+  const pages = [
+    ...publicDocuments.map((path) => ({
+      path,
+      modified:
+        path === "/privacy"
+          ? "2026-12-16"
+          : path === "/compatibility" && checked > guideDate
+            ? checked
+            : guideDate,
+    })),
+    ...guides,
+  ];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>${SITE_ORIGIN}/</loc>
-  </url>
-  <url>
-    <loc>${SITE_ORIGIN}/compatibility</loc>
-  </url>
-  <url>
-    <loc>${SITE_ORIGIN}/privacy</loc>
-  </url>
-  <url>
-    <loc>${SITE_ORIGIN}/llms.txt</loc>
-  </url>
+${pages.map(({ path, modified }) => `  <url><loc>${SITE_ORIGIN}${path}</loc><lastmod>${modified}</lastmod></url>`).join("\n")}
 </urlset>
 `;
 }
@@ -176,6 +207,7 @@ export async function buildSite(sourceSha?: string, options: { staging?: boolean
       .trim();
   if ((revision !== "" || options.staging) && !/^[0-9a-f]{40}$/.test(revision))
     throw new Error("INVALID_BUILD_REVISION");
+  const guides = options.staging ? guidePages() : [];
   const setupPrompt = options.staging ? stagingGrokConnector(revision) : GROK_CONNECTOR;
   const rendered = renderPage(buildLabel(revision), options.staging, revision);
   const built = await Bun.build({
@@ -269,9 +301,18 @@ ${COFFEE_BUTTON_STYLE}</style>
       await Bun.file(join(rootDir, "../../docs/receiver-privacy.md")).text(),
     ),
     compatibilityScript,
-    llms: llmsText(options.staging, setupPrompt),
+    guides,
+    llms:
+      llmsText(options.staging, setupPrompt) +
+      (guides.length
+        ? "\n## Public guides and evidence\n\n" +
+          guides
+            .map((item) => `- [${item.title}](${SITE_ORIGIN}${item.path}) — ${item.summary}`)
+            .join("\n") +
+          "\n"
+        : ""),
     robots: robotsText(),
-    sitemap: sitemapText(),
+    sitemap: sitemapText(guides),
     ...(options.staging ? { receiver: await packageReceiver(revision, SITE_ORIGIN) } : {}),
   };
 }
@@ -323,6 +364,16 @@ export async function writeSite(
   favicon.writeUInt32LE(22, 18);
   icon.copy(favicon, 22);
   await writeFile(join(outDir, "favicon.ico"), favicon);
+  await mkdir(join(outDir, "compatibility"), { recursive: true });
+  for (const path of guidePaths) {
+    const file = join(outDir, path.slice(1) + ".html");
+    const page = pages.guides.find((item) => item.path === path);
+    if (page) await writeFile(file, page.html);
+    else await rm(file, { force: true });
+  }
+  const proof = join(outDir, publicIndexNowProof + ".txt");
+  if (pages.guides.length) await writeFile(proof, publicIndexNowProof);
+  else await rm(proof, { force: true });
   await writeFile(join(outDir, "index.html"), pages.html);
   await writeFile(join(outDir, "404.html"), pages.html);
   await writeFile(join(outDir, "install.js"), pages.script);
