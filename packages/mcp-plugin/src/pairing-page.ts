@@ -396,7 +396,7 @@ export function accessPage(): Response {
   <p>Match this ID with your routine before connecting. Only fill events and operation IDs are shared.</p>
   <p id="routine-id"></p>
   <div id="routine-form">
-    <p>Copy these from your Grok Bot routine privately. Use an HTTPS webhook path on grok.com, api.grok.com, webhooks.grok.com or api.x.ai. Verification sends one test event. The relay keeps the details in memory for this live session only.</p>
+    <p>Copy these from your Grok Bot routine privately. Use the POST URL on api2.cursor.sh ending in /automations/webhook/ and the routine ID above. Verification sends one test event. The relay keeps the details in memory for this live session only.</p>
     <label for="routine-url">POST URL</label>
     <input id="routine-url" type="password" maxlength="2048" autocomplete="off" />
     <label for="routine-key">Sender key</label>

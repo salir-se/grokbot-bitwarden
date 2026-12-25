@@ -1482,7 +1482,7 @@ test("routine setup is private to the current source and clears both inputs on s
   h.update({ routine: { id, state: "setup_required" } });
   expect(h.element("routine-panel").hidden).toBe(false);
   expect(h.element("routine-id").textContent).toBe(id);
-  const url = "https://api.grok.com/webhooks/" + id;
+  const url = "https://api2.cursor.sh/automations/webhook/" + id;
   const key = "synthetic-private-sender";
   h.element("routine-url").value = url;
   h.element("routine-key").value = key;

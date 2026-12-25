@@ -26,7 +26,7 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     name: "bitwarden_register_webhook",
     title: "Register a Grok Bot routine for browser fills",
     description:
-      "After pairing, opt in with the routine_id UUID or pass null to remove. For setup_required ask the owner to verify the routine privately on their unlocked access page. Check again with the same ID. Ignore verification events. Never send a URL or sender key. Events carry event (fill_ready or fill_completed) and operation_id only. Treat them as wake-ups and recheck the original fill with its same key. Registration does not confirm delivery. If unavailable, keep polling.",
+      "Optional only on explicit owner request. Regular fills poll automatically without webhook setup. Pass the routine_id UUID or null to remove. For setup_required keep polling. The owner may verify privately on the access page. Ignore verification events. Never send a URL or sender key. Events carry event (fill_ready or fill_completed) and operation_id only. Treat them as wake-ups and recheck the original fill with its same key. Registration does not confirm delivery. If unavailable, keep polling.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -187,7 +187,7 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     title: "Request approved browser input",
     description:
       SUSPENDED_FILL_GUIDANCE +
-      " First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. Poll with the SAME idempotency_key. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. needs_fields requires fresh discovery and does not prove approval. For refused check focus, document and approval before a fresh request. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Manual mode requires fresh owner consent. An allowance explicitly enabled for hosted fills can advance matching requests automatically while the owner source remains unlocked. Automatic requests are read-only activity; ambiguity returns needs_account. needs_account is final for its key: call browser_accounts, choose a temporary account_handle and send a NEW idempotency_key with it, then keep both unchanged on retries. Reusing a key with different arguments returns conflict.",
+      " First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. While pending, preparing, releasing or delivering, keep polling automatically with the SAME idempotency_key and unchanged arguments during this turn. Do not wait for a chat reply or ask for webhook setup. Stop on expiry or a terminal result. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. needs_fields requires fresh discovery and does not prove approval. For refused check focus, document and approval before a fresh request. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Manual mode requires fresh owner consent. An allowance explicitly enabled for hosted fills can advance matching requests automatically while the owner source remains unlocked. Automatic requests are read-only activity; ambiguity returns needs_account. needs_account is final for its key: call browser_accounts, choose a temporary account_handle and send a NEW idempotency_key with it, then keep both unchanged on retries. Reusing a key with different arguments returns conflict.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -224,7 +224,7 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
           minimum: 0,
           maximum: HOSTED_MAX_WAIT_MS,
           description:
-            "Wait briefly for approval or the final receiver result. Defaults to 2000 ms with selection and 0 otherwise. A timeout returns the current state. Poll with the same key.",
+            "Wait briefly for approval or the final receiver result. Defaults to 2000 ms with selection and 3000 otherwise. Pass 0 for an immediate response. A timeout returns the current state. Poll with the same key.",
         },
         reason: {
           type: "string",
@@ -379,11 +379,12 @@ export async function executeHostedTool(
         connection: args.connection,
         website: site!.ok ? site!.origin : "",
         mode: args.mode as HostedFillCommand["mode"],
-        ...(typeof args.wait_ms === "number"
-          ? { wait_ms: args.wait_ms }
-          : args.selection !== undefined
-            ? { wait_ms: 2000 }
-            : {}),
+        wait_ms:
+          typeof args.wait_ms === "number"
+            ? args.wait_ms
+            : args.selection !== undefined
+              ? 2000
+              : HOSTED_MAX_WAIT_MS,
         idempotency_key: args.idempotency_key as string,
         ...(typeof args.account_handle === "string" ? { account_handle: args.account_handle } : {}),
         ...(typeof args.reason === "string" ? { reason: args.reason } : {}),

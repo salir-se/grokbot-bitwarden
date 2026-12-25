@@ -2272,7 +2272,7 @@ test("the source owner can privately verify one routine without an operator secr
   const command = {
     action: "routine.connect" as const,
     id,
-    url: "https://api.grok.com/webhooks/" + id,
+    url: "https://api2.cursor.sh/automations/webhook/" + id,
     key: "synthetic-private-sender",
   };
   const events: unknown[] = [];
@@ -2311,7 +2311,7 @@ test("an invalid destination or a late verification cannot activate a routine", 
   const command = {
     action: "routine.connect" as const,
     id,
-    url: "https://api.grok.com/webhooks/" + id,
+    url: "https://api2.cursor.sh/automations/webhook/" + id,
     key: "synthetic-private-sender",
   };
   await f.hub.registerWebhook(C, id);
@@ -2325,7 +2325,7 @@ test("an invalid destination or a late verification cannot activate a routine", 
   // When: a lookalike origin is supplied, then the legitimate request is removed in flight
   await f.hub.browserAction(f.owner, {
     ...command,
-    url: "https://api.grok.com.example.org/webhooks/" + id,
+    url: "https://api2.cursor.sh.example.org/automations/webhook/" + id,
   });
   expect(sends).toBe(0);
   expect(await f.hub.registerWebhook(C, id)).toEqual({ state: "verification_failed" });

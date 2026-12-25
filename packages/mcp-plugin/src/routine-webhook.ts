@@ -13,13 +13,9 @@ export function ownerRoutine(
   config: { id: string; url: string; key: string },
   post?: (request: Request) => Promise<Response>,
 ) {
-  if (
-    !/^https:\/\/(?:api\.grok\.com|webhooks\.grok\.com|grok\.com|api\.x\.ai)\/(?:[A-Za-z0-9_-]+\/)*webhooks?\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(
-      config.url,
-    )
-  )
-    return null;
   const { id, url, key } = config;
+  if (!isCanonicalUuid(id) || url !== "https://api2.cursor.sh/automations/webhook/" + id)
+    return null;
   return createRoutineWebhook(JSON.stringify({ id, url, key }), post);
 }
 
