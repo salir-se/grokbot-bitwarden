@@ -1282,6 +1282,10 @@ test("setup continues active fills automatically and leaves webhook setup option
   // Then: an active turn continues without asking the owner to provision a webhook
   expect(registration).toBeGreaterThan(STAGING_GROK_CONNECTOR.indexOf("bitwarden_browser_pair"));
   expect(STAGING_GROK_CONNECTOR).toContain("without waiting for a chat reply");
+  expect(STAGING_GROK_CONNECTOR).toContain("bitwarden_pending_events");
+  expect(STAGING_GROK_CONNECTOR).toContain("at most 60 seconds");
+  expect(STAGING_GROK_CONNECTOR).toContain("bitwarden_wait_for_event");
+  expect(STAGING_GROK_CONNECTOR).toContain("only notify the parent");
   expect(STAGING_GROK_CONNECTOR).not.toContain("create or reuse one Grok Bot webhook");
   expect(STAGING_GROK_CONNECTOR).toContain("Only if the owner explicitly requests a webhook");
   expect(STAGING_GROK_CONNECTOR).toContain("fill_ready");

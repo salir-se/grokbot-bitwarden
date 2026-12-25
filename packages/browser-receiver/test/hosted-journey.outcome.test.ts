@@ -672,12 +672,14 @@ test.skipIf(!enabled)(
           selection?: object,
           selected: string | null = accountHandle,
           website = lab.origin,
+          wait_ms?: number,
         ) =>
           tool("bitwarden_browser_fill", {
             connection: guide.connection,
             website,
             mode,
             idempotency_key: key,
+            ...(wait_ms !== undefined ? { wait_ms } : {}),
             ...(selected ? { account_handle: selected } : {}),
             ...(selection ? { selection } : {}),
           });
@@ -731,15 +733,30 @@ test.skipIf(!enabled)(
           const selected = website === lab.origin ? accountHandle : await chooseAccount(website);
           const operation = (selection?: object) =>
             request(mode, key, selection, selected, website);
-          const initial = await operation();
+          // A manual fill delegates waiting to the helper immediately.
+          const initial = automatic
+            ? await operation()
+            : await request(mode, key, undefined, selected, website, 0);
           expect(["pending", ...(automatic ? ["ready"] : [])]).toContain(initial.state);
           if (!automatic) {
+            // Given: the owner sees the pending request while the helper observes just this operation
             await waitForApproval();
+            const waiting = tool("bitwarden_wait_for_event", {
+              connection: guide.connection,
+              operation_id: key,
+              timeout_seconds: 5,
+            });
+            // When: the owner approves on the access page
             await evaluate(
               owner!,
               ownerPage.sessionId,
               "Array.from(document.querySelectorAll('#hosted-fill-list button')).find(b=>b.textContent === 'Allow fill' && !b.disabled).click();true",
             );
+            // Then: the helper observes readiness without dispatching input
+            expect(await waiting).toEqual({
+              state: "ok",
+              events: [{ event: "fill_ready", operation_id: key }],
+            });
           }
           await until(async () => ((await operation()).state === "ready" ? true : undefined));
           if (automatic) {
@@ -770,6 +787,11 @@ test.skipIf(!enabled)(
                   return result.state === "filled" ? result : undefined;
                 });
           expect(receipt.fields_filled).toEqual(roles);
+          // And: monitoring reports the confirmed receipt instead of stale readiness
+          const snapshot = await tool("bitwarden_pending_events", { connection: guide.connection });
+          expect(
+            snapshot.events.filter((item: { operation_id: string }) => item.operation_id === key),
+          ).toEqual([{ event: "fill_completed", operation_id: key }]);
           await until(async () =>
             (await evaluate(
               owner!,
@@ -1095,6 +1117,7 @@ test.skipIf(!enabled)(
               return true;
             })()`,
           );
+          phase = "lost-acknowledgement-dispatch";
           await retry(selection);
           await until(async () =>
             (await evaluate(agent!, workerSession.sessionId, "globalThis.__droppedReceipt"))
@@ -1114,7 +1137,11 @@ test.skipIf(!enabled)(
               })()`,
             ),
           ).toBe(true);
-          expect((await retry(selection)).state).toBe("delivering");
+          // Sample the in-flight state immediately, before the five-second delivery deadline.
+          phase = "lost-acknowledgement-in-flight";
+          expect(
+            (await request("username", retryKey, selection, accountHandle, lab.origin, 0)).state,
+          ).toBe("delivering");
           const uncertain = await until(async () => {
             const result = await retry();
             return result.state === "delivering" ? undefined : result;
@@ -1185,7 +1212,9 @@ test.skipIf(!enabled)(
           phase = "resume-owner";
           await owner.call("Page.setWebLifecycleState", { state: "active" }, ownerPage.sessionId);
           await until(async () => ((await status()) === "active" ? true : undefined), 250);
+          phase = "resume-confirm-refusal";
           expect(await request("username", suspendedKey, selection)).toEqual(refusal);
+          phase = "resume-discover-accounts";
           accountHandle = await chooseAccount();
           await expectNoInput();
 

@@ -88,7 +88,17 @@ test("hosted guidance requests a fill before asking the owner to reopen a suspen
     (tool: { name: string }) => tool.name === "bitwarden_browser_fill",
   );
 
-  // Then: each entry point skips live account lookup and tells the agent to request the push first
+  // Then: the personal bot can test monitoring before relying on an idle wake-up
+  for (const guidance of [
+    initialized.result.instructions,
+    guide.result.structuredContent.instructionsForGrokBot,
+  ]) {
+    expect(guidance).toContain("bitwarden_pending_events");
+    expect(guidance).toContain("bitwarden_wait_for_event");
+    expect(guidance).toContain("at most 60 seconds");
+  }
+
+  // And: each entry point skips live account lookup and tells the agent to request the push first
   for (const guidance of [
     initialized.result.instructions,
     guide.result.structuredContent.instructionsForGrokBot,
@@ -117,6 +127,15 @@ test("a deployment without hosted support neither advertises nor activates it", 
     false,
   );
   expect(result.result.structuredContent.error.code).toBe("HOSTED_UNAVAILABLE");
+  // And: guessing a read-only observer cannot expose hosted operations in production
+  for (const name of ["bitwarden_pending_events", "bitwarden_wait_for_event"]) {
+    expect(listed.result.tools.some((tool: any) => tool.name === name)).toBe(false);
+    const attempt = await call("tools/call", {
+      name,
+      arguments: { connection: "c.abcdefghijklmnopqrstuv" },
+    });
+    expect(attempt.result.structuredContent.error.code).toBe("HOSTED_UNAVAILABLE");
+  }
 });
 
 test("the staging pairing guide explains the available receiver path without claiming native autofill", async () => {

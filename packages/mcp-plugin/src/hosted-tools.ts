@@ -1,8 +1,12 @@
 import {
+  HOSTED_EVENT_WAIT_SECONDS,
   HOSTED_FIELD_MASKS,
+  HOSTED_MAX_OPERATIONS,
   HOSTED_MAX_WAIT_MS,
   type HostedDeliveryPort,
+  type HostedEventWait,
   type HostedFillCommand,
+  type HostedFillEvent,
   isCanonicalUuid,
   isConnectionHandle,
   normalizeHttpsOrigin,
@@ -13,7 +17,7 @@ import {
   parseHostedTeachingPoint,
 } from "@salir/gbb-common";
 
-import { RECEIVER_GUIDANCE, SUSPENDED_FILL_GUIDANCE } from "./pairing-guidance.ts";
+import { HELPER_GUIDANCE, RECEIVER_GUIDANCE, SUSPENDED_FILL_GUIDANCE } from "./pairing-guidance.ts";
 import type { McpToolCallResult, McpToolDefinition } from "./tools.ts";
 
 const organizationHelp =
@@ -22,6 +26,51 @@ const organizationHelp =
 export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> & {
   readonly inputSchema: Readonly<Record<string, unknown>>;
 })[] = [
+  {
+    name: "bitwarden_pending_events",
+    title: "Check for browser fill events",
+    description:
+      "Read the current connection's unexpired fill_ready and fill_completed events. Use for app monitoring. The snapshot is non-consuming. Deduplicate by operation_id and event. Ignore unrelated operations. A hint never grants access or proves sign-in.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connection"],
+      properties: { connection: { type: "string", pattern: "^c\\.[0-9a-z]{22}$" } },
+    },
+  },
+  {
+    name: "bitwarden_wait_for_event",
+    title: "Wait for one browser fill event",
+    description:
+      "Read-only background helper. Pass the original connection and idempotency_key as operation_id. Wait up to 30 seconds. On timeout repeat while the original request is live. On busy use the existing waiter. On stopped or unavailable stop waiting. Report only the event to the parent. Never start, approve, submit or retry input.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connection", "operation_id"],
+      properties: {
+        connection: { type: "string", pattern: "^c\\.[0-9a-z]{22}$" },
+        operation_id: { type: "string", format: "uuid" },
+        timeout_seconds: {
+          type: "integer",
+          minimum: 1,
+          maximum: HOSTED_EVENT_WAIT_SECONDS,
+          default: HOSTED_EVENT_WAIT_SECONDS,
+        },
+      },
+    },
+  },
   {
     name: "bitwarden_register_webhook",
     title: "Register a Grok Bot routine for browser fills",
@@ -187,7 +236,9 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
     title: "Request approved browser input",
     description:
       SUSPENDED_FILL_GUIDANCE +
-      " First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. While pending, preparing, releasing or delivering, keep polling automatically with the SAME idempotency_key and unchanged arguments during this turn. Do not wait for a chat reply or ask for webhook setup. Stop on expiry or a terminal result. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. needs_fields requires fresh discovery and does not prove approval. For refused check focus, document and approval before a fresh request. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Manual mode requires fresh owner consent. An allowance explicitly enabled for hosted fills can advance matching requests automatically while the owner source remains unlocked. Automatic requests are read-only activity; ambiguity returns needs_account. needs_account is final for its key: call browser_accounts, choose a temporary account_handle and send a NEW idempotency_key with it, then keep both unchanged on retries. Reusing a key with different arguments returns conflict.",
+      " " +
+      HELPER_GUIDANCE +
+      " First call browser_fields on the active destination, then call this WITHOUT selection to ask the owner to choose and approve one login on their phone. Keep the SAME idempotency_key. Stop on expiry or a terminal result. Once ready, refresh browser_fields, choose handles for the requested roles, and repeat with selection. Login fills username+password; other modes fill one role. Credentials travel encrypted to the extension; only state/roles return here. Filled does not mean signed in; submit and verify separately. needs_fields requires fresh discovery and does not prove approval. For refused check focus, document and approval before a fresh request. Never retry input_unknown with a new key automatically. Lock/disconnect or stale documents can refuse the operation. Manual mode requires fresh owner consent. An allowance explicitly enabled for hosted fills can advance matching requests automatically while the owner source remains unlocked. Automatic requests are read-only activity; ambiguity returns needs_account. needs_account is final for its key: call browser_accounts, choose a temporary account_handle and send a NEW idempotency_key with it, then keep both unchanged on retries. Reusing a key with different arguments returns conflict.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -294,12 +345,64 @@ function exact(value: Record<string, unknown>, required: string[], optional: str
     Object.keys(value).every((key) => required.includes(key) || optional.includes(key))
   );
 }
+function eventReply(raw: unknown, wait?: HostedEventWait) {
+  const unavailable = reply({ state: "unavailable", events: [] });
+  if (!raw || typeof raw !== "object") return unavailable;
+  const { state, events } = raw as Record<string, unknown>;
+  if (!Array.isArray(events) || events.length > HOSTED_MAX_OPERATIONS) return unavailable;
+  if (state !== "ok") {
+    return wait &&
+      events.length === 0 &&
+      (state === "timeout" || state === "stopped" || state === "busy")
+      ? reply({ state, events: [] })
+      : unavailable;
+  }
+  if (wait && events.length !== 1) return unavailable;
+  const safe: HostedFillEvent[] = [];
+  for (const entry of events) {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !exact(entry, ["event", "operation_id"]) ||
+      !isCanonicalUuid(entry.operation_id) ||
+      (wait && entry.operation_id !== wait.operation_id) ||
+      (entry.event !== "fill_ready" && entry.event !== "fill_completed")
+    )
+      return unavailable;
+    safe.push({ event: entry.event, operation_id: entry.operation_id });
+  }
+  return reply({ state, events: safe });
+}
 export async function executeHostedTool(
   name: string,
   args: Readonly<Record<string, unknown>>,
   port: HostedDeliveryPort | null | undefined,
 ): Promise<McpToolCallResult> {
   if (!isHostedTool(name)) return failure("HOSTED_UNAVAILABLE");
+  if (name === "bitwarden_pending_events" || name === "bitwarden_wait_for_event") {
+    if (!port?.events) return failure("HOSTED_UNAVAILABLE");
+    if (!isConnectionHandle(args.connection)) return failure("INVALID_ARGUMENT");
+    let wait: HostedEventWait | undefined;
+    if (name === "bitwarden_wait_for_event") {
+      const seconds =
+        args.timeout_seconds === undefined ? HOSTED_EVENT_WAIT_SECONDS : args.timeout_seconds;
+      if (
+        !exact(args, ["connection", "operation_id"], ["timeout_seconds"]) ||
+        !isCanonicalUuid(args.operation_id) ||
+        typeof seconds !== "number" ||
+        !Number.isInteger(seconds) ||
+        seconds < 1 ||
+        seconds > HOSTED_EVENT_WAIT_SECONDS
+      )
+        return failure("INVALID_ARGUMENT");
+      wait = { operation_id: args.operation_id, timeout_seconds: seconds };
+    } else if (!exact(args, ["connection"])) return failure("INVALID_ARGUMENT");
+    try {
+      return eventReply(await port.events(args.connection, wait), wait);
+    } catch {
+      return reply({ state: "unavailable", events: [] });
+    }
+  }
   const cleanup = name === "bitwarden_browser_cleanup",
     teach = name === "bitwarden_browser_teach",
     fill = name === "bitwarden_browser_fill",

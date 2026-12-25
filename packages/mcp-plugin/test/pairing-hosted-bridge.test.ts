@@ -1344,6 +1344,7 @@ test("the public MCP call registers a paired routine and observes a later owner 
   // When: Grok Bot waits briefly on a pending request and the owner approves on the phone
   const command = { website: WEBSITE, mode: "password", idempotency_key: crypto.randomUUID() };
   expect((await call("bitwarden_browser_fill", { ...command, wait_ms: 0 })).state).toBe("pending");
+  expect(await call("bitwarden_pending_events", {})).toEqual({ state: "ok", events: [] });
   const waiting = call("bitwarden_browser_fill", command);
   await Bun.sleep(10);
   await h.send(socket, {
@@ -1416,6 +1417,11 @@ test("the public MCP registration directs a paired owner to private setup and re
     fields_filled: [],
   });
   expect(socket.last("browser.sessions").routine).toBeUndefined();
+  const event = { event: "fill_ready", operation_id: command.idempotency_key };
+  expect(await call("bitwarden_pending_events", {})).toEqual({ state: "ok", events: [event] });
+  expect(await call("bitwarden_wait_for_event", { operation_id: command.idempotency_key })).toEqual(
+    { state: "ok", events: [event] },
+  );
 
   // When: Grok Bot requests registration and the owner tries an unsupported destination
   const register = () => call("bitwarden_register_webhook", { routine_id });

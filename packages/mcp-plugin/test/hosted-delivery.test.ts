@@ -2187,6 +2187,14 @@ test("owner readiness and receiver completion wake the same operation once each"
 
   // Then: a single waiting call observes completion and polling cannot post a duplicate
   expect((await completed).state).toBe("filled");
+  f.reconstruct();
+  expect(await f.hub.events(C)).toEqual({
+    state: "ok",
+    events: [{ event: "fill_completed", operation_id: operation }],
+  });
+  expect(await f.hub.events(C, { operation_id: operation, timeout_seconds: 1 })).toEqual(
+    await f.hub.events(C),
+  );
   expect((await f.hub.fill(p.command)).state).toBe("filled");
   expect(events).toEqual([
     { event: "fill_ready", operation },
@@ -2339,3 +2347,122 @@ test("an invalid destination or a late verification cannot activate a routine", 
   expect(await result).toBe(false);
   expect(await f.hub.registerWebhook(C, id)).toEqual({ state: "setup_required" });
 });
+
+test("a helper and an app monitor observe one approval without advancing the fill", async () => {
+  // Given: one undecided request and a background helper waiting for its operation
+  const f = await fixture();
+  const { command } = await f.pending();
+  const operation_id = command.idempotency_key;
+  const wait = { operation_id, timeout_seconds: 1 };
+  expect(await f.hub.events(C)).toEqual({ state: "ok", events: [] });
+  expect((await f.hub.events(C, { ...wait, operation_id: crypto.randomUUID() })).state).toBe(
+    "unavailable",
+  );
+  const waiting = f.hub.events(C, wait);
+  await Bun.sleep(5);
+  expect((await f.hub.events(C, wait)).state).toBe("busy");
+
+  // When: the owner approves on the phone
+  await f.ownerCommand({ kind: "fill.ready", operation_id });
+
+  // Then: both observers see the same minimal event without consuming the approval
+  const ready = { state: "ok" as const, events: [{ event: "fill_ready" as const, operation_id }] };
+  expect(await waiting).toEqual(ready);
+  expect(await f.hub.events(C)).toEqual(ready);
+  expect(await f.hub.events(C, wait)).toEqual(ready);
+  expect(f.last("prepare")).toBeUndefined();
+  expect(f.last("deliver")).toBeUndefined();
+  expect(f.requestCount()).toBe(1);
+
+  // And: repeated reads cannot extend the lifetime or revive expired input
+  f.advance(180001);
+  expect(await f.hub.events(C)).toEqual({ state: "ok", events: [] });
+  expect((await f.hub.events(C, wait)).state).toBe("stopped");
+});
+
+test("a helper stops on denial or lost pairing without claiming completion", async () => {
+  for (const reason of ["deny", "disconnect"]) {
+    // Given: the helper observes a live pending request
+    const f = await fixture();
+    const { command } = await f.pending();
+    const operation_id = command.idempotency_key;
+    const pending = f.hub.events(C, { operation_id, timeout_seconds: 1 });
+    await Bun.sleep(5);
+
+    // When: the owner denies or the receiver disconnects
+    if (reason === "deny") await f.ownerCommand({ kind: "fill.deny", operation_id });
+    else {
+      f.receiver.close();
+      await f.hub.closed(f.receiver);
+    }
+
+    // Then: no actionable event or input is produced
+    expect(await pending).toEqual({
+      state: reason === "deny" ? "stopped" : "unavailable",
+      events: [],
+    });
+    expect(f.last("deliver")).toBeUndefined();
+  }
+});
+
+test("watching a restored approval requires no write and never follows an account reset", async () => {
+  // Given: the room has hibernated since the phone approved
+  const f = await fixture();
+  const { command } = await f.pending();
+  const operation_id = command.idempotency_key;
+  await f.ownerCommand({ kind: "fill.ready", operation_id });
+  f.reconstruct();
+  let writes = 0;
+  f.beforePut(async () => {
+    writes++;
+  });
+
+  // When: an app monitor reads the restored approval
+  expect(await f.hub.events(C)).toEqual({
+    state: "ok",
+    events: [{ event: "fill_ready", operation_id }],
+  });
+
+  // Then: no data was written or posted to Chrome
+  expect(writes).toBe(0);
+  expect(f.last("prepare")).toBeUndefined();
+
+  // And: a new account cannot observe the previous approval
+  f.reset();
+  expect(await f.hub.events(C)).toEqual({ state: "unavailable", events: [] });
+});
+
+test("a background wait ends at the original request deadline even if it requested thirty seconds", async () => {
+  // Given: a pending request with just a few milliseconds left
+  const f = await fixture();
+  const { command } = await f.pending();
+  f.advance(179980);
+
+  // When: a helper waits as the request expires
+  const waiting = f.hub.events(C, { operation_id: command.idempotency_key, timeout_seconds: 30 });
+  await Bun.sleep(5);
+  f.advance(20);
+
+  // Then: the waiter stops promptly without an event or another owner decision
+  expect(await waiting).toEqual({ state: "stopped", events: [] });
+  expect(f.requestCount()).toBe(1);
+  expect(f.decisions).toEqual([]);
+}, 500);
+
+test("a timeout releases the helper slot and leaves the original approval pending", async () => {
+  // Given: the request clock is paused just before its deadline
+  const f = await fixture();
+  const { command } = await f.pending();
+  const operation_id = command.idempotency_key;
+  f.advance(179980);
+  const wait = { operation_id, timeout_seconds: 1 };
+
+  // When: two consecutive bounded waits elapse without a decision
+  for (let i = 0; i < 2; i++)
+    expect(await f.hub.events(C, wait)).toEqual({ state: "timeout", events: [] });
+
+  // Then: neither observer sent input or consumed a decision
+  expect((await f.hub.fill(command)).state).toBe("pending");
+  expect(f.decisions).toEqual([]);
+  expect(f.last("prepare")).toBeUndefined();
+}, 500);
