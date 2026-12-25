@@ -22,7 +22,7 @@ import {
   sanitizeOwnedConnectionStatus,
   unavailableMetadataPortError,
 } from "./metadata-port.ts";
-import { PAIRING_QR_GUIDANCE, RECEIVER_GUIDANCE } from "./pairing-guidance.ts";
+import { PAIRING_QR_GUIDANCE, RECEIVER_GUIDANCE, ROUTINE_GUIDANCE } from "./pairing-guidance.ts";
 import type {
   LoginRequestPortError,
   LoginRequestView,
@@ -730,6 +730,7 @@ function buildPairingGuide(
     steps.splice(1, 0, RECEIVER_GUIDANCE);
     steps.push(
       "After confirming the six-digit code, immediately call bitwarden_browser_pair and enter its invitation in our installed Chrome receiver. That one code authorizes automatic key binding; no fingerprint comparison or extra owner approval is required. The enrollment window ends 120 seconds after code acceptance, and retries do not extend it. Use bitwarden_browser_fields for temporary field handles, bitwarden_browser_accounts to choose between several saved logins, and bitwarden_browser_fill for owner-approved encrypted login, password or TOTP input. Each fill needs fresh owner approval unless the owner explicitly enabled a hosted fill allowance on the access page. Legacy approval decisions alone do not release credentials. Never read or repeat filled values into chat; filled does not mean signed in.",
+      ROUTINE_GUIDANCE,
     );
   }
   const payload = {

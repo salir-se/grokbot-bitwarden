@@ -371,7 +371,9 @@ export type HostedReceiverFrame =
     };
 
 /** Connection handles authorize bounded requests only; fresh local owner consent authorizes release. */
+export const HOSTED_MAX_WAIT_MS = 3000;
 export interface HostedFillCommand {
+  readonly wait_ms?: number;
   readonly account_handle?: string;
   readonly connection: string;
   readonly website: string;
@@ -391,7 +393,9 @@ export type HostedPairResult =
 export type HostedFieldsResult =
   | { readonly state: "ready"; readonly candidates: readonly FieldDiscovery[] }
   | { readonly state: "unavailable" };
+export type WebhookRegistration = { state: "registered" | "removed" | "unavailable" };
 export interface HostedDeliveryPort {
+  registerWebhook?(connection: string, routineId: string | null): Promise<WebhookRegistration>;
   cleanup?(
     connection: string,
     website: string,

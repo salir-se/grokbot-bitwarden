@@ -249,3 +249,53 @@ test("the hosted MCP client can suggest a field role only through a bounded poin
     (await call("tools/call", { name, arguments: args })).result.structuredContent.error.code,
   ).toBe("HOSTED_UNAVAILABLE");
 });
+
+test("Grok Bot registers a provisioned routine only through the hosted MCP tool", async () => {
+  // Given: the deployment knows a private routine and Grok Bot has its reference
+  const connection = "c.abcdefghijklmnopqrstuv";
+  const routine_id = crypto.randomUUID();
+  const calls: unknown[] = [];
+  const session: PairingSessionPort = {
+    ...port,
+    hosted: {
+      ...port.hosted!,
+      async registerWebhook(c, id) {
+        calls.push([c, id]);
+        return { state: id ? "registered" : "removed" };
+      },
+    },
+  };
+  const name = "bitwarden_register_webhook";
+  const register = (args: object) =>
+    call("tools/call", { name, arguments: { connection, ...args } }, session);
+
+  // When: Grok Bot lists tools, opts in and later removes the subscription
+  const listed = await call("tools/list", {}, session);
+  expect(listed.result.tools.some((t: { name: string }) => t.name === name)).toBe(true);
+  expect((await register({ routine_id })).result.structuredContent).toEqual({
+    state: "registered",
+  });
+  expect((await register({ routine_id: null })).result.structuredContent).toEqual({
+    state: "removed",
+  });
+
+  // Then: no caller can substitute a URL, add credentials or remove by omission
+  for (const args of [
+    { routine_id, url: "https://example.com" },
+    { routine_id, key: "private-canary" },
+    { routine_id: "https://example.com" },
+    {},
+  ]) {
+    const rejected = await register(args);
+    expect(JSON.stringify(rejected)).not.toContain("private-canary");
+    expect(rejected.error ?? rejected.result.isError).toBeTruthy();
+  }
+  expect(calls).toEqual([
+    [connection, routine_id],
+    [connection, null],
+  ]);
+  // And: default deployments expose no registration
+  expect(
+    (await call("tools/list", {})).result.tools.some((t: { name: string }) => t.name === name),
+  ).toBe(false);
+});

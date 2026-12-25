@@ -10,6 +10,7 @@ import {
   grantUntilDisconnect,
   HOSTED_CHANNEL,
   HOSTED_MAX_FRAME_BYTES,
+  HOSTED_MAX_WAIT_MS,
   HOSTED_RECEIVER_PATH,
   type HostedDeliveryPort,
   type HostedEnrollmentGrant,
@@ -122,6 +123,7 @@ import {
   type PushEnv,
   type PushOutcome,
 } from "./push.ts";
+import { createRoutineWebhook } from "./routine-webhook.ts";
 
 export {
   BOOTSTRAP_TTL_MS,
@@ -375,6 +377,7 @@ export class PairingRoom {
       ? new HostedDeliveryHub(
           runtime,
           {
+            ...(options.routine ? { routine: options.routine } : {}),
             collectPattern: (pattern) => this.#learning?.collect(pattern, this.#now()),
             owner: (socket) => {
               const id = this.#attachment(socket),
@@ -577,6 +580,13 @@ export class PairingRoom {
         return privateJson({ state: "unavailable" });
       await this.#load();
       if (
+        body.action === "register_webhook" &&
+        exactFields(body, ["action", "connection", "routineId"]) &&
+        (body.routineId === null || isCanonicalUuid(body.routineId))
+      ) {
+        return privateJson(await this.#hosted.registerWebhook(body.connection, body.routineId));
+      }
+      if (
         body.action === "cleanup" &&
         exactFields(body, ["action", "connection", "website", "idempotencyKey"]) &&
         typeof body.website === "string" &&
@@ -625,10 +635,14 @@ export class PairingRoom {
         return privateJson(result);
       }
       if (body.action === "fill") {
-        const { action, ...command } = body;
+        const { action, wait_ms = 0, ...command } = body;
         try {
           const required = ["connection", "website", "mode", "idempotency_key"];
           if (
+            typeof wait_ms !== "number" ||
+            !Number.isInteger(wait_ms) ||
+            wait_ms < 0 ||
+            wait_ms > HOSTED_MAX_WAIT_MS ||
             !required.every((key) => Object.hasOwn(command, key)) ||
             !Object.keys(command).every((key) =>
               [...required, "reason", "selection", "account_handle"].includes(key),
@@ -645,7 +659,7 @@ export class PairingRoom {
           if (command.selection !== undefined) parseFieldSelection(command.selection);
           const result = await this.#hosted.fill(command as unknown as HostedFillCommand);
           await this.#armAlarm();
-          return privateJson(result);
+          return privateJson(await this.#hosted.waitForChange(body.connection, result, wait_ms));
         } catch {
           return privateJson({ state: "unavailable" });
         }
@@ -2821,9 +2835,15 @@ export class PairingSessionDurableObject {
   constructor(
     context: PairingObjectContext,
     env?: PushEnv &
-      PublicOriginEnv & { readonly APP_ENV?: string; readonly LOCAL_CLI_SOURCE_ENABLED?: string },
+      PublicOriginEnv & {
+        readonly GROK_ROUTINE_WEBHOOK?: string;
+        readonly APP_ENV?: string;
+        readonly LOCAL_CLI_SOURCE_ENABLED?: string;
+      },
   ) {
     const push = createPushPort(env ?? {});
+    const routine =
+      env?.APP_ENV === "staging" ? createRoutineWebhook(env.GROK_ROUTINE_WEBHOOK) : null;
     const cliFlag = parseStrictBooleanFlag(
       env?.LOCAL_CLI_SOURCE_ENABLED,
       "LOCAL_CLI_SOURCE_ENABLED",
@@ -2843,6 +2863,7 @@ export class PairingSessionDurableObject {
         localCli: cliFlag.ok && cliFlag.value,
         webSocketPair: () => new WebSocketPair(),
         ...(push ? { push } : {}),
+        ...(routine ? { routine } : {}),
       },
     );
   }

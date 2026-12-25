@@ -350,3 +350,27 @@ test("organization sign-in guidance keeps company prompts out of account and fie
     expect(text).toContain("Never guess");
   }
 });
+
+test("an agent can request a short bounded fill wait without authorizing another delivery", async () => {
+  // Given: the same fill is being checked
+  const args = {
+    connection,
+    website: "https://example.com",
+    mode: "password",
+    idempotency_key: crypto.randomUUID(),
+  };
+  const waits: unknown[] = [];
+  const hosted: HostedDeliveryPort = {
+    ...port,
+    async fill(command) {
+      waits.push(command.wait_ms);
+      return port.fill(command);
+    },
+  };
+  // When: Grok Bot requests immediate or bounded responses
+  for (const wait_ms of [0, 3000, -1, 3001, 1.5, "1000", null]) {
+    await executeHostedTool("bitwarden_browser_fill", { ...args, wait_ms }, hosted);
+  }
+  // Then: only integer waits up to three seconds reach the room
+  expect(waits).toEqual([0, 3000]);
+});

@@ -76,7 +76,11 @@ class Runtime implements PairingRuntime {
     this.live.push(socket as Socket);
   }
 }
-function harness(hosted = true, push?: PairingPushPort) {
+function harness(
+  hosted = true,
+  push?: PairingPushPort,
+  routine?: import("../src/routine-webhook.ts").RoutineWebhook,
+) {
   let now = 1_800_000_000_000;
   const runtime = new Runtime();
   const db = new Database(":memory:");
@@ -88,6 +92,7 @@ function harness(hosted = true, push?: PairingPushPort) {
   const room = new PairingRoom(runtime, {
     hosted,
     ...(push ? { push } : {}),
+    ...(routine ? { routine } : {}),
     now: () => now,
     random: (size) => {
       const bytes = new Uint8Array(size);
@@ -1291,5 +1296,71 @@ test("emergency stop leaves only the original browser's deletion receipt reachab
   expect(await poll(t.token, "cleared")).toEqual({ state: "cleared" });
   expect(await (await h.internal("pair", { connection: o.connection })).json()).toEqual({
     state: "unavailable",
+  });
+});
+
+test("the public MCP call registers a paired routine and observes a later owner approval without retrying", async () => {
+  // Given: an operator-provisioned staging room and the original paired browser
+  const events: string[] = [];
+  const routine_id = crypto.randomUUID();
+  const h = harness(true, undefined, {
+    id: routine_id,
+    binding: "c".repeat(64),
+    async send(event) {
+      events.push(event);
+      return true;
+    },
+  });
+  const owner = await h.owner();
+  const { connection, socket } = owner;
+  const receiver = await h.receiver(connection, socket);
+  await h.source(socket);
+  await h.discover(connection, receiver.socket);
+  const env: McpPluginEnv = {
+    APP_ENV: "staging",
+    PAIRING_SESSIONS: {
+      idFromName: (name) => name,
+      get: () => ({ fetch: (request: Request) => h.room.handle(request) }),
+    },
+  };
+  const call = async (name: string, args: object) => {
+    const res = await mcpWorker.fetch(
+      new Request(PAIRING_ORIGIN + "/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: { connection, ...args } },
+        }),
+      }),
+      env,
+    );
+    return ((await res.json()) as any).result.structuredContent;
+  };
+  expect(await call("bitwarden_register_webhook", { routine_id })).toEqual({ state: "registered" });
+
+  // When: Grok Bot waits briefly on a pending request and the owner approves on the phone
+  const command = { website: WEBSITE, mode: "password", idempotency_key: crypto.randomUUID() };
+  expect((await call("bitwarden_browser_fill", command)).state).toBe("pending");
+  const waiting = call("bitwarden_browser_fill", { ...command, wait_ms: 1000 });
+  await Bun.sleep(10);
+  await h.send(socket, {
+    channel: HOSTED_CHANNEL,
+    kind: "fill.ready",
+    accountRevision: 0,
+    operation_id: command.idempotency_key,
+  });
+
+  // Then: a single ready event and the original request status are returned without input
+  expect(await waiting).toMatchObject({
+    state: "ready",
+    fields_filled: [],
+    operation_id: command.idempotency_key,
+  });
+  expect(events).toEqual(["fill_ready"]);
+  expect(await call("bitwarden_register_webhook", { routine_id: null })).toEqual({
+    state: "removed",
   });
 });

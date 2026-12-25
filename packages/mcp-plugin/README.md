@@ -87,6 +87,16 @@ bun test packages/mcp-plugin/test/public-origin.test.ts
 
 When `APP_ENV=staging`, `bitwarden_browser_pair` requests the short-lived receiver invitation/dual confirmation, `bitwarden_browser_fields` returns opaque current field metadata or a `human_check` marker that asks the agent to hand the browser to the owner, and `bitwarden_browser_fill` creates or advances an operation using explicit field selections. These are connection-scoped staging capabilities, not production Grok account-identity proof. Pairing invitations are not vault-unlock tokens or permission to release an item. Every actual release still needs the owner page's fresh Allow fill. Results contain bounded status/roles or discovery metadata only; bounded terminal history preserves `input_unknown` without replay.
 
+### Optional Grok Bot routine
+
+1. After pairing, ask Grok Bot to create or reuse one [webhook-triggered routine](https://docs.grok.com/grok-bot/routine-triggers). The routine should handle both fill events. Keep its POST URL and sender key out of chat, MCP, logs and source control.
+2. The operator verifies the exact HTTPS URL from the routine panel and generates a fresh random UUID for this destination. Provision the staging MCP Worker's `GROK_ROUTINE_WEBHOOK` secret as a JSON object with `id` (the UUID), `url` (the exact URL) and `key` (the raw sender key without the Bearer prefix). Use the repository's [encrypted secret workflow](../../secrets/README.md). One destination is supported per deployment. Missing or invalid configuration disables delivery.
+3. Give the intended bot only the routine reference. With owner consent call `bitwarden_register_webhook` with `connection` and `routine_id`. Check for `registered`. To stop, call the same tool with `routine_id: null`. A new pairing or destination needs fresh registration. Removing the Worker secret disables all sends.
+4. The Worker sends a best-effort Bearer-authenticated POST with only `event` and `operation_id`. It refuses redirects. Treat `fill_ready` and `fill_completed` as hints. Match the UUID against an outstanding operation, ignore duplicates and unknown IDs, and check the same operation through MCP. A routine starts a run and may lack the original chat context. Never start a new fill or submit a form solely because an event arrived.
+5. Keep polling if setup or delivery fails. `bitwarden_browser_fill` accepts integer `wait_ms` from 0 to 3000. The default is 2000 with selection and 0 otherwise. One call can wait per operation, with up to 64 waits per room. Excess calls return immediately. The wait does not extend an approval or input deadline.
+
+Run `bun test packages/mcp-plugin/test/{routine-webhook,hosted-delivery,hosted.protocol,pairing-hosted-bridge}.test.ts` to exercise registration, removal, bounded waits, failure handling and the two events with synthetic destinations.
+
 ## Architecture Overview (C4 Component View)
 
 ```mermaid

@@ -8,7 +8,7 @@ import {
 } from "./extension-fill.ts";
 import { executeHostedTool, HOSTED_MCP_TOOLS, isHostedTool } from "./hosted-tools.ts";
 import type { IdempotencyStore, McpPluginEnv } from "./metadata-port.ts";
-import { PAIRING_QR_GUIDANCE, RECEIVER_GUIDANCE } from "./pairing-guidance.ts";
+import { PAIRING_QR_GUIDANCE, RECEIVER_GUIDANCE, ROUTINE_GUIDANCE } from "./pairing-guidance.ts";
 import type { PairingAttemptView, PairingSessionPort } from "./pairing-room.ts";
 import {
   executeAuthenticatedToolCall,
@@ -643,6 +643,8 @@ export async function handleMcpPostRequest(
           instructions: options.pairingSession?.hosted
             ? "Bitwarden companion with the trusted Chrome receiver. Use bitwarden_pairing_guide and bitwarden_pairing_confirm to bind the owner's access page, then bitwarden_browser_pair (single-code enrollment without fingerprint comparison), bitwarden_browser_fields, optional bitwarden_browser_accounts when selecting among matching logins, and bitwarden_browser_fill. If field discovery is unavailable, check bitwarden_browser_pair on the same connection. " +
               RECEIVER_GUIDANCE +
+              " " +
+              ROUTINE_GUIDANCE +
               " Fills require owner approval on the access page unless the owner explicitly enables a current fill allowance. When the task is done use bitwarden_browser_cleanup on managed origins and reuse the same request key until cleared. For single sign-on ask the owner to add the active application separately. Never infer server-side logout. Never paste PSK pairing tokens, rendezvous codes, or BW_SESSION keys into chat or tool inputs. Credential values travel encrypted to the extension and never return in these tools. The browser runtime and destination page are trusted; filled or submitted does not confirm sign-in. " +
               PAIRING_QR_GUIDANCE
             : MCP_INITIALIZE_INSTRUCTIONS,

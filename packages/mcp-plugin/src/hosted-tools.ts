@@ -1,5 +1,6 @@
 import {
   HOSTED_FIELD_MASKS,
+  HOSTED_MAX_WAIT_MS,
   type HostedDeliveryPort,
   type HostedFillCommand,
   isCanonicalUuid,
@@ -21,6 +22,27 @@ const organizationHelp =
 export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> & {
   readonly inputSchema: Readonly<Record<string, unknown>>;
 })[] = [
+  {
+    name: "bitwarden_register_webhook",
+    title: "Register a Grok Bot routine for browser fills",
+    description:
+      "After pairing, opt in with the operator-provisioned routine_id UUID or pass null to remove. Never send a URL or sender key. Events carry event (fill_ready or fill_completed) and operation_id only. Treat them as wake-ups and recheck the original fill with its same key. Registration does not confirm delivery. If unavailable, keep polling.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["connection", "routine_id"],
+      properties: {
+        connection: { type: "string", pattern: "^c\\.[0-9a-z]{22}$" },
+        routine_id: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] },
+      },
+    },
+  },
   {
     name: "bitwarden_browser_pair",
     title: "Pair the Chrome receiver",
@@ -197,6 +219,13 @@ export const HOSTED_MCP_TOOLS: readonly (Omit<McpToolDefinition, "inputSchema"> 
           type: "string",
           maxLength: 36,
         },
+        wait_ms: {
+          type: "integer",
+          minimum: 0,
+          maximum: HOSTED_MAX_WAIT_MS,
+          description:
+            "Wait briefly for approval or the final receiver result. Defaults to 2000 ms with selection and 0 otherwise. A timeout returns the current state. Poll with the same key.",
+        },
         reason: {
           type: "string",
           maxLength: 200,
@@ -276,6 +305,23 @@ export async function executeHostedTool(
     fill = name === "bitwarden_browser_fill",
     fields = name === "bitwarden_browser_fields",
     accounts = name === "bitwarden_browser_accounts";
+  if (name === "bitwarden_register_webhook") {
+    if (
+      !exact(args, ["connection", "routine_id"]) ||
+      !isConnectionHandle(args.connection) ||
+      (args.routine_id !== null && !isCanonicalUuid(args.routine_id))
+    )
+      return failure("INVALID_ARGUMENT");
+    if (!port?.registerWebhook) return reply({ state: "unavailable" });
+    try {
+      const result = await port.registerWebhook(args.connection, args.routine_id);
+      if (result.state === (args.routine_id === null ? "removed" : "registered"))
+        return reply({ state: result.state });
+    } catch {
+      /* No private configuration or provider error crosses MCP. */
+    }
+    return reply({ state: "unavailable" });
+  }
   const needed = cleanup
     ? ["connection", "website", "idempotency_key"]
     : fill
@@ -287,7 +333,7 @@ export async function executeHostedTool(
           : ["connection"];
   const site = typeof args.website === "string" ? normalizeHttpsOrigin(args.website) : null;
   if (
-    !exact(args, needed, fill ? ["reason", "selection", "account_handle"] : []) ||
+    !exact(args, needed, fill ? ["reason", "selection", "account_handle", "wait_ms"] : []) ||
     !isConnectionHandle(args.connection) ||
     (cleanup && !isCanonicalUuid(args.idempotency_key)) ||
     ((cleanup || teach || fill || fields || accounts) &&
@@ -305,6 +351,11 @@ export async function executeHostedTool(
   let command: HostedFillCommand | undefined;
   if (fill) {
     if (
+      (args.wait_ms !== undefined &&
+        (typeof args.wait_ms !== "number" ||
+          !Number.isInteger(args.wait_ms) ||
+          args.wait_ms < 0 ||
+          args.wait_ms > HOSTED_MAX_WAIT_MS)) ||
       typeof args.mode !== "string" ||
       !Object.hasOwn(HOSTED_FIELD_MASKS, args.mode) ||
       !isCanonicalUuid(args.idempotency_key) ||
@@ -320,6 +371,11 @@ export async function executeHostedTool(
         connection: args.connection,
         website: site!.ok ? site!.origin : "",
         mode: args.mode as HostedFillCommand["mode"],
+        ...(typeof args.wait_ms === "number"
+          ? { wait_ms: args.wait_ms }
+          : args.selection !== undefined
+            ? { wait_ms: 2000 }
+            : {}),
         idempotency_key: args.idempotency_key as string,
         ...(typeof args.account_handle === "string" ? { account_handle: args.account_handle } : {}),
         ...(typeof args.reason === "string" ? { reason: args.reason } : {}),
