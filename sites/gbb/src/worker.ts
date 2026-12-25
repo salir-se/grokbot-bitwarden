@@ -1,4 +1,5 @@
 import { MCP_URL } from "./content.ts";
+import { crawlPaths } from "./discovery.ts";
 
 const MCP_PATH = new URL(MCP_URL).pathname;
 
@@ -33,6 +34,7 @@ export const STATIC_SECURITY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 export interface InstallBindings {
+  CRAWLS?: { writeDataPoint(point: { blobs: string[]; doubles: number[] }): void };
   MCP: { fetch(request: Request): Promise<Response> };
   ASSETS: { fetch(request: Request): Promise<Response> };
 }
@@ -59,6 +61,31 @@ function withSecurityHeaders(response: Response, pathname: string): Response {
   return secured;
 }
 
+const crawlers = [
+  ["google", /Googlebot|GoogleOther|Google-InspectionTool/i],
+  ["bing", /bingbot/i],
+  ["openai", /OAI-SearchBot|GPTBot/i],
+  ["anthropic", /ClaudeBot|Claude-SearchBot/i],
+  ["perplexity", /PerplexityBot/i],
+] as const;
+
+function countCrawl(request: Request, env: InstallBindings, path: string, status: number) {
+  if (!env.CRAWLS || request.method !== "GET" || !crawlPaths.has(path)) return;
+  const agent = request.headers.get("user-agent") ?? "";
+  if (agent.includes("GBB-Discovery-Check")) return;
+  const family = crawlers.find(([, pattern]) => pattern.test(agent))?.[0];
+  if (!family) return;
+  const { cf } = request as Request & { cf?: { botManagement?: { verifiedBot?: boolean } } };
+  try {
+    env.CRAWLS.writeDataPoint({
+      blobs: [family, cf?.botManagement?.verifiedBot === true ? "verified" : "claimed", path],
+      doubles: [status],
+    });
+  } catch {
+    // Analytics availability must never affect public pages.
+  }
+}
+
 export default {
   async fetch(request: Request, env: InstallBindings): Promise<Response> {
     const url = new URL(request.url);
@@ -67,6 +94,14 @@ export default {
       return env.MCP.fetch(request);
     }
 
-    return withSecurityHeaders(await env.ASSETS.fetch(request), url.pathname);
+    const response = withSecurityHeaders(await env.ASSETS.fetch(request), url.pathname);
+    if (
+      response.status >= 400 ||
+      url.pathname === "/404.html" ||
+      url.pathname.startsWith("/downloads/")
+    )
+      response.headers.set("X-Robots-Tag", "noindex");
+    countCrawl(request, env, url.pathname, response.status);
+    return response;
   },
 };

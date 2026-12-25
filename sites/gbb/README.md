@@ -218,3 +218,21 @@ The install page links directly to `/privacy`. Both variants render the [reviewe
 The directory counts HCP Terraform and New Relic separately as **Owner approval** for a username. Continuing can expose the identifier in the GET URL. Terraform retains its standard failure and a dated prepared result. A new date, HTTP denial or changed entry invalidates that follow-up. Neither result verifies sign-in.
 
 ClickUp also requires **Owner approval** for the selected email, password or both. Its asset base is separate from the form destination. Keep the approved login count separate from the two username-only GET results. None of these observations confirms a session.
+
+## Search and answer engines
+
+The staging homepage and directory link to static guides. Edit [the guide text](src/guides.tsx) alongside [the public inventory](src/discovery.ts). Review the content dates when changing a page. Use the actual survey date for observations. Keep private routes out of the sitemap, notes and submission list. The default build omits staging guides.
+
+Deployment runs `bun sites/gbb/check-search.ts` against the public host. It checks every advertised page, the IndexNow proof and simulated crawler access. After a substantive release run `bun sites/gbb/check-search.ts --notify` once to notify IndexNow of the changed public HTML set. The root key file is public proof of domain control. Acceptance does not guarantee indexing.
+
+For Google Search Console and Bing Webmaster Tools, verify the host or parent domain with an authorized account and submit [the sitemap](https://gbb.salir.one/sitemap.xml). Use URL inspection for the homepage and a guide. Review Cloudflare security events for blocks before changing any crawler policy. A simulated request cannot establish actual crawler access.
+
+The staging Worker sends public crawler counters to Cloudflare Workers Analytics Engine. A claimed family comes from the user agent. The verified label requires Cloudflare's verified bot signal. Requests blocked upstream never reach the Worker. Query the last day with an account that can read the dataset.
+
+```sql
+SELECT blob1 AS family, blob2 AS verification, blob3 AS path, double1 AS status,
+       SUM(_sample_interval) AS hits
+FROM gbb_public_crawls
+WHERE timestamp > NOW() - INTERVAL '1' DAY
+GROUP BY blob1, blob2, blob3, double1
+```

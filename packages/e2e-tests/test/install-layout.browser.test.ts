@@ -58,6 +58,8 @@ beforeAll(async () => {
           port: 0,
           fetch(request) {
             const path = new URL(request.url).pathname;
+            if (staging && ["/setup", "/compatibility/aws"].includes(path))
+              return new Response(Bun.file(join(directory, path.slice(1) + ".html")));
             if (path === "/compatibility")
               return new Response(Bun.file(join(directory, "compatibility.html")));
             if (path === "/compatibility.js")
@@ -573,6 +575,56 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
       await browser!.call("Target.closeTarget", { targetId });
     }
   }, 15000);
+}
+
+for (const { width, height, name } of cases.filter((entry) => entry.staging)) {
+  test(
+    name + " public guides remain readable on a direct visit",
+    async () => {
+      // Given: a reader arriving directly from a search result
+      const { targetId } = await browser!.call("Target.createTarget", { url: "about:blank" });
+      const { sessionId } = await browser!.call("Target.attachToTarget", {
+        targetId,
+        flatten: true,
+      });
+      try {
+        await browser!.call(
+          "Emulation.setDeviceMetricsOverride",
+          { width, height, deviceScaleFactor: 1, mobile: width < 640 },
+          sessionId,
+        );
+        for (const path of ["/setup", "/compatibility/aws"]) {
+          // When: the reader opens a setup guide or an individual compatibility report
+          const url = new URL(path, deployed ?? servers.get(true)!.url.href).href;
+          await browser!.call("Page.navigate", { url }, sessionId);
+          const deadline = Date.now() + 6000;
+          while (Date.now() < deadline) {
+            if (
+              await evaluate(
+                sessionId,
+                `location.href===${JSON.stringify(url)} && document.readyState==='complete' && !!document.querySelector('article')`,
+              ).catch(() => false)
+            )
+              break;
+            await Bun.sleep(50);
+          }
+          // Then: the article is visible and the page fits the viewport
+          expect(await evaluate(sessionId, "location.href")).toBe(url);
+          expect(
+            await evaluate(
+              sessionId,
+              "document.fonts.ready.then(()=>document.querySelector('article')?.offsetWidth>0 && document.documentElement.scrollWidth<=innerWidth)",
+            ),
+          ).toBe(true);
+          // And: the reader can get back to the installation instructions
+          expect(await evaluate(sessionId, "document.querySelector('nav a')?.pathname")).toBe("/");
+        }
+      } finally {
+        await browser!.call("Target.closeTarget", { targetId });
+      }
+    },
+    20000,
+  );
 }
 
 if (!deployed)

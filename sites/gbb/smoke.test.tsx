@@ -9,6 +9,7 @@ import { PAGE_FONTS } from "../../packages/mcp-plugin/src/page-fonts.ts";
 import { destinations } from "../../scripts/website-smoke.ts";
 import LANDING_FONTS from "./assets/fonts.json";
 import { buildSite, writeSite } from "./build.ts";
+import { checkSearch } from "./check-search.ts";
 import survey from "./compatibility.json";
 import { checked, directoryRows } from "./src/compatibility.ts";
 import {
@@ -1292,4 +1293,125 @@ test("setup continues active fills automatically and leaves webhook setup option
   expect(STAGING_GROK_CONNECTOR).toContain("fill_completed");
   expect(STAGING_GROK_CONNECTOR).toContain("keep polling");
   expect(GROK_CONNECTOR).not.toContain("bitwarden_register_webhook");
+});
+
+test("search engines can discover the staging guides and reviewed login flows without opening invitations", async () => {
+  // Given: a published receiver and a generated staging site
+  const directory = await mkdtemp(join(tmpdir(), "gbb-discovery-"));
+  try {
+    const site = await buildSite("e".repeat(40), { staging: true });
+    await writeSite(site, directory);
+
+    // When: a crawler follows the advertised sitemap
+    expect(site.robots).toContain("Sitemap: " + SITE_ORIGIN + "/sitemap.xml");
+    const paths = [...site.sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(
+      (entry) => new URL(entry[1]!).pathname,
+    );
+    const expected = [
+      "/",
+      "/privacy",
+      "/compatibility",
+      "/llms.txt",
+      "/grok-bot-bitwarden",
+      "/bitwarden-mcp",
+      "/chrome-extension",
+      "/how-it-works",
+      "/security",
+      "/setup",
+      "/troubleshooting",
+      "/faq",
+      "/changelog",
+      "/methodology",
+      ...["docker", "github", "aws", "google", "okta", "travis-ci"].map(
+        (x) => "/compatibility/" + x,
+      ),
+    ];
+
+    // Then: every entry is a unique public document with a meaningful revision date
+    expect(paths.sort()).toEqual(expected.sort());
+    expect(site.sitemap.match(/<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/g)).toHaveLength(paths.length);
+    const titles = new Set<string>();
+    for (const path of paths) {
+      if (path === "/llms.txt") continue;
+      const html = await Bun.file(
+        join(directory, path === "/" ? "index.html" : path.slice(1) + ".html"),
+      ).text();
+      expect(html).toContain('rel="canonical" href="' + SITE_ORIGIN + path + '"');
+      expect(html).toContain('name="description"');
+      expect(html.match(/<h1(?: |>|\n)/g)).toHaveLength(1);
+      expect(html).not.toContain("noindex");
+      titles.add(html.match(/<title>(.+?)<\/title>/)![1]!);
+      if (!["/", "/privacy", "/compatibility"].includes(path)) {
+        expect(site.llms).toContain(SITE_ORIGIN + path);
+        expect(site.html + site.compatibilityHtml).toContain('href="' + path + '"');
+        const graph = JSON.parse(html.match(/application\/ld\+json">([^<]+)<\/script>/)![1]!);
+        expect(
+          graph["@graph"].some((x: Record<string, string>) => x["@type"] === "BreadcrumbList"),
+        ).toBe(true);
+        if (path.startsWith("/compatibility/")) {
+          expect(html).toContain(checked);
+          expect(html).toContain('href="/methodology"');
+          expect(html).not.toContain("Signed in successfully");
+        }
+      }
+    }
+    expect(titles.size).toBe(paths.length - 1);
+    expect(site.html).toContain('"@type":"SoftwareApplication"');
+    expect(site.html).toContain('"@type":"Organization"');
+    expect(await Bun.file(join(directory, "compatibility/aws.html")).text()).toContain(
+      "Account ID",
+    );
+    expect(await Bun.file(join(directory, "compatibility/travis-ci.html")).text()).toContain(
+      "GitHub",
+    );
+
+    // And: deployment checks catch private URLs, blocked pages and crawler challenges
+    const read = async (path: string) =>
+      new Response(
+        Bun.file(
+          join(
+            directory,
+            path === "/" ? "index.html" : path.slice(1) + (path.includes(".") ? "" : ".html"),
+          ),
+        ),
+      );
+    await checkSearch(read);
+    for (const [target, replacement] of [
+      ["/robots.txt", new Response(site.robots.replace("Allow: /", "Disallow: /"))],
+      [
+        "/sitemap.xml",
+        new Response(site.sitemap.replace("/setup<", "/pair/private<"), {
+          headers: { "Content-Type": "application/xml" },
+        }),
+      ],
+      [
+        "/",
+        new Response(site.html, {
+          headers: { "X-Robots-Tag": "noindex", "content-type": "text/html" },
+        }),
+      ],
+      [
+        "/",
+        new Response(site.html.replace("index,follow", "noindex,follow"), {
+          headers: { "Content-Type": "text/html" },
+        }),
+      ],
+      [
+        "/",
+        new Response(site.html, {
+          headers: { "cf-mitigated": "challenge", "content-type": "text/html" },
+        }),
+      ],
+    ] as const) {
+      await expect(
+        checkSearch(async (path) => (path === target ? replacement : read(path))),
+      ).rejects.toThrow(target);
+    }
+
+    // And: replacing the staging build cannot leak its guides into a decision-only deployment
+    await writeSite(await buildSite("a".repeat(40)), directory);
+    expect(await Bun.file(join(directory, "setup.html")).exists()).toBe(false);
+  } finally {
+    await rm(directory, { force: true, recursive: true });
+  }
 });

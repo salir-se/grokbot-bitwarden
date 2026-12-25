@@ -197,11 +197,11 @@ export const FAQ = [
   {
     question: "Is the persistent local CLI available?",
     answer:
-      "Not in this build. The five local-mode benefits above describe the intended design. The current command only prints its version. A future local source must still be online, unlocked and authorized; it cannot grant permanent or unrestricted vault access.",
+      "Not in this build. The five local-mode benefits on the install page describe the intended design. The current command only prints its version. A future local source must still be online, unlocked and authorized; it cannot grant permanent or unrestricted vault access.",
   },
 ] as const;
 
-export const STAGING_FAQ = FAQ.map((item) => {
+const hostedAnswers = FAQ.map((item) => {
   if (item.question === "Does this Grok Bot connector read a Bitwarden vault?")
     return {
       ...item,
@@ -216,3 +216,37 @@ export const STAGING_FAQ = FAQ.map((item) => {
     };
   return item;
 });
+
+export const STAGING_FAQ = [
+  ...hostedAnswers,
+  {
+    question: "Where do I install the Chrome receiver?",
+    answer:
+      "Install it in the dedicated Chrome profile controlled by Grok Bot. Open the Bitwarden access page separately on your own device.",
+  },
+  {
+    question: "Does a six-digit check-in code approve all logins?",
+    answer:
+      "No. It authorizes browser pairing. You still control each eligible fill through the access page or an allowance you explicitly enable.",
+  },
+  {
+    question: "Why does the access page say connected while the receiver is offline?",
+    answer:
+      "The page and browser have separate connections. Check the receiver toolbar popup. A lost pairing requires fresh confirmation on the existing access page.",
+  },
+  {
+    question: "Does a filled password mean I am signed in?",
+    answer:
+      "No. The site may still need a submission, another factor or a human check. Verify the signed-in account on the destination.",
+  },
+  {
+    question: "Do I need a webhook to approve a fill?",
+    answer:
+      "No. During an active task Grok Bot can check the same operation for your decision. Background monitoring depends on the client and cannot guarantee an idle bot will resume.",
+  },
+  {
+    question: "Which is newer, the store receiver or the ZIP?",
+    answer:
+      "Compare the build revisions. A staging ZIP can change before a store update arrives, even if both show the same version. Use one installation at a time.",
+  },
+];

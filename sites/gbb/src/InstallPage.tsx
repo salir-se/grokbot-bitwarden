@@ -21,6 +21,7 @@ import {
   WEB_STORE_URL,
 } from "./content.ts";
 import { Carousel, CarouselItem } from "./DemoCarousel.tsx";
+import { guideTitles } from "./discovery.ts";
 
 function SignInDemos() {
   return (
@@ -322,6 +323,19 @@ export function InstallPage({
             <a href="https://bitwarden.com/help/cli/#using-an-api-key">API-key documentation</a>.
           </p>
         </section>
+        {staging && (
+          <section id="guides">
+            <p className="eyebrow">Documentation</p>
+            <h2>Explore the guides</h2>
+            <div>
+              {Object.entries(guideTitles).map(([path, title]) => (
+                <a key={path} href={path}>
+                  {title} →
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
       <footer>
         <p className="origin">
