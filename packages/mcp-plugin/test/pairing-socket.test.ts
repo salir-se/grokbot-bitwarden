@@ -123,6 +123,14 @@ function harness(
       "request-list",
       "activity-list",
       "browser-sessions",
+      "routine-panel",
+      "routine-id",
+      "routine-key",
+      "routine-url",
+      "routine-connect",
+      "routine-remove",
+      "routine-feedback",
+      "routine-form",
       "receiver-version",
       "browser-binding",
       "cleanup-policy",
@@ -151,6 +159,8 @@ function harness(
       decision?: string;
       action?: string;
       website?: string;
+      url?: string;
+      key?: string;
       id?: string;
     }> = [];
     constructor(_url: string) {
@@ -1462,5 +1472,36 @@ test("approval controls follow room time and a new duration even when the mode s
   expect(h.element("duration-1-day").checked).toBe(false);
   expect(h.element("durations").hidden).toBe(true);
   expect(h.element("until-warning").hidden).toBe(false);
+  h.page.stop();
+});
+
+test("routine setup is private to the current source and clears both inputs on submission", () => {
+  // Given: an access page with a pending routine
+  const h = managedBrowser();
+  const id = crypto.randomUUID();
+  h.update({ routine: { id, state: "setup_required" } });
+  expect(h.element("routine-panel").hidden).toBe(false);
+  expect(h.element("routine-id").textContent).toBe(id);
+  const url = "https://api.grok.com/webhooks/" + id;
+  const key = "synthetic-private-sender";
+  h.element("routine-url").value = url;
+  h.element("routine-key").value = key;
+
+  // When: the owner chooses verification
+  h.element("routine-connect").listeners.get("click")?.();
+
+  // Then: only a scoped owner command carries the private configuration
+  expect(h.actions().at(-1)).toEqual({
+    type: "browser.sessions",
+    action: "routine.connect",
+    id,
+    url,
+    key,
+    ...h.revision,
+  });
+  expect(h.element("routine-url").value + h.element("routine-key").value).toBe("");
+  // And: removal hides the controls
+  h.update();
+  expect(h.element("routine-panel").hidden).toBe(true);
   h.page.stop();
 });

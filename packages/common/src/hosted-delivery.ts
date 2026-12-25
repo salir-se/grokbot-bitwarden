@@ -393,7 +393,17 @@ export type HostedPairResult =
 export type HostedFieldsResult =
   | { readonly state: "ready"; readonly candidates: readonly FieldDiscovery[] }
   | { readonly state: "unavailable" };
-export type WebhookRegistration = { state: "registered" | "removed" | "unavailable" };
+export type WebhookRegistration = {
+  state:
+    | "registered"
+    | "removed"
+    | "unavailable"
+    | "setup_required"
+    | "verification_failed"
+    | "verifying"
+    | "source_required"
+    | "receiver_not_paired";
+};
 export interface HostedDeliveryPort {
   registerWebhook?(connection: string, routineId: string | null): Promise<WebhookRegistration>;
   cleanup?(

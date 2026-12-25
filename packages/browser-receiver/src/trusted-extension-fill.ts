@@ -21,7 +21,7 @@ export interface TrustedFieldPort {
     values: SecretBytes,
     authorize: () => boolean,
     expiresAt: number,
-  ): Promise<readonly ExtensionFieldRole[]>;
+  ): Promise<readonly ExtensionFieldRole[] | "refused">;
 }
 
 const refused: ExtensionFillResult = { state: "refused", fields_filled: [] };
@@ -129,6 +129,7 @@ export class TrustedExtensionFillReceiver {
                   );
                 }),
               ]);
+              if (fields === "refused") return refused;
               if (!allowed()) return uncertain;
               const requested = requestedExtensionRoles(binding.fields);
               if (

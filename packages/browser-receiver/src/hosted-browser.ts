@@ -342,7 +342,7 @@ export class HostedBrowser implements HostedBrowserPort {
     values: SecretBytes,
     authorize: () => boolean,
     expiresAt: number,
-  ): Promise<readonly ("username" | "password" | "totp")[]> {
+  ): Promise<readonly ("username" | "password" | "totp")[] | "refused"> {
     if (
       !authorize() ||
       !Number.isSafeInteger(expiresAt) ||
@@ -350,7 +350,7 @@ export class HostedBrowser implements HostedBrowserPort {
       !(await this.current(binding)) ||
       !authorize()
     )
-      refused();
+      return "refused";
     const operation = this.#operations.get(binding.operation_id)!;
     operation.prepared = false;
     const bytes = values.expose((raw) => Array.from(raw));
@@ -361,6 +361,13 @@ export class HostedBrowser implements HostedBrowserPort {
         expires_at_ms: Math.min(binding.expires_at_ms, expiresAt),
         values: bytes,
       });
+      // Only the pinned content script's exact pre-setter refusal rules out input.
+      if (
+        response?.ok === false &&
+        response.error === "FIELD_REQUEST_REFUSED" &&
+        Object.keys(response).sort().join() === "error,ok"
+      )
+        return "refused";
       if (response?.ok !== true) refused();
       const checked: HostedReceiverResult = parseHostedReceiverResult({
         state: "filled",

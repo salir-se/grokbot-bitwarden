@@ -244,3 +244,34 @@ test("a cleanup deadline or withdrawal during target checks blocks the credentia
     expect(effects).toBe(0);
   }
 });
+
+test("a confirmed pre-input refusal consumes the delivery without claiming uncertain input", async () => {
+  // Given: the content script rejects a changed field before any input
+  const f = await fixture();
+  let attempts = 0;
+  const receiver = new TrustedExtensionFillReceiver(
+    f.recipient,
+    f.key,
+    f.binding,
+    {
+      async current() {
+        return true;
+      },
+      async fill() {
+        attempts++;
+        return "refused" as const;
+      },
+    },
+    () => 59000,
+  );
+
+  // When: the approved delivery arrives twice
+  const first = await receiver.fill(f.delivery, f.binding);
+  const retry = await receiver.fill(f.delivery, f.binding);
+
+  // Then: both attempts report an empty refusal
+  expect(first).toEqual({ state: "refused", fields_filled: [] });
+  expect(retry).toEqual(first);
+  // And: no automatic replay reaches Chrome
+  expect(attempts).toBe(1);
+});

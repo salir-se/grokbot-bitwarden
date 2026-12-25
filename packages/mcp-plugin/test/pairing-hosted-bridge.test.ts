@@ -1364,3 +1364,62 @@ test("the public MCP call registers a paired routine and observes a later owner 
     state: "removed",
   });
 });
+
+test("the public MCP registration directs a paired owner to private setup and reports verification failure", async () => {
+  // Given: an unconfigured staging room with the source and receiver paired
+  const h = harness();
+  const { connection, socket } = await h.owner();
+  const receiver = await h.receiver(connection, socket);
+  await h.source(socket);
+  const routine_id = crypto.randomUUID();
+  const env: McpPluginEnv = {
+    APP_ENV: "staging",
+    PAIRING_SESSIONS: {
+      idFromName: (name) => name,
+      get: () => ({ fetch: (request: Request) => h.room.handle(request) }),
+    },
+  };
+  const register = async () => {
+    const res = await mcpWorker.fetch(
+      new Request(PAIRING_ORIGIN + "/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "bitwarden_register_webhook", arguments: { connection, routine_id } },
+        }),
+      }),
+      env,
+    );
+    return ((await res.json()) as any).result.structuredContent;
+  };
+
+  // When: Grok Bot requests registration and the owner tries an unsupported destination
+  expect(await register()).toEqual({ state: "setup_required" });
+  expect(socket.last("browser.sessions").routine).toEqual({
+    id: routine_id,
+    state: "setup_required",
+  });
+  await h.send(socket, {
+    type: "browser.sessions",
+    action: "routine.connect",
+    id: routine_id,
+    url: "https://invalid.example.org/webhooks/test",
+    key: "synthetic-private-sender",
+  });
+
+  // Then: the tool reports the failure and never exposes the key
+  expect(await register()).toEqual({ state: "verification_failed" });
+  expect(
+    JSON.stringify([...socket.frames, ...receiver.socket.frames, ...h.runtime.records]).includes(
+      "synthetic-private-sender",
+    ),
+  ).toBe(false);
+
+  // And: the owner can discard setup without disconnecting the browser
+  await h.send(socket, { type: "browser.sessions", action: "routine.remove", id: routine_id });
+  expect(socket.last("browser.sessions").routine).toBeUndefined();
+  expect(socket.last("browser.sessions").online).toBe(true);
+});

@@ -59,10 +59,11 @@ import {
 } from "../../common/src/hosted-delivery.ts";
 import { type BrowserAction, BrowserSessions } from "./browser-sessions.ts";
 import type { PairingRuntime, PairingSocket } from "./pairing-room.ts";
-import type { RoutineEvent, RoutineWebhook } from "./routine-webhook.ts";
+import { ownerRoutine, type RoutineEvent, type RoutineWebhook } from "./routine-webhook.ts";
 
 export interface HostedDeliveryHooks {
   routine?: RoutineWebhook;
+  routinePost?: (request: Request) => Promise<Response>;
   collectPattern?(pattern: UsernamePattern): void;
   owner(socket: PairingSocket): {
     connection: string;
@@ -196,6 +197,18 @@ const validOrigin = (value: unknown): value is string => {
 /** Relay-owned metadata only. Source identity is trusted to this relay; ciphertext is never persisted. */
 export class HostedDeliveryHub implements HostedDeliveryPort {
   #index: Promise<string[] | null> | undefined;
+  // Private destinations belong to the live source. Never serialize them into a room snapshot.
+  readonly #nextProbe = new WeakMap<RecordState, number>();
+  readonly #routines = new WeakMap<
+    RecordState,
+    {
+      id: string;
+      receiver: Receiver;
+      generation: string;
+      state: "setup_required" | "verifying" | "verification_failed" | "registered";
+      webhook?: RoutineWebhook;
+    }
+  >();
   readonly #records = new Map<string, Promise<RecordState | null>>();
   readonly #receiverQueries = new Map<string, PendingReceiverQuery>();
   // A review is tied to both live peers. Never persist it in the room snapshot.
@@ -324,19 +337,45 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       this.#send(socket, frame);
     });
   }
+  #registration(record: RecordState) {
+    const setup = this.#routines.get(record);
+    return setup &&
+      setup.receiver === record.receiver &&
+      setup.generation === record.source?.value.generation &&
+      this.#sourceSocket(record)
+      ? setup
+      : undefined;
+  }
+
   async registerWebhook(
     connection: string,
     routineId: string | null,
   ): Promise<WebhookRegistration> {
     const record = await this.#record(connection, false);
     const routine = this.hooks.routine;
-    if (
-      !record?.receiver ||
-      !this.#paired(record) ||
-      (routineId !== null && (!routine || routine.id !== routineId))
-    )
-      return { state: "unavailable" };
+    if (!record) return { state: "unavailable" };
+    if (!record.receiver || !this.#paired(record))
+      return { state: routineId ? "receiver_not_paired" : "unavailable" };
     const receiver = record.receiver;
+    if (routineId !== null && routineId !== routine?.id) {
+      if (!this.#sessions || !isCanonicalUuid(routineId) || receiver.routineBinding)
+        return { state: "unavailable" };
+      if (!record.source || !this.#sourceSocket(record)) return { state: "source_required" };
+      const active = this.#registration(record);
+      if (active && active.id !== routineId) return { state: "unavailable" };
+      if (!active)
+        this.#routines.set(record, {
+          id: routineId,
+          receiver,
+          generation: record.source.value.generation,
+          state: "setup_required",
+        });
+      this.#showSessions(record);
+      return { state: active?.state ?? "setup_required" };
+    }
+    if (routineId && this.#registration(record)) return { state: "unavailable" };
+    this.#routines.delete(record);
+    this.#showSessions(record);
     if (routineId === null) delete receiver.routineBinding;
     else receiver.routineBinding = routine!.binding;
     try {
@@ -355,11 +394,13 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
     event: RoutineEvent,
     receiverEpoch = operation.receiverEpoch,
   ) {
-    const routine = this.hooks.routine;
+    const privateRoutine = this.#registration(record)?.webhook;
+    const routine = privateRoutine ?? this.hooks.routine;
     if (
       !routine ||
       !this.#paired(record) ||
-      record.receiver?.routineBinding !== routine.binding ||
+      !record.receiver ||
+      (!privateRoutine && record.receiver.routineBinding !== routine.binding) ||
       receiverEpoch !== record.receiver.offer.receiver_epoch ||
       operation.revision !== record.revision
     )
@@ -507,6 +548,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
 
   #showSessions(record: RecordState) {
     if (!this.#sessions || !this.#valid(record)) return;
+    const setup = this.#registration(record);
     const online = this.#paired(record);
     const view = this.#sessions.view(record);
     for (const socket of this.hooks.owners(record.connection)) {
@@ -522,6 +564,9 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
           sourceGeneration: owner.sourceGeneration ?? 0,
           online,
           version: online ? this.#version(record) : null,
+          ...(setup && socket === this.#sourceSocket(record)
+            ? { routine: { id: setup.id, state: setup.state } }
+            : {}),
           ...view,
         });
     }
@@ -579,6 +624,34 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       current.sourceGeneration !== owner.sourceGeneration
     )
       return false;
+    if (command.action === "routine.connect" || command.action === "routine.remove") {
+      const setup = this.#registration(record);
+      if (!setup || setup.id !== command.id || this.#sourceSocket(record) !== socket) return false;
+      if (command.action === "routine.remove") {
+        this.#routines.delete(record);
+        this.#showSessions(record);
+        return true;
+      }
+      if (setup.state === "verifying" || setup.webhook) return false;
+      const webhook = ownerRoutine(command, this.hooks.routinePost);
+      if (!current.sourceLive || !webhook || this.now() < (this.#nextProbe.get(record) ?? 0)) {
+        setup.state = "verification_failed";
+        this.#showSessions(record);
+        return false;
+      }
+      this.#nextProbe.set(record, this.now() + 3000);
+      setup.state = "verifying";
+      this.#showSessions(record);
+      const verified = await webhook.verify();
+      if (this.#registration(record) !== setup || this.#sourceSocket(record) !== socket)
+        return false;
+      if (verified && this.hooks.owner(socket)?.sourceLive) {
+        setup.webhook = webhook;
+        setup.state = "registered";
+      } else setup.state = "verification_failed";
+      this.#showSessions(record);
+      return setup.state === "registered";
+    }
     if (command.action === "enable") {
       if (!current.unlocked || !this.#paired(record) || !receiverSupported(this.#version(record)))
         return false;
@@ -1121,6 +1194,7 @@ export class HostedDeliveryHub implements HostedDeliveryPort {
       });
   }
   #retireSource(record: RecordState): void {
+    this.#routines.delete(record);
     if (record.source && !record.retiredSources.includes(record.source.value.generation)) {
       record.retiredSources.push(record.source.value.generation);
       // Keep the newest generations only: a page always opens a fresh random generation, so

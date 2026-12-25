@@ -359,7 +359,18 @@ function pairingSessionPort(env?: McpPluginEnv): PairingSessionPort | null {
               routineId,
             });
             const state = result?.state;
-            return { state: state === "registered" || state === "removed" ? state : "unavailable" };
+            return {
+              state:
+                state === "registered" ||
+                state === "removed" ||
+                state === "setup_required" ||
+                state === "verification_failed" ||
+                state === "verifying" ||
+                state === "source_required" ||
+                state === "receiver_not_paired"
+                  ? state
+                  : "unavailable",
+            };
           },
           async cleanup(connection, website, idempotencyKey) {
             const result = await command("/pair/internal/hosted", {
