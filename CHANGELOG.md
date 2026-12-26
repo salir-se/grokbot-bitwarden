@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.0-rc.5](https://github.com/salir-se/grokbot-bitwarden/compare/v0.1.0-rc.4...v0.1.0-rc.5) (2026-12-26)
+
+
+### Features
+
+* hand bot checks to the owner and explain blocked sites ([adc14cf](https://github.com/salir-se/grokbot-bitwarden/commit/adc14cf2032568ddcf96d98de016885f80f01d28))
+* hand bot checks to the owner and explain blocked sites ([d750fe0](https://github.com/salir-se/grokbot-bitwarden/commit/d750fe0c6d6b5d11868c718c61c9c77aa26846ec))
+* stop automated visits to sites that forbid them ([3c97e0b](https://github.com/salir-se/grokbot-bitwarden/commit/3c97e0b5f4e28a828ac5f4cf915e0da21b43c9cc))
+* test field detection offline on real sign-in forms ([61d7f1e](https://github.com/salir-se/grokbot-bitwarden/commit/61d7f1e7e3d2f58c3056ec2b40e47d32447203dc))
+* test field detection offline on real sign-in forms ([f340a77](https://github.com/salir-se/grokbot-bitwarden/commit/f340a773c494ad4c25865760cf66143e2b0f9a37))
+
 ## [0.1.0-rc.4](https://github.com/salir-se/grokbot-bitwarden/compare/v0.1.0-rc.3...v0.1.0-rc.4) (2026-12-07)
 
 ### Features
