@@ -465,7 +465,27 @@ test.skipIf(!enabled)(
           && document.querySelector('#browser-binding').textContent.includes('new six-digit code')`,
             )) || undefined,
         );
+        const review = (expression: string) => evaluate(owner!, ownerPage.sessionId, expression);
+        const mobileV2 = await review("document.body.classList.contains('mobile-v2')");
+        const openPanel = async (name: "sessions" | "more" | "settings") => {
+          if (!mobileV2) return;
+          phase += "-" + name;
+          expect(
+            await review(`(()=> {
+            const trigger = document.querySelector('#open-${name}');
+            if (!trigger?.offsetWidth) return false;
+            trigger.click();
+            return !!document.querySelector('dialog[open]');
+          })()`),
+          ).toBe(true);
+        };
+        const closePanel = async () => {
+          if (mobileV2)
+            await review("document.querySelector('dialog[open] .method-close button').click()");
+        };
+
         // And: the cleanup card reports the saved setting and offers recovery on this phone
+        await openPanel("sessions");
         expect(
           await evaluate(
             owner,
@@ -479,12 +499,17 @@ test.skipIf(!enabled)(
           ),
         ).toBe(true);
 
+        await closePanel();
         // And: the phone keeps the recovery notice visibly separate from Disconnect
         expect(
           await evaluate(
             owner,
             ownerPage.sessionId,
-            "document.querySelector('#browser-binding').getBoundingClientRect().top - document.querySelector('#disconnect').getBoundingClientRect().bottom",
+            `(() => {
+              const notice = document.querySelector('#browser-binding').getBoundingClientRect();
+              const disconnect = document.querySelector('#disconnect').getBoundingClientRect();
+              return disconnect.height && Math.max(notice.top - disconnect.bottom, disconnect.top - notice.bottom);
+            })()`,
           ),
         ).toBeGreaterThanOrEqual(12);
 
@@ -713,15 +738,10 @@ test.skipIf(!enabled)(
             expect(lab.counters.posts).toBe(posts);
           };
         };
+        const approvalButton = `Array.from(document.querySelectorAll('#hosted-fill-list button')).find(b=>['Allow fill','Fill username','Fill password','Fill code'].includes(b.textContent) && !b.disabled && b.offsetWidth)`;
         const waitForApproval = () =>
           until(async () =>
-            (await evaluate(
-              owner!,
-              ownerPage.sessionId,
-              "Array.from(document.querySelectorAll('#hosted-fill-list button')).some(b=>b.textContent === 'Allow fill' && !b.disabled)",
-            ))
-              ? true
-              : undefined,
+            (await evaluate(owner!, ownerPage.sessionId, `!!${approvalButton}`)) ? true : undefined,
           );
         const fill = async (
           mode: "login" | FieldRole,
@@ -747,11 +767,7 @@ test.skipIf(!enabled)(
               timeout_seconds: 5,
             });
             // When: the owner approves on the access page
-            await evaluate(
-              owner!,
-              ownerPage.sessionId,
-              "Array.from(document.querySelectorAll('#hosted-fill-list button')).find(b=>b.textContent === 'Allow fill' && !b.disabled).click();true",
-            );
+            await evaluate(owner!, ownerPage.sessionId, `${approvalButton}.click();true`);
             // Then: the helper observes readiness without dispatching input
             expect(await waiting).toEqual({
               state: "ok",
@@ -764,7 +780,7 @@ test.skipIf(!enabled)(
               await evaluate(
                 owner!,
                 ownerPage.sessionId,
-                "Array.from(document.querySelectorAll('#hosted-fill-list button')).some(b=>['Allow fill','Deny'].includes(b.textContent))",
+                "Array.from(document.querySelectorAll('#hosted-fill-list button')).some(b=>['Allow fill','Fill password','Fill username','Fill code','Deny'].includes(b.textContent))",
               ),
             ).toBe(false);
           }
@@ -796,7 +812,11 @@ test.skipIf(!enabled)(
             (await evaluate(
               owner!,
               ownerPage.sessionId,
-              "document.querySelector('#hosted-fill-list').textContent.includes('Requested fields filled')",
+              mobileV2
+                ? `Array.from(document.querySelectorAll('#recent-list li')).some(row =>
+                row.querySelector('strong').textContent === ${JSON.stringify(new URL(website).host)}
+                && row.querySelector('span').textContent.toLowerCase() === ${JSON.stringify(roles.map((role) => (role === "totp" ? "verification code" : role)).join(", ") + " filled")})`
+                : "document.querySelector('#hosted-fill-list').textContent.includes('Requested fields filled')",
             ))
               ? true
               : undefined,
@@ -806,7 +826,8 @@ test.skipIf(!enabled)(
 
         // Given: a live source and paired browser without a preconfigured routine
         phase = "routine-setup";
-        const review = (expression: string) => evaluate(owner!, ownerPage.sessionId, expression);
+        await openPanel("more");
+
         const routineId = crypto.randomUUID();
         const register = () =>
           tool("bitwarden_register_webhook", {
@@ -849,8 +870,10 @@ test.skipIf(!enabled)(
             (await review("document.querySelector('#routine-panel').hidden")) || undefined,
         );
 
+        await closePanel();
         // Given: the admitted owner explicitly accepts cleanup in this dedicated test browser.
         phase = "enable-browser-cleanup";
+        await openPanel("sessions");
         await until(
           async () =>
             (await review("!!document.querySelector('#cleanup-enable:enabled')?.offsetWidth")) ||
@@ -872,6 +895,7 @@ test.skipIf(!enabled)(
               "document.querySelector('#cleanup-policy').textContent.includes('is on') && document.querySelector('#receiver-version').textContent.includes('Connected')",
             )) || undefined,
         );
+        await closePanel();
         for (const automatic of [false, true]) {
           if (automatic) {
             // Given: a new empty login form; the receiver correctly refuses overwriting filled inputs.
@@ -889,6 +913,7 @@ test.skipIf(!enabled)(
               ),
             ).toBe(true);
             phase = "enable-timed-allowance";
+            await openPanel("settings");
             await evaluate(
               owner,
               ownerPage.sessionId,
@@ -904,6 +929,7 @@ test.skipIf(!enabled)(
                 : undefined,
             );
 
+            await closePanel();
             // When: the agent asks for automatic login without choosing between two accounts.
             phase = "automatic-ambiguous-account";
             await fields("username");
@@ -1549,6 +1575,7 @@ test.skipIf(!enabled)(
 
         // When: the owner forces cleanup from the phone, without asking the agent to sign out.
         phase = "owner-forced-cleanup";
+        await openPanel("sessions");
         const siteRow = `Array.from(document.querySelectorAll('#cleanup-sites li'))
           .find(row => row.querySelector('strong').textContent === ${JSON.stringify(lab.origin)})`;
         await until(
@@ -1567,6 +1594,7 @@ test.skipIf(!enabled)(
             (await review(`${siteRow}?.textContent.includes('Website data cleared')`)) || undefined,
         );
 
+        await closePanel();
         // Then: Chrome closed the original tab and the same protected invoice now refuses access.
         phase = "verify-owner-cleanup";
         const targets = await agent.call("Target.getTargets");
@@ -1604,6 +1632,7 @@ test.skipIf(!enabled)(
           });
           // Given: the provider and its signed-in application have different cookie scopes.
           phase = "manage-oidc-application";
+          await openPanel("sessions");
           const website = "https://workspace.company.test:" + lab.port;
           await review(`(()=>{
             const previous=window.confirm;
@@ -1619,6 +1648,7 @@ test.skipIf(!enabled)(
                 `Array.from(document.querySelectorAll('#cleanup-sites strong')).some(row=>row.textContent===${JSON.stringify(website)})`,
               )) || undefined,
           );
+          await closePanel();
           // When: Grok Bot finishes the task and requests early cleanup for this managed application.
           phase = "cleanup-oidc-application";
           const cleanupArgs = {
@@ -1658,8 +1688,7 @@ test.skipIf(!enabled)(
           owner,
           ownerPage.sessionId,
           `(() => {
-          const stale = Array.from(document.querySelectorAll('#hosted-fill-list button'))
-            .find(b=>b.textContent === 'Allow fill' && !b.disabled);
+          const stale = ${approvalButton};
           document.querySelector('#disconnect').click();
           stale.click();
           return true;
