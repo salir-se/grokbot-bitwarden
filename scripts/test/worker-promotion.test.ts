@@ -134,6 +134,7 @@ async function fixture() {
     CF_KV_ID: "",
     CF_PRESENCE_AUDIENCE: "",
     CF_PRESENCE_CONTROLLERS: "",
+    PAIRING_PAGE_V2_ENABLED: "",
   };
   return { root, artifact, output, env, manifest };
 }
@@ -273,6 +274,8 @@ for (const mode of [
         f.env.SOURCE_REF = "refs/heads/unreviewed";
       }
 
+      if (mode === "publish") f.env.PAIRING_PAGE_V2_ENABLED = "true";
+
       // When: the exact verifier the fresh promotion job runs validates the downloaded files
       const result = Bun.spawn(promotionVerifierCommand, {
         env: f.env,
@@ -323,6 +326,9 @@ for (const mode of [
 
         // And: the companion learns its own target so staging keeps its staging-only tools
         expect(companion.vars.APP_ENV).toBe(target);
+        // And: only the companion can receive the mobile opt-in.
+        expect(companion.vars.PAIRING_PAGE_V2_ENABLED).toBe(mode === "publish" ? "true" : "false");
+        expect(config.vars.PAIRING_PAGE_V2_ENABLED).toBeUndefined();
 
         // And: neither Worker records request URLs, which carry secret-bearing access-page tokens
         for (const settings of [config, companion])

@@ -1160,3 +1160,22 @@ test("ClickUp requests show a fresh owner decision for the pair or either indivi
     f.flow.stop();
   }
 });
+
+test("mobile automatic fills distinguish requested fields from observed input", async () => {
+  // Given: the mobile owner has allowed automatic fills for one eligible login.
+  const { browser, elements } = ownerPage();
+  elements.set("mobile-mode", new OwnerElement());
+  const f = await fixture(1, browser);
+  f.grant(8, null);
+
+  // When: Grok Bot requests a password without reporting any browser input.
+  await f.enrolled();
+  const row = elements.get("hosted-fill-list")!.children[0]!;
+  const field = row.children.find((child) => child.className === "field-progress");
+
+  // Then: the owner sees the field without a false success or a second decision.
+  expect(field?.textContent).toBe("Password");
+  expect(field?.children[0]?.textContent).toBe("Requested");
+  expect(row.children.some((child) => child.tagName === "button")).toBe(false);
+  f.flow.stop();
+});

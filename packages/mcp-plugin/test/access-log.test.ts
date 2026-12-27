@@ -397,3 +397,27 @@ test("download failure is recoverable and never deletes the owner's retained his
     ),
   ).toBe(true);
 });
+
+test("recent activity reports only observed fields and one result per request", () => {
+  // Given: a request for two fields with no evidence of input yet.
+  const log = createAccessLog(undefined, "room", now);
+  log.hosted(context());
+  expect(log.recent()).toEqual([]);
+
+  // When: the browser confirms only the username and the request later expires.
+  log.hosted(
+    context({
+      receipts: [{ request_id: requestId, state: "filled", fields_filled: ["username"] }],
+    }),
+  );
+  log.state(state({ requests: [request({ state: "expired" })] }));
+
+  // Then: a generic decision cannot overwrite the more specific evidence.
+  expect(log.recent()).toEqual([
+    {
+      origin: "https://example.com",
+      observedAt: new Date(now()).toISOString(),
+      summary: "Username filled",
+    },
+  ]);
+});

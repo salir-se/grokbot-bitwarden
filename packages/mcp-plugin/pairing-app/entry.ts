@@ -6,6 +6,7 @@
 
 import { wireAccessLog } from "./access-log.ts";
 import { wireHostedOwner } from "./hosted-owner.ts";
+import { mountMobileWorkspace } from "./mobile.ts";
 import { wireNotifications } from "./notifications.ts";
 import { startPairingPage } from "./socket.ts";
 import { wireUnlockUi } from "./unlock/ui.ts";
@@ -23,6 +24,7 @@ else {
 }
 
 function startAccessPage() {
+  mountMobileWorkspace();
   const page = startPairingPage();
 
   /**

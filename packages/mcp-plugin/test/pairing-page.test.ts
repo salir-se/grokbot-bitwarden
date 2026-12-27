@@ -356,3 +356,21 @@ describe("anonymous access page", () => {
     expect(texts[1]).not.toContain('id="unlock"');
   });
 });
+
+test("mobile controls are opt-in and retain the same credential boundaries", async () => {
+  // Given: two admitted owners with different page rollouts.
+  const original = accessPage();
+  const mobile = accessPage(true);
+
+  // When: the pages load.
+  const body = await mobile.text();
+
+  // Then: only the opted-in page includes the new workspace.
+  expect(body).toContain('id="mobile-workspace"');
+  expect(await original.text()).not.toContain('id="mobile-workspace"');
+  // And: there is still one disconnect action and no policy relaxation.
+  expect(body.match(/id="disconnect"/g)).toHaveLength(1);
+  expect(mobile.headers.get("content-security-policy")).toBe(
+    original.headers.get("content-security-policy"),
+  );
+});

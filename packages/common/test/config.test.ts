@@ -192,3 +192,15 @@ test("CLI source configuration defaults off and accepts only strict booleans", (
   expect(on.ok && on.value.featureFlags.local_cli_source).toBe(true);
   expect(parseRuntimeConfig({ LOCAL_CLI_SOURCE_ENABLED: "yes" }).ok).toBe(false);
 });
+
+test("mobile pairing v2 requires an explicit operator opt-in", () => {
+  // Given: an operator configures the access page independently of credential release.
+  // When: the switch is omitted, enabled or malformed.
+  const initial = parseRuntimeConfig({});
+  const enabled = parseRuntimeConfig({ PAIRING_PAGE_V2_ENABLED: "true" });
+
+  // Then: only explicit opt-in selects v2.
+  expect(initial.ok && initial.value.featureFlags.pairing_page_v2).toBe(false);
+  expect(enabled.ok && enabled.value.featureFlags.pairing_page_v2).toBe(true);
+  expect(parseRuntimeConfig({ PAIRING_PAGE_V2_ENABLED: "yes" }).ok).toBe(false);
+});

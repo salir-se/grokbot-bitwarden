@@ -103,6 +103,34 @@ function validEntry(value: unknown): value is Entry {
   );
 }
 
+function resultText(entry: Entry): string | undefined {
+  if (entry.state === "filled") {
+    const fields = entry.fields_filled
+      .map((role) => (role === "totp" ? "verification code" : role))
+      .join(", ");
+    return fields ? fields[0]!.toUpperCase() + fields.slice(1) + " filled" : "Fill reported";
+  }
+  switch (entry.state) {
+    case "approved":
+      return "Approved";
+    case "auto_approved":
+      return "Automatically approved";
+    case "expired":
+      return "Request expired";
+    case "denied":
+      return "Denied";
+    case "refused":
+      return "Fill refused";
+    case "unavailable":
+      return "Fill unavailable";
+    case "conflict":
+      return "Request changed";
+    case "input_unknown":
+    case "outcome_unconfirmed":
+      return "Input unconfirmed";
+  }
+}
+
 export function createAccessLog(
   storage: Storage | undefined,
   room: string,
@@ -241,6 +269,21 @@ export function createAccessLog(
   append("page", "observation", "started", {}, false);
 
   return {
+    recent() {
+      const byRequest = new Map<number, Entry>();
+      for (const { entry } of records) {
+        const id = entry.request_ref;
+        if (!id) continue;
+        // A decision update cannot supersede the browser's evidence of input.
+        if (entry.event === "request" && byRequest.get(id)?.event === "fill") continue;
+        byRequest.delete(id);
+        byRequest.set(id, entry);
+      }
+      return [...byRequest.values()].reverse().flatMap((entry) => {
+        const summary = resultText(entry);
+        return summary ? [{ origin: entry.origin, observedAt: entry.observed_at, summary }] : [];
+      });
+    },
     get persistent() {
       return persistent;
     },
@@ -349,14 +392,38 @@ export function createAccessLog(
 
 export function wireAccessLog(browser: Window, storage: Storage | undefined, room: string) {
   const status = browser.document.getElementById("access-log-status");
+  const recent = browser.document.querySelector?.("#recent-list");
+  const history = browser.document.querySelector?.("#history-list");
   let log: ReturnType<typeof createAccessLog>;
   const refresh = () => {
+    if (recent && history && log) {
+      const all = history.closest("dialog")?.open;
+      const items = log.recent();
+      const rows = (all ? items : items.slice(0, 3)).map((item) => {
+        const row = browser.document.createElement("li");
+        const website = browser.document.createElement("strong");
+        website.textContent = item.origin?.replace(/^https:\/\//, "") ?? "Website unavailable";
+        const result = browser.document.createElement("span");
+        result.textContent = item.summary;
+        const time = browser.document.createElement("time");
+        time.dateTime = item.observedAt;
+        time.textContent = new Date(item.observedAt).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        row.append(website, result, time);
+        return row;
+      });
+      if (all) history.replaceChildren(...rows);
+      else recent.replaceChildren(...rows);
+    }
     if (status && log)
       status.textContent = log.persistent
         ? "History survives refresh and Disconnect in this tab. Download it before closing the tab."
         : "Browser storage is unavailable. Download now: this history will be lost on refresh or tab close.";
   };
   log = createAccessLog(storage, room, Date.now, refresh);
+  history?.closest("dialog")?.addEventListener("toggle", refresh);
   refresh();
   const button = browser.document.getElementById("download-access-log") as HTMLButtonElement | null;
   button?.addEventListener("click", () => {

@@ -59,6 +59,7 @@ export interface HostedOwnerViewState {
   }[];
 }
 interface OwnerOptions {
+  readonly mobile?: boolean;
   readonly page: OwnerPage;
   readonly vault: UnlockController;
   readonly view: { render(state: HostedOwnerViewState): void };
@@ -78,6 +79,8 @@ const pendingStates = new Set([
   "delivering",
   "needs_fields",
 ]);
+const allowanceStatus =
+  "Your fill allowance is active. Some requests still need your approval. Stop allowing ends automatic access.";
 const outcome: Record<string, string> = {
   ready: "Approved locally. Ask Grok Bot to refresh the fields and continue.",
   preparing: "Checking the browser fields…",
@@ -513,6 +516,8 @@ export function createHostedOwner(options: OwnerOptions) {
     if (stopped) return;
     if (!online || roomState !== "active" || vault.status.phase !== "unlocked" || !paired()) {
       if (session) revoke();
+      if (options.mobile && online && context && !context.receiver)
+        message = "Waiting for the browser extension.";
       if (context?.receiver)
         message = !pinned()
           ? "Reconnect Bitwarden for a new six-digit code to bind this browser."
@@ -567,7 +572,9 @@ export function createHostedOwner(options: OwnerOptions) {
       ackTimer = null;
       cancelAllowanceConsents();
       message = allowance()
-        ? "Your fill allowance is active. Some requests still need your approval. Stop allowing ends automatic access."
+        ? options.mobile
+          ? "Some fills still need approval."
+          : allowanceStatus
         : "Browser verified. Every fill needs your approval on this device.";
       for (const intent of context!.requests) {
         if (intent.allowance_revision !== undefined) automatic.add(intent.operation_id);
@@ -955,6 +962,7 @@ export function wireHostedOwner(
   const panel = document.getElementById("hosted-owner");
   const fingerprint = document.getElementById("receiver-fingerprint");
   const copy = document.getElementById("receiver-copy") as HTMLButtonElement | null;
+  const mobile = !!document.getElementById("mobile-mode");
   const status = document.getElementById("hosted-owner-status");
   const list = document.getElementById("hosted-fill-list");
   const pairing = document.getElementById("receiver-pairing") as HTMLDetailsElement | null;
@@ -976,6 +984,7 @@ export function wireHostedOwner(
     /* Pairing remains available in live memory. */
   }
   const flow = createHostedOwner({
+    mobile,
     page,
     vault,
     ...(storage ? { storage } : {}),
@@ -1007,7 +1016,12 @@ export function wireHostedOwner(
               ? "Automatic fill activity"
               : "Allow this fill?";
         if (badge)
-          badge.textContent = readonly ? "Grok Bot is using your allowance" : "Grok Bot is asking";
+          badge.textContent =
+            readonly && mobile
+              ? "Automatic fill"
+              : readonly
+                ? "Grok Bot is using your allowance"
+                : "Grok Bot is asking";
         if (step) step.textContent = readonly ? "Read-only progress" : "One-time permission";
         if (consentNote)
           consentNote.textContent = readonly
@@ -1058,11 +1072,36 @@ export function wireHostedOwner(
               ". Both sites must match your Bitwarden login.";
             row.appendChild(destination);
           }
-          const fields = document.createElement("p");
-          fields.textContent = `Requested fields: ${roles(intent.fields)
-            .map((role) => (role === "totp" ? "TOTP code" : role))
-            .join(", ")}`;
-          row.appendChild(fields);
+          const requested = roles(intent.fields);
+          if (mobile && request.readOnly) {
+            for (const role of requested) {
+              const field = document.createElement("div");
+              field.className = "field-progress";
+              field.textContent =
+                role === "totp"
+                  ? "Verification code"
+                  : role === "username"
+                    ? "Username"
+                    : "Password";
+              const result = document.createElement("strong");
+              result.textContent = intent.fields_filled.includes(role)
+                ? "Filled"
+                : intent.state === "delivering"
+                  ? "Waiting for browser"
+                  : "Requested";
+              field.append(result);
+              row.append(field);
+            }
+          } else {
+            const fields = document.createElement("p");
+            const names = requested.map((role) =>
+              role === "totp" ? (mobile ? "verification code" : "TOTP code") : role,
+            );
+            fields.textContent = mobile
+              ? "Fill " + names.join(" and ") + "?"
+              : "Requested fields: " + names.join(", ");
+            row.appendChild(fields);
+          }
           if (intent.reason) {
             const reason = document.createElement("p");
             reason.textContent = intent.reason;
@@ -1120,11 +1159,15 @@ export function wireHostedOwner(
               row.appendChild(warning);
             }
             allow.textContent =
-              ownerScope === "owner_clickup"
-                ? "Allow ClickUp once"
-                : ownerScope
-                  ? "Allow username once"
-                  : "Allow fill";
+              mobile && !ownerScope && requested.length === 1
+                ? requested[0] === "totp"
+                  ? "Fill code"
+                  : "Fill " + requested[0]
+                : ownerScope === "owner_clickup"
+                  ? "Allow ClickUp once"
+                  : ownerScope
+                    ? "Allow username once"
+                    : "Allow fill";
             allow.disabled =
               !request.canAllow ||
               (request.selectedIndex === null && request.names.length > 1 && chooser.value === "");
@@ -1192,17 +1235,22 @@ export function wireHostedOwner(
           }
           rows.unshift(row);
         }
-        const receipts = state.receipts.map((receipt) => {
-          const row = document.createElement("li");
-          row.id = `hosted-request-${receipt.request_id}`;
-          row.tabIndex = -1;
-          row.className = "automatic-fill";
-          const feedback = document.createElement("p");
-          feedback.textContent = outcome[receipt.state] ?? "Fill finished.";
-          feedback.setAttribute("role", receipt.state === "input_unknown" ? "alert" : "status");
-          row.appendChild(feedback);
-          return row;
-        });
+        const receipts = state.receipts
+          .filter(
+            (receipt) =>
+              !mobile || receipt.state !== "filled" || requestedFocus === receipt.request_id,
+          )
+          .map((receipt) => {
+            const row = document.createElement("li");
+            row.id = `hosted-request-${receipt.request_id}`;
+            row.tabIndex = -1;
+            row.className = "automatic-fill";
+            const feedback = document.createElement("p");
+            feedback.textContent = outcome[receipt.state] ?? "Fill finished.";
+            feedback.setAttribute("role", receipt.state === "input_unknown" ? "alert" : "status");
+            row.appendChild(feedback);
+            return row;
+          });
         list?.replaceChildren(...rows, ...receipts);
       },
     },

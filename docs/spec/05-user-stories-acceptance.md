@@ -879,3 +879,12 @@ As a Vault Owner, I want a time limit and an immediate way to remove Grok Bot’
 - AC-62.5 Given a failed removal, when Chrome wakes, then the receiver retries. A lost acknowledgement after successful removal retries only the receipt. The owner must approve a new fill after cleanup even if a wider allowance still exists.
 - AC-62.6 Given a visitor without a connection, when they select **Receiver privacy policy** in the footer, then the static page at `/privacy` explains what data leaves each device, who can see it and how to remove it. Both site variants publish the same policy without requiring JavaScript.
 - AC-62.7 Given a cleanup confirmation, when the receiver disconnects, then the card shows the saved policy and explains how to refresh. An interrupted opt-in stays off until explicitly enabled. A saved policy stays on with a warning that cleanup may be delayed. Waiting at the dialog alone does not disconnect the receiver.
+
+## US-63 — Monitor and control browser access on a phone
+
+As a Vault Owner, I want to see what Grok Bot is requesting and stop automatic access without searching the page.
+
+- Given the [mobile rollout switch](../reference/feature-flags/pairing-page-v2.md) is off, or the initial viewport exceeds 640 CSS pixels, opening the page keeps the existing layout.
+- Given an opted-in 393 × 852 phone with default text size, the initial unlock action and invitation shortcut fit on screen. After unlocking, a standard single request shows its destination and decision controls above history. Long origins, warnings, additional requests and enlarged text may extend the page.
+- Given active automatic access, show the confirmed mode, remaining time or until-disconnect scope and Stop allowing. Display the local account when available. Never infer a successful sign-in or combine unrelated requests.
+- Given recent observations, show up to three results from this tab and allow reviewing earlier results. An approval alone cannot produce a filled label. Disconnect and the existing access log export remain available under their original conditions.
