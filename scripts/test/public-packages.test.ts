@@ -273,6 +273,7 @@ test("the local staging command deploys the staging pair without a dry run or th
   const published = await publishStagingWorkers({
     sourceSha: "a".repeat(40),
     env: {
+      HOSTED_SITE_APPROVALS_ENABLED: "true",
       PAIRING_PAGE_V2_ENABLED: "true",
       CLOUDFLARE_API_TOKEN: token,
       CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
@@ -292,7 +293,10 @@ test("the local staging command deploys the staging pair without a dry run or th
   await rm(bundle, { recursive: true, force: true });
 
   // Then: both staging workers are published for real, and the token stays out of the summary
-  expect(published.configs[1]?.vars).toMatchObject({ PAIRING_PAGE_V2_ENABLED: "true" });
+  expect(published.configs[1]?.vars).toMatchObject({
+    HOSTED_SITE_APPROVALS_ENABLED: "true",
+    PAIRING_PAGE_V2_ENABLED: "true",
+  });
   expect(published.workers).toEqual([...STAGING_WORKER_NAMES]);
   expect(calls).toHaveLength(2);
   for (const args of calls) {

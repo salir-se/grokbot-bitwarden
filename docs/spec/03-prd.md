@@ -441,3 +441,7 @@ Before installation, a visitor can read the [receiver privacy policy](../receive
 The Vault Owner can see the page connection, browser pairing status when available, current approval mode, remaining allowance and recent activity on a phone. Keep a pending decision or automatic fill above history. Keep Stop allowing and Disconnect directly accessible during an active allowance. An invitation shortcut opens the short-lived QR and link before unlock. Permissions, activity history and secondary controls open in separate sheets.
 
 Show only observed outcomes. Approval does not establish input and field input does not establish submission or sign-in. Retain origin, account choice, warnings, explicit approval and existing allowance boundaries. The [mobile rollout switch](../reference/feature-flags/pairing-page-v2.md) defaults off.
+
+## Website and account approval on staging
+
+When [website approvals](../reference/feature-flags/hosted-site-approvals.md) are enabled, a Vault Owner can approve the displayed fields for one account on one exact website until disconnect. A multi-step sign-in or a return visit during the connection should need only one decision. Offer **Only this fill** and **Deny** alongside **Allow until disconnect**. Show active permissions and let the owner stop one or all.

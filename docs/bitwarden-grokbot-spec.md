@@ -784,6 +784,10 @@ The Vault Owner can see the page connection, browser pairing status when availab
 
 Show only observed outcomes. Approval does not establish input and field input does not establish submission or sign-in. Retain origin, account choice, warnings, explicit approval and existing allowance boundaries. The [mobile rollout switch](reference/feature-flags/pairing-page-v2.md) defaults off.
 
+## Website and account approval on staging
+
+When [website approvals](reference/feature-flags/hosted-site-approvals.md) are enabled, a Vault Owner can approve the displayed fields for one account on one exact website until disconnect. A multi-step sign-in or a return visit during the connection should need only one decision. Offer **Only this fill** and **Deny** alongside **Allow until disconnect**. Show active permissions and let the owner stop one or all.
+
 <!-- ===== docs/spec/04-requirements.md ===== -->
 
 # 4. Requirements
@@ -1228,6 +1232,10 @@ The following requirements cover only the staging trusted Chrome receiver.
 - On expiry or forced cleanup the hub SHALL fence affected releases. The receiver SHALL close matching tabs and remove site storage and domain cookies using a validated exact HTTPS origin. It SHALL preserve unrelated origins and avoid reading cookie values. After cleanup the next fill at that origin SHALL require fresh manual approval.
 - While the browser is offline or the operation has failed, the service SHALL distinguish requested cleanup from confirmed deletion. On startup, update, wake and retry alarms the receiver SHALL reconcile outstanding work independently of vault unlock. Previously confirmed deletions SHALL never be reissued against a later session.
 - Emergency stop SHALL persist withdrawal for managed sites and revoke the connection immediately. A retained browser receipt capability SHALL convey no pairing or credential authority. Neither the agent nor a web page may enable the policy or add deletion targets on the owner's behalf.
+
+## Staging website approvals
+
+The [staging consent policy](adr/0045-hosted-fill-allowances-and-account-discovery.md) permits explicit tab-local approval for an exact HTTPS origin, local login and disclosed field set. Preserve per-request target, expiry, receiver and source checks. Recheck permission before sending encrypted delivery. Never persist these permissions or publish local item IDs. Mandatory manual flows remain manual.
 
 <!-- ===== docs/spec/05-user-stories-acceptance.md ===== -->
 
@@ -2122,6 +2130,15 @@ As a Vault Owner, I want to see what Grok Bot is requesting and stop automatic a
 - Given active automatic access, show the confirmed mode, remaining time or until-disconnect scope and Stop allowing. Display the local account when available. Never infer a successful sign-in or combine unrelated requests.
 - Given recent observations, show up to three results from this tab and allow reviewing earlier results. An approval alone cannot produce a filled label. Disconnect and the existing access log export remain available under their original conditions.
 
+## US-64 — Approve one website and account until disconnect
+
+As a Vault Owner, I want one decision to cover the username, password and verification code available for my chosen account.
+
+- Given an eligible request on staging, when I choose **Allow until disconnect**, subsequent matching requests can proceed on a new document or return visit without another tap.
+- Given a different origin, another account, an ambiguous match without a current selection or a mandatory manual flow, the permission cannot authorize delivery.
+- Given **Only this fill** or **Deny**, no new permission survives the request.
+- Given active permissions, I can see the site, account and allowed fields and revoke one or all. Revocation blocks pending delivery. Lock or disconnect clears all permissions.
+
 <!-- ===== docs/spec/06-tool-contracts.md ===== -->
 
 # 6. Tool contracts
@@ -2745,6 +2762,10 @@ A fill's optional account_handle is part of its immutable idempotency fingerprin
 ### Website cleanup control
 
 The admitted owner page uses private `browser.sessions` commands bound to the current account revision and source generation. Only an unlocked owner can enable cleanup or register an additional active HTTPS application after single sign-on. Each site has a separate opaque public ID for selecting it for cleanup. The browser receives a separate random ticket in the private control channel. The fixed `POST /pair/receiver-cleanup` route accepts only an extension-origin request with that ticket and a registration, poll, early cleanup request, failure or completion action. It returns only a fixed state. This deletion-only capability survives pairing loss without granting access to the vault or other sessions.
+
+## Website approvals on staging
+
+Each hosted fill still requires a separate operation. Reuse a current account handle when several logins match. With [website approvals](reference/feature-flags/hosted-site-approvals.md) enabled, the unlocked page can approve subsequent matching operations locally. The caller cannot create a permission or infer one from a previous successful fill.
 
 <!-- ===== docs/spec/07-architecture.md ===== -->
 

@@ -180,6 +180,7 @@ jobs:
           CF_KV_ID: ${{ env.CF_KV_ID }}
           CF_PRESENCE_AUDIENCE: ${{ env.CF_PRESENCE_AUDIENCE }}
           CF_PRESENCE_CONTROLLERS: ${{ env.CF_PRESENCE_CONTROLLERS }}
+          HOSTED_SITE_APPROVALS_ENABLED: ${{ vars.HOSTED_SITE_APPROVALS_ENABLED }}
           PAIRING_PAGE_V2_ENABLED: ${{ vars.PAIRING_PAGE_V2_ENABLED }}
         # --no-install: never fetch packages from npm; --no-env-file: never load a .env file.
         run: bun --no-install --no-env-file "$GITHUB_WORKSPACE/gbb-promotion-verifier/scripts/ci/promotion-verifier.ts"

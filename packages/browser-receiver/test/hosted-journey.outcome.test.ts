@@ -79,7 +79,7 @@ test.skipIf(!enabled)(
       const config = join(scratch, "wrangler.toml");
       await writeFile(
         config,
-        `name = "gbb-hosted-test"\nmain = ${JSON.stringify(resolve("packages/mcp-plugin/src/worker.ts"))}\ncompatibility_date = "2026-12-01"\ncompatibility_flags = ["nodejs_compat"]\n[vars]\nAPP_ENV = "staging"\n[[durable_objects.bindings]]\nname = "PAIRING_SESSIONS"\nclass_name = "PairingSessionDurableObject"\n[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["PairingSessionDurableObject"]\n`,
+        `name = "gbb-hosted-test"\nmain = ${JSON.stringify(resolve("packages/mcp-plugin/src/worker.ts"))}\ncompatibility_date = "2026-12-01"\ncompatibility_flags = ["nodejs_compat"]\n[vars]\nAPP_ENV = "staging"\nHOSTED_SITE_APPROVALS_ENABLED = "true"\nPAIRING_PAGE_V2_ENABLED = "true"\n[[durable_objects.bindings]]\nname = "PAIRING_SESSIONS"\nclass_name = "PairingSessionDurableObject"\n[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["PairingSessionDurableObject"]\n`,
       );
       if (deployed && deployed !== "https://gbb.salir.one")
         throw new Error("STAGING_TARGET_REFUSED");
@@ -738,7 +738,18 @@ test.skipIf(!enabled)(
             expect(lab.counters.posts).toBe(posts);
           };
         };
-        const approvalButton = `Array.from(document.querySelectorAll('#hosted-fill-list button')).find(b=>['Allow fill','Fill username','Fill password','Fill code'].includes(b.textContent) && !b.disabled && b.offsetWidth)`;
+        const siteApprovals = await review("!!document.querySelector('#site-grants')");
+        if (!deployed) expect(siteApprovals).toBe(true);
+        const revokeSite = async () => {
+          await openPanel("settings");
+          expect(await review("document.querySelectorAll('#site-grant-list button').length")).toBe(
+            1,
+          );
+          await review("document.querySelector('#site-grant-list button').click()");
+          expect(await review("document.querySelector('#site-grants').hidden")).toBe(true);
+          await closePanel();
+        };
+        const approvalButton = `Array.from(document.querySelectorAll('#hosted-fill-list button')).find(b=>['Only this fill','Allow fill','Fill username','Fill password','Fill code'].includes(b.textContent) && !b.disabled && b.offsetWidth)`;
         const waitForApproval = () =>
           until(async () =>
             (await evaluate(owner!, ownerPage.sessionId, `!!${approvalButton}`)) ? true : undefined,
@@ -747,6 +758,7 @@ test.skipIf(!enabled)(
           mode: "login" | FieldRole,
           automatic: boolean,
           website = lab.origin,
+          remember = false,
         ) => {
           phase = (automatic ? "automatic-" : "manual-") + "approve-" + mode;
           const key = crypto.randomUUID();
@@ -767,7 +779,14 @@ test.skipIf(!enabled)(
               timeout_seconds: 5,
             });
             // When: the owner approves on the access page
-            await evaluate(owner!, ownerPage.sessionId, `${approvalButton}.click();true`);
+            if (remember) {
+              expect(
+                await review(
+                  "!!document.querySelector('#hosted-fill-list .allow-site:enabled')?.offsetWidth",
+                ),
+              ).toBe(true);
+              await review("document.querySelector('#hosted-fill-list .allow-site').click()");
+            } else await review(`${approvalButton}.click();true`);
             // Then: the helper observes readiness without dispatching input
             expect(await waiting).toEqual({
               state: "ok",
@@ -780,7 +799,7 @@ test.skipIf(!enabled)(
               await evaluate(
                 owner!,
                 ownerPage.sessionId,
-                "Array.from(document.querySelectorAll('#hosted-fill-list button')).some(b=>['Allow fill','Fill password','Fill username','Fill code','Deny'].includes(b.textContent))",
+                "Array.from(document.querySelectorAll('#hosted-fill-list button')).some(b=>['Only this fill','Allow until disconnect','Allow fill','Fill password','Fill username','Fill code','Deny'].includes(b.textContent))",
               ),
             ).toBe(false);
           }
@@ -955,8 +974,11 @@ test.skipIf(!enabled)(
             accountHandle = await chooseAccount();
             expect((await request("login", ambiguousKey)).state).toBe("conflict");
           }
-          await fill("login", automatic);
-          await fill("totp", automatic);
+          // When: one site decision covers the chosen login and its separate verification code.
+          const remember = siteApprovals && !automatic;
+          await fill("login", automatic, lab.origin, remember);
+          await fill("totp", automatic || remember);
+          if (remember) await revokeSite();
         }
         phase = "verify-input";
         const result = await evaluate(
@@ -1322,7 +1344,7 @@ test.skipIf(!enabled)(
         await expectDeniedWithoutInput();
 
         // When: fresh manual approval lets the agent submit the username and discover a new document.
-        await fill("username", false);
+        await fill("username", false, lab.origin, siteApprovals);
         phase = "submit-username";
         await evaluate(
           agent,
@@ -1334,8 +1356,9 @@ test.skipIf(!enabled)(
         expect(password.discovery_id !== username.discovery_id).toBe(true);
         expect(password.frames[0]!.fields.map((field) => field.role_hints)).toEqual([["password"]]);
 
-        // Then: a separate approval fills only the password. The website verifies both POSTs independently.
-        await fill("password", false);
+        // Then: the same account on a fresh document uses the site decision for the password.
+        await fill("password", siteApprovals);
+        if (siteApprovals) await revokeSite();
         phase = "submit-password";
         await evaluate(
           agent,

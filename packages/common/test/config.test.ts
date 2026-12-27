@@ -204,3 +204,14 @@ test("mobile pairing v2 requires an explicit operator opt-in", () => {
   expect(enabled.ok && enabled.value.featureFlags.pairing_page_v2).toBe(true);
   expect(parseRuntimeConfig({ PAIRING_PAGE_V2_ENABLED: "yes" }).ok).toBe(false);
 });
+
+test("hosted site approvals require an explicit boolean", () => {
+  // Given: an operator configures per-site access.
+  // When: the flag is omitted, explicitly enabled or misspelled.
+  const off = parseRuntimeConfig({});
+  const on = parseRuntimeConfig({ HOSTED_SITE_APPROVALS_ENABLED: "true" });
+  // Then: it defaults off and rejects malformed configuration.
+  expect(off.ok && off.value.featureFlags.hosted_site_approvals).toBe(false);
+  expect(on.ok && on.value.featureFlags.hosted_site_approvals).toBe(true);
+  expect(parseRuntimeConfig({ HOSTED_SITE_APPROVALS_ENABLED: "yes" }).ok).toBe(false);
+});

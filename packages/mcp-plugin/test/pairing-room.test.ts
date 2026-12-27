@@ -939,7 +939,7 @@ describe("anonymous access page sessions", () => {
   });
 
   test("the Worker gates mobile layout independently of browser admission", async () => {
-    for (const setting of ["true", "false", "yes"]) {
+    for (const setting of ["true", "false", "yes", "production"]) {
       // Given: an operator configures a room with a valid or invalid opt-in.
       const runtime = new MemoryRuntime();
       const object = new PairingSessionDurableObject(
@@ -948,7 +948,11 @@ describe("anonymous access page sessions", () => {
           getWebSockets: () => [],
           acceptWebSocket: () => {},
         },
-        { PAIRING_PAGE_V2_ENABLED: setting },
+        {
+          PAIRING_PAGE_V2_ENABLED: setting,
+          APP_ENV: setting === "production" ? "production" : "staging",
+          HOSTED_SITE_APPROVALS_ENABLED: setting === "production" ? "true" : setting,
+        },
       );
       const link = await object.fetch(bootstrapPost("203.0.113.7"));
       const attempt = (await link.json()) as PairingAttemptView;
@@ -961,7 +965,9 @@ describe("anonymous access page sessions", () => {
       const foreign = await object.fetch(get(path));
 
       // Then: only explicit true selects v2 and the switch never admits a second browser.
-      expect((await owner.text()).includes('id="mobile-workspace"')).toBe(setting === "true");
+      const html = await owner.text();
+      expect(html.includes('id="site-grants"')).toBe(setting === "true");
+      expect(html.includes('id="mobile-workspace"')).toBe(setting === "true");
       expect(foreign.status).toBe(409);
     }
   });

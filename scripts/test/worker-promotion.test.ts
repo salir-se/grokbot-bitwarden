@@ -135,6 +135,7 @@ async function fixture() {
     CF_PRESENCE_AUDIENCE: "",
     CF_PRESENCE_CONTROLLERS: "",
     PAIRING_PAGE_V2_ENABLED: "",
+    HOSTED_SITE_APPROVALS_ENABLED: "",
   };
   return { root, artifact, output, env, manifest };
 }
@@ -274,6 +275,7 @@ for (const mode of [
         f.env.SOURCE_REF = "refs/heads/unreviewed";
       }
 
+      if (mode === "publish" || mode === "production") f.env.HOSTED_SITE_APPROVALS_ENABLED = "true";
       if (mode === "publish") f.env.PAIRING_PAGE_V2_ENABLED = "true";
 
       // When: the exact verifier the fresh promotion job runs validates the downloaded files
@@ -329,6 +331,10 @@ for (const mode of [
         // And: only the companion can receive the mobile opt-in.
         expect(companion.vars.PAIRING_PAGE_V2_ENABLED).toBe(mode === "publish" ? "true" : "false");
         expect(config.vars.PAIRING_PAGE_V2_ENABLED).toBeUndefined();
+        expect(companion.vars.HOSTED_SITE_APPROVALS_ENABLED).toBe(
+          mode === "publish" ? "true" : "false",
+        );
+        expect(config.vars.HOSTED_SITE_APPROVALS_ENABLED).toBeUndefined();
 
         // And: neither Worker records request URLs, which carry secret-bearing access-page tokens
         for (const settings of [config, companion])

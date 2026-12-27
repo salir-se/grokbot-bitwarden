@@ -43,6 +43,12 @@ export interface HostedOwnerViewState {
   readonly review?: UsernameReview;
   readonly receipts: readonly HostedFillOutcome[];
   readonly fillAllowance: boolean;
+  readonly siteGrants: readonly {
+    key: number;
+    website: string;
+    account: string;
+    fields: FieldRole[];
+  }[];
   readonly fingerprint: string | null;
   readonly locallyApproved: boolean;
   readonly paired: boolean;
@@ -54,12 +60,14 @@ export interface HostedOwnerViewState {
     readonly selectedIndex: number | null;
     readonly intent: HostedFillIntent;
     readonly names: readonly string[];
+    readonly siteFields: FieldRole[][];
     readonly canAllow: boolean;
     readonly message: string;
   }[];
 }
 interface OwnerOptions {
   readonly mobile?: boolean;
+  readonly siteApprovals?: boolean;
   readonly page: OwnerPage;
   readonly vault: UnlockController;
   readonly view: { render(state: HostedOwnerViewState): void };
@@ -117,7 +125,17 @@ export function createHostedOwner(options: OwnerOptions) {
   let message = "Connect the browser extension from Grok Bot to enable encrypted fills.";
   const selected = new Map<string, MatchedLogin[]>();
   const matching = new Set<string>();
+  type SiteGrant = {
+    key: number;
+    website: string;
+    itemId: string;
+    account: string;
+    fields: FieldRole[];
+  };
+  const siteGrants = new Set<SiteGrant>();
+  let nextSiteKey = 0;
   type Consent = {
+    site?: SiteGrant;
     intent: HostedFillIntent;
     source: OwnerDeliverySession;
     grant?: HostedFillAllowance;
@@ -274,16 +292,49 @@ export function createHostedOwner(options: OwnerOptions) {
       selected.get(intent.operation_id)?.findIndex((item) => item.id === entry.item.id) ?? -1;
     return index >= 0 ? { index, expiresAt: group.expiresAt } : null;
   }
+  function siteEligible(intent: HostedFillIntent) {
+    return (
+      options.siteApprovals &&
+      !allowance() &&
+      intent.allowance_revision === undefined &&
+      !manualFillScope(intent.website, intent.fields) &&
+      !(intent.website === APPLE_ACCOUNT && intent.fields === 1)
+    );
+  }
+  function siteFor(website: string, itemId: string) {
+    return [...siteGrants].find((site) => site.website === website && site.itemId === itemId);
+  }
+  function cancelSiteGrants(key?: number) {
+    for (const site of siteGrants)
+      if (key === undefined || site.key === key) siteGrants.delete(site);
+    for (const [operation, consent] of approved) {
+      if (!consent.site || siteGrants.has(consent.site)) continue;
+      consent.source.cancel(consent.intent.request_id);
+      approved.delete(operation);
+      page.hosted.send({ kind: "fill.deny", operation_id: operation });
+    }
+  }
+
   function approve(
     intent: HostedFillIntent,
     index: number,
     grant?: HostedFillAllowance,
-    accountDeadline?: number,
+    site?: SiteGrant,
   ): void {
     const ownerScope = manualFillScope(intent.website, intent.fields);
     if (ownerScope && (grant || intent.allowance_revision !== undefined)) return;
     const item = selected.get(intent.operation_id)?.[index];
     const fixed = accountChoice(intent);
+    if (
+      site &&
+      (!siteEligible(intent) ||
+        grant ||
+        intent.website !== site.website ||
+        !item?.id ||
+        item.id !== site.itemId ||
+        !roles(intent.fields).every((role) => site.fields.includes(role)))
+    )
+      return;
     if (
       !current() ||
       !session ||
@@ -302,7 +353,6 @@ export function createHostedOwner(options: OwnerOptions) {
       const expiresAt = Math.min(
         intent.expires_at_ms,
         grant?.expires_at_ms ?? intent.expires_at_ms,
-        accountDeadline ?? intent.expires_at_ms,
         fixed?.expiresAt ?? intent.expires_at_ms,
       );
       session.approve(intent.request_id, {
@@ -313,7 +363,13 @@ export function createHostedOwner(options: OwnerOptions) {
         expiresAt,
         operationId: intent.operation_id,
       });
+      if (site) {
+        siteGrants.add(site);
+        automatic.add(intent.operation_id);
+        autoDecided.add(intent.operation_id);
+      }
       approved.set(intent.operation_id, {
+        ...(site ? { site } : {}),
         intent: { ...intent },
         source: session,
         expiresAt,
@@ -331,9 +387,11 @@ export function createHostedOwner(options: OwnerOptions) {
         throw new Error("REFUSED");
       details.set(
         intent.operation_id,
-        grant
-          ? "Allowed by your fill allowance. Grok Bot can continue with this account."
-          : outcome.ready!,
+        site
+          ? "Allowed for this account until disconnect."
+          : grant
+            ? "Allowed by your fill allowance. Grok Bot can continue with this account."
+            : outcome.ready!,
       );
     } catch {
       revoke();
@@ -344,9 +402,8 @@ export function createHostedOwner(options: OwnerOptions) {
     const grant = allowance(),
       matches = selected.get(intent.operation_id);
     if (
-      !grant ||
+      (!grant && !siteGrants.size) ||
       manualFillScope(intent.website, intent.fields) ||
-      intent.allowance_revision === undefined ||
       !matches ||
       !current() ||
       intent.state !== "pending" ||
@@ -355,26 +412,26 @@ export function createHostedOwner(options: OwnerOptions) {
       intent.expires_at_ms <= now()
     )
       return;
+    const index = intent.account_handle
+      ? accountChoice(intent)?.index
+      : matches.length === 1
+        ? 0
+        : undefined;
+    if (!grant) {
+      if (index === undefined) return;
+      const site = siteFor(intent.website, matches[index]!.id);
+      if (site) approve(intent, index, undefined, site);
+      return;
+    }
+    if (intent.allowance_revision === undefined) return;
     automatic.add(intent.operation_id);
-    let index: number | null = null;
-    let accountDeadline: number | undefined;
-    if (intent.account_handle) {
-      const fixed = accountChoice(intent);
-      if (fixed) {
-        index = fixed.index;
-        accountDeadline = fixed.expiresAt;
-      }
-    } else if (matches.length === 1) index = 0;
-    if (
-      index === null ||
-      (intent.allowance_revision !== undefined && intent.allowance_revision !== grant.revision)
-    ) {
+    if (index === undefined || intent.allowance_revision !== grant.revision) {
       autoDecided.add(intent.operation_id);
       details.set(intent.operation_id, outcome.needs_account!);
       page.hosted.send({ kind: "fill.account_required", operation_id: intent.operation_id });
       return;
     }
-    approve(intent, index, grant, accountDeadline);
+    approve(intent, index, grant);
   }
   const details = new Map<string, string>();
   const pinKey = () =>
@@ -433,6 +490,7 @@ export function createHostedOwner(options: OwnerOptions) {
     ackTimer = null;
     if (allowanceTimer !== null) cancel(allowanceTimer);
     allowanceTimer = null;
+    siteGrants.clear();
     accounts.clear();
     accountQueries.clear();
     automatic.clear();
@@ -456,6 +514,12 @@ export function createHostedOwner(options: OwnerOptions) {
       ...(review ? { review } : {}),
       receipts: context?.receipts ?? [],
       fillAllowance: allowance() !== null,
+      siteGrants: [...siteGrants].map(({ key, website, account, fields }) => ({
+        key,
+        website,
+        account,
+        fields,
+      })),
       accounts: [...accounts].flatMap(([website, group]) =>
         groupCurrent(group)
           ? group.items.map((entry, index) => ({
@@ -480,6 +544,7 @@ export function createHostedOwner(options: OwnerOptions) {
             chosen.get(intent.operation_id) ??
             (fixed ? localName(items[fixed.index]!, fixed.index) : null),
           selectedIndex: fixed?.index ?? null,
+          siteFields: siteEligible(intent) ? items.map(available) : [],
           names: (intent.account_handle && !fixed ? [] : items).map((item, index, matches) => {
             const name = item.name ?? `Login ${index + 1}`;
             return matches.length > 1 && item.username ? `${name} (${item.username})` : name;
@@ -575,7 +640,9 @@ export function createHostedOwner(options: OwnerOptions) {
         ? options.mobile
           ? "Some fills still need approval."
           : allowanceStatus
-        : "Browser verified. Every fill needs your approval on this device.";
+        : siteGrants.size
+          ? "Other sites and accounts still need approval."
+          : "Browser verified. Every fill needs your approval on this device.";
       for (const intent of context!.requests) {
         if (intent.allowance_revision !== undefined) automatic.add(intent.operation_id);
         if (selected.has(intent.operation_id)) autoApprove(intent);
@@ -653,6 +720,8 @@ export function createHostedOwner(options: OwnerOptions) {
         binding.request_id !== intent.request_id ||
         binding.operation_id !== intent.operation_id ||
         binding.fields !== intent.fields ||
+        (consent.site &&
+          (!siteGrants.has(consent.site) || binding.target.origin !== consent.site.website)) ||
         (binding.target.origin !== intent.website &&
           !appleUsernameTarget(intent.website, binding.target, binding.fields)) ||
         now() >= consent.expiresAt ||
@@ -668,6 +737,7 @@ export function createHostedOwner(options: OwnerOptions) {
         serial !== token ||
         source !== session ||
         !current() ||
+        (consent.site && !siteGrants.has(consent.site)) ||
         now() >= binding.expires_at_ms ||
         now() >= consent.expiresAt ||
         (consent.grant && !grantCurrent(consent.grant))
@@ -744,6 +814,7 @@ export function createHostedOwner(options: OwnerOptions) {
         frame.source.signing_key !== session.publicSigningKey
       )
         throw new Error("REFUSED");
+      if (frame.fill_allowance && siteGrants.size) cancelSiteGrants();
       cancelAllowanceConsents(frame.fill_allowance);
       for (const [operationId, consent] of approved) {
         const fresh = frame.requests.find((request) => request.operation_id === operationId);
@@ -896,7 +967,11 @@ export function createHostedOwner(options: OwnerOptions) {
       }
       render();
     },
-    async allow(operationId: string, index: number | null): Promise<void> {
+    revokeSite(key?: number) {
+      cancelSiteGrants(key);
+      reconcile();
+    },
+    async allow(operationId: string, index: number | null, remember = false): Promise<void> {
       if (!current() || !context || !session) return;
       const intent = context.requests.find((request) => request.operation_id === operationId);
       if (intent && now() >= intent.expires_at_ms) {
@@ -918,8 +993,19 @@ export function createHostedOwner(options: OwnerOptions) {
       )
         return;
       if (automatic.has(operationId) || intent.allowance_revision !== undefined) return;
-      approve(intent, choice);
-      render();
+      const item = matches[choice]!;
+      const site = remember
+        ? (siteFor(intent.website, item.id) ?? {
+            key: ++nextSiteKey,
+            website: intent.website,
+            itemId: item.id,
+            account: localName(item, choice),
+            fields: available(item),
+          })
+        : undefined;
+      approve(intent, choice, undefined, site);
+      if (site) reconcile();
+      else render();
     },
     deny(operationId: string): void {
       if (
@@ -963,6 +1049,11 @@ export function wireHostedOwner(
   const fingerprint = document.getElementById("receiver-fingerprint");
   const copy = document.getElementById("receiver-copy") as HTMLButtonElement | null;
   const mobile = !!document.getElementById("mobile-mode");
+  const sites = document.getElementById("site-grants");
+  const siteList = document.getElementById("site-grant-list");
+  const siteSummary = document.getElementById("site-summary");
+  const fieldNames = (fields: FieldRole[]) =>
+    fields.map((field) => (field === "totp" ? "verification code" : field)).join(", ");
   const status = document.getElementById("hosted-owner-status");
   const list = document.getElementById("hosted-fill-list");
   const pairing = document.getElementById("receiver-pairing") as HTMLDetailsElement | null;
@@ -985,6 +1076,7 @@ export function wireHostedOwner(
   }
   const flow = createHostedOwner({
     mobile,
+    siteApprovals: !!sites,
     page,
     vault,
     ...(storage ? { storage } : {}),
@@ -997,6 +1089,29 @@ export function wireHostedOwner(
         const identity = JSON.stringify(state);
         if (identity === previousRender) return;
         previousRender = identity;
+        if (sites && siteList) {
+          sites.hidden = !state.siteGrants.length;
+          if (siteSummary) {
+            siteSummary.hidden = sites.hidden;
+            siteSummary.textContent =
+              state.siteGrants.length === 1
+                ? "1 account allowed"
+                : state.siteGrants.length + " accounts allowed";
+          }
+          siteList.replaceChildren(
+            ...state.siteGrants.map((site) => {
+              const entry = document.createElement("div");
+              entry.textContent =
+                site.website + " · " + site.account + " · " + fieldNames(site.fields);
+              const revoke = document.createElement("button");
+              revoke.type = "button";
+              revoke.textContent = "Revoke";
+              revoke.addEventListener("click", () => flow.revokeSite(site.key));
+              entry.appendChild(revoke);
+              return entry;
+            }),
+          );
+        }
         if (panel) panel.hidden = !state.fingerprint && state.requests.length === 0;
         if (pairing && state.paired && !wasPaired) pairing.open = false;
         wasPaired = state.paired;
@@ -1024,9 +1139,12 @@ export function wireHostedOwner(
                 : "Grok Bot is asking";
         if (step) step.textContent = readonly ? "Read-only progress" : "One-time permission";
         if (consentNote)
-          consentNote.textContent = readonly
-            ? "Your allowance permits automatic fills. Stop allowing in Access settings to end automatic access."
-            : "With Ask every time, each credential fill needs your Allow fill on this device. A fill allowance can approve matching requests while this source stays unlocked.";
+          consentNote.textContent =
+            sites && !state.fillAllowance
+              ? "Site access ends when this page disconnects or locks. You can revoke it at any time. Some requests always need approval."
+              : readonly
+                ? "Your allowance permits automatic fills. Stop allowing in Access settings to end automatic access."
+                : "With Ask every time, each credential fill needs your Allow fill on this device. A fill allowance can approve matching requests while this source stays unlocked.";
         if (labels) labels.hidden = state.accounts.length === 0;
         accountList?.replaceChildren(
           ...state.accounts.map((account) => {
@@ -1174,19 +1292,39 @@ export function wireHostedOwner(
             chooser.addEventListener("change", () => {
               allow.disabled = !request.canAllow || chooser.value === "";
             });
-            allow.addEventListener(
-              "click",
-              () =>
-                void flow.allow(
-                  intent.operation_id,
-                  request.selectedIndex ??
-                    (request.names.length === 1
-                      ? 0
-                      : chooser.value === ""
-                        ? null
-                        : Number(chooser.value)),
-                ),
-            );
+            const choice = () =>
+              request.selectedIndex ??
+              (request.names.length === 1
+                ? 0
+                : chooser.value === ""
+                  ? null
+                  : Number(chooser.value));
+            allow.addEventListener("click", () => void flow.allow(intent.operation_id, choice()));
+            if (request.siteFields.length && request.canAllow) {
+              const scope = document.createElement("p");
+              const remember = document.createElement("button");
+              remember.type = "button";
+              remember.className = "allow-site";
+              remember.textContent = "Allow until disconnect";
+              const updateScope = () => {
+                const index = choice();
+                remember.disabled = index === null;
+                scope.textContent =
+                  index === null
+                    ? "Choose an account first."
+                    : "Allow this account on this site for " +
+                      fieldNames(request.siteFields[index]!) +
+                      ".";
+              };
+              updateScope();
+              chooser.addEventListener("change", updateScope);
+              remember.addEventListener("click", () => {
+                if (remember.isConnected) void flow.allow(intent.operation_id, choice(), true);
+              });
+              allow.className = "secondary";
+              allow.textContent = "Only this fill";
+              row.append(scope, remember);
+            }
             const deny = document.createElement("button");
             deny.type = "button";
             deny.className = "secondary";
@@ -1255,6 +1393,7 @@ export function wireHostedOwner(
       },
     },
   });
+  document.getElementById("stop-sites")?.addEventListener("click", () => flow.revokeSite());
   copy?.addEventListener("click", () => void flow.copyFingerprint());
   page.hosted.onRequestFocus((id) => {
     requestedFocus = id;

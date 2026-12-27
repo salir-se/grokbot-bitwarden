@@ -61,3 +61,7 @@ Passkeys, USB key-removal cutoff and production activation remain separate work.
 ## Validation
 
 Strict message contracts, server/source race and expiry tests, informational-push tests, packaging checks and the Docker Chrome/Vaultwarden journey cover manual consent, account selection, automatic login/TOTP, read-only status and Stop restoring manual consent. Staging delivery must retain exact source and archive provenance. No automated test alone establishes a security audit or universal browser erasure.
+
+## Staging addendum — one website and account until disconnect
+
+The owner approved an independent [website approval rollout](../reference/feature-flags/hosted-site-approvals.md) for staging. The unlocked page remembers an explicit choice in memory for the current source, exact origin, local item and displayed roles. It issues a separate approval for each matching request. The relay receives no reusable authority. The revisioned global allowance remains separate and activating it clears local website approvals. Mandatory manual exceptions and native approval rules still apply.

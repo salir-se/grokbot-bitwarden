@@ -253,6 +253,7 @@ export interface PairingRuntime {
 export interface PairingRoomOptions {
   readonly routine?: import("./routine-webhook.ts").RoutineWebhook;
   readonly hosted?: boolean;
+  readonly siteApprovals?: boolean;
   readonly mobileV2?: boolean;
   readonly localCli?: boolean;
   readonly push?: PairingPushPort;
