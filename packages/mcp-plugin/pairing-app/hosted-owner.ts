@@ -1132,12 +1132,17 @@ export function wireHostedOwner(
               : "Allow this fill?";
         if (badge)
           badge.textContent =
-            readonly && mobile
+            readonly && (mobile || state.siteGrants.length > 0)
               ? "Automatic fill"
               : readonly
                 ? "Grok Bot is using your allowance"
                 : "Grok Bot is asking";
-        if (step) step.textContent = readonly ? "Read-only progress" : "One-time permission";
+        if (step)
+          step.textContent = readonly
+            ? "Read-only progress"
+            : sites
+              ? "Fill permission"
+              : "One-time permission";
         if (consentNote)
           consentNote.textContent =
             sites && !state.fillAllowance

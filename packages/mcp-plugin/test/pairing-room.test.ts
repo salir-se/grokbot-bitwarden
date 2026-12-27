@@ -967,6 +967,7 @@ describe("anonymous access page sessions", () => {
       // Then: only explicit true selects v2 and the switch never admits a second browser.
       const html = await owner.text();
       expect(html.includes('id="site-grants"')).toBe(setting === "true");
+      expect(html.includes(">One-time permission</p>")).toBe(setting !== "true");
       expect(html.includes('id="mobile-workspace"')).toBe(setting === "true");
       expect(foreign.status).toBe(409);
     }
