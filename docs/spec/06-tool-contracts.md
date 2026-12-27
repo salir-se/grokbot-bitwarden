@@ -619,3 +619,7 @@ A fill's optional account_handle is part of its immutable idempotency fingerprin
 ### Website cleanup control
 
 The admitted owner page uses private `browser.sessions` commands bound to the current account revision and source generation. Only an unlocked owner can enable cleanup or register an additional active HTTPS application after single sign-on. Each site has a separate opaque public ID for selecting it for cleanup. The browser receives a separate random ticket in the private control channel. The fixed `POST /pair/receiver-cleanup` route accepts only an extension-origin request with that ticket and a registration, poll, early cleanup request, failure or completion action. It returns only a fixed state. This deletion-only capability survives pairing loss without granting access to the vault or other sessions.
+
+## Website approvals on staging
+
+Each hosted fill still requires a separate operation. Reuse a current account handle when several logins match. With [website approvals](../reference/feature-flags/hosted-site-approvals.md) enabled, the unlocked page can approve subsequent matching operations locally. The caller cannot create a permission or infer one from a previous successful fill.

@@ -440,3 +440,7 @@ The following requirements cover only the staging trusted Chrome receiver.
 - On expiry or forced cleanup the hub SHALL fence affected releases. The receiver SHALL close matching tabs and remove site storage and domain cookies using a validated exact HTTPS origin. It SHALL preserve unrelated origins and avoid reading cookie values. After cleanup the next fill at that origin SHALL require fresh manual approval.
 - While the browser is offline or the operation has failed, the service SHALL distinguish requested cleanup from confirmed deletion. On startup, update, wake and retry alarms the receiver SHALL reconcile outstanding work independently of vault unlock. Previously confirmed deletions SHALL never be reissued against a later session.
 - Emergency stop SHALL persist withdrawal for managed sites and revoke the connection immediately. A retained browser receipt capability SHALL convey no pairing or credential authority. Neither the agent nor a web page may enable the policy or add deletion targets on the owner's behalf.
+
+## Staging website approvals
+
+The [staging consent policy](../adr/0045-hosted-fill-allowances-and-account-discovery.md) permits explicit tab-local approval for an exact HTTPS origin, local login and disclosed field set. Preserve per-request target, expiry, receiver and source checks. Recheck permission before sending encrypted delivery. Never persist these permissions or publish local item IDs. Mandatory manual flows remain manual.

@@ -443,6 +443,8 @@ function run(): void {
       // staging promotion keeps the staging-only hosted tools that staging publication enables.
       vars: {
         APP_ENV: target,
+        HOSTED_SITE_APPROVALS_ENABLED:
+          target === "staging" && env.HOSTED_SITE_APPROVALS_ENABLED === "true" ? "true" : "false",
         PAIRING_PAGE_V2_ENABLED: env.PAIRING_PAGE_V2_ENABLED === "true" ? "true" : "false",
       },
     };

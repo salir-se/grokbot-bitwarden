@@ -372,6 +372,7 @@ export class PairingRoom {
   readonly #push: PairingPushPort | null;
   readonly #hosted: HostedDeliveryHub | null;
   readonly #learning: FieldLearningStore | null;
+  readonly #siteApprovals: boolean;
   readonly #mobileV2: boolean;
   readonly #localCli: boolean;
   readonly #pendingFillPolicies = new Map<SessionRecord, number>();
@@ -388,6 +389,7 @@ export class PairingRoom {
     this.#now = options.now ?? Date.now;
     this.#webSocketPair = options.webSocketPair ?? (() => new WebSocketPair());
     this.#push = options.push ?? null;
+    this.#siteApprovals = options.hosted === true && options.siteApprovals === true;
     this.#mobileV2 = options.mobileV2 === true;
     this.#localCli = options.localCli === true;
     this.#learning =
@@ -840,7 +842,7 @@ export class PairingRoom {
       await this.#save();
       await this.#expireDue();
       if (this.#state.sessions[session[1]!]?.state === "revoked") return this.#disconnected(live);
-      return accessPage(this.#mobileV2);
+      return accessPage(this.#mobileV2, this.#siteApprovals);
     }
 
     const socket = SESSION_SOCKET.exec(path);
@@ -2874,6 +2876,7 @@ export class PairingSessionDurableObject {
       PublicOriginEnv & {
         readonly GROK_ROUTINE_WEBHOOK?: string;
         readonly APP_ENV?: string;
+        readonly HOSTED_SITE_APPROVALS_ENABLED?: string;
         readonly PAIRING_PAGE_V2_ENABLED?: string;
         readonly LOCAL_CLI_SOURCE_ENABLED?: string;
       },
@@ -2891,6 +2894,11 @@ export class PairingSessionDurableObject {
       "PAIRING_PAGE_V2_ENABLED",
       false,
     );
+    const sites = parseStrictBooleanFlag(
+      env?.HOSTED_SITE_APPROVALS_ENABLED,
+      "HOSTED_SITE_APPROVALS_ENABLED",
+      false,
+    );
     this.#room = new PairingRoom(
       {
         storage: context.storage,
@@ -2902,6 +2910,7 @@ export class PairingSessionDurableObject {
       },
       {
         hosted: env?.APP_ENV === "staging",
+        siteApprovals: sites.ok && sites.value,
         mobileV2: mobile.ok && mobile.value,
         localCli: cliFlag.ok && cliFlag.value,
         webSocketPair: () => new WebSocketPair(),

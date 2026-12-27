@@ -25,6 +25,7 @@ export interface StagingConfigInput {
   namespaceId: string;
   bundleDir: string;
   pairingPageV2?: boolean;
+  siteApprovals?: boolean;
 }
 
 interface CommandResult {
@@ -68,7 +69,10 @@ export function buildStagingWorkerConfig(input: StagingConfigInput): Record<stri
     vars: {
       APP_ENV: "staging",
       ...(id === "mcp-plugin"
-        ? { PAIRING_PAGE_V2_ENABLED: String(input.pairingPageV2 === true) }
+        ? {
+            HOSTED_SITE_APPROVALS_ENABLED: String(input.siteApprovals === true),
+            PAIRING_PAGE_V2_ENABLED: String(input.pairingPageV2 === true),
+          }
         : {}),
       PRESENCE_AUDIENCE: "",
       PRESENCE_CONTROLLERS: "{}",
@@ -165,6 +169,7 @@ export async function publishStagingWorkers(
         databaseId,
         namespaceId,
         bundleDir,
+        siteApprovals: env.HOSTED_SITE_APPROVALS_ENABLED === "true",
         pairingPageV2: env.PAIRING_PAGE_V2_ENABLED === "true",
       }),
     );

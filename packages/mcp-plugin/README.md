@@ -328,3 +328,9 @@ The [staging tool contracts](../../docs/spec/06-tool-contracts.md#611-staging-ho
 ### Mobile access page
 
 The [v2 rollout switch](../../docs/reference/feature-flags/pairing-page-v2.md) opts phone-width pages into a dashboard. The page moves the existing controls before the session starts. Both layouts share unlock, approval, delivery, cleanup and disconnect handlers. Recent results come from the sanitized tab log. Run `bun run build:pairing-app` after client changes, then `bun test packages/mcp-plugin/test/pairing-page.browser.test.ts` with Chromium available.
+
+## Website approvals on staging
+
+With [website approvals](../../docs/reference/feature-flags/hosted-site-approvals.md) enabled, **Allow until disconnect** remembers the displayed fields for one login and exact HTTPS origin, including the port. Multiple matches require a current account handle for automatic selection. The page keeps permissions in memory until revocation, source loss, lock, disconnect or activation of the global allowance. Revoke in Permissions on mobile. Revocation cannot recall credentials already delivered.
+
+Run `bun test packages/mcp-plugin/test/hosted-owner.test.ts` for account isolation and cancellation and `bun run test:docker-hosted` for multi-step fills with the browser receiver.

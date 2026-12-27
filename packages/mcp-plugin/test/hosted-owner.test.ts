@@ -20,7 +20,7 @@ import {
 } from "../pairing-app/hosted-owner.ts";
 import type { UnlockController } from "../pairing-app/unlock/controller.ts";
 
-async function fixture(count = 1, browser?: Window) {
+async function fixture(count = 1, browser?: Window, siteApprovals = false) {
   const recipient = await createRecipientKey();
   const offer = {
     version: 1 as const,
@@ -107,6 +107,7 @@ async function fixture(count = 1, browser?: Window) {
   } as unknown as UnlockController;
   const flowOptions: Parameters<typeof createHostedOwner>[0] = {
     vault,
+    siteApprovals,
     page: {
       accountRevision: () => 0,
       onAccountReset() {},
@@ -1178,4 +1179,141 @@ test("mobile automatic fills distinguish requested fields from observed input", 
   expect(field?.children[0]?.textContent).toBe("Requested");
   expect(row.children.some((child) => child.tagName === "button")).toBe(false);
   f.flow.stop();
+});
+
+test("site permission follows the selected account across fields but never another site or account", async () => {
+  // Given: the owner permits the second of two logins for this website until disconnect.
+  const f = await fixture(2, undefined, true);
+  const source = await f.enrolled();
+  f.frame({
+    channel: "gbb-hosted-v1",
+    kind: "accounts.query",
+    accountRevision: 0,
+    id: crypto.randomUUID(),
+    website: f.intent.website,
+    source_generation: source.generation,
+    expires_at_ms: f.now() + 5000,
+  });
+  await f.settle();
+  const accounts = (f.commands.find((c) => c.kind === "accounts.result") as any).result.accounts;
+  await f.flow.allow(f.intent.operation_id, 1, true);
+  f.release(f.binding(source));
+  await f.settle();
+
+  // When: a new username request targets the same account, a sibling site or a different login.
+  for (const [suffix, website, index] of [
+    ["a", f.intent.website, 1],
+    ["b", f.intent.website, 0],
+    ["c", "https://other.example.com", 1],
+  ] as const) {
+    const next = {
+      ...f.intent,
+      request_id: "r." + suffix.repeat(22),
+      operation_id: crypto.randomUUID(),
+      website,
+      fields: 1,
+      mode: "username" as const,
+      account_handle: accounts[index].account_handle,
+    };
+    f.context.requests = [next];
+    f.frame();
+    await f.settle();
+    // Then: only the previously selected account advances without a second decision.
+    expect(
+      f.commands.some((c) => c.kind === "fill.ready" && c.operation_id === next.operation_id),
+    ).toBe(suffix === "a");
+    if (suffix === "a") {
+      f.release({
+        ...f.binding(source),
+        request_id: next.request_id,
+        operation_id: next.operation_id,
+        fields: 1,
+      });
+      await f.settle();
+    }
+  }
+  expect(f.sealedItems.length === 2 && f.sealedItems.every((id) => id === "local-item-1")).toBe(
+    true,
+  );
+  expect(f.sealedRoles).toEqual([["password"], ["username"]]);
+  expect(JSON.stringify([...f.stored, ...f.commands]).includes("local-item-")).toBe(false);
+  f.disconnect();
+  expect(f.view().siteGrants).toHaveLength(0);
+  f.flow.stop();
+});
+
+test("revoking a site cancels its pending and in-flight authority", async () => {
+  // Given: the selected login was approved for this session.
+  for (const duringRelease of [true, false]) {
+    const f = await fixture(1, undefined, true);
+    const source = await f.enrolled();
+    await f.flow.allow(f.intent.operation_id, 0, true);
+    // When: the owner revokes before or during encryption.
+    if (duringRelease) f.release(f.binding(source));
+    f.flow.revokeSite(f.view().siteGrants[0]!.key);
+    if (!duringRelease) f.release(f.binding(source));
+    await f.settle();
+    // Then: the browser receives nothing and a later request needs a new gesture.
+    expect(f.commands.some((c) => c.kind === "source.delivery")).toBe(false);
+    f.context.requests = [
+      { ...f.intent, request_id: "r." + "b".repeat(22), operation_id: crypto.randomUUID() },
+    ];
+    f.frame();
+    await f.settle();
+    expect(f.view().requests[0]?.canAllow).toBe(true);
+    expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
+    f.flow.stop();
+  }
+});
+
+test("one-time, disabled and mandatory manual fills cannot create site authority", async () => {
+  // Given: one-time permission, a disabled rollout, or an origin requiring fresh approval.
+  for (const scenario of ["once", "disabled", "manual"]) {
+    const f = await fixture(1, undefined, scenario !== "disabled");
+    if (scenario === "manual")
+      Object.assign(f.intent, {
+        website: "https://login.newrelic.com",
+        fields: 1,
+        mode: "username",
+      });
+    await f.enrolled();
+    // When: the owner responds to the request.
+    await f.flow.allow(f.intent.operation_id, 0, scenario !== "once");
+    // Then: only the current ordinary one-time decision proceeds.
+    expect(f.view().siteGrants).toHaveLength(0);
+    expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(scenario === "once");
+    f.flow.stop();
+  }
+});
+
+test("site approval never guesses an account or follows a login to a different origin", async () => {
+  // Given: one account has permission on the original site.
+  for (const count of [1, 2]) {
+    const f = await fixture(count, undefined, true);
+    const source = await f.enrolled();
+    await f.flow.allow(f.intent.operation_id, 0, true);
+    f.release(f.binding(source));
+    await f.settle();
+
+    // When: a new request has either a different site or multiple possible accounts.
+    f.context.requests = [
+      {
+        ...f.intent,
+        request_id: "r." + "s".repeat(22),
+        operation_id: crypto.randomUUID(),
+        website: count === 1 ? "https://other.example.com" : f.intent.website,
+      },
+    ];
+    f.frame();
+    await f.settle();
+
+    // Then: the owner must decide again.
+    expect(f.commands.filter((c) => c.kind === "fill.ready")).toHaveLength(1);
+    expect(f.view().requests[0]?.canAllow).toBe(true);
+
+    // And: locking clears the original permission.
+    f.lock();
+    expect(f.view().siteGrants).toHaveLength(0);
+    f.flow.stop();
+  }
 });

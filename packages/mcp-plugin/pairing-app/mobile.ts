@@ -31,6 +31,8 @@ export function mountMobileWorkspace() {
   const handoff = byId("handoff-heading");
   handoff.textContent = "Invite another device";
   const approvals = byId("approvals");
+  const sites = document.getElementById("site-grants");
+  if (sites) permissions.append(sites);
   permissions.append(byId("access-settings"), byId("hosted-fill-consent"));
   history.append(
     approvals.querySelector(".activity-details")!,

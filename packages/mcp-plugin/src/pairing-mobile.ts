@@ -1,5 +1,5 @@
 export const MOBILE_WORKSPACE = `<template id="mobile-workspace">
-  <div id="mobile-mode"><strong id="mode-title">Permissions</strong><span id="mode-detail"></span></div>
+  <div id="mobile-mode"><strong id="site-summary" hidden></strong><strong id="mode-title">Permissions</strong><span id="mode-detail"></span></div>
   <button type="button" id="change-mode">Change</button>
   <section id="recent" aria-labelledby="recent-title">
     <div><h2 id="recent-title">Recent activity</h2><button type="button" id="view-history">View all</button></div>
@@ -36,6 +36,9 @@ export const MOBILE_STYLE = `
 .mobile-v2 .control-stack > section { padding:1rem; border-radius:1.1rem; box-shadow:none; }
 .mobile-v2 #approvals, .mobile-v2 #recent > div, .mobile-v2 #mobile-actions, .mobile-v2 dialog form.method-close { display:flex; align-items:center; justify-content:space-between; gap:.4rem; }
 .mobile-v2 #approvals { position:sticky; top:0; z-index:2; padding:.8rem 1rem; flex-wrap:wrap; }
+.mobile-v2 #mobile-mode:has(#site-summary:not([hidden])) :is(#mode-title,#mode-detail) {display:none;}
+.mobile-v2 #site-summary {font-size:1.1rem;}
+.mobile-v2 #site-summary::after {content:"Until disconnect"; display:block; font-size:.95rem; font-weight:400; color:var(--muted);}
 .mobile-v2 #mode-title { display:block; font-size:1.2rem; }
 .mobile-v2 #mode-detail { color:var(--muted); font-size:.95rem; font-variant-numeric:tabular-nums; }
 .mobile-v2 button { min-height:3rem; font-size:1rem; border-radius:.8rem; white-space:normal; }
