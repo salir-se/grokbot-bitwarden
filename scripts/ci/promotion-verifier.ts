@@ -441,7 +441,10 @@ function run(): void {
       observability: { enabled: true, logs: { enabled: true, invocation_logs: false } },
       // The relay stays fail-closed everywhere; the companion learns its own target so a
       // staging promotion keeps the staging-only hosted tools that staging publication enables.
-      vars: { APP_ENV: worker === "mcp-plugin" ? target : "production" },
+      vars: {
+        APP_ENV: target,
+        PAIRING_PAGE_V2_ENABLED: env.PAIRING_PAGE_V2_ENABLED === "true" ? "true" : "false",
+      },
     };
     if (worker === "ap-relay") {
       config.vars = {

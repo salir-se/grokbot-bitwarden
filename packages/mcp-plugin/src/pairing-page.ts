@@ -11,6 +11,7 @@ import { PAIRING_KDF_WORKER_SCRIPT } from "./kdf-worker.bundle.ts";
 import { PAGE_BRAND_PNG, pageBrandMark } from "./page-brand.ts";
 import { PAGE_FONT_NOTICE, PAGE_FONTS, pageFontCss } from "./page-fonts.ts";
 import { PAIRING_APP_SCRIPT } from "./pairing-app.bundle.ts";
+import { MOBILE_STYLE, MOBILE_WORKSPACE } from "./pairing-mobile.ts";
 import { BUILD_LABEL } from "./public-build.ts";
 
 /**
@@ -317,7 +318,8 @@ footer p { margin: 0; }
   .pairing-window { flex-wrap: wrap; margin-top: .6rem; padding: .2rem .4rem; font-size: .8rem; }
   footer { padding-bottom: max(2.2rem, env(safe-area-inset-bottom)); }
 }
-`;
+` +
+  MOBILE_STYLE;
 
 interface PageAsset {
   readonly body: string;
@@ -370,13 +372,13 @@ function page(
 }
 
 /** The page a claimed link leads to. Its script finds the socket from the address bar. */
-export function accessPage(): Response {
+export function accessPage(mobileV2 = false): Response {
   const heading = `<header class="access-heading"><div><p class="eyebrow">You decide what happens next</p><h1>Your access, in your hands.</h1><p class="intro-copy">Keep this page open. You control access and when fills may proceed.</p><p id="pairing-window" class="pairing-window" role="timer" aria-live="off" hidden>Finish pairing within <strong id="pairing-countdown"></strong></p></div></header>`;
   return page(
     "Grok Bot access",
     `<main id="main-content" class="access-layout" tabindex="-1">
 
-<p id="page-ended" class="terminal-notice" role="alert" hidden></p>
+${mobileV2 ? MOBILE_WORKSPACE : ""}<p id="page-ended" class="terminal-notice" role="alert" hidden></p>
 <div class="control-stack">
 <section id="hosted-owner" aria-labelledby="hosted-owner-heading" hidden><div class="request-heading"><p class="request-badge">${GROK_MARK}<strong>Grok Bot is asking</strong></p><p class="section-step">One-time permission</p><h2 id="hosted-owner-heading" tabindex="-1">Allow this fill?</h2></div><ul id="hosted-fill-list"></ul><p id="hosted-fill-consent" class="fill-consent-note">With Ask every time, each credential fill needs your Allow fill on this device. A fill allowance can approve matching requests while this source stays unlocked.</p><p id="hosted-owner-status" role="status" aria-live="polite"></p><details id="hosted-account-labels" hidden><summary>Account labels shared with Grok Bot</summary><p>Choose optional non-secret labels such as Work or Personal. These labels are shared with Grok Bot. Never enter usernames, passwords or codes; labels stay only in this page until the source closes. Ask Grok Bot to refresh its account list after saving.</p><div id="hosted-account-list"></div><p id="hosted-account-status" role="status" aria-live="polite"></p></details><details id="receiver-pairing"><summary>Public connection details</summary><p>The six-digit code authorizes browser binding. No fingerprint comparison is needed.</p><code id="receiver-fingerprint"></code><button id="receiver-copy" type="button">Copy fingerprint</button></details></section>
 <section id="requests" aria-labelledby="requests-heading" hidden><p class="section-step">Grok Bot is waiting</p><h2 id="requests-heading" tabindex="-1">Needs your decision</h2><p>Review the website and reason before you decide.</p><p id="request-focus-status" role="status" aria-live="polite"></p><ul id="request-list"></ul><p class="empty-note">No requests waiting. New requests will appear here.</p></section>

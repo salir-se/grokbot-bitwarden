@@ -136,6 +136,7 @@ let pageExpired = false;
  * Serves the real page assets with the real headers on an ephemeral loopback port,
  * accepts the page's WebSocket, and stands in for the relay with fixed bodies.
  */
+let mobileV2 = false;
 function startPageServer(): ReturnType<typeof Bun.serve> {
   let active: ReturnType<typeof Bun.serve>;
   // The stand-in keeps unlock reports scoped to each real socket, like the room.
@@ -211,7 +212,7 @@ function startPageServer(): ReturnType<typeof Bun.serve> {
       if (path === PAGE_PATH)
         return pageExpired
           ? noticePage(410, "Pairing expired", "Start a new pairing to reconnect.")
-          : accessPage();
+          : accessPage(mobileV2);
       if (path === `${PAGE_PATH}/notifications`)
         return Response.json({
           available: false,
@@ -1297,7 +1298,7 @@ describe("the access page in the pinned browser", () => {
           `(() => {
             const el = document.getElementById('unlock-password');
             return {
-              passwordFields: document.querySelectorAll('input[type="password"]').length,
+              passwordFields: Array.from(document.querySelectorAll('input[type="password"]'), input => input.id),
               type: el.type,
               autocomplete: el.getAttribute('autocomplete'),
               autocapitalize: el.getAttribute('autocapitalize'),
@@ -1313,7 +1314,7 @@ describe("the access page in the pinned browser", () => {
           })()`,
         )
       ).result?.value as {
-        passwordFields: number;
+        passwordFields: string[];
         type: string;
         autocomplete: string;
         autocapitalize: string;
@@ -1327,10 +1328,9 @@ describe("the access page in the pinned browser", () => {
         emailAutocomplete: string;
       };
 
-      // Then: the browser sees no login form at all — no password-type input anywhere,
-      // no username or password autocomplete marker, and the e-mail field is not offered
-      // as the username of a stored login
-      expect(field.passwordFields).toBe(0);
+      // Then: only the two private routine fields use password inputs.
+      // The vault offers no login markers or email autofill.
+      expect(field.passwordFields).toEqual(["routine-url", "routine-key"]);
       expect(field.loginMarkers).toBe(0);
       expect(field.emailAutocomplete).toBe("off");
 
@@ -1607,6 +1607,150 @@ test.skipIf(!CHROMIUM)(
     }
   },
   30_000,
+);
+
+test.skipIf(!CHROMIUM)(
+  "v2 keeps pairing, permissions and disconnect reachable on a phone",
+  async () => {
+    // Given: an admitted owner on a modern phone with the new layout enabled.
+    const active = await ensureBrowser();
+    const { targetId } = await active.call("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await active.call("Target.attachToTarget", { targetId, flatten: true });
+    const evaluate = async (expression: string) =>
+      (await active.call("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result
+        .value;
+    mobileV2 = true;
+    relay.state = "opened";
+    relay.challenge = null;
+    relay.account = null;
+    try {
+      await active.call(
+        "Emulation.setDeviceMetricsOverride",
+        { width: 393, height: 852, deviceScaleFactor: 1, mobile: true },
+        sessionId,
+      );
+      await active.call(
+        "Page.navigate",
+        { url: `http://127.0.0.1:${server!.port}${PAGE_PATH}` },
+        sessionId,
+      );
+      await waitFor(
+        "v2 connected",
+        () => evaluate("document.querySelector('#connection')?.textContent==='Connected'"),
+        5000,
+      );
+
+      // When: the owner opens an invitation without hunting for the QR panel.
+      expect(
+        await evaluate(
+          "document.querySelector('#open-invite').getBoundingClientRect().bottom<=innerHeight",
+        ),
+      ).toBe(true);
+      await evaluate("document.querySelector('#open-invite').click()");
+      expect(
+        await evaluate(
+          "document.querySelector('#more-panel').open && document.querySelector('#handoff-panel').open",
+        ),
+      ).toBe(true);
+      await evaluate("document.querySelector('#more-panel').close()");
+
+      // Then: a connected session shows its access controls without opening settings.
+      relay.state = "active";
+      relay.account = "owner@example.invalid";
+      const grantedAtMs = Date.now();
+      relay.approval = {
+        mode: "allow_all_timed",
+        policyAsOfMs: grantedAtMs,
+        policy: {
+          revision: 1,
+          allowance: { kind: "timed", grantedAtMs, expiresAtMs: grantedAtMs + 600000 },
+        },
+      };
+      relay.broadcastState();
+      await waitFor(
+        "connected controls",
+        () => evaluate("!!document.querySelector('#disconnect').offsetHeight"),
+        3000,
+      );
+      expect(
+        await evaluate(
+          "document.querySelector('#disconnect').getBoundingClientRect().bottom<=innerHeight && document.documentElement.scrollWidth===innerWidth",
+        ),
+      ).toBe(true);
+      expect(await evaluate("document.querySelector('#mode-title').textContent")).toBe(
+        "Automatic fills",
+      );
+      expect(await evaluate("document.querySelector('#stop-allowance').offsetHeight>=48")).toBe(
+        true,
+      );
+      // And: three browser receipts fit above the controls while the next request is in progress.
+      const frame = {
+        channel: "gbb-hosted-v1",
+        kind: "context",
+        accountRevision: relay.accountRevision,
+        connection: "c.abcdefghijklmnopqrstuv",
+        receiver: null,
+        source: null,
+      };
+      const requests = [1, 2, 3, 4].map((n) => ({
+        operation_id: crypto.randomUUID(),
+        request_id: "r.abcdefghijklmnopqrstu" + n,
+        website: "https://site" + n + ".example",
+        mode: "password",
+        fields: 2,
+        fields_filled: [],
+        state: "pending",
+        reason: "Open the project dashboard",
+        expires_at_ms: Date.now() + 60000,
+        allowance_revision: 1,
+      }));
+      const socket = relay.sockets.at(-1)!;
+      socket.send(JSON.stringify({ ...frame, requests }));
+      const receipts = requests.slice(0, 3).map(({ operation_id, request_id }) => ({
+        operation_id,
+        request_id,
+        state: "filled",
+        fields_filled: ["password"],
+      }));
+      socket.send(JSON.stringify({ ...frame, requests: requests.slice(3), receipts }));
+      await waitFor(
+        "recent results",
+        () => evaluate("document.querySelectorAll('#recent-list li').length===3"),
+        3000,
+      );
+      expect(
+        await evaluate(
+          "document.querySelector('#recent-list').getBoundingClientRect().bottom<=document.querySelector('#mobile-actions').getBoundingClientRect().top",
+        ),
+      ).toBe(true);
+      expect(
+        await evaluate(
+          "document.querySelector('#hosted-fill-list .field-progress strong').textContent",
+        ),
+      ).toBe("Requested");
+      // And: permissions and history open independently without duplicating authority.
+      for (const [button, panel] of [
+        ["open-settings", "permissions-panel"],
+        ["view-history", "history-panel"],
+        ["open-more", "more-panel"],
+      ]) {
+        expect(
+          await evaluate(
+            `document.getElementById('${button}').click(); document.getElementById('${panel}').open`,
+          ),
+        ).toBe(true);
+        await evaluate(`document.getElementById('${panel}').close()`);
+      }
+      expect(await evaluate("document.querySelectorAll('#disconnect').length")).toBe(1);
+    } finally {
+      mobileV2 = false;
+      delete relay.approval;
+      relay.state = "opened";
+      relay.account = null;
+      await active.call("Target.closeTarget", { targetId });
+    }
+  },
+  15000,
 );
 
 test.skipIf(!CHROMIUM)(

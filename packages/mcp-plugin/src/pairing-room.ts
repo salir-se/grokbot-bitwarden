@@ -372,6 +372,7 @@ export class PairingRoom {
   readonly #push: PairingPushPort | null;
   readonly #hosted: HostedDeliveryHub | null;
   readonly #learning: FieldLearningStore | null;
+  readonly #mobileV2: boolean;
   readonly #localCli: boolean;
   readonly #pendingFillPolicies = new Map<SessionRecord, number>();
   readonly #pendingEnrollment = new Map<SessionRecord, HostedEnrollmentGrant>();
@@ -387,6 +388,7 @@ export class PairingRoom {
     this.#now = options.now ?? Date.now;
     this.#webSocketPair = options.webSocketPair ?? (() => new WebSocketPair());
     this.#push = options.push ?? null;
+    this.#mobileV2 = options.mobileV2 === true;
     this.#localCli = options.localCli === true;
     this.#learning =
       options.hosted && runtime.storage.sql ? new FieldLearningStore(runtime.storage.sql) : null;
@@ -838,7 +840,7 @@ export class PairingRoom {
       await this.#save();
       await this.#expireDue();
       if (this.#state.sessions[session[1]!]?.state === "revoked") return this.#disconnected(live);
-      return accessPage();
+      return accessPage(this.#mobileV2);
     }
 
     const socket = SESSION_SOCKET.exec(path);
@@ -2872,6 +2874,7 @@ export class PairingSessionDurableObject {
       PublicOriginEnv & {
         readonly GROK_ROUTINE_WEBHOOK?: string;
         readonly APP_ENV?: string;
+        readonly PAIRING_PAGE_V2_ENABLED?: string;
         readonly LOCAL_CLI_SOURCE_ENABLED?: string;
       },
   ) {
@@ -2881,6 +2884,11 @@ export class PairingSessionDurableObject {
     const cliFlag = parseStrictBooleanFlag(
       env?.LOCAL_CLI_SOURCE_ENABLED,
       "LOCAL_CLI_SOURCE_ENABLED",
+      false,
+    );
+    const mobile = parseStrictBooleanFlag(
+      env?.PAIRING_PAGE_V2_ENABLED,
+      "PAIRING_PAGE_V2_ENABLED",
       false,
     );
     this.#room = new PairingRoom(
@@ -2894,6 +2902,7 @@ export class PairingSessionDurableObject {
       },
       {
         hosted: env?.APP_ENV === "staging",
+        mobileV2: mobile.ok && mobile.value,
         localCli: cliFlag.ok && cliFlag.value,
         webSocketPair: () => new WebSocketPair(),
         ...(push ? { push } : {}),

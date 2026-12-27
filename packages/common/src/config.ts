@@ -30,6 +30,7 @@ export interface Track1GateAttestation {
 }
 
 export interface FeatureFlagsConfig {
+  readonly pairing_page_v2: boolean;
   readonly local_cli_source: boolean;
   readonly credential_provider_bitwarden: boolean;
 }
@@ -269,6 +270,12 @@ export function parseRuntimeConfig(
     false,
   );
   if (!cliFlag.ok) return cliFlag;
+  const mobile = parseStrictBooleanFlag(
+    env.PAIRING_PAGE_V2_ENABLED,
+    "PAIRING_PAGE_V2_ENABLED",
+    false,
+  );
+  if (!mobile.ok) return mobile;
   const track1GatesAttested = areAllTrack1GatesAttested(options.track1Gates);
   const isProductionContext =
     appEnv === "production" || configProfile === "production" || grokbotEnv === "production";
@@ -304,6 +311,7 @@ export function parseRuntimeConfig(
       grokbotEnv,
       featureFlags: {
         credential_provider_bitwarden: flagResult.value,
+        pairing_page_v2: mobile.value,
         local_cli_source: cliFlag.value,
       },
       axiomDataset,

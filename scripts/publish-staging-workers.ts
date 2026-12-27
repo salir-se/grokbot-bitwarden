@@ -24,6 +24,7 @@ export interface StagingConfigInput {
   databaseId: string;
   namespaceId: string;
   bundleDir: string;
+  pairingPageV2?: boolean;
 }
 
 interface CommandResult {
@@ -66,6 +67,9 @@ export function buildStagingWorkerConfig(input: StagingConfigInput): Record<stri
     observability: { enabled: true, logs: { enabled: true, invocation_logs: false } },
     vars: {
       APP_ENV: "staging",
+      ...(id === "mcp-plugin"
+        ? { PAIRING_PAGE_V2_ENABLED: String(input.pairingPageV2 === true) }
+        : {}),
       PRESENCE_AUDIENCE: "",
       PRESENCE_CONTROLLERS: "{}",
     },
@@ -155,7 +159,14 @@ export async function publishStagingWorkers(
     else await buildWorkerArtifacts(repoRoot, bundleDir, options.sourceSha);
 
     const configs = STAGING_WORKER_NAMES.map((name) =>
-      buildStagingWorkerConfig({ name, accountId, databaseId, namespaceId, bundleDir }),
+      buildStagingWorkerConfig({
+        name,
+        accountId,
+        databaseId,
+        namespaceId,
+        bundleDir,
+        pairingPageV2: env.PAIRING_PAGE_V2_ENABLED === "true",
+      }),
     );
     const configDir = join(scratch, "config");
     await mkdir(configDir, { recursive: true });

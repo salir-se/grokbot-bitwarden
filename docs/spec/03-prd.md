@@ -435,3 +435,9 @@ The receiver closes affected tabs and deletes local site data. Chrome also remov
 Chrome handles signed updates for store installations. The development ZIP displays the installed version and compares the build against the staging receipt. It requires verified manual replacement. A reload ends pairing and retains local cleanup obligations. [Distribution and upgrade qualification](../../sites/gbb/README.md) remain separate from staging and production activation.
 
 Before installation, a visitor can read the [receiver privacy policy](../receiver-privacy.md) from the install page without pairing or running scripts. It explains credential handling, trusted browser access, optional data sharing, the limits of cleanup and how to request deletion.
+
+## Mobile access page v2
+
+The Vault Owner can see the page connection, browser pairing status when available, current approval mode, remaining allowance and recent activity on a phone. Keep a pending decision or automatic fill above history. Keep Stop allowing and Disconnect directly accessible during an active allowance. An invitation shortcut opens the short-lived QR and link before unlock. Permissions, activity history and secondary controls open in separate sheets.
+
+Show only observed outcomes. Approval does not establish input and field input does not establish submission or sign-in. Retain origin, account choice, warnings, explicit approval and existing allowance boundaries. The [mobile rollout switch](../reference/feature-flags/pairing-page-v2.md) defaults off.

@@ -938,6 +938,34 @@ describe("anonymous access page sessions", () => {
     expect(h.runtime.alarm).toBeNull();
   });
 
+  test("the Worker gates mobile layout independently of browser admission", async () => {
+    for (const setting of ["true", "false", "yes"]) {
+      // Given: an operator configures a room with a valid or invalid opt-in.
+      const runtime = new MemoryRuntime();
+      const object = new PairingSessionDurableObject(
+        {
+          storage: runtime.storage,
+          getWebSockets: () => [],
+          acceptWebSocket: () => {},
+        },
+        { PAIRING_PAGE_V2_ENABLED: setting },
+      );
+      const link = await object.fetch(bootstrapPost("203.0.113.7"));
+      const attempt = (await link.json()) as PairingAttemptView;
+      const claim = await object.fetch(get(new URL(attempt.pageUrl).pathname));
+      const path = new URL(claim.headers.get("location")!).pathname;
+      const cookie = claim.headers.get("set-cookie")!.split(";")[0]!;
+
+      // When: the admitted owner and another browser open the same path.
+      const owner = await object.fetch(get(path, { cookie }));
+      const foreign = await object.fetch(get(path));
+
+      // Then: only explicit true selects v2 and the switch never admits a second browser.
+      expect((await owner.text()).includes('id="mobile-workspace"')).toBe(setting === "true");
+      expect(foreign.status).toBe(409);
+    }
+  });
+
   test("the Durable Object hands every runtime event to one room", async () => {
     // Given: the Durable Object as Cloudflare constructs it, with an in-memory context
     const runtime = new MemoryRuntime();

@@ -784,6 +784,15 @@ export function startPairingPage(browser?: Window): {
       elements.allowance.hidden = view.allowanceLine === null;
       elements.allowance.textContent = view.allowanceLine ?? "";
     }
+    const title = host.element("mode-title");
+    const detail = host.element("mode-detail");
+    if (title && detail) {
+      title.textContent = view.showStop ? "Automatic fills" : "Ask every time";
+      detail.textContent = view.showStop
+        ? "All eligible sites · " +
+          (view.allowanceCountdown ? view.allowanceCountdown + " left" : "Until disconnect")
+        : "Automatic fills are off";
+    }
     if (elements.stopAllowance) elements.stopAllowance.hidden = !view.showStop;
   }
 

@@ -132,6 +132,7 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
   });
   const elements = readElements(host);
   keepMasterPasswordMasked(elements.password);
+  const permissions = host.element("permissions-panel") as HTMLDialogElement | null;
 
   let roomState: RoomState = "opened";
   let disconnectPending = false;
@@ -160,6 +161,7 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
     if (!view.showCode && elements.code) elements.code.value = "";
     if (elements.codeButton) elements.codeButton.disabled = busy;
     if (elements.disconnect) elements.disconnect.hidden = !view.showDisconnect;
+    if (!view.showDisconnect && permissions?.open) permissions.close();
     if (elements.approvals) elements.approvals.hidden = !view.showDisconnect;
     if (elements.pairing) elements.pairing.hidden = !view.showDisconnect;
     if (elements.copy) elements.copy.hidden = view.showDisconnect;
