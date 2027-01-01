@@ -35,7 +35,10 @@ interface RecordedRequest {
 type ScriptedReply = { status: number; body: unknown } | Response;
 
 /** A fake relay that answers the three allow-listed paths from a scripted queue. */
-function fakeRelay(handlers: Array<(request: RecordedRequest) => ScriptedReply>): {
+function fakeRelay(
+  handlers: Array<(request: RecordedRequest) => ScriptedReply>,
+  sync?: () => ScriptedReply,
+): {
   fetch: typeof fetch;
   requests: RecordedRequest[];
 } {
@@ -49,7 +52,7 @@ function fakeRelay(handlers: Array<(request: RecordedRequest) => ScriptedReply>)
       body: typeof init?.body === "string" ? init.body : null,
     };
     requests.push(request);
-    const handler = handlers.shift();
+    const handler = url === "/vault/api/sync" && sync ? sync : handlers.shift();
     if (!handler) throw new Error("NO_SCRIPTED_HANDLER");
     const scripted = handler(request);
     if (scripted instanceof Response) return scripted;
@@ -152,11 +155,10 @@ async function harness(options?: {
   syncReply?: ScriptedReply;
 }): Promise<Harness> {
   const tokenBody = await tokenResponseFor(new Uint8Array(32).fill(0x11));
-  const relay = fakeRelay([
-    () => PBKDF2_REPLY,
-    () => options?.tokenReply ?? { status: 200, body: tokenBody },
+  const relay = fakeRelay(
+    [() => PBKDF2_REPLY, () => options?.tokenReply ?? { status: 200, body: tokenBody }],
     () => options?.syncReply ?? { status: 200, body: { ciphers: [] } },
-  ]);
+  );
   const controller = createUnlockController({
     relayFetch: relay.fetch,
     deriveMasterKey: fakeDerivation(0x11),
@@ -314,6 +316,82 @@ describe("unlock cancellation", () => {
 });
 
 describe("selected item delivery", () => {
+  test("a website added on another device appears without unlocking again", async () => {
+    // Given: the login initially matches only SaaSHub.
+    const website = "https://accounts.google.com";
+    const item = await loginCipher("Personal", "https://www.saashub.com");
+    const h = await harness({ syncReply: { status: 200, body: { ciphers: [item] } } });
+    await unlocked(h.controller);
+    expect(await h.controller.findLogins(website)).toHaveLength(0);
+
+    // When: another client adds Google to the same login and the owner repeats the lookup.
+    const login = item.login as { uris: unknown[] };
+    const google = await loginCipher("Personal", website);
+    login.uris.push(...(google.login as typeof login).uris);
+    const matches = await h.controller.findLogins(website);
+
+    // Then: the existing session finds that login without signing in again.
+    expect(matches.length === 1 && matches[0]?.id === item.id).toBe(true);
+    expect(h.relay.requests.slice(3).map((request) => request.path)).toEqual([
+      "/vault/api/sync",
+      "/vault/api/sync",
+    ]);
+  });
+
+  test("removing a website or trashing the login stops an already selected fill", async () => {
+    // Given: an owner selected a matching login before editing it elsewhere.
+    const website = "https://accounts.google.com";
+    const item = await loginCipher("Personal", website);
+    const ciphers = [item];
+    const h = await harness({ syncReply: { status: 200, body: { ciphers } } });
+    await unlocked(h.controller);
+    expect(await h.controller.findLogins(website)).toHaveLength(1);
+    const input = {
+      website,
+      itemId: String(item.id),
+      recipientPublicKey: (await createRecipientKey()).publicKey,
+      binding: new Uint8Array([1]),
+      fields: ["password"] as const,
+    };
+
+    // When: the website is removed after selection.
+    ciphers[0] = await loginCipher("Personal", "https://www.saashub.com");
+
+    // Then: release fails even without another lookup.
+    await expect(h.controller.sealLoginForReceiver(input)).rejects.toThrow("RELEASE_REFUSED");
+
+    // And: a trashed login still present in sync cannot be offered or released.
+    ciphers[0] = { ...item, deletedDate: "2026-01-01T00:00:00Z" };
+    expect(await h.controller.findLogins(website)).toHaveLength(0);
+    await expect(h.controller.sealLoginForReceiver(input)).rejects.toThrow("RELEASE_REFUSED");
+  });
+
+  test("failed sync cannot masquerade as an empty vault or allow stale delivery", async () => {
+    // Given: a previously available login in an unlocked vault.
+    const website = "https://accounts.google.com";
+    const item = await loginCipher("Personal", website);
+    const options = { syncReply: { status: 200, body: { ciphers: [item] } } as ScriptedReply };
+    const h = await harness(options);
+    await unlocked(h.controller);
+
+    // When: the service returns an invalid vault, then refuses a refresh.
+    options.syncReply = { status: 200, body: {} };
+    const lookup = h.controller.findLogins(website);
+
+    // Then: the caller learns the vault is unavailable and cannot use the old item.
+    await expect(lookup).rejects.toThrow("VAULT_UNREACHABLE");
+    options.syncReply = { status: 401, body: {} };
+    await expect(
+      h.controller.sealLoginForReceiver({
+        website,
+        itemId: String(item.id),
+        recipientPublicKey: (await createRecipientKey()).publicKey,
+        binding: new Uint8Array([1]),
+        fields: ["password"],
+      }),
+    ).rejects.toThrow("RELEASE_REFUSED");
+  });
+
   test("bare hostname lookup remains compatible without authorizing a bare destination", async () => {
     // Given: a personal login saved for the website used by the real Argon2id outcome fixture.
     const item = await loginCipher("Bare-host lookup", "https://argon2.example.invalid/sign-in");

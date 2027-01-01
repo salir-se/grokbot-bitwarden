@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import type { UnlockController } from "../pairing-app/unlock/controller.ts";
 import { handleKdfRequest } from "../pairing-app/unlock/kdf-worker.ts";
@@ -71,6 +71,7 @@ class FakeWorker {
 
 interface Harness {
   readonly controller: UnlockController;
+  readonly syncCount: () => number;
   readonly disconnectedCount: { value: number };
   readonly element: (id: string) => FakeElement;
   readonly unlockedLabels: string[];
@@ -102,17 +103,72 @@ test("returning to a connected page reannounces an unlock only while this page s
   expect(h.unlockedLabels).toHaveLength(2);
 });
 
+test("reconnecting checks the vault again once the connection is active", async () => {
+  // Given: the owner disconnects an active vault and unlocks again.
+  const h = await harness();
+  await h.submit();
+  h.deliverRoomState("active");
+  h.element("disconnect").dispatch("click", {});
+  h.deliverReset();
+  await h.submit();
+  expect(h.syncCount()).toBe(2);
+
+  // When: the new connection becomes active and receives another status update.
+  h.deliverRoomState("active");
+  h.deliverRoomState("active");
+
+  // Then: the restored connection requests one additional sync without a new lookup.
+  expect(h.syncCount()).toBe(3);
+
+  // And: resuming the unlocked page also checks once, but a locked page cannot sync.
+  h.deliverRoomState("suspended");
+  h.deliverRoomState("active");
+  expect(h.syncCount()).toBe(4);
+  h.deliverReset();
+  h.deliverRoomState("active");
+  expect(h.syncCount()).toBe(4);
+});
+
+test("a failed reconnect sync reports a fixed warning only to the current owner", async () => {
+  // Given: the owner's vault service becomes unavailable during reconnect.
+  const h = await harness();
+  await h.submit();
+  const sync = spyOn(h.controller, "sync").mockRejectedValue(new Error("private detail"));
+  try {
+    // When: the unlocked page resumes.
+    h.deliverRoomState("suspended");
+    h.deliverRoomState("active");
+    await Promise.resolve();
+
+    // Then: the warning explains retry without showing the service response.
+    expect(h.element("unlock-status").textContent).toBe(
+      "Bitwarden could not sync after reconnecting. The next lookup will retry.",
+    );
+
+    // And: a late failure after disconnect cannot replace the locked page's message.
+    h.deliverRoomState("suspended");
+    h.deliverRoomState("active");
+    h.deliverReset();
+    const locked = h.element("unlock-status").textContent;
+    await Promise.resolve();
+    expect(h.element("unlock-status").textContent).toBe(locked);
+  } finally {
+    sync.mockRestore();
+  }
+});
+
 /** Wires the unlock UI against fake elements, a fake relay and a fake worker. */
 async function harness(options?: {
   tokenReply?: ScriptedReply;
   echoRoomState?: boolean;
 }): Promise<Harness> {
   const tokenBody = await tokenResponseFor(PASSWORD, EMAIL);
-  const relay = fakeRelay([
+  const signIn = [
     () => ({ status: 200, body: { kdf: 0, kdfIterations: 5_000 } }),
     () => options?.tokenReply ?? { status: 200, body: tokenBody },
-    () => ({ status: 200, body: { ciphers: [] } }),
-  ]);
+  ];
+  const relay = fakeRelay([...signIn, ...signIn]);
+  let syncs = 0;
   const elements: Record<string, FakeElement> = {};
   const element = (id: string) => (elements[id] ??= new FakeElement());
   const unlockedLabels: string[] = [];
@@ -152,7 +208,11 @@ async function harness(options?: {
       },
       // The same-origin fetch the controller relays through is injectable, so the fake
       // relay answers here instead of any network.
-      fetch: relay.fetch,
+      fetch: async (path: string, init?: RequestInit) => {
+        if (path !== "/vault/api/sync") return relay.fetch(path, init);
+        syncs++;
+        return Response.json({ ciphers: [] });
+      },
       // The fake worker answers with the real derivation handler, so the whole message
       // protocol between page and worker is exercised. The class itself is passed so
       // the page's `new Worker(url)` keeps working.
@@ -162,6 +222,7 @@ async function harness(options?: {
 
   return {
     controller,
+    syncCount: () => syncs,
     disconnectedCount,
     element,
     unlockedLabels,

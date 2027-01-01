@@ -19,6 +19,7 @@ import {
 } from "@salir/gbb-common/browser";
 
 import { OwnerDeliverySession } from "./delivery.ts";
+import { appendLoginChooser } from "./login-chooser.ts";
 import type { MatchedLogin, UnlockController } from "./unlock/controller.ts";
 import type { SessionState } from "./view-model.ts";
 
@@ -145,7 +146,7 @@ export function createHostedOwner(options: OwnerOptions) {
     source: OwnerDeliverySession;
     revision: number;
     expiresAt: number;
-    items: Array<{ handle: string; item: MatchedLogin; label: string }>;
+    items: Array<{ handle: string; item: MatchedLogin; alias?: string }>;
   };
   const approved = new Map<string, Consent>();
   const accounts = new Map<string, AccountGroup>();
@@ -225,47 +226,44 @@ export function createHostedOwner(options: OwnerOptions) {
       return;
     }
     try {
-      let group = accounts.get(frame.website);
-      if (!group || !groupCurrent(group)) {
-        let pending = accountQueries.get(frame.website);
-        if (!pending) {
-          pending = (async () => {
-            const matches = await vault.findLogins(frame.website);
-            if (!live() || !source) return null;
-            const value: AccountGroup = {
-              source,
-              revision: page.accountRevision(),
-              expiresAt: now() + HOSTED_ACCOUNT_MS,
-              items: matches.slice(0, HOSTED_MAX_ACCOUNTS).map((item, index) => ({
-                handle: crypto.randomUUID(),
-                item,
-                label: `Account ${index + 1}`,
-              })),
-            };
-            if (accounts.size >= HOSTED_MAX_ACCOUNTS)
-              accounts.delete(accounts.keys().next().value!);
-            accounts.set(frame.website, value);
-            return value;
-          })();
-          accountQueries.set(frame.website, pending);
-          void pending
-            .finally(() => {
-              if (accountQueries.get(frame.website) === pending)
-                accountQueries.delete(frame.website);
-            })
-            .catch(() => {});
-        }
-        group = (await pending) ?? undefined;
+      let pending = accountQueries.get(frame.website);
+      if (!pending) {
+        pending = (async () => {
+          const matches = await vault.findLogins(frame.website);
+          if (!live() || !source) return null;
+          const previous = accounts.get(frame.website);
+          const currentGroup = previous?.items.length && groupCurrent(previous) ? previous : null;
+          const value: AccountGroup = {
+            source,
+            revision: page.accountRevision(),
+            expiresAt: currentGroup?.expiresAt ?? now() + HOSTED_ACCOUNT_MS,
+            items: matches.slice(0, HOSTED_MAX_ACCOUNTS).map((item) => {
+              const old = currentGroup?.items.find((entry) => entry.item.id === item.id);
+              return old ? { ...old, item } : { handle: crypto.randomUUID(), item };
+            }),
+          };
+          if (!previous && accounts.size >= HOSTED_MAX_ACCOUNTS)
+            accounts.delete(accounts.keys().next().value!);
+          accounts.set(frame.website, value);
+          return value;
+        })();
+        accountQueries.set(frame.website, pending);
+        void pending
+          .finally(() => {
+            if (accountQueries.get(frame.website) === pending) accountQueries.delete(frame.website);
+          })
+          .catch(() => {});
       }
+      const group = await pending;
       if (!live()) return;
       const result: HostedAccountsResult =
         group && groupCurrent(group)
           ? {
               state: "ready",
               count: group.items.length,
-              accounts: group.items.map((entry) => ({
+              accounts: group.items.map((entry, index) => ({
                 account_handle: entry.handle,
-                label: entry.label,
+                label: entry.alias ?? `Account ${index + 1}`,
                 fields_available: available(entry.item),
               })),
               expires_at_ms: group.expiresAt,
@@ -526,7 +524,7 @@ export function createHostedOwner(options: OwnerOptions) {
               handle: entry.handle,
               website,
               name: localName(entry.item, index),
-              label: entry.label,
+              label: entry.alias ?? `Account ${index + 1}`,
             }))
           : [],
       ),
@@ -683,7 +681,7 @@ export function createHostedOwner(options: OwnerOptions) {
             if (matches.length === 0)
               details.set(
                 intent.operation_id,
-                "No matching login contains these fields. In Bitwarden, add this site under Website URLs and fill the requested fields; the item name alone does not count. Reconnect Bitwarden here after saving, then ask Grok Bot for a new request.",
+                "No matching login contains these fields. In Bitwarden, add this site under Website URLs and fill the requested fields; the item name alone does not count. After saving, ask Grok Bot for a new request.",
               );
             autoApprove(fresh);
             render();
@@ -948,7 +946,7 @@ export function createHostedOwner(options: OwnerOptions) {
               )
             )
               return false;
-            entry.label = label;
+            entry.alias = label;
             render();
             return true;
           }
@@ -1234,7 +1232,7 @@ export function wireHostedOwner(
           feedback.textContent = request.message;
           row.appendChild(feedback);
           if (request.names.length === 0) choices.delete(intent.operation_id);
-          const chooser = document.createElement("select");
+          let chooser: HTMLButtonElement | undefined;
           if (request.readOnly) {
             if (request.account) {
               const name = document.createElement("p");
@@ -1246,24 +1244,9 @@ export function wireHostedOwner(
             name.textContent = `Account: ${request.account}`;
             row.appendChild(name);
           } else if (request.names.length > 1) {
-            const label = document.createElement("label");
-            label.textContent = "Choose the login on this device";
-            const blank = document.createElement("option");
-            blank.value = "";
-            blank.textContent = "Choose a login…";
-            chooser.appendChild(blank);
-            request.names.forEach((name, index) => {
-              const option = document.createElement("option");
-              option.value = String(index);
-              option.textContent = name;
-              chooser.appendChild(option);
-            });
-            chooser.value = choices.get(intent.operation_id) ?? "";
-            chooser.addEventListener("change", () =>
-              choices.set(intent.operation_id, chooser.value),
-            );
-            label.appendChild(chooser);
-            row.appendChild(label);
+            const picker = appendLoginChooser(row, request.names, choices.get(intent.operation_id));
+            picker.addEventListener("change", () => choices.set(intent.operation_id, picker.value));
+            chooser = picker;
           } else if (request.names[0]) {
             const name = document.createElement("p");
             name.textContent = `Login: ${request.names[0]}`;
@@ -1291,19 +1274,14 @@ export function wireHostedOwner(
                   : ownerScope
                     ? "Allow username once"
                     : "Allow fill";
-            allow.disabled =
-              !request.canAllow ||
-              (request.selectedIndex === null && request.names.length > 1 && chooser.value === "");
-            chooser.addEventListener("change", () => {
-              allow.disabled = !request.canAllow || chooser.value === "";
-            });
             const choice = () =>
               request.selectedIndex ??
-              (request.names.length === 1
-                ? 0
-                : chooser.value === ""
-                  ? null
-                  : Number(chooser.value));
+              (request.names.length === 1 ? 0 : chooser?.value ? Number(chooser.value) : null);
+            const updateAllow = () => {
+              allow.disabled = !request.canAllow || choice() === null;
+            };
+            updateAllow();
+            chooser?.addEventListener("change", updateAllow);
             allow.addEventListener("click", () => void flow.allow(intent.operation_id, choice()));
             if (request.siteFields.length && request.canAllow) {
               const scope = document.createElement("p");
@@ -1322,7 +1300,7 @@ export function wireHostedOwner(
                       ".";
               };
               updateScope();
-              chooser.addEventListener("change", updateScope);
+              chooser?.addEventListener("change", updateScope);
               remember.addEventListener("click", () => {
                 if (remember.isConnected) void flow.allow(intent.operation_id, choice(), true);
               });

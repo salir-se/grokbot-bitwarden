@@ -768,6 +768,10 @@ As Grok Bot, I can ask which eligible accounts exist for one website and request
 - **AC-51.1**: Given two eligible items, when discovered, then count, generic or explicitly shared aliases and individual field capabilities distinguish them within a three-minute lifetime.
 - **AC-51.2**: Given a stale or wrong-site/source handle, when used, then it is refused; public metadata contains no credentials, raw vault IDs, titles or usernames.
 - **AC-51.3**: Given one item without TOTP, when that handle requests TOTP, then another item's seed is never used.
+- **AC-51.4** Given a lookup with zero or more results, when another device saves a matching website, then the next lookup finds the eligible login without reconnecting. Unchanged matches retain their handles, labels and original deadline.
+- **AC-51.5** Given a selected login, when its website is removed, the login is trashed or sync fails before release, then no credentials are delivered. A failed lookup reports unavailability.
+- **AC-51.6** Given twenty matching logins, when the owner opens the login dropdown on desktop or phone, then search appears inside it and filters names and usernames locally without regard to case. Each row highlights every literal match and preserves its original spelling. Choosing a login closes the dropdown. Escape closes it without approving. Hiding a selection clears it and disables approval. Even one remaining result requires explicit selection and approval of the original login. Clearing search restores all options and removes the highlights.
+- **AC-51.7** Given a disconnected or suspended owner page, when its locally unlocked connection becomes active again, then it requests one additional vault sync automatically. Repeated active updates and locked pages do not trigger sync.
 
 ## US-52: Identify and update the installed extension
 

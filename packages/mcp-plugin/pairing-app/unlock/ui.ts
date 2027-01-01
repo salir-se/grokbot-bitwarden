@@ -136,6 +136,8 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
 
   let roomState: RoomState = "opened";
   let disconnectPending = false;
+  let syncOnRestore = false;
+  let restoreCheck: Promise<void> | null = null;
 
   function render(): void {
     const view = unlockFormView(
@@ -174,6 +176,7 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
   }
 
   controller.subscribe((status) => {
+    restoreCheck = null;
     render();
     // The room learns only the masked label; nothing else about the account or the
     // keys ever leaves the page.
@@ -183,6 +186,22 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
   });
   page.onState((state) => {
     roomState = state;
+    if (state === "suspended") syncOnRestore = true;
+    if (
+      state === "active" &&
+      syncOnRestore &&
+      controller.status.phase === "unlocked" &&
+      !page.isCliSource?.()
+    ) {
+      syncOnRestore = false;
+      const check = controller.sync();
+      restoreCheck = check;
+      void check.catch(() => {
+        if (restoreCheck === check && roomState === "active" && elements.status)
+          elements.status.textContent =
+            "Bitwarden could not sync after reconnecting. The next lookup will retry.";
+      });
+    }
     // The room reported the session revoked: nothing is left to protect, so the keys
     // go at once. The room already knows; no message is sent.
     if (state === "revoked") controller.lock();
@@ -243,6 +262,7 @@ export function wireUnlockUi(page: UnlockPageHooks, browser?: Window): UnlockCon
 
   page.onAccountReset(() => {
     disconnectPending = false;
+    syncOnRestore = true;
     roomState = "opened";
     controller.lock();
   });

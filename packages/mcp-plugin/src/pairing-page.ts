@@ -195,7 +195,22 @@ button:disabled { opacity: .6; cursor: wait; }
 #hosted-fill-list label { display: grid; gap: .5rem; margin: .5rem 0 .7rem; font-size: 1rem; font-weight: 600; }
 #hosted-fill-list label:has(#share-username-pattern) { display:flex; align-items:flex-start; margin:.4rem 0 0; gap:.6rem; cursor:pointer; }
 #share-username-pattern { flex:none; width:1.25rem; height:1.25rem; margin:.1rem 0 0; accent-color:var(--accent); }
-#hosted-fill-list select { width: 100%; max-width: 100%; min-height: 3rem; padding: .7rem; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid #aebdd2; border-radius: .5rem; }
+#hosted-fill-list .login-picker { position: relative; min-width: 0; margin-bottom: .7rem; }
+#hosted-fill-list .login-picker label { margin-bottom: .5rem; }
+#hosted-fill-list .login-picker button, .login-dropdown input { width: 100%; min-width: 0; min-height: 3rem; padding: .65rem .85rem; margin: 0; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid #aebdd2; border-radius: .5rem; }
+#hosted-fill-list .login-picker button { justify-content: space-between; text-align: left; gap: .75rem; font-weight: 600; }
+#hosted-fill-list .login-picker button::after { content: ""; flex: none; width: .45rem; height: .45rem; border: solid var(--ink); border-width: 0 2px 2px 0; transform: rotate(45deg); margin: 0 .25rem .25rem; }
+#hosted-fill-list .login-picker button[aria-expanded=true] { border-color: var(--accent); }
+#hosted-fill-list .login-picker button[aria-expanded=true]::after { transform: rotate(225deg); margin-top: .45rem; }
+.login-dropdown { position: absolute; z-index: 2; inset-inline: 0; margin-top: .3rem; padding: .7rem; background: var(--surface); border: 1px solid var(--line); border-radius: .7rem; box-shadow: 0 .5rem 1.5rem #102f6426; }
+.login-dropdown input:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.login-dropdown [role=status] { color: var(--muted); font-size: .9rem; padding: .55rem .5rem .3rem; }
+.login-dropdown [role=listbox] { max-height: min(14rem, 35dvh); overflow-y: auto; overscroll-behavior: contain; }
+.login-dropdown [role=option] { cursor: pointer; min-height: 2.8rem; padding: .65rem .55rem; border-radius: .4rem; line-height: 1.4; }
+.login-dropdown [role=option][aria-selected=true] { color: var(--accent); font-weight: 700; }
+.login-dropdown [role=option]:hover, .login-dropdown .highlight { background: var(--tint); }
+.login-dropdown mark { background: #ffe28a; color: var(--ink); border-radius: .15rem; }
+@media (max-width: 640px) { .login-dropdown { position: relative; } }
 #hosted-fill-list .secondary, #receiver-copy { border-color: var(--line); background: var(--surface); color: var(--ink); }
 #receiver-pairing { margin-top: 1rem; padding-top: .5rem; color: var(--muted); font-size: .85rem; }
 #receiver-pairing summary { color: var(--ink); font-size: 1rem; font-weight: 600; }
@@ -250,7 +265,7 @@ footer p { margin: 0; }
 #hosted-account-list button { margin-top: .5rem; min-height: 3rem; }
 .fill-consent-note { margin-top: 1rem; color: var(--muted); font-size: .85rem; }
 #hosted-fill-list button { width: 100%; margin: .4rem 0 0; min-height: 3rem; }
-#hosted-fill-list button:not(.secondary)::after { margin-left: auto; padding-left: 1rem; content: "→"; }
+#hosted-fill-list li > button:not(.secondary)::after { margin-left: auto; padding-left: 1rem; content: "→"; }
 #hosted-fill-list button.secondary { min-width: 6rem; }
 .access-heading > div:first-child { max-width: 42rem; }
 .access-heading h1 { font-family: "Roboto Slab", Georgia, serif; color: #fff; font-size: 2.2rem; font-weight: 600; }

@@ -20,9 +20,9 @@ release-please itself is Apache-2.0. Its already-adopted external release-automa
 
 | Package/version                                | Declared license |
 | ---------------------------------------------- | ---------------- |
-| `@isaacs/nonrecursive-glob-match@1.1.0`        | BlueOak-1.0.0    |
+| `@isaacs/nonrecursive-glob-match@1.1.15`       | BlueOak-1.0.0    |
 | `argparse@2.0.1`                               | Python-2.0       |
-| `minimatch@11.0.10`                            | BlueOak-1.0.0    |
+| `minimatch@11.0.25`                            | BlueOak-1.0.0    |
 | `spdx-exceptions@2.5.0`                        | CC-BY-3.0        |
 | `spdx-license-ids@3.0.24`                      | CC0-1.0          |
 | `type-fest@0.6.0`, `0.8.1`, `0.18.1`, `3.13.1` | (MIT OR CC0-1.0) |

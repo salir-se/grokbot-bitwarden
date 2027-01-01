@@ -115,6 +115,8 @@ export interface UnlockController {
   submitNewDeviceCode(code: string): Promise<UnlockStatus>;
   /** Wipes every key and item this page holds and forgets the account. */
   lock(): UnlockStatus;
+  /** Check that the restored connection can still read its vault. */
+  sync(): Promise<void>;
   /** Local lookup accepts HTTPS URLs or bare hostnames; delivery still requires a canonical HTTPS origin. */
   findLogins(
     website: string,
@@ -211,8 +213,6 @@ interface VaultSession {
   region: VaultRegion;
   /** The masked account label. */
   account: string;
-  /** The encrypted ciphers from sync; decrypted on demand, never persisted. */
-  ciphers: readonly unknown[];
 }
 
 export function createUnlockController(options: UnlockControllerOptions): UnlockController {
@@ -444,6 +444,28 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
     return null;
   }
 
+  // Each lookup and release gets its own snapshot so a late reply cannot replace a newer vault.
+  async function syncVault(region: VaultRegion, accessToken: string): Promise<readonly unknown[]> {
+    try {
+      const response = await relayFetch("/vault/api/sync", {
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          accept: "application/json",
+          "x-vault-region": region,
+        },
+      });
+      if (response.ok) {
+        const sync: unknown = await response.json();
+        if (sync && typeof sync === "object" && "ciphers" in sync && Array.isArray(sync.ciphers)) {
+          return sync.ciphers.filter((item) => item?.deletedDate == null);
+        }
+      }
+    } catch {
+      // Never expose transport or response details to the caller.
+    }
+    throw new UnlockError("VAULT_UNREACHABLE");
+  }
+
   async function finishUnlock(
     tokenResponse: unknown,
     attempt: PendingAttempt,
@@ -457,39 +479,19 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
       unlock = await unlockFromTokenResponse(tokenResponse, attempt.masterKey);
       ensureCurrent(expected);
       wipeBytes(attempt.masterKey);
-      let syncResponse: Response;
-      try {
-        syncResponse = await relayFetch("/vault/api/sync", {
-          headers: {
-            authorization: `Bearer ${String((tokenResponse as Record<string, unknown>).access_token)}`,
-            accept: "application/json",
-            "x-vault-region": attempt.region,
-          },
-        });
-      } catch {
-        throw new UnlockError("VAULT_UNREACHABLE");
-      }
+      const accessToken = String((tokenResponse as Record<string, unknown>).access_token ?? "");
+      await syncVault(attempt.region, accessToken);
       ensureCurrent(expected);
-      if (!syncResponse.ok) throw new UnlockError("VAULT_UNREACHABLE");
-      const sync: unknown = await syncResponse.json().catch(() => null);
-      ensureCurrent(expected);
-      const ciphers =
-        sync !== null &&
-        typeof sync === "object" &&
-        Array.isArray((sync as Record<string, unknown>).ciphers)
-          ? ((sync as Record<string, unknown>).ciphers as readonly unknown[])
-          : [];
       const masked = maskEmail(attempt.email);
       session = {
         unlock,
-        accessToken: String((tokenResponse as Record<string, unknown>).access_token ?? ""),
+        accessToken,
         refreshToken:
           typeof (tokenResponse as Record<string, unknown>).refresh_token === "string"
             ? String((tokenResponse as Record<string, unknown>).refresh_token)
             : null,
         region: attempt.region,
         account: masked,
-        ciphers,
       };
       unlock = null;
       tokenExpiresAt = now() + 3_600_000;
@@ -693,6 +695,11 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
       });
     },
 
+    async sync(): Promise<void> {
+      if (!session) throw new UnlockError("VAULT_UNREACHABLE");
+      await syncVault(session.region, session.accessToken);
+    },
+
     async findLogins(website, options): Promise<MatchedLogin[]> {
       const active = session;
       const expected = generation;
@@ -702,7 +709,9 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
       const origin = normalizeHttpsOrigin(hasScheme ? website : `https://${website}`);
       if (!origin.ok) return [];
       const matches: MatchedLogin[] = [];
-      for (const cipher of active.ciphers) {
+      const ciphers = await syncVault(active.region, active.accessToken);
+      if (expected !== generation || session !== active) return [];
+      for (const cipher of ciphers) {
         try {
           const fields = await decryptCipherFields(cipher, active.unlock.userKey);
           if (expected !== generation || session !== active) return [];
@@ -770,11 +779,14 @@ export function createUnlockController(options: UnlockControllerOptions): Unlock
         const requestedFields: Array<"username" | "password" | "totp"> = [...input.fields];
         const recipientPublicKey = input.recipientPublicKey;
         const binding = input.binding.slice();
-        const item = active.ciphers.find(
+        const itemId = input.itemId;
+        const ciphers = await syncVault(active.region, active.accessToken);
+        ensureCurrent(expected);
+        const item = ciphers.find(
           (cipher) =>
             cipher !== null &&
             typeof cipher === "object" &&
-            (cipher as Record<string, unknown>).id === input.itemId,
+            (cipher as Record<string, unknown>).id === itemId,
         );
         if (!item) throw new UnlockError("RELEASE_REFUSED");
         const fields = await decryptCipherFields(item, active.unlock.userKey);

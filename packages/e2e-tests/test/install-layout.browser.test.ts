@@ -6,6 +6,7 @@ import { createDockerChromiumRunner } from "../../../scripts/docker-chromium.ts"
 import { buildSite, writeSite } from "../../../sites/gbb/build.ts";
 import { GROK_CONNECTOR, stagingGrokConnector } from "../../../sites/gbb/src/content.ts";
 import { launchChromium } from "../../fill-executor/src/chromium-pipe.ts";
+import { appendLoginChooser } from "../../mcp-plugin/pairing-app/login-chooser.ts";
 import { notificationAsset } from "../../mcp-plugin/src/notification-assets.ts";
 import { accessPage, pairingAsset } from "../../mcp-plugin/src/pairing-page.ts";
 
@@ -523,8 +524,7 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
         const add=(tag,text)=>{const node=document.createElement(tag);node.textContent=text;row.appendChild(node);return node;};
         add('h3','https://login.example.com');add('p','Requested fields: username, password, TOTP code');
         add('p','Sign in to Example');add('p','Choose a login, then allow this fill.');
-        const label=add('label','Choose the login on this device'),select=document.createElement('select');
-        for(const text of ['Example (owner@example.invalid)','Example (other@example.invalid)']){const option=document.createElement('option');option.textContent=text;select.appendChild(option);}label.appendChild(select);
+        (${appendLoginChooser.toString()})(row,['Example (owner@example.invalid)','Example (other@example.invalid)'],'0');
         const allow=add('button','Allow fill');allow.type='button';const deny=add('button','Deny');deny.type='button';deny.className='secondary';q('#hosted-fill-list').replaceChildren(row);
         q('#handoff-panel').open=true;q('#handoff').src='/pair/visual-qr.svg';q('#handoff').alt='Synthetic invitation illustration';q('#handoff').hidden=false;
         q('#handoff-countdown').textContent='24s';q('#handoff-progress').setAttribute('stroke-dashoffset','20');q('#copy-invitation').disabled=false;
@@ -537,7 +537,7 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
         sessionId,
         `(()=>{
         const q=s=>document.querySelector(s),rect=s=>{const r=q(s).getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
-        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead img[src="/pair/icon.svg"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),notifications:rect('#notification-panel'),allow:rect('#hosted-fill-list button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list select'),export:rect('#download-access-log'),log:rect('#access-log'),exportEnabled:!q('#download-access-log').disabled,accessSettingsOpen:q('#access-settings').open,formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
+        return {width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,brand:!!q('.masthead img[src="/pair/icon.svg"]'),request:rect('#hosted-owner'),account:rect('#unlock'),invitation:rect('#handoff-panel'),notifications:rect('#notification-panel'),allow:rect('#hosted-fill-list li > button'),deny:rect('#hosted-fill-list button.secondary'),chooser:rect('#hosted-fill-list .login-picker button'),export:rect('#download-access-log'),log:rect('#access-log'),exportEnabled:!q('#download-access-log').disabled,accessSettingsOpen:q('#access-settings').open,formHidden:q('#unlock-form').hidden,disconnectVisible:!q('#disconnect').hidden};
       })()`,
       );
       const name = `access-${scenario.width > 640 ? "desktop" : "mobile"}`;
@@ -568,6 +568,38 @@ for (const scenario of cases.filter((entry) => !entry.staging && !deployed)) {
         expect(layout.invitation.y).toBeGreaterThanOrEqual(layout.account.bottom);
         expect(layout.allow.bottom).toBeLessThanOrEqual(scenario.height);
       }
+
+      // And: keyboard search stays inside the dropdown and a single result still needs a choice.
+      expect(
+        await evaluate(
+          sessionId,
+          `(()=>{
+        const picker=document.querySelector('.login-picker'), trigger=picker.querySelector('button');
+        const search=picker.querySelector('[role=combobox]');
+        const key=key=>search.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        if(search.getClientRects().length) return false;
+        trigger.click();
+        if(document.activeElement!==search || !search.getClientRects().length) return false;
+        const rows=()=>Array.from(picker.querySelectorAll('[role=option]'));
+        const labels=rows().map(row=>row.textContent);
+        const filter=value=>{search.value=value;search.dispatchEvent(new Event('input'));};
+        filter('eXamPle');
+        if(rows().length!==2 || !rows().every((row,i)=>row.textContent===labels[i] &&
+          Array.from(row.querySelectorAll('mark'),mark=>mark.textContent).join('|')==='Example|example')) return false;
+        filter('.');
+        if(!rows().every(row=>row.querySelector('mark')?.textContent==='.')) return false;
+        filter('');
+        if(picker.querySelector('mark')) return false;
+        filter('Other');
+        key('Enter');
+        if(trigger.value!=='' || picker.querySelectorAll('[role=option]').length!==1) return false;
+        key('ArrowDown');key('Enter');
+        if(trigger.value!=='1' || document.activeElement!==trigger || search.getClientRects().length) return false;
+        trigger.click();key('Escape');
+        return !search.getClientRects().length && trigger.value==='1' && document.activeElement===trigger;
+      })()`,
+        ),
+      ).toBe(true);
 
       // And: reviewed pixels protect this render-only scenario; separate journeys qualify real approval and delivery.
       await checkSnapshot(sessionId, shot);

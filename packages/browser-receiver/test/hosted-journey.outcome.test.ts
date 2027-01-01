@@ -164,20 +164,6 @@ test.skipIf(!enabled)(
           totp: "otpauth://totp/Hosted?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8",
         },
       );
-      // And: a second eligible account has no authenticator, so discovery must preserve item boundaries.
-      await createLoginItem(
-        base + "/api",
-        bearer,
-        account.userKey,
-        await profileId(base + "/api", bearer),
-        {
-          name: "Other disposable login",
-          username: "other-disposable-account",
-          password: "other-disposable-password",
-          uri: lab.origin,
-          totp: "",
-        },
-      );
       owner = await launchChromium(ownerExtension, join(scratch, "owner-profile"));
       agent = await launchChromium(extension, join(scratch, "agent-profile"), undefined, {
         hosts: ["login.example.test", "other.example.test", "workspace.company.test"],
@@ -669,14 +655,33 @@ test.skipIf(!enabled)(
         await fields("totp");
         // When: Grok asks for eligible accounts, it receives only temporary choices and capabilities.
         phase = "discover-accounts";
-        const chooseAccount = async (website = lab.origin) => {
-          const accounts = await until(async () => {
+        const listAccounts = (website: string) =>
+          until(async () => {
             const result = await tool("bitwarden_browser_accounts", {
               connection: guide.connection,
               website,
             });
             return result.state === "ready" ? result : undefined;
           });
+        expect((await listAccounts(lab.origin)).count).toBe(1);
+
+        // And: another client adds a login while the owner stays connected.
+        await createLoginItem(
+          base + "/api",
+          bearer,
+          account.userKey,
+          await profileId(base + "/api", bearer),
+          {
+            name: "Other disposable login",
+            username: "other-disposable-account",
+            password: "other-disposable-password",
+            uri: lab.origin,
+            totp: "",
+          },
+        );
+        // Then: the very next lookup sees both accounts and only the original has TOTP.
+        const chooseAccount = async (website = lab.origin) => {
+          const accounts = await listAccounts(website);
           expect(accounts.count).toBe(2);
           expect(accounts.accounts.every((entry: any) => /^Account [12]$/.test(entry.label))).toBe(
             true,
@@ -1326,16 +1331,20 @@ test.skipIf(!enabled)(
         phase = "deny-username";
         const manualKey = crypto.randomUUID();
         expect((await request("username", manualKey)).state).toBe("pending");
+        phase = "deny-username-show-approval";
         await waitForApproval();
+        phase = "deny-username-click";
         await evaluate(
           owner,
           ownerPage.sessionId,
           "Array.from(document.querySelectorAll('#hosted-fill-list button')).find(b=>b.textContent==='Deny').click();true",
         );
         // Then: the denial is final even if the agent submits valid field handles afterward.
+        phase = "deny-username-confirm";
         await until(async () =>
           (await request("username", manualKey)).state === "denied" ? true : undefined,
         );
+        phase = "deny-username-replay";
         const denied = await request("username", manualKey, selectFields(username, ["username"]));
         expect(denied).toMatchObject({
           state: "denied",
