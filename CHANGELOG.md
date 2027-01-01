@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.1.0-rc.5](https://github.com/salir-se/grokbot-bitwarden/compare/v0.1.0-rc.4...v0.1.0-rc.5) (2027-01-01)
+
+
+### Features
+
+* add an opt-in mobile pairing dashboard for Bitwarden access ([abcd9dd](https://github.com/salir-se/grokbot-bitwarden/commit/abcd9ddd7169ca531195b8319e9a5d2a2e1e16dc))
+* approve one hosted website and account until disconnect ([6ada3b3](https://github.com/salir-se/grokbot-bitwarden/commit/6ada3b33b8795e960bbf057a97998e2f52897133))
+* hand bot checks to the owner and explain blocked sites ([adc14cf](https://github.com/salir-se/grokbot-bitwarden/commit/adc14cf2032568ddcf96d98de016885f80f01d28))
+* hand bot checks to the owner and explain blocked sites ([d750fe0](https://github.com/salir-se/grokbot-bitwarden/commit/d750fe0c6d6b5d11868c718c61c9c77aa26846ec))
+* stop automated visits to sites that forbid them ([3c97e0b](https://github.com/salir-se/grokbot-bitwarden/commit/3c97e0b5f4e28a828ac5f4cf915e0da21b43c9cc))
+* test field detection offline on real sign-in forms ([61d7f1e](https://github.com/salir-se/grokbot-bitwarden/commit/61d7f1e7e3d2f58c3056ec2b40e47d32447203dc))
+* test field detection offline on real sign-in forms ([f340a77](https://github.com/salir-se/grokbot-bitwarden/commit/f340a773c494ad4c25865760cf66143e2b0f9a37))
+
+
+### Bug Fixes
+
+* **ci:** refresh the isolated release tool lock and verified digest ([26815aa](https://github.com/salir-se/grokbot-bitwarden/commit/26815aa33d1acabc425fb8648362f4562ca084f8))
+* describe both consent choices on desktop ([ebe80cd](https://github.com/salir-se/grokbot-bitwarden/commit/ebe80cd9195e597cfb9757a67de28d03109fac43))
+* refresh Bitwarden logins and search inside the account dropdown ([30b4a48](https://github.com/salir-se/grokbot-bitwarden/commit/30b4a481a53d41910cb9cb91d1ea12f6d6af8a74))
+
 ## [0.1.0-rc.4](https://github.com/salir-se/grokbot-bitwarden/compare/v0.1.0-rc.3...v0.1.0-rc.4) (2026-12-07)
 
 ### Features
