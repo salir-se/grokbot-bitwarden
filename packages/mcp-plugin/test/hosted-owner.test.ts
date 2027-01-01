@@ -688,6 +688,13 @@ class OwnerElement {
   hidden = false;
   disabled = false;
   tagName: string;
+  role = "";
+  focus() {}
+  setAttribute() {}
+  removeAttribute() {}
+  get ownerDocument() {
+    return { createElement: (tag: string) => new OwnerElement(tag) };
+  }
   listeners = new Map<string, () => void>();
   classList = { toggle: (_name: string, _enabled: boolean) => {} };
   constructor(tag = "div") {
@@ -704,7 +711,14 @@ class OwnerElement {
     this.children = children;
   }
   addEventListener(event: string, listener: () => void) {
-    this.listeners.set(event, listener);
+    const previous = this.listeners.get(event);
+    this.listeners.set(event, () => {
+      previous?.();
+      listener();
+    });
+  }
+  dispatchEvent(event: Event) {
+    this.listeners.get(event.type)?.();
   }
   querySelector(_selector: string): OwnerElement | null {
     return null;
@@ -737,6 +751,60 @@ function ownerPage() {
   } as unknown as Window;
   return { elements, browser };
 }
+
+test("local search filters twenty logins without changing which account is approved", async () => {
+  // Given: the owner has twenty eligible logins and must choose one.
+  const { browser, elements } = ownerPage();
+  const f = await fixture(20, browser);
+  const source = await f.enrolled();
+  const row = elements.get("hosted-fill-list")!.children[0]!;
+  const picker = row.children.find((child) => child.className === "login-picker")!;
+  const trigger = picker.children.find((child) => child.tagName === "button")!;
+  const dropdown = picker.children.find((child) => child.className === "login-dropdown")!;
+  const search = dropdown.children.find((child) => child.tagName === "input")!;
+  const list = dropdown.children.find((child) => child.role === "listbox")!;
+  const allow = row.children.find((child) => child.textContent === "Allow fill")!;
+  const filter = (value: string) => {
+    search.value = value;
+    search.dispatchEvent(new Event("input"));
+  };
+  expect(dropdown.hidden).toBe(true);
+  expect(allow.disabled).toBe(true);
+
+  // When: the owner opens the dropdown, chooses a login, then searches again.
+  trigger.dispatchEvent(new Event("click"));
+  expect(dropdown.hidden).toBe(false);
+  expect(list.children).toHaveLength(20);
+  list.children[2]!.dispatchEvent(new Event("click"));
+  expect(dropdown.hidden).toBe(true);
+  expect(allow.disabled).toBe(false);
+  trigger.dispatchEvent(new Event("click"));
+  filter("no-match");
+  expect(list.children).toHaveLength(0);
+  expect(allow.disabled).toBe(true);
+  filter(" Docker ");
+  expect(list.children).toHaveLength(20);
+  filter("ACCOUNT-17");
+
+  // Then: the only match still requires a choice and keeps its original index.
+  expect(list.children).toHaveLength(1);
+  expect(allow.disabled).toBe(true);
+  list.children[0]!.dispatchEvent(new Event("click"));
+  expect(dropdown.hidden).toBe(true);
+  expect(trigger.value).toBe("17");
+  expect(trigger.textContent).toContain("local-account-17");
+  expect(search.value).toBe("");
+  expect(allow.disabled).toBe(false);
+  expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
+
+  // And: only explicit approval releases the chosen item, without sharing search text.
+  allow.dispatchEvent(new Event("click"));
+  f.release(f.binding(source));
+  await f.settle();
+  expect(f.sealedItems).toEqual(["local-item-17"]);
+  expect(JSON.stringify(f.commands)).not.toMatch(/ACCOUNT-17|local-account|Docker|no-match/);
+  f.flow.stop();
+});
 
 test("owner sees the risk before authorizing a GET username", async () => {
   // Given: an active allowance and a manual username request.
@@ -815,6 +883,45 @@ test("a foreign-origin account handle never falls back to a unique eligible acco
   // Then: even one otherwise eligible item cannot substitute for the mismatched handle.
   expect(f.commands.some((c) => c.kind === "fill.ready")).toBe(false);
   expect(f.commands.filter((c) => c.kind === "fill.account_required")).toHaveLength(1);
+  f.flow.stop();
+});
+
+test("repeating a lookup sees new and removed matches within the handle lifetime", async () => {
+  // Given: the owner's initial Google lookup found no accounts.
+  const f = await fixture(2);
+  const source = await f.enrolled();
+  const items = await f.vault.findLogins(f.intent.website);
+  let matches: typeof items = [];
+  f.vault.findLogins = async () => matches;
+  const query = async () => {
+    f.frame({
+      channel: "gbb-hosted-v1",
+      kind: "accounts.query",
+      accountRevision: 0,
+      id: crypto.randomUUID(),
+      website: "https://accounts.google.com",
+      source_generation: source.generation,
+      expires_at_ms: f.now() + 5000,
+    });
+    await f.settle();
+    return (f.commands.filter((c) => c.kind === "accounts.result").at(-1) as any).result;
+  };
+  expect((await query()).count).toBe(0);
+
+  // When: two logins become eligible and the owner labels the second.
+  f.advance(179000);
+  matches = items;
+  const updated = await query();
+  expect(updated.count).toBe(2);
+  expect(updated.expires_at_ms - f.now()).toBe(180000);
+  const handle = updated.accounts[1].account_handle;
+  expect(f.flow.setAccountAlias(handle, "Work")).toBe(true);
+
+  // Then: removing the first login retains only the second login's selection and label.
+  matches = items.slice(1);
+  const last = await query();
+  expect(last.accounts).toHaveLength(1);
+  expect(last.accounts[0]).toMatchObject({ account_handle: handle, label: "Work" });
   f.flow.stop();
 });
 

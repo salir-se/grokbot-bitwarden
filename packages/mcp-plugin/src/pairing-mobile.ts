@@ -50,7 +50,7 @@ export const MOBILE_STYLE = `
 .mobile-v2 #hosted-fill-list li:first-child { border:0; padding-top:.45rem; }
 .mobile-v2 #hosted-fill-list h3 { font:700 1.55rem "Roboto Slab",serif; letter-spacing:-.03em; }
 .mobile-v2 #hosted-fill-list p, .mobile-v2 #hosted-owner-status { margin:0; font-size:1rem; }
-.mobile-v2 #hosted-fill-list button:not(.secondary)::after { content:none; }
+.mobile-v2 #hosted-fill-list li > button:not(.secondary)::after { content:none; }
 .mobile-v2 #unlock:has(#session:not([hidden])) { padding:.6rem 1rem; }
 .mobile-v2 #unlock:has(#session:not([hidden])) .unlock-heading { display:none; }
 .mobile-v2 #unlock :is(#binding,#session,#browser-binding,#unlock-status) { padding-top:0; margin:0; font-size:.95rem; }
